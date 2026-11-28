@@ -166,17 +166,17 @@ public sealed class TestRun
     /// Loads the text and starts running it, for pipelines that don't halt on their own, such as ones that listen.
     /// Dispose the result to stop the pipeline and wait for it to finish.
     /// </summary>
-    public static Running Begin(string text, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null)
+    public static Running Begin(string text, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null, IReadOnlyList<string>? meepNames = null)
     {
-        var testRun = Load(text, trust, credential, meepFolder);
+        var testRun = Load(text, trust, credential, meepFolder, meepNames);
         var pipeline = testRun.Result.Pipeline ?? throw new InvalidOperationException($"The pipeline didn't load:\n{testRun.Diagnostics}");
         return new Running(testRun, pipeline, pipeline.RunAsync());
     }
 
-    private static TestRun Load(string text, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null)
+    private static TestRun Load(string text, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null, IReadOnlyList<string>? meepNames = null)
     {
         var testRun = new TestRun(new LoadResult(null, []), new(), new(), new(), new SharedText());
-        var options = testRun.Options with { Trust = trust };
+        var options = testRun.Options with { Trust = trust, MeepNames = meepNames ?? [] };
         if (credential is not null)
             options = options with { Credential = credential };
         if (meepFolder is not null)

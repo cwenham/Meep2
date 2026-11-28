@@ -8,7 +8,9 @@ namespace Meep2.Cli;
 
 /// <summary>
 /// meep daemon, and the commands that talk to it: start, list, stop, stats, tap and inject (goal 8, Q63, Q64, Q72).
-/// A client shows the token in <c>MEEP_TOKEN</c>, if it's set.
+/// A client reaches the daemon as <see cref="DaemonConnection.FromEnvironment"/> says: its local socket unless
+/// <c>MEEP_DAEMON</c> names an https:// address, presenting the credential in <c>MEEP_CREDENTIAL</c>, signed with the key
+/// in <c>MEEP_IDENTITY</c>, if they're set.
 /// </summary>
 internal static class DaemonCommands
 {
@@ -37,6 +39,8 @@ internal static class DaemonCommands
             Start = [.. config.Start, .. settings.Files.Select(file => new DaemonStart(Path.GetFullPath(file), Watch: settings.Watch))],
             MeepHosts = [.. settings.MeepHosts, .. config.MeepHosts],
             MeepHostPublic = config.MeepHostPublic || settings.MeepHostPublic,
+            MeepNames = config.MeepNames,
+            Remote = config.Listen is { } listen ? new RemoteAccess(listen, config.Certificate!, config.Key, config.ClientCertificate) : null,
         });
         try
         {
@@ -106,53 +110,76 @@ internal static class DaemonCommands
         }
     }
 
-    // meep daemon token <name> <capabilities>: a token that gives a client only those capabilities.
-    public static async Task<int> TokenAsync(string name, string capabilities, PluginOptions plugins, TextWriter output, TextWriter error)
+    // meep daemon client <name> --permission … [--folder <folder>] [--valid <time>]: a key pair and a credential for a
+    // client of the daemon, issued by this machine's authority, in one step, as a token was (Q322).
+    public static async Task<int> ClientCredentialAsync(string name, string[] words, PluginOptions plugins, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
-        try
+        const string Usage = "meep daemon client <name> --permission meep.daemon.observe [--permission meep.daemon.inject] [--permission meep.daemon.control] [--folder <folder>] [--valid <time>]";
+        string? folder = null, valid = null;
+        var permissions = new List<string>();
+        for (var i = 0; i < words.Length; i++)
         {
-            var options = new DaemonOptions { Plugins = plugins };
-            var granted = CapabilityNames.Parse(capabilities);
-            var token = DaemonTokens.Create(options.TokensFile, name, granted);
-            await output.WriteLineAsync($"""
-                Made the token {name}, which can {string.Join(", ", CapabilityNames.Of(granted))}. It's only shown this once:
-                  {token}
-                A client uses it by setting MEEP_TOKEN, as in: MEEP_TOKEN={token} meep list
-                """).ConfigureAwait(false);
-            return 0;
+            string? Next() => i + 1 < words.Length ? words[++i] : null;
+            switch (words[i])
+            {
+                case "--permission" when Next() is { } permission: permissions.Add(permission); break;
+                case "--folder" when Next() is { } named: folder = named; break;
+                case "--valid" when Next() is { } time: valid = time; break;
+                default:
+                    await error.WriteLineAsync(Usage).ConfigureAwait(false);
+                    return 2;
+            }
         }
-        catch (FormatException exception)
+        if (name.StartsWith("--", StringComparison.Ordinal) || name.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.')))
         {
-            await error.WriteLineAsync(exception.Message).ConfigureAwait(false);
+            await error.WriteLineAsync($"A client's name is letters, digits, '-', '_' and '.', as in dashboard, not {name}.").ConfigureAwait(false);
             return 2;
         }
-    }
-
-    // meep daemon revoke <name>: takes the token out of the tokens file, then tells a running daemon, which closes what
-    // was opened with it (Q250).
-    public static async Task<int> RevokeAsync(string name, PluginOptions plugins, TextWriter output, TextWriter error, CancellationToken cancellationToken)
-    {
-        var options = new DaemonOptions { Plugins = plugins };
-        if (DaemonTokens.Revoke(options.TokensFile, name) is var revoked && revoked == 0)
+        if (permissions.Count == 0)
         {
-            await error.WriteLineAsync($"There's no token called {name}.").ConfigureAwait(false);
+            await error.WriteLineAsync($"Say what the client may do, with --permission meep.daemon.observe, meep.daemon.inject or meep.daemon.control, each as often as you like. {Usage}").ConfigureAwait(false);
+            return 2;
+        }
+        var place = Path.GetFullPath(Meep2.Shared.HomeFolder.Expand(folder ?? Path.Combine(plugins.Home, "clients", name)));
+        var key = Path.Combine(place, name);
+        var credential = key + "-cert.pub";
+        if (File.Exists(key) || File.Exists(credential))
+        {
+            await error.WriteLineAsync($"There's a key for {name} in {place} already. Remove it first, or name another --folder.").ConfigureAwait(false);
             return 1;
         }
-        var what = revoked == 1 ? $"the token {name}" : $"{revoked} tokens called {name}";
-        using var client = new DaemonClient(options.Socket, Environment.GetEnvironmentVariable("MEEP_TOKEN") is { Length: > 0 } token ? token : null);
+        Meep2.Shared.PrivateFolders.Create(place);
+        Meep2.Shared.ProgramResult made;
         try
         {
-            await client.ReloadTokensAsync(cancellationToken).ConfigureAwait(false);
-            await output.WriteLineAsync($"Revoked {what}. The daemon has closed anything that was using it.").ConfigureAwait(false);
+            made = await TrustCommands.SshKeygenAsync(["-q", "-t", "ed25519", "-N", "", "-C", name, "-f", key], cancellationToken).ConfigureAwait(false);
         }
-        catch (DaemonException exception) when (exception.Status == 0)
+        catch (System.ComponentModel.Win32Exception)
         {
-            await output.WriteLineAsync($"Revoked {what}. No daemon is running, so nothing was using it.").ConfigureAwait(false);
+            await error.WriteLineAsync("meep daemon client uses ssh-keygen, which comes with OpenSSH. Install it, or put it on your PATH.").ConfigureAwait(false);
+            return 1;
         }
-        catch (DaemonException exception)
+        if (!made.Succeeded)
         {
-            await output.WriteLineAsync($"Revoked {what}, but couldn't tell the daemon ({exception.Message}). It stops working within a second, and what it has open closes when the daemon next reads its tokens.").ConfigureAwait(false);
+            await error.WriteLineAsync($"ssh-keygen couldn't make a key: {made.Said}").ConfigureAwait(false);
+            return 1;
         }
+        string[] issue = ["--id", name, "--principals", name, "--out", credential, .. valid is null ? [] : new[] { "--valid", valid }, .. permissions.SelectMany(p => new[] { "--permission", p })];
+        var issued = await TrustCommands.IssueAsync([key + ".pub", .. issue], plugins, output, error, cancellationToken).ConfigureAwait(false);
+        if (issued != 0)
+        {
+            File.Delete(key);
+            File.Delete(key + ".pub");
+            return issued;
+        }
+        await output.WriteLineAsync($"""
+
+            A client uses it by setting:
+              MEEP_CREDENTIAL={credential}
+              MEEP_IDENTITY={key}
+            and, to reach this daemon from another machine, MEEP_DAEMON with its listen address. Revoke it with:
+              meep trust revoke {credential}
+            """).ConfigureAwait(false);
         return 0;
     }
 
@@ -164,7 +191,12 @@ internal static class DaemonCommands
         var socket = Path.GetFullPath(DaemonOptions.DefaultSocket(plugins.Home));
         string id;
         string? note = null;
-        using (var client = new DaemonClient(socket, Environment.GetEnvironmentVariable("MEEP_TOKEN") is { Length: > 0 } token ? token : null))
+        using (var client = new DaemonClient(new DaemonConnection
+        {
+            Address = socket,
+            Credential = Environment.GetEnvironmentVariable("MEEP_CREDENTIAL") is { Length: > 0 } credential ? credential : null,
+            Identity = Environment.GetEnvironmentVariable("MEEP_IDENTITY") is { Length: > 0 } identity ? identity : null,
+        }))
         {
             try
             {
@@ -189,7 +221,17 @@ internal static class DaemonCommands
     // The commands that ask the daemon to do something: they connect, ask, and report.
     public static async Task<int> ClientAsync(string[] args, PluginOptions plugins, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
-        using var client = new DaemonClient(DaemonOptions.DefaultSocket(plugins.Home), Environment.GetEnvironmentVariable("MEEP_TOKEN") is { Length: > 0 } token ? token : null);
+        DaemonClient client;
+        try
+        {
+            client = new DaemonClient(DaemonConnection.FromEnvironment(plugins.Home));
+        }
+        catch (Exception exception) when (exception is DaemonException or IOException or System.Security.Cryptography.CryptographicException)
+        {
+            await error.WriteLineAsync(exception.Message).ConfigureAwait(false);
+            return 2;
+        }
+        using var owned = client;
         var cli = new CliContext(client, output, error, cancellationToken);
         try
         {

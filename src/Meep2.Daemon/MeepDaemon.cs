@@ -14,12 +14,15 @@ namespace Meep2.Daemon;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The API is HTTP with JSON, on a Unix domain socket in <c>~/.meep/daemon</c>, a folder only you can open. The
-/// daemon also asks the system which user connected, and lets in only the one running it, unless the client shows a
-/// token (<see cref="DaemonTokens"/>). Each client gets capabilities: the daemon's user gets all of them, and a token
-/// the ones it names. Remote access is through an SSH tunnel to the socket, which arrives as your own user.
+/// The API is HTTP with JSON, on a Unix domain socket in <c>~/.meep/daemon</c>, a folder only you can open, and with
+/// the settings' <c>listen</c>, at an https:// address for other machines, perhaps needing a client certificate from
+/// a root in the trust store (mutual TLS). On the socket, the daemon asks the system which user connected, and lets
+/// the one running it do everything without a credential. Every other client presents a credential with each
+/// request and signs the request with its key (<see cref="DaemonAccess"/>, <c>docs/clients.md</c>), and the
+/// <c>meep.daemon.observe</c>, <c>.inject</c> and <c>.control</c> permissions it holds say what it may do. An SSH
+/// tunnel to the socket still arrives as your own user.
 /// </para>
-/// <para>The API, with the capability each part needs:</para>
+/// <para>The API, with the permission each part needs (observe, inject or control, under <c>meep.daemon.</c>):</para>
 /// <list type="bullet">
 /// <item><c>GET /</c>: the daemon and what you may do.</item>
 /// <item>
@@ -67,7 +70,7 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
     private ControlSocket? _control;
     private int _stopped;
 
-    /// <summary>Who may do what through the API, from the tokens file.</summary>
+    /// <summary>Who may do what through the API, by their credentials.</summary>
     internal DaemonAccess Access { get; }
 
     /// <summary>Makes a daemon. Start it with <see cref="StartAsync"/> or <see cref="RunAsync"/>.</summary>
@@ -75,8 +78,8 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
     {
         ArgumentNullException.ThrowIfNull(options);
         _options = options;
-        Access = new DaemonAccess(options.TokensFile);
         _trust = TrustStoreSource.Watching(TrustFolder.In(options.Plugins.Home), Log);
+        Access = new DaemonAccess(new ClientGate(_trust, options.MeepNames), Log);
     }
 
     /// <summary>The control socket's path.</summary>
@@ -154,8 +157,10 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
         _meepHosts = Meep2.Modules.MeepHosts.Keep(_options.MeepHostsFile);
 
         _control = new ControlSocket(Access, new DaemonApi(this).RouteAsync, _stopping.Token);
-        await _control.StartAsync(socket, cancellationToken).ConfigureAwait(false);
+        await _control.StartAsync(socket, _options.Remote, cancellationToken).ConfigureAwait(false);
         Log($"meep daemon {Version} is listening on {socket}");
+        if (_options.Remote is { } remote)
+            Log($"meep daemon takes clients with credentials at {remote.Url}{(remote.ClientCertificate == Meep2.Modules.ClientCertificates.Required ? ", which must show a certificate from a root in the trust store" : "")}");
         // The trust store is read and watched from now, so one that can't be read is reported as the daemon starts.
         _ = _trust.Current;
         _pruning = PruneEveryAsync(_stopping.Token);
@@ -219,6 +224,7 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
     {
         await StopAsync().ConfigureAwait(false);
         _meepHosts?.Dispose();
+        Access.Dispose();
         _trust.Dispose();
         _stopping.Dispose();
     }
@@ -256,7 +262,15 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
     /// <paramref name="name"/>.
     /// </summary>
     /// <exception cref="DaemonException">A pipeline of that name is running already, or it didn't load.</exception>
-    public async Task<HostedPipeline> StartPipelineAsync(PipelineAddress address, bool developerMode, bool watch, string? text, string? name, CancellationToken cancellationToken = default)
+    public Task<HostedPipeline> StartPipelineAsync(PipelineAddress address, bool developerMode, bool watch, string? text, string? name, CancellationToken cancellationToken = default) =>
+        StartPipelineAsync(address, developerMode, watch, text, name, starter: null, cancellationToken);
+
+    /// <summary>
+    /// Starts a pipeline as <see cref="StartPipelineAsync(PipelineAddress, bool, bool, string?, string?, CancellationToken)"/>
+    /// does, for a client whose credential started it: the pipeline holds no more of Meep's permissions than
+    /// <paramref name="starter"/>'s credential does. Null for the daemon's own user.
+    /// </summary>
+    internal async Task<HostedPipeline> StartPipelineAsync(PipelineAddress address, bool developerMode, bool watch, string? text, string? name, PipelineStarter? starter, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(address);
         if (Volatile.Read(ref _stopped) != 0)
@@ -266,7 +280,8 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
         if (watch && !address.IsFile)
             throw new DaemonException(400, $"Only a file on this machine can be watched, and {address} isn't one.");
         var hosted = Reserve(name ?? address.Name, address, developerMode);
-        var bootstrap = new PipelineBootstrap(hosted, Log, _trust);
+        hosted.Starter = starter;
+        var bootstrap = new PipelineBootstrap(hosted, Log, _trust, _options.MeepNames);
         var pipeline = bootstrap.Build(text, _options.Catalog, ((ISubscriptionHost)this).Identity.Id);
         hosted.Bootstrap = pipeline;
         hosted.Finished = Task.Run(() => RunBootstrapAsync(hosted, bootstrap, pipeline), CancellationToken.None);

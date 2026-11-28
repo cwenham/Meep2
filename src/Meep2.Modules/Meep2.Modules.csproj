@@ -14,6 +14,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Meep2.SDK\Meep2.SDK.csproj" />
+    <ProjectReference Include="..\Meep2.Security\Meep2.Security.csproj" />
     <ProjectReference Include="..\Meep2.Shared\Meep2.Shared.csproj" />
   </ItemGroup>
   <ItemGroup>

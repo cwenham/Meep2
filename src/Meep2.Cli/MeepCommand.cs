@@ -31,11 +31,17 @@ public static class MeepCommand
                                                 Run the daemon as a service that starts when you log in
           meep daemon uninstall                 Stop and remove the service
           meep daemon stop                      Stop the daemon
+          meep daemon client <name> --permission meep.daemon.observe [--permission …] [--folder <folder>] [--valid <time>]
+                                                Make a key and a credential for a client of the daemon, issued by
+                                                this machine's authority, in ~/.meep/clients/<name> unless
+                                                --folder says, and show how a client uses them
           meep daemon socket                    Show the daemon's socket, in full, and its ID, a line each,
                                                 as for ssh host meep daemon socket before ssh -L
-          meep daemon token <name> <capabilities>
-                                                Make a token for a client that may only observe, inject or control
-          meep daemon revoke <name>             Take a token away, closing what was opened with it
+          The commands below reach the daemon on its local socket, as its own user. To reach one elsewhere, or
+          as anyone else, set MEEP_DAEMON to its https:// address, MEEP_CREDENTIAL and MEEP_IDENTITY to a
+          credential holding meep.daemon.observe, .inject or .control and its key, and for mutual TLS,
+          MEEP_CLIENT_CERTIFICATE and MEEP_CLIENT_KEY; MEEP_DAEMON_CA trusts the daemon's certificate by its
+          authority, or itself.
           meep start [--dev] [--watch] <pipeline>
                                                 Start a pipeline in the daemon, from any address meep run takes;
                                                 - sends standard input, named with --name <name>
@@ -116,12 +122,10 @@ public static class MeepCommand
             ["--help"] or ["-h"] or ["help"] => await WriteAsync(output, Usage, 0).ConfigureAwait(false),
             ["--version"] or ["version"] => await WriteAsync(output, $"meep {Version} on .NET {Environment.Version}", 0).ConfigureAwait(false),
             ["run", .. var rest] => await RunAsync(context, rest).ConfigureAwait(false),
-            ["daemon", "token", var name, .. var capabilities] when capabilities.Length > 0 =>
-                await DaemonCommands.TokenAsync(name, string.Join(',', capabilities), context.Options(), output, error).ConfigureAwait(false),
-            ["daemon", "revoke", var name] => await DaemonCommands.RevokeAsync(name, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
             ["daemon", "install", .. var rest] => HostSettings.Parse(rest, error) is { Detach: false } install
                 ? await DaemonCommands.InstallAsync(install, context.Options(), output, error, cancellationToken).ConfigureAwait(false)
                 : 2,
+            ["daemon", "client", var name, .. var rest] => await DaemonCommands.ClientCredentialAsync(name, rest, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
             ["daemon", "socket"] => await DaemonCommands.SocketAsync(context.Options(), output, error, cancellationToken).ConfigureAwait(false),
             ["daemon", "uninstall"] => await DaemonCommands.UninstallAsync(context.Options(), output, error, cancellationToken).ConfigureAwait(false),
             ["daemon", .. var rest] when rest is not ["stop"] => await DaemonAsync(context, rest).ConfigureAwait(false),

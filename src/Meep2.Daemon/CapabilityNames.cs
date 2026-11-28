@@ -1,26 +1,24 @@
+using Meep2.SDK.Security;
+
 namespace Meep2.Daemon;
 
-/// <summary>Reads and writes capabilities as words: <c>observe,inject</c>, or <c>all</c>.</summary>
+/// <summary>The <c>meep.daemon.*</c> permission each capability is.</summary>
 public static class CapabilityNames
 {
-    /// <summary>The capabilities as lowercase words.</summary>
-    public static IReadOnlyList<string> Of(Capabilities capabilities) =>
-        [.. Enum.GetValues<Capabilities>()
-            .Where(c => c is not (Capabilities.None or Capabilities.All) && capabilities.HasFlag(c))
-            .Select(c => c.ToString().ToLowerInvariant())];
+    private static readonly (Capabilities Capability, string Permission)[] s_all =
+    [
+        (Capabilities.Observe, MeepPermissions.DaemonObserve),
+        (Capabilities.Inject, MeepPermissions.DaemonInject),
+        (Capabilities.Control, MeepPermissions.DaemonControl),
+    ];
 
-    /// <summary>Reads words such as <c>observe,inject</c>, or <c>all</c>.</summary>
-    /// <exception cref="FormatException">One isn't a capability.</exception>
-    public static Capabilities Parse(string text)
-    {
-        ArgumentNullException.ThrowIfNull(text);
-        var capabilities = Capabilities.None;
-        foreach (var word in text.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries))
-        {
-            capabilities |= Enum.TryParse<Capabilities>(word, ignoreCase: true, out var one) && one != Capabilities.None
-                ? one
-                : throw new FormatException($"{word} isn't a capability. They're observe, inject, control, or all.");
-        }
-        return capabilities;
-    }
+    /// <summary>Each capability and its permission, in order.</summary>
+    public static IReadOnlyList<(Capabilities Capability, string Permission)> All => s_all;
+
+    /// <summary>The permissions <paramref name="capabilities"/> are, such as <c>meep.daemon.observe</c>.</summary>
+    public static IReadOnlyList<string> Of(Capabilities capabilities) =>
+        [.. s_all.Where(c => capabilities.HasFlag(c.Capability)).Select(c => c.Permission)];
+
+    /// <summary>The permission one capability is.</summary>
+    public static string PermissionOf(Capabilities capability) => s_all.First(c => c.Capability == capability).Permission;
 }

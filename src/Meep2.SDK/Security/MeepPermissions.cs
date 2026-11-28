@@ -38,13 +38,13 @@ public static class MeepPermissions
     /// <summary>Running a script embedded in a pipeline. Nothing in Meep runs scripts yet.</summary>
     public const string ScriptsRun = "meep.scripts.run";
 
-    /// <summary>Watching the daemon: its pipelines, counts and taps. Daemon tokens map to it in phase 7.</summary>
+    /// <summary>Watching the daemon: its pipelines, counts and taps. A daemon client's credential must hold it.</summary>
     public const string DaemonObserve = "meep.daemon.observe";
 
-    /// <summary>Sending messages into the daemon's pipelines. Daemon tokens map to it in phase 7.</summary>
+    /// <summary>Sending messages into the daemon's pipelines. A daemon client's credential must hold it.</summary>
     public const string DaemonInject = "meep.daemon.inject";
 
-    /// <summary>Starting, stopping and changing the daemon's pipelines. Daemon tokens map to it in phase 7.</summary>
+    /// <summary>Starting, stopping and changing the daemon's pipelines. A daemon client's credential must hold it.</summary>
     public const string DaemonControl = "meep.daemon.control";
 
     /// <summary>Every permission Meep defines, in the order above.</summary>

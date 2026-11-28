@@ -42,6 +42,14 @@ namespace Meep2.Modules;
 /// With <c>connections=true</c>, Listen also emits <see cref="WebSocketConnected"/>, with the path, query and headers
 /// the client connected with, and <see cref="WebSocketDisconnected"/> when the connection ends (Q150).
 /// </para>
+/// <para>
+/// With <c>challenge=required</c> or <c>optional</c>, Listen sends each new connection a challenge, and the client
+/// answers with its credential and a signature (<see cref="ConnectionChallenge"/>, Q253). Every message from a
+/// connection that answered descends from its <see cref="ConnectionProof"/>, so <c>Verify</c> without <c>from=</c>
+/// checks it, once for the connection rather than for each message. <c>required</c> closes a connection whose first
+/// message isn't a good answer; <c>optional</c> takes it as an ordinary message. On wss://, <c>client-certificate=</c>
+/// asks for a client certificate as Listen.HTTP does, and messages descend from it too.
+/// </para>
 /// </remarks>
 [Verb("Listen", Inflection = "WebSocket")]
 [ChecksPermission(MeepPermissions.NetworkListen, "its host and port")]
@@ -61,6 +69,8 @@ public sealed class WebSocketListen(WebSocketListenParameters parameters) : ASou
         ArgumentNullException.ThrowIfNull(parameters);
         if (!HttpAddress.TryParse(parameters.Url, out var address, webSocket: true))
             return $"needs a ws:// or wss:// address, not {parameters.Url}";
+        if (parameters.ClientCertificate != ClientCertificates.None && !address.Secure)
+            return "only asks for client certificates on a wss:// address, since they come in the TLS handshake";
         return Certificates.WhyNot("a wss://", address.Secure, parameters.Certificate, parameters.Key);
     }
 
@@ -72,7 +82,7 @@ public sealed class WebSocketListen(WebSocketListenParameters parameters) : ASou
     {
         ArgumentNullException.ThrowIfNull(old);
         ArgumentNullException.ThrowIfNull(next);
-        if (next.Url != old.Url || next.Certificate != old.Certificate || next.Key != old.Key)
+        if (next.Url != old.Url || next.Certificate != old.Certificate || next.Key != old.Key || next.ClientCertificate != old.ClientCertificate)
             return false;
         _parameters = next;
         return true;
@@ -90,12 +100,13 @@ public sealed class WebSocketListen(WebSocketListenParameters parameters) : ASou
         var reach = context.DemandEndpoint(MeepPermissions.NetworkListen, null, address.Host, address.Port);
         var endpoint = new IPEndPoint(Listens.Within(await Endpoints.ResolveAsync(address.Host, cancellationToken).ConfigureAwait(false), address.Host, reach), address.Port);
         var certificate = address.Secure ? Certificates.Load(start.Certificate!, start.Key, context) : null;
+        var binding = Proving.BindingOf(certificate);
 
         var room = new Room();
         var key = context.Module.Name is { } name ? RoomKey(name) : null;
         if (key is not null)
             context.Shared[key] = room;
-        var route = await HttpServer.AddAsync(endpoint, certificate, address.Path, http => AcceptAsync(http, room, context, cancellationToken), cancellationToken, webSocket: true)
+        var route = await HttpServer.AddAsync(endpoint, certificate, address.Path, http => AcceptAsync(http, room, context, binding, cancellationToken), cancellationToken, webSocket: true, clients: start.ClientCertificate)
             .ConfigureAwait(false);
         context.Listening(HttpListen.Where(address, endpoint, webSocket: true));
         MeepHosts.Bound(endpoint.Port, context.HostId);
@@ -119,7 +130,7 @@ public sealed class WebSocketListen(WebSocketListenParameters parameters) : ASou
 
     // Takes one connection: emits each message from it, then waits until its lease has closed. Kestrel finishes the
     // request when this returns, so nothing touches the socket after that.
-    private async Task AcceptAsync(HttpContext http, Room room, ModuleContext context, CancellationToken cancellationToken)
+    private async Task AcceptAsync(HttpContext http, Room room, ModuleContext context, string? binding, CancellationToken cancellationToken)
     {
         var parameters = _parameters;
         var request = http.Request;
@@ -160,7 +171,8 @@ public sealed class WebSocketListen(WebSocketListenParameters parameters) : ASou
         room.Connections[lease.Number] = lease;
         try
         {
-            await ServeAsync(lease, request, parameters, context, cancellationToken).ConfigureAwait(false);
+            var proven = new Provenance(Proving.TlsPeer(connection.ClientCertificate, context), binding);
+            await ServeAsync(lease, request, parameters, proven, context, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -168,7 +180,19 @@ public sealed class WebSocketListen(WebSocketListenParameters parameters) : ASou
         }
     }
 
-    private static async Task ServeAsync(WebSocketConnectionLease lease, AspRequest request, WebSocketListenParameters parameters, ModuleContext context, CancellationToken cancellationToken)
+    // What a connection proved, and what it may yet prove: its TLS client certificate, if it gave one, and the binding
+    // to this Listen's certificate under TLS, for its answer to a challenge.
+    private sealed class Provenance(Certificate? tls, string? binding)
+    {
+        public string? Binding => binding;
+
+        public Certificate? Tls => tls;
+
+        // What its messages descend from: its proof, which descends from its certificate, or its certificate alone.
+        public Message? Origin { get; set; } = tls;
+    }
+
+    private static async Task ServeAsync(WebSocketConnectionLease lease, AspRequest request, WebSocketListenParameters parameters, Provenance proven, ModuleContext context, CancellationToken cancellationToken)
     {
         var emitted = false;
         var reason = "The client closed the connection.";
@@ -186,9 +210,12 @@ public sealed class WebSocketListen(WebSocketListenParameters parameters) : ASou
         }).ConfigureAwait(false))
         {
             using var idle = parameters.IdleTimeout is { } timeout ? CloseWhenIdle(lease, timeout, reading.Token) : null;
-            if (parameters.Connections)
+            var challenge = parameters.Challenge == ChallengeMode.None ? null : context.Challenge();
+            if (challenge is not null)
+                lease.Link.TryQueue(Frame.Text(ConnectionChallenge.ChallengeLine(challenge)));
+            else if (parameters.Connections)
             {
-                context.Emit(Connected(lease, request), lease);
+                context.Emit(Connected(lease, request, proven.Origin), lease);
                 emitted = true;
             }
             try
@@ -198,9 +225,26 @@ public sealed class WebSocketListen(WebSocketListenParameters parameters) : ASou
                     if (cancellationToken.IsCancellationRequested || lease.IsClosed)
                         continue; // read until the close, but take nothing more
                     lease.Link.Peer?.Count(received: 1, bytesReceived: frame.Bytes.Length);
-                    context.Emit(Received(frame, lease.Url, lease.Remote, lease.Number), lease);
+                    if (challenge is not null)
+                    {
+                        // The first message answers the challenge, or for an optional one, may be an ordinary message.
+                        var answered = Answer(frame, challenge, parameters.Challenge, proven, lease, context);
+                        challenge = null;
+                        if (parameters.Connections && !lease.IsClosed)
+                        {
+                            context.Emit(Connected(lease, request, proven.Origin), lease);
+                            Volatile.Write(ref emitted, true);
+                        }
+                        if (answered)
+                            continue;
+                        if (lease.IsClosed)
+                            break;
+                    }
+                    context.Emit(Received(frame, lease.Url, lease.Remote, lease.Number, proven.Origin), lease);
                     Volatile.Write(ref emitted, true);
                 }
+                if (challenge is not null)
+                    context.ForgetChallenge(challenge);
                 if (lease.IsClosed)
                     reason = "The connection was closed from this end.";
             }
@@ -218,8 +262,8 @@ public sealed class WebSocketListen(WebSocketListenParameters parameters) : ASou
             }
             reading.Cancel();
 
-            if (parameters.Connections && !cancellationToken.IsCancellationRequested)
-                context.Emit(new WebSocketDisconnected { Url = lease.Url, RemoteAddress = lease.Remote, Connection = lease.Number, Reason = reason, CloseStatus = lease.Link.CloseStatus }, lease);
+            if (parameters.Connections && !cancellationToken.IsCancellationRequested && Volatile.Read(ref emitted))
+                context.Emit(new WebSocketDisconnected { Url = lease.Url, RemoteAddress = lease.Remote, Connection = lease.Number, Reason = reason, CloseStatus = lease.Link.CloseStatus, Parents = Of(proven.Origin) }, lease);
         }
         hold.Dispose();
         if (!emitted)
@@ -227,9 +271,42 @@ public sealed class WebSocketListen(WebSocketListenParameters parameters) : ASou
         await lease.Closed.ConfigureAwait(false);
     }
 
-    // The message a client's connecting is, with the request it connected with.
-    private static WebSocketConnected Connected(WebSocketConnectionLease lease, AspRequest request) => new()
+    // Takes a connection's first message as its answer to the challenge. Returns whether it was one; a connection that
+    // must answer and didn't is closed, saying why.
+    private static bool Answer(Frame frame, string challenge, ChallengeMode mode, Provenance proven, WebSocketConnectionLease lease, ModuleContext context)
     {
+        var text = frame.Type == WebSocketMessageType.Text ? Encoding.UTF8.GetString(frame.Bytes.Span) : "";
+        string? why;
+        if (text.StartsWith(ConnectionChallenge.ProofWord, StringComparison.Ordinal))
+        {
+            if (Proving.Prove(context, challenge, text, proven.Binding, proven.Tls, out why) is { } proof)
+            {
+                proven.Origin = proof;
+                return true;
+            }
+        }
+        else
+        {
+            context.ForgetChallenge(challenge);
+            if (mode == ChallengeMode.Optional)
+                return false;
+            why = "its first message wasn't an answer to the challenge";
+        }
+        // A bad answer counts as refused, whether or not one was needed.
+        context.CountDenied();
+        // Logged and counted, not emitted: nothing came from the connection for the pipeline to handle (Q330).
+        context.Notice($"closed the WebSocket from {lease.Remote}: {(why ?? "its answer wasn't good").TrimEnd('.')}.");
+        lease.CloseWith(WebSocketCloseStatus.PolicyViolation, "The challenge wasn't answered.");
+        _ = lease.CloseAsync().AsTask();
+        return true;
+    }
+
+    private static Parents Of(Message? origin) => origin is null ? default : new Parents(origin);
+
+    // The message a client's connecting is, with the request it connected with.
+    private static WebSocketConnected Connected(WebSocketConnectionLease lease, AspRequest request, Message? origin) => new()
+    {
+        Parents = Of(origin),
         Url = lease.Url,
         RemoteAddress = lease.Remote,
         Connection = lease.Number,
@@ -245,10 +322,10 @@ public sealed class WebSocketListen(WebSocketListenParameters parameters) : ASou
         : $"The connection failed: {exception.Message}";
 
     /// <summary>A message that arrived on a WebSocket, as Listen and Send emit it.</summary>
-    internal static Message Received(Frame frame, string? url, string? remote, long connection) =>
+    internal static Message Received(Frame frame, string? url, string? remote, long connection, Message? origin = null) =>
         frame.Type == WebSocketMessageType.Text
-            ? new WebSocketText(Encoding.UTF8.GetString(frame.Bytes.Span)) { Url = url, RemoteAddress = remote, Connection = connection }
-            : new WebSocketBinary { Body = frame.Bytes, Url = url, RemoteAddress = remote, Connection = connection };
+            ? new WebSocketText(Encoding.UTF8.GetString(frame.Bytes.Span)) { Url = url, RemoteAddress = remote, Connection = connection, Parents = Of(origin) }
+            : new WebSocketBinary { Body = frame.Bytes, Url = url, RemoteAddress = remote, Connection = connection, Parents = Of(origin) };
 
     // Closes the connection once nothing has been sent or received on it for the timeout.
     private static IDisposable CloseWhenIdle(WebSocketConnectionLease lease, TimeSpan timeout, CancellationToken cancellationToken)
@@ -328,6 +405,18 @@ public sealed record WebSocketListenParameters : ConnectionParameters
         get;
         init => field = value is null || value > TimeSpan.Zero ? value : throw new ArgumentOutOfRangeException(nameof(IdleTimeout), "The idle timeout must be longer than zero.");
     }
+
+    /// <summary>
+    /// Whether to ask clients for a certificate on wss:// (mutual TLS): <c>none</c>, the default; <c>optional</c>; or
+    /// <c>required</c>, which refuses a client without one in the TLS handshake.
+    /// </summary>
+    public ClientCertificates ClientCertificate { get; init; }
+
+    /// <summary>
+    /// Whether to challenge each connection to prove who opened it (Q253): <c>none</c>, the default; <c>optional</c>,
+    /// which takes connections that don't answer; or <c>required</c>, which closes them.
+    /// </summary>
+    public ChallengeMode Challenge { get; init; }
 
     /// <summary>How many messages each connection queues to send before dropping more (Q153). 256 unless set.</summary>
     public int MaxQueued

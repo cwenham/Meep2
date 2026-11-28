@@ -317,28 +317,6 @@ public class HostingTests
     }
 
     [Test]
-    public async Task A_websocket_has_the_capabilities_of_its_token()
-    {
-        await using var lab = await DaemonLab.StartAsync(("ticker.meep", Ticker));
-        var token = DaemonTokens.Create(lab.Options.TokensFile, "dashboard", Capabilities.Observe);
-        using var client = new DaemonClient(lab.Options.Socket, token);
-        await using var socket = await client.OpenSocketAsync();
-        var frames = new Frames(socket);
-
-        await socket.SendAsync("1", "GET", "/pipelines");
-        await socket.SendAsync("2", "POST", "/pipelines/ticker/modules/WriteLine/inject", text: "not allowed");
-        var listed = await frames.Next(f => Id(f) == "1");
-        var refused = await frames.Next(f => Id(f) == "2");
-        using var stranger = new DaemonClient(lab.Options.Socket, "not-a-token");
-        var unknown = await Assert.That(async () => { await stranger.OpenSocketAsync(); }).Throws<DaemonException>();
-
-        await Assert.That(listed.GetProperty("status").GetInt32()).IsEqualTo(200);
-        await Assert.That(refused.GetProperty("status").GetInt32()).IsEqualTo(403);
-        await Assert.That(refused.GetProperty("body").GetProperty("error").GetString()).StartsWith("That needs the inject capability");
-        await Assert.That(unknown!.Status).IsEqualTo(401);
-    }
-
-    [Test]
     public async Task Meep_start_without_a_daemon_says_how_to_get_one()
     {
         using var folder = new ShortTemporaryFolder();

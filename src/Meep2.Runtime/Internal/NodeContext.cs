@@ -40,6 +40,8 @@ internal abstract class NodeContext<TNode>(TNode node) : ModuleContext, IPipelin
 
     public override void CountDenied() => node.Counters.Denied();
 
+    public override void Notice(string text) => node.Pipeline.Notify($"{node.Info} {text}");
+
     internal override string? WhyNotHeld(string permission, Message? message, PermissionTarget? target) =>
         node.Pipeline.Gates.WhyNot(message ?? node.Pipeline.Credential, Named(permission), target, Proofs);
 

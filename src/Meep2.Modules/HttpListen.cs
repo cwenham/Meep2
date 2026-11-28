@@ -31,6 +31,12 @@ namespace Meep2.Modules;
 /// and <c>Meep-Credential</c>) is refused with 401 before it reaches the pipeline (Q253, Q280). That only keeps
 /// anonymous requests out: <c>Verify</c> still checks the signature and the credential.
 /// </para>
+/// <para>
+/// On https://, <c>client-certificate=optional</c> or <c>required</c> asks clients for a certificate (mutual TLS), and
+/// <c>required</c> refuses, in the handshake, a client without one. A request whose client gave one descends from it, as
+/// a <see cref="Certificate"/> marked proven by TLS, so <c>Verify</c> without <c>from=</c> checks it against the trust
+/// store's roots. Listen takes any certificate: whether it's trusted is <c>Verify</c>'s question.
+/// </para>
 /// </remarks>
 [Verb("Listen", Inflection = "HTTP")]
 [ChecksPermission(MeepPermissions.NetworkListen, "its host and port")]
@@ -50,6 +56,8 @@ public sealed class HttpListen(HttpListenParameters parameters) : ASource, IChos
         ArgumentNullException.ThrowIfNull(parameters);
         if (!HttpAddress.TryParse(parameters.Url, out var address))
             return $"needs an http:// or https:// address, not {parameters.Url}";
+        if (parameters.ClientCertificate != ClientCertificates.None && !address.Secure)
+            return "only asks for client certificates on an https:// address, since they come in the TLS handshake";
         return Certificates.WhyNot("an https://", address.Secure, parameters.Certificate, parameters.Key);
     }
 
@@ -62,7 +70,7 @@ public sealed class HttpListen(HttpListenParameters parameters) : ASource, IChos
         var reach = context.DemandEndpoint(MeepPermissions.NetworkListen, null, address.Host, address.Port);
         var endpoint = new IPEndPoint(Listens.Within(await Endpoints.ResolveAsync(address.Host, cancellationToken).ConfigureAwait(false), address.Host, reach), address.Port);
         var certificate = address.Secure ? Certificates.Load(start.Certificate!, start.Key, context) : null;
-        var route = await HttpServer.AddAsync(endpoint, certificate, address.Path, http => AcceptAsync(http, context, cancellationToken), cancellationToken)
+        var route = await HttpServer.AddAsync(endpoint, certificate, address.Path, http => AcceptAsync(http, context, cancellationToken), cancellationToken, clients: start.ClientCertificate)
             .ConfigureAwait(false);
         lock (_changing)
             _listening = new Listening(address, endpoint, route, context, cancellationToken);
@@ -99,7 +107,7 @@ public sealed class HttpListen(HttpListenParameters parameters) : ASource, IChos
     {
         ArgumentNullException.ThrowIfNull(old);
         ArgumentNullException.ThrowIfNull(next);
-        if (!HttpAddress.TryParse(next.Url, out var address) || next.Certificate != old.Certificate || next.Key != old.Key)
+        if (!HttpAddress.TryParse(next.Url, out var address) || next.Certificate != old.Certificate || next.Key != old.Key || next.ClientCertificate != old.ClientCertificate)
             return false;
         Listening listening;
         lock (_changing)
@@ -121,7 +129,7 @@ public sealed class HttpListen(HttpListenParameters parameters) : ASource, IChos
         // The new path is added outside the lock (P1): adding it waits for any other Listen starting a server, and
         // nothing else should wait on this one meanwhile. IReconfigurable is synchronous, so it still waits here.
         var certificate = address.Secure ? Certificates.Load(next.Certificate!, next.Key) : null;
-        var route = HttpServer.AddAsync(listening.Endpoint, certificate, address.Path, http => AcceptAsync(http, listening.Context, listening.Stopping), listening.Stopping)
+        var route = HttpServer.AddAsync(listening.Endpoint, certificate, address.Path, http => AcceptAsync(http, listening.Context, listening.Stopping), listening.Stopping, clients: next.ClientCertificate)
             .GetAwaiter().GetResult();
         HttpServer.Route replaced;
         lock (_changing)
@@ -161,12 +169,13 @@ public sealed class HttpListen(HttpListenParameters parameters) : ASource, IChos
     }
 
     // The message a request is, with its body.
-    private static HttpRequest MessageOf(HttpContext http, string url, ArrivedBody body)
+    private static HttpRequest MessageOf(HttpContext http, string url, ArrivedBody body, Certificate? tls)
     {
         var request = http.Request;
         var connection = http.Connection;
         return new HttpRequest
         {
+            Parents = tls is null ? default : new Parents(tls),
             Method = request.Method,
             Url = url,
             Path = request.Path.Value ?? "/",
@@ -221,7 +230,7 @@ public sealed class HttpListen(HttpListenParameters parameters) : ASource, IChos
                 return;
             }
 
-            var emitting = MessageOf(http, url, body);
+            var emitting = MessageOf(http, url, body, Proving.TlsPeer(http.Connection.ClientCertificate, context));
             if (traceParent is not null)
                 context.ContinueTrace(emitting, traceParent);
             tally.Count(received: 1);
@@ -331,6 +340,13 @@ public sealed record HttpListenParameters
     /// still checks them. <c>optional</c>, the default, lets every request in.
     /// </summary>
     public RequiredSignature Signature { get; init; }
+
+    /// <summary>
+    /// Whether to ask clients for a certificate on https:// (mutual TLS): <c>none</c>, the default; <c>optional</c>; or
+    /// <c>required</c>, which refuses a client without one in the TLS handshake. A request descends from the client's
+    /// certificate, marked proven by TLS, for <c>Verify</c> to check.
+    /// </summary>
+    public ClientCertificates ClientCertificate { get; init; }
 }
 
 /// <summary>Whether a Listen lets in requests that aren't signed.</summary>

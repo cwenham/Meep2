@@ -33,7 +33,7 @@ A proxy that ends TLS passes the request on as `http://…`, but the client sign
 
 ### A signed request fails with `WrongAudience`
 
-The request was addressed to a name Meep doesn't know as its own. By default that's this machine's host name and addresses, and `localhost`. A public DNS name, or the name a proxy answers to, needs `audience=`, as in `Verify from=msg.Headers["Meep-Credential"] audience="notes.example.com"`.
+The request was addressed to a name Meep doesn't know as its own. By default that's this machine's host name and addresses, and `localhost`. A public DNS name, or the name a proxy answers to, needs adding: for every pipeline on the host, to `meep-names` in the daemon's settings, as in `meep-names = "notes.example.com"`; or for one `Verify`, with `audience=`, as in `Verify from=msg.Headers["Meep-Credential"] audience="notes.example.com"`. `audience=` takes the place of this machine's own names, but `meep-names` always count. A connection's answer to a challenge fails the same way, for the address the client says it connected to.
 
 ### A signed request fails with `StaleSignature`
 
@@ -201,10 +201,53 @@ A note on the pipeline's verification, not a refusal: `#holds` can only keep wha
 
 Names starting `meep.` are kept for Meep's own permissions, so a name there that isn't one is almost certainly misspelt. Meep has `meep.files.read`, `meep.files.write`, `meep.network.listen`, `meep.network.send`, `meep.scripts.run`, `meep.daemon.observe`, `meep.daemon.inject` and `meep.daemon.control`. `meep lsp` warns about one, `meep trust list` reports one in `permissions.meep`, and a gate needing one refuses everything.
 
-### A message sent in with the daemon's inject is refused
+### A message sent in with the daemon's inject is refused: "injector's credential doesn't hold meep.files.write"
 
-A message sent in from outside doesn't descend from the pipeline's own credential, so it holds none of Meep's permissions, and a Save, Fetch or Send it reaches refuses it. Until clients present credentials of their own (phase 7), send it into a module that doesn't touch the machine, or have a source make it.
+A message a client injects holds what the client's credential does, and no more. Give the client's credential the permission (`meep trust issue … --permission meep.files.write`, or a grant), or inject as the daemon's own user, over its socket without a credential, whose messages hold what the pipeline does.
+
+### A pipeline a client started can't read, write, listen or send
+
+A pipeline a client starts holds no more of Meep's permissions than the client's credential does; the log says "[name] was started by …, so it holds no more than …". Give the credential what the pipeline needs, or have the daemon's own user start it, or put it in the daemon's settings.
 
 ### Every module that touches the machine refuses: "This machine's trust store can't be read"
 
 There's a trust store, but Meep won't read it, usually because something in it can be changed by others; the log says which. It might narrow Meep's own permissions, so nothing holds them until it can be read. This is deliberate (Q312): a store someone else could change mustn't be able to fail open, so a broken store stops every Read, Save, Fetch, Send and Listen until it's fixed. See [The trust store won't load](#the-trust-store-wont-load-can-be-changed-by-other-users). Without a store at all, as before `meep trust init`, Meep's permissions work as Meep defines them.
+
+## The daemon's clients
+
+### `meep` says "Only the user running the daemon may use it without a credential"
+
+Over the daemon's socket, only the user it runs as may come without a credential. Anyone else sets `MEEP_CREDENTIAL` and `MEEP_IDENTITY` to a credential that holds `meep.daemon.observe`, `.inject` or `.control`, issued by an authority the daemon's trust store trusts, and its private key. `meep daemon client <name> --permission …`, on the daemon's machine, makes both. Tokens (`MEEP_TOKEN`, `meep daemon token`) are gone: see [clients.md](clients.md).
+
+### "The request's credential didn't verify" (401)
+
+The lines under it say why, each with a code, as for `Verify`. The usual ones:
+- `UnknownAuthority`: the daemon's trust store doesn't trust whoever issued it. On the daemon's machine, `meep trust add-authority`.
+- `StaleSignature`: the request was signed more than a minute before it arrived. Check both clocks, and see [the next section](#a-remote-daemon-takes-a-minute-to-answer-then-says-stalesignature).
+- `WrongAudience`: the client reached the daemon by a name it doesn't know as its own, such as a public DNS name or a proxy's. Add it to `meep-names` in the daemon's settings.
+- `Revoked`: as it says. What the credential had open was closed when it was revoked.
+
+### A remote daemon takes a minute to answer, then says `StaleSignature`
+
+The name has an address that doesn't answer, usually an IPv6 link-local one that a `.local` name has first, and the client waited for it before trying the next. `meep`, Fetch and Send try all of a name's addresses a quarter of a second apart, IPv4 first, so it doesn't happen there; another client should do the same, or use the address.
+
+### "That needs meep.daemon.control, and your credential holds meep.daemon.observe" (403)
+
+The credential verified, but doesn't hold what the request needs. Issue one that does, or record a grant for it. A definition in `permissions.meep` can narrow these too, as in `authority=home`.
+
+### "… may not edit …: the pipeline holds meep.files.write, which your credential doesn't"
+
+An edit runs with the pipeline's own credential, so a client may edit only a pipeline that holds nothing of Meep's that its own credential doesn't. Edit it as the daemon's own user, or give the client's credential what the pipeline holds.
+
+### "The TLS handshake with … failed" or "closed the connection before answering"
+
+The daemon's `listen` has `client-certificate = "required"`, and the client showed no certificate, or one that doesn't chain to a root in the daemon's trust store (`meep trust add-root`), or that's out of date or not for clients. Or the client doesn't trust the daemon's certificate: set `MEEP_DAEMON_CA` to its authority's certificate, or to the daemon's own.
+
+### A connection is closed: "its first message wasn't an answer to the challenge"
+
+The Listen has `challenge=required`, and the client didn't answer, or answered with something it couldn't read. A Meep `Send` answers when it has `credential=` and `identity=`. A client of your own: see [the connection challenge](clients.md#the-connection-challenge). To take clients that don't answer too, use `challenge=optional`. The refusal is in the log ("… closed the WebSocket from …"), and the Listen's `denied` count, not in the pipeline.
+
+### A connection's answer fails with `BadSignature`
+
+The answer wasn't made for this challenge, this address and, under TLS, this server's certificate. An answer can't be reused on another connection, and if the client saw a different certificate from the one the Listen has, something in the middle presented it.
+

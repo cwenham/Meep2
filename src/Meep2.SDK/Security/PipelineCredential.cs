@@ -51,6 +51,22 @@ public sealed record PipelineCredential : Message
     /// <summary>Why the pipeline has this credential, as a clause: "it's a file on this machine".</summary>
     public string Why { get; }
 
+    /// <summary>
+    /// The key ID of the daemon client whose credential started the pipeline, if one did, rather than the daemon's own
+    /// user: the pipeline then holds no more of Meep's permissions than that credential does.
+    /// </summary>
+    public string? StartedBy { get; init; }
+
+    /// <summary>The SHA-256 fingerprint of the key of the client that started the pipeline, if one did.</summary>
+    public string? StarterFingerprint { get; init; }
+
+    /// <summary>
+    /// The credential of the client that started the pipeline, if one did: revoking it, by its serial or its key, takes
+    /// the pipeline's own credential away too (Q332). Its expiry doesn't, since a pipeline outlives the session that
+    /// started it.
+    /// </summary>
+    public Credential? StarterCredential { get; init; }
+
     /// <summary>The permissions it holds before any <c>#holds</c> line narrows them: Meep's own, or none.</summary>
     public IReadOnlyList<PermissionName> Permissions => Vouch == PipelineVouch.Nobody ? [] : MeepPermissions.ForPipelines;
 
@@ -86,7 +102,7 @@ public sealed record PipelineCredential : Message
         PipelineVouch.Owner => $"the owner's ({Holder}), as {Why}",
         PipelineVouch.Signer => $"{Holder}'s, as {Why}",
         _ => $"none, as {Why}",
-    };
+    } + (StartedBy is { } starter ? $", started by {starter}, so holding no more than {starter}'s credential does" : "");
 }
 
 /// <summary>Who vouches for a pipeline, and so what its own credential holds.</summary>

@@ -20,14 +20,16 @@ internal sealed class HttpServer
 
     private readonly IPEndPoint _endpoint;
     private readonly X509Certificate2? _certificate;
+    private readonly ClientCertificates _clients;
     private readonly WebApplication _host;
     private volatile Route[] _routes = []; // longest path first, replaced whole
 
     // An empty host: Kestrel and nothing else, so no settings files, environment variables or logging of its own.
-    private HttpServer(IPEndPoint endpoint, X509Certificate2? certificate)
+    private HttpServer(IPEndPoint endpoint, X509Certificate2? certificate, ClientCertificates clients)
     {
         _endpoint = endpoint;
         _certificate = certificate;
+        _clients = clients;
         var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
         builder.WebHost.UseKestrelCore();
         if (certificate is not null)
@@ -39,7 +41,21 @@ internal sealed class HttpServer
             options.Listen(endpoint, listen =>
             {
                 if (certificate is not null)
-                    listen.UseHttps(certificate);
+                {
+                    listen.UseHttps(new Microsoft.AspNetCore.Server.Kestrel.Https.HttpsConnectionAdapterOptions
+                    {
+                        ServerCertificate = certificate,
+                        // A client's certificate is asked for, and taken whatever it is: Verify.Certificate decides what
+                        // it's worth, against the trust store, and says why when it isn't.
+                        ClientCertificateMode = clients switch
+                        {
+                            ClientCertificates.Required => Microsoft.AspNetCore.Server.Kestrel.Https.ClientCertificateMode.RequireCertificate,
+                            ClientCertificates.Optional => Microsoft.AspNetCore.Server.Kestrel.Https.ClientCertificateMode.AllowCertificate,
+                            _ => Microsoft.AspNetCore.Server.Kestrel.Https.ClientCertificateMode.NoCertificate,
+                        },
+                        ClientCertificateValidation = (_, _, _) => true,
+                    });
+                }
             });
         });
         _host = builder.Build();
@@ -49,9 +65,10 @@ internal sealed class HttpServer
 
     /// <summary>
     /// Starts taking requests to a path, on the server for the endpoint, which starts if it isn't running. Takes
-    /// charge of the certificate. A path can have one Listen for WebSockets and one for other requests (Q149).
+    /// charge of the certificate. A path can have one Listen for WebSockets and one for other requests (Q149). Every
+    /// Listen on a server must agree whether it asks clients for certificates.
     /// </summary>
-    public static async Task<Route> AddAsync(IPEndPoint endpoint, X509Certificate2? certificate, string path, Func<HttpContext, Task> handler, CancellationToken cancellationToken, bool webSocket = false)
+    public static async Task<Route> AddAsync(IPEndPoint endpoint, X509Certificate2? certificate, string path, Func<HttpContext, Task> handler, CancellationToken cancellationToken, bool webSocket = false, ClientCertificates clients = ClientCertificates.None)
     {
         await s_changing.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -66,6 +83,8 @@ internal sealed class HttpServer
                         ? $"Another Listen already takes plain http:// or ws:// requests on {endpoint}, so this one can't take https:// or wss:// there."
                         : $"Another Listen already takes https:// or wss:// requests on {endpoint} with a different certificate, or none.");
                 }
+                if (server._clients != clients)
+                    throw new InvalidOperationException($"Another Listen on {endpoint} asks for client certificates as client-certificate={server._clients.ToString().ToLowerInvariant()}, so this one can't ask as {clients.ToString().ToLowerInvariant()}: Listens sharing an address and port share its TLS.");
                 if (server._routes.Any(r => r.IsWebSocket == webSocket && string.Equals(r.Path, path, StringComparison.OrdinalIgnoreCase)))
                     throw new InvalidOperationException($"Another Listen already takes {(webSocket ? "WebSockets" : "requests")} to {path} on {endpoint}.");
                 var added = new Route(server, path, handler, webSocket);
@@ -74,7 +93,7 @@ internal sealed class HttpServer
             }
 
             // A new server knows its first path before it starts, so nothing that arrives at once finds nothing there.
-            server = new HttpServer(endpoint, certificate);
+            server = new HttpServer(endpoint, certificate, clients);
             var route = new Route(server, path, handler, webSocket);
             server._routes = [route];
             try

@@ -120,6 +120,8 @@ Built 26 November 2026 on `permissions-phase-6`: see `permissions-phase-6.md`, w
 - Synesthesia presents a credential when it connects and signs its commands.
 - A `meep-names` setting in the daemon's settings lists the names this host answers to, such as a public DNS name or a proxy's, and `Verify`'s `audience=` adds to it (Q282).
 
+Built 27 November 2026 on `permissions-phase-7`: see `permissions-phase-7.md`, where tokens are replaced by credentials outright, and the connection challenge and the client protocol (`docs/clients.md`) are set out, with questions Q322–Q332 and what's left over after the plan.
+
 ## Ideas while planning
 
 - **Attenuation, as macaroons do.** Let anyone holding a credential narrow it without an authority, by adding signed caveats ("only `meep.files.read`", "only under `~/notes`", "only until 5 pm"). A script could then be handed a credential that can do less than its pipeline's. A nice experiment after phase 5.

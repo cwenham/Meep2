@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Net.Sockets;
+using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
@@ -12,9 +13,11 @@ using Microsoft.AspNetCore.Http.Features;
 namespace Meep2.Daemon;
 
 /// <summary>
-/// The daemon's control socket: HTTP with JSON on a Unix domain socket. It reads each request, asks
-/// <see cref="DaemonAccess"/> what the client may do, hands it to the API, and writes back the answer, the events or the
-/// problem. <c>/ws</c> carries the same API both ways over a WebSocket (<see cref="SocketSession"/>).
+/// The daemon's control socket: HTTP with JSON on a Unix domain socket, and with the settings' <c>listen</c>, on an
+/// https:// address for clients on other machines too. It reads each request, asks <see cref="DaemonAccess"/> what the
+/// client may do, by its credential and signature or, on the local socket alone, by who the system says it is, hands it
+/// to the API, and writes back the answer, the events or the problem. <c>/ws</c> carries the same API both ways over a
+/// WebSocket (<see cref="SocketSession"/>), for the client that signed its upgrade.
 /// </summary>
 /// <param name="access">What each client may do.</param>
 /// <param name="route">The API, whether a request came by HTTP or over a WebSocket.</param>
@@ -22,6 +25,7 @@ namespace Meep2.Daemon;
 internal sealed class ControlSocket(DaemonAccess access, Func<ApiRequest, Task<ApiReply>> route, CancellationToken stopping) : IAsyncDisposable
 {
     private const string PeerKey = "meep.peer";
+    private const string LocalKey = "meep.local";
 
     /// <summary>The largest body a request to the control socket may have: 1 MiB, the same as a <c>/ws</c> frame.</summary>
     internal const int MaxBody = SocketSession.MaxFrame;
@@ -34,6 +38,9 @@ internal sealed class ControlSocket(DaemonAccess access, Func<ApiRequest, Task<A
     internal const int MaxStartBody = 6 * DaemonApi.MaxPipelineText + 64 * 1024;
 
     private WebApplication? _app;
+
+    // The SHA-256 of the remote listener's certificate, which a WebSocket's answer to a challenge covers there.
+    private string? _binding;
 
     /// <summary>
     /// Makes ready to listen on <paramref name="socket"/>: someone else's daemon may be on it, or an old one may have
@@ -62,11 +69,18 @@ internal sealed class ControlSocket(DaemonAccess access, Func<ApiRequest, Task<A
         throw new DaemonException(0, $"A meep daemon is running already, on {socket}.");
     }
 
-    /// <summary>Listens on <paramref name="socket"/>, which only its owner can open.</summary>
-    public async Task StartAsync(string socket, CancellationToken cancellationToken)
+    /// <summary>
+    /// Listens on <paramref name="socket"/>, which only its owner can open, and if <paramref name="remote"/> says, on an
+    /// https:// address for clients with credentials.
+    /// </summary>
+    public async Task StartAsync(string socket, RemoteAccess? remote, CancellationToken cancellationToken)
     {
         var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
         builder.WebHost.UseKestrelCore();
+        var tls = remote is null ? null : RemoteListener.Of(remote, access.Gate);
+        _binding = tls is null ? null : Meep2.SDK.Security.ConnectionChallenge.BindingOf(tls.Https.ServerCertificate);
+        if (tls is not null)
+            builder.WebHost.UseKestrelHttpsConfiguration();
         builder.WebHost.ConfigureKestrel(kestrel =>
         {
             kestrel.AddServerHeader = false;
@@ -78,8 +92,11 @@ internal sealed class ControlSocket(DaemonAccess access, Func<ApiRequest, Task<A
                 // Who's connecting, as the system tells it, for HandleAsync to decide what they may do.
                 if (connection.Features.Get<IConnectionSocketFeature>()?.Socket is { } peer)
                     connection.Items[PeerKey] = PeerCredentials.UserOf(peer);
+                connection.Items[LocalKey] = true;
                 return next(connection);
             }));
+            if (tls is not null)
+                kestrel.Listen(tls.Endpoint, listen => listen.UseHttps(tls.Https));
         });
         _app = builder.Build();
         _app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
@@ -106,9 +123,22 @@ internal sealed class ControlSocket(DaemonAccess access, Func<ApiRequest, Task<A
     {
         try
         {
-            var grant = access.GrantOf(context.Request.Headers.Authorization.ToString(), PeerOf(context));
-            var capabilities = grant.Capabilities;
-            // A stream or socket opened with a token ends when the token is revoked, as when the client goes (Q250).
+            // A WebSocket opened without a signed upgrade, by anyone but the daemon's own user, is challenged once it's
+            // open, so a client that can't sign an upgrade, such as a browser's page, can still prove who it is (Q326).
+            if (context.Request.Path == "/ws" && context.WebSockets.IsWebSocketRequest
+                && !context.Request.Headers.ContainsKey("Meep-Credential") && !DaemonAccess.IsOwner(IsLocal(context), PeerOf(context)))
+            {
+                await ChallengedSocketAsync(context).ConfigureAwait(false);
+                return;
+            }
+
+            // Who's asking is checked as far as it can be without the body first (Q329), then the body is read, since a
+            // signature covers its digest: as much as starting a pipeline may send for a request to start one, and
+            // otherwise the usual limit.
+            access.Admit(context.Request.Headers.ToDictionary(h => h.Key, h => h.Value.ToString(), StringComparer.OrdinalIgnoreCase), IsLocal(context), PeerOf(context));
+            var body = await ReadBodyAsync(context, BodyLimit(context.Request)).ConfigureAwait(false);
+            using var grant = access.GrantOf(AsMessage(context, body), IsLocal(context), PeerOf(context));
+            // A stream or socket opened with a credential ends when it's revoked or expires, as when the client goes (Q250).
             var aborted = context.RequestAborted;
             using var ending = grant.Revoked.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(aborted, grant.Revoked) : null;
             if (ending is not null)
@@ -120,12 +150,14 @@ internal sealed class ControlSocket(DaemonAccess access, Func<ApiRequest, Task<A
                     await SocketAsync(context, grant).ConfigureAwait(false);
                     return;
                 }
-                var request = await ReadRequestAsync(context, capabilities).ConfigureAwait(false);
+                if (body is not null && Encoding.UTF8.GetByteCount(body) > MaxBody && !grant.Capabilities.HasFlag(Capabilities.Control))
+                    throw new DaemonException(413, $"A request's body can be at most {MaxBody} bytes.");
+                var request = RequestOf(context, body, grant);
                 await ReplyAsync(context, await route(request).ConfigureAwait(false)).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
             {
-                // The client went away, or its token was revoked.
+                // The client went away, or its credential was revoked.
             }
             finally
             {
@@ -151,6 +183,27 @@ internal sealed class ControlSocket(DaemonAccess access, Func<ApiRequest, Task<A
     private static uint? PeerOf(HttpContext context) =>
         context.Features.Get<IConnectionItemsFeature>()?.Items is { } items && items.TryGetValue(PeerKey, out var value) ? value as uint? : null;
 
+    // Whether the request came over the local socket, rather than from another machine.
+    private static bool IsLocal(HttpContext context) =>
+        context.Features.Get<IConnectionItemsFeature>()?.Items is { } items && items.ContainsKey(LocalKey);
+
+    // The request as Verify sees one: its method, whole address, headers and body, for checking its signature.
+    private static Meep2.Modules.HttpRequest AsMessage(HttpContext context, string? body)
+    {
+        var request = context.Request;
+        var bytes = body is null ? default : (ReadOnlyMemory<byte>)Encoding.UTF8.GetBytes(body);
+        return new Meep2.Modules.HttpRequest
+        {
+            Method = request.Method,
+            Url = Microsoft.AspNetCore.Http.Extensions.UriHelper.GetDisplayUrl(request),
+            Path = request.Path.Value ?? "/",
+            Query = request.Query.ToDictionary(q => q.Key, q => q.Value.ToString(), StringComparer.Ordinal),
+            Headers = request.Headers.ToDictionary(h => h.Key, h => h.Value.ToString(), StringComparer.OrdinalIgnoreCase),
+            Body = bytes,
+            Text = body ?? "",
+        };
+    }
+
     private static async Task ReplyAsync(HttpContext context, ApiReply reply)
     {
         switch (reply)
@@ -173,15 +226,15 @@ internal sealed class ControlSocket(DaemonAccess access, Func<ApiRequest, Task<A
         }
     }
 
-    // The most a request's body may be: more for starting a pipeline, from a client allowed to, than for anything else.
-    private static int BodyLimit(HttpRequest request, Capabilities capabilities) =>
-        HttpMethods.IsPost(request.Method) && request.Path == "/pipelines" && capabilities.HasFlag(Capabilities.Control) ? MaxStartBody : MaxBody;
+    // The most a request's body may be: more for starting a pipeline than for anything else. A client that may not start
+    // one is refused once it's known who it is.
+    private static int BodyLimit(HttpRequest request) =>
+        HttpMethods.IsPost(request.Method) && request.Path == "/pipelines" ? MaxStartBody : MaxBody;
 
     // An HTTP request as the API sees it. Its body is JSON if it says so, and otherwise text.
-    private static async Task<ApiRequest> ReadRequestAsync(HttpContext context, Capabilities capabilities)
+    private static ApiRequest RequestOf(HttpContext context, string? body, AccessGrant grant)
     {
         var request = context.Request;
-        var body = await ReadBodyAsync(context, BodyLimit(request, capabilities)).ConfigureAwait(false);
         var isJson = body is not null && request.ContentType?.StartsWith("application/json", StringComparison.OrdinalIgnoreCase) == true;
         return new ApiRequest(
             request.Method,
@@ -189,7 +242,7 @@ internal sealed class ControlSocket(DaemonAccess access, Func<ApiRequest, Task<A
             ApiRequest.QueryOf(request.Query),
             isJson ? null : body,
             isJson ? ParseJson(body!) : null,
-            capabilities,
+            grant,
             context.RequestAborted);
     }
 
@@ -234,8 +287,80 @@ internal sealed class ControlSocket(DaemonAccess access, Func<ApiRequest, Task<A
             throw new DaemonException(400, "/ws is a WebSocket. Connect to it with a WebSocket client, or use the HTTP API.");
         using var socket = await context.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
         using var ending = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, stopping);
-        var why = () => grant.Revoked.IsCancellationRequested ? "Its token was revoked." : stopping.IsCancellationRequested ? "The daemon is stopping." : "Goodbye.";
-        await new SocketSession(socket, grant.Capabilities, route, ProblemOf).RunAsync(why, ending.Token).ConfigureAwait(false);
+        var why = () => grant.Revoked.IsCancellationRequested ? "Its credential was revoked, expired, or no longer holds what it was given." : stopping.IsCancellationRequested ? "The daemon is stopping." : "Goodbye.";
+        await new SocketSession(socket, grant, route, ProblemOf).RunAsync(why, ending.Token).ConfigureAwait(false);
+    }
+
+    // A WebSocket whose client proves who it is by answering a challenge, its first message, before anything else.
+    private async Task ChallengedSocketAsync(HttpContext context)
+    {
+        using var socket = await context.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
+        var nonce = access.Gate.Challenge();
+        var binding = IsLocal(context) ? null : _binding;
+        AccessGrant? grant = null;
+        string? refusal;
+        try
+        {
+            using var within = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, stopping);
+            within.CancelAfter(TimeSpan.FromSeconds(30));
+            await socket.SendAsync(Encoding.UTF8.GetBytes(Meep2.SDK.Security.ConnectionChallenge.ChallengeLine(nonce)), WebSocketMessageType.Text, endOfMessage: true, within.Token).ConfigureAwait(false);
+            var answer = await ReceiveTextAsync(socket, within.Token).ConfigureAwait(false);
+            if (answer is null)
+            {
+                refusal = "The challenge wasn't answered.";
+            }
+            else
+            {
+                try
+                {
+                    grant = access.GrantOfAnswer(nonce, answer, binding);
+                    refusal = null;
+                }
+                catch (DaemonException exception)
+                {
+                    refusal = $"{exception.Message} {string.Join(" ", exception.Details)}";
+                }
+            }
+        }
+        catch (Exception exception) when (exception is OperationCanceledException or WebSocketException)
+        {
+            refusal = "The challenge wasn't answered in time.";
+        }
+        if (grant is null)
+        {
+            access.Gate.ForgetChallenge(nonce);
+            if (socket.State == WebSocketState.Open)
+            {
+                // A close reason can be at most 123 bytes.
+                var reason = refusal!.Length <= 120 ? refusal : refusal[..117] + "…";
+                await socket.CloseAsync(WebSocketCloseStatus.PolicyViolation, reason, CancellationToken.None).ConfigureAwait(false);
+            }
+            return;
+        }
+        using (grant)
+        {
+            using var ending = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, stopping, grant.Revoked);
+            var why = () => grant.Revoked.IsCancellationRequested ? "Its credential was revoked, expired, or no longer holds what it was given." : stopping.IsCancellationRequested ? "The daemon is stopping." : "Goodbye.";
+            await new SocketSession(socket, grant, route, ProblemOf).RunAsync(why, ending.Token).ConfigureAwait(false);
+        }
+    }
+
+    // One text message from a WebSocket, up to 16 KiB, or null if it closed or sent something else first.
+    private static async Task<string?> ReceiveTextAsync(WebSocket socket, CancellationToken cancellationToken)
+    {
+        var buffer = new byte[16 * 1024];
+        var count = 0;
+        while (true)
+        {
+            if (count == buffer.Length)
+                return null;
+            var result = await socket.ReceiveAsync(buffer.AsMemory(count), cancellationToken).ConfigureAwait(false);
+            if (result.MessageType != WebSocketMessageType.Text)
+                return null;
+            count += result.Count;
+            if (result.EndOfMessage)
+                return Encoding.UTF8.GetString(buffer, 0, count);
+        }
     }
 
     private static async Task WriteAsync(HttpContext context, Action<Utf8JsonWriter> body)

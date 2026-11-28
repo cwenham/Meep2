@@ -22,6 +22,10 @@ public sealed record DaemonStart(string Path, bool DeveloperMode = false, bool W
 ///     sample = 0.25                      // the share of traces to record
 ///     meep-hosts = "studio.local, 10.0.0.5:8080"   // hosts known to be Meep, given origins from the first request
 ///     meep-host-public = true            // Listens tell clients anywhere this daemon's ID, not only private ones
+///     meep-names = "meep.example.com"    // names this host answers to besides its own, for signed requests
+///     listen = "https://0.0.0.0:7380"    // the API for clients on other machines, with credentials
+///     certificate = "server.pem"         // listen's TLS certificate, and key = "server.key" if its key is apart
+///     client-certificate = "required"    // clients must also show a certificate from a root in the trust store
 /// const Pipelines = "~/pipelines"
 /// Start "{Pipelines}/ticker.meep" watch=true
 /// Start "feed.meep" dev=true
@@ -45,6 +49,21 @@ public sealed record DaemonConfig
     /// <summary>Whether Listens answer <c>Meep-Host</c> to clients anywhere, not only on private addresses (Q224).</summary>
     public bool MeepHostPublic { get; init; }
 
+    /// <summary>The names this host answers to besides its own, each a host or <c>host:port</c> (Q282).</summary>
+    public IReadOnlyList<string> MeepNames { get; init; } = [];
+
+    /// <summary>An https:// address for the API to take clients from other machines, or null for the local socket alone.</summary>
+    public string? Listen { get; init; }
+
+    /// <summary>The TLS certificate for <see cref="Listen"/>: a PEM or PKCS#12 file, with its full path.</summary>
+    public string? Certificate { get; init; }
+
+    /// <summary>The certificate's key, when it's in a PEM file of its own, with its full path.</summary>
+    public string? Key { get; init; }
+
+    /// <summary>Whether clients of <see cref="Listen"/> must show a certificate from a root in the trust store (mutual TLS).</summary>
+    public Meep2.Modules.ClientCertificates ClientCertificate { get; init; }
+
     /// <summary>The usual settings file for a Meep folder.</summary>
     public static string DefaultPath(string home) => System.IO.Path.Combine(home, "daemon", "daemon.meep");
 
@@ -60,6 +79,7 @@ public sealed record DaemonConfig
         var settings = MeeplangSettings.Read(MeeplangParser.Parse(new SourceFile(full, File.ReadAllText(full))));
         var reader = new DaemonConfigReader(full, folder);
         var config = reader.Defaults(settings.Defaults);
+        reader.CheckTogether(config, settings.Defaults.Values.FirstOrDefault()?.Span ?? default);
         var start = reader.Starts(settings.Lines);
         reader.ThrowIfProblems();
         return config with { Start = start };

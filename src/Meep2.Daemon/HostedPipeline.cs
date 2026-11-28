@@ -78,6 +78,12 @@ public sealed class HostedPipeline
     internal PluginOptions Plugins { get; }
 
     /// <summary>Its name: the file's name without <c>.meep</c>.</summary>
+    /// <summary>
+    /// The daemon client whose credential started it, if one did rather than the daemon's own user: it holds no more of
+    /// Meep's permissions than that credential does.
+    /// </summary>
+    public PipelineStarter? Starter { get; internal set; }
+
     public string Name { get; }
 
     /// <summary>The file it came from.</summary>

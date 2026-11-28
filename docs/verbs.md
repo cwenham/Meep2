@@ -57,14 +57,16 @@ Receives messages from the network, each carrying a lease so `Send` can reply. C
 
 | Inflection | Addresses | Emits | Parameters |
 |---|---|---|---|
-| HTTP | `http://`, `https://` | `HttpRequest` | `certificate`, `key`, `max-size`, `stream`, `default-status`, `default-reply`, `signature` |
-| TCP | `tcp://` | `TcpMessage`; `TcpConnected`/`TcpDisconnected` with `connections` | `end`, `length`, `connections`, `max-size` |
-| WebSocket | `ws://`, `wss://` | `WebSocketText`, `WebSocketBinary`; `WebSocketConnected`/`WebSocketDisconnected` with `connections` | `certificate`, `key`, `origins`, `connections`, `max-size`, `ping`, `idle-timeout`, `max-queued` |
+| HTTP | `http://`, `https://` | `HttpRequest` | `certificate`, `key`, `client-certificate`, `max-size`, `stream`, `default-status`, `default-reply`, `signature` |
+| TCP | `tcp://` | `TcpMessage`; `TcpConnected`/`TcpDisconnected` with `connections` | `end`, `length`, `challenge`, `connections`, `max-size` |
+| WebSocket | `ws://`, `wss://` | `WebSocketText`, `WebSocketBinary`; `WebSocketConnected`/`WebSocketDisconnected` with `connections` | `certificate`, `key`, `client-certificate`, `challenge`, `origins`, `connections`, `max-size`, `ping`, `idle-timeout`, `max-queued` |
 
 - Positional: `url`
 - Example: `Listen "ws://0.0.0.0:8080/chat/" as Room`
 - Needs: `meep.network.listen` for its host and port, as written (`0.0.0.0:8080`), held by the pipeline, and for https, `meep.files.read` for its certificate and key. Without them, the Listen emits a `PermissionDenied` and stops, before it binds.
 - `signature=required` on an HTTP Listen refuses, with 401, a request that has no `Signature-Input`, `Signature` and `Meep-Credential`, before it reaches the pipeline, and counts it as `denied`. It only keeps anonymous requests out; `Verify` still checks the signature and the credential. `signature=optional`, the default, lets every request in.
+- `client-certificate=optional` or `required` on an https:// or wss:// Listen asks clients for a certificate (mutual TLS); `required` refuses, in the TLS handshake, a client without one. Listen takes any certificate: each request, or each message from a WebSocket, descends from the client's certificate, marked as proven by TLS (a mark only Meep can make), and `Verify` without `from=` checks it against the trust store's `roots/`, with `Proof` `Tls`. Listens sharing an address and port must agree on it.
+- `challenge=required` or `optional` on a TCP or WebSocket Listen challenges each connection to prove who opened it: Listen sends `MEEP-CHALLENGE 1 <nonce>`, and the client answers `MEEP-PROOF 1 <address> <credential> <signature>`, an SSH signature in the `meep-connection` namespace over the nonce, the address it connected to and, under TLS (wss://), the SHA-256 of the server's certificate, which ties the answer to this server. Every message from a connection that answered descends from its `ConnectionProof`, so `Verify` without `from=` checks it, once for the connection, with `Proof` `Connection`. A challenge can be answered only once, within a minute. `required` closes a connection whose first message isn't an answer, counts it as `denied`, and notes it in the log, without sending anything into the pipeline; `optional` takes it as an ordinary message. Over ws:// and tcp://, someone in the middle could take a connection over after it answered, and `Verify` notes that. `Send` with `credential=` and `identity=` answers for you; see [the challenge's protocol](clients.md#the-connection-challenge).
 - HTTP and WebSocket Listens tell a client that asks with `Meep-Host: ?` the daemon's ID only if it's on this machine or a private address, unless the daemon's settings have `meep-host-public = true` (or `meep run` or `meep daemon` is given `--meep-host-public`). An origin a client gives is counted as it says; it's a claim, not proof.
 
 ## Getting and reshaping data
@@ -163,18 +165,18 @@ Makes a named tree forget everything, or one class, then passes the message on.
 ### Verify
 Checks a credential, a certificate or a permission against this machine's trust store (`~/.meep/trust`, kept by `meep trust`) and emits a `VerifiedMessage` saying whether it passed, every reason it didn't, and the permissions it established. A failed check is a result, not an error, so a pipeline can answer it, such as with a 401. Only Verify can make a `VerifiedMessage`, and a gate (`@permission`, below) counts only one Verify made.
 
-The inflection is chosen for each message by what it's given: the message itself if it's a `Credential`, `Certificate` or `Permission`; otherwise the text `from=` reads from it, or the message's own text. PEM, or DER in base64, is a certificate; a permission's name or a `#permission` line is a permission; anything else is read as a credential, and fails as `Malformed` if it isn't one.
+The inflection is chosen for each message by what it's given: the message itself if it's a `Credential`, `Certificate` or `Permission`; otherwise the text `from=` reads from it; otherwise what the message's connection proved, the nearest answer to a Listen's challenge or TLS client certificate among its ancestors; or else the message's own text. PEM, or DER in base64, is a certificate; a permission's name or a `#permission` line is a permission; anything else is read as a credential, and fails as `Malformed` if it isn't one.
 
 | Inflection | Checks | Proof of possession |
 |---|---|---|
-| Credential | An OpenSSH user certificate: issued and signed by an authority in `authorities`, in date, no unknown critical options, not revoked (the `revoked` file and KRLs). Its permissions are its `name@meep` extensions, and the grants that apply to it, recorded or carried among the message's ancestors. | A request signed with the credential's key (HTTP Message Signatures, below), or with `bearer=true`, a credential whose issuer allows it with `permit-bearer@meep`. |
-| Certificate | An X.509 chain to a certificate in `roots/` (any of them is an anchor, an intermediate too), every certificate in date and allowed to do what it does (`usage=`), none revoked by the `revoked` file or CRLs, and every issuer's CRL in date. | A TLS handshake (mutual TLS, phase 7), or `bearer=true`. |
+| Credential | An OpenSSH user certificate: issued and signed by an authority in `authorities`, in date, no unknown critical options, not revoked (the `revoked` file and KRLs). Its permissions are its `name@meep` extensions, and the grants that apply to it, recorded or carried among the message's ancestors. | A request signed with the credential's key (HTTP Message Signatures, below); an answer to the challenge of the connection the message came on (a Listen's `challenge=`), in which case the credential is the one the answer presented; or with `bearer=true`, a credential whose issuer allows it with `permit-bearer@meep`. |
+| Certificate | An X.509 chain to a certificate in `roots/` (any of them is an anchor, an intermediate too), every certificate in date and allowed to do what it does (`usage=`), none revoked by the `revoked` file or CRLs, and every issuer's CRL in date. | A TLS handshake (a Listen's `client-certificate=`), or `bearer=true`. |
 | Permission | That it's well defined by `permissions.meep`, and, when the message has verified credentials among its ancestors or `against=credentials`, that they meet it: every line of the message's family passes through a verified credential holding it, conferred by an authority it allows, with everything it requires. A name written as text narrows the definition, as a pipeline's `#permission` does. | None needed. |
 
 - Parameters: `from`, `bearer`, `window`, `audience`, `usage` (`client`, `server` or `any`), `against` (`auto`, `definition` or `credentials`)
 - Examples: `Verify from=msg.Headers["Meep-Credential"]`, `Verify bearer=true` under `Read "~/me.credential"`, `Verify from="ReadNotes"`
 - A passing verification expires when the earliest thing it relied on does: the credential, a grant, a certificate on the chain, or a CRL that's due. It records the trust store's version and revocation version.
-- A signed request carries `Meep-Credential` (the certificate's base64), `Content-Digest` (RFC 9530, needed when there's a body), and `Signature-Input` and `Signature` (RFC 9421) labelled `meep`, covering at least `@method`, `@authority`, and `@target-uri` or `@path` and `@query` (for behind a proxy that ends TLS, where the scheme changes), with `created`, `nonce` and optionally `keyid`. The signature is an SSH signature of the signature base in the `meep-request` namespace, as `ssh-keygen -Y sign -n meep-request` makes, by the credential's key; a security key's (`sk-`) needs a touch. It must be made within `window` of now (60 s by default), its nonce unseen in that time, and addressed to one of this machine's names, or one in `audience=`. A streamed body (`stream=true` on Listen) can't be checked, and fails.
+- A signed request carries `Meep-Credential` (the certificate's base64), `Content-Digest` (RFC 9530, needed when there's a body), and `Signature-Input` and `Signature` (RFC 9421) labelled `meep`, covering at least `@method`, `@authority`, and `@target-uri` or `@path` and `@query` (for behind a proxy that ends TLS, where the scheme changes), with `created`, `nonce` and optionally `keyid`. The signature is an SSH signature of the signature base in the `meep-request` namespace, as `ssh-keygen -Y sign -n meep-request` makes, by the credential's key; a security key's (`sk-`) needs a touch. It must be made within `window` of now (60 s by default), its nonce unseen in that time, and addressed to one of the names in the daemon's `meep-names` setting, or else one of this machine's names, or one in `audience=` (which takes the place of this machine's own, but not of `meep-names`). A streamed body (`stream=true` on Listen) can't be checked, and fails.
 - A result also has `Notes`: what was found that isn't a failure but might explain a missing permission, such as a grant left out and why.
 - When a check fails and the reason isn't clear, see [troubleshooting.md](troubleshooting.md).
 
@@ -300,7 +302,7 @@ What Meep does on the machine is gated by permissions Meep defines itself, under
 | `meep.network.listen` | every Listen | its host and port, as written |
 | `meep.network.send` | Fetch.HTTP, and Send.HTTP, TCP and WebSocket (not a reply, nor a broadcast to a Listen's clients) | the host and port it sends to, and each redirect's |
 | `meep.scripts.run` | embedded scripts, when Meep has them | — |
-| `meep.daemon.observe`, `.inject`, `.control` | the daemon's clients, in phase 7 | — |
+| `meep.daemon.observe`, `.inject`, `.control` | the daemon's clients: see [the daemon's clients](#the-daemons-clients) | — |
 
 **A pipeline's own credential.** Every message a source emits descends from a verification the runtime makes when the pipeline starts, of the pipeline's own credential. So the messages hold what the pipeline does, and a gate, or a check in a verb, finds it on every line. Which credential a pipeline gets depends on where it came from:
 
@@ -308,11 +310,11 @@ What Meep does on the machine is gated by permissions Meep defines itself, under
 - its signer's, for one signed by a key you trust, unless that key has been revoked in the trust store (`meep trust revoke`), which takes the credential from pipelines already running as well;
 - none, for one nobody vouches for, such as a file, or an include, someone else could have written or changed. It can compute, but not touch files or the network. A pipeline built in code holds none unless the code that builds it says who vouches for it.
 
-The owner's and a signer's hold every `meep.files.*`, `meep.network.*` and `meep.scripts.run` permission, unscoped, but never a name people define: a gate on `ReadNotes` still needs a verified credential of its own, even though a Listen's requests descend from the pipeline too. A message sent in from outside, through the daemon's inject, doesn't descend from the pipeline's credential, so it holds nothing, and Meep's own verbs refuse it, until injecting clients present credentials of their own (phase 7).
+The owner's and a signer's hold every `meep.files.*`, `meep.network.*` and `meep.scripts.run` permission, unscoped, but never a name people define: a gate on `ReadNotes` still needs a verified credential of its own, even though a Listen's requests descend from the pipeline too. A message sent in through the daemon's inject descends from whoever sent it: the pipeline's own credential for the daemon's own user, or the verified credential of the client that sent it, so it holds no more than that client's credential does. A pipeline a client starts holds no more of Meep's permissions than the client's credential does, as if `#holds` listed them, and nothing once that client's key is revoked.
 
 `meep trust init` isn't needed for any of this: Meep's permissions and a pipeline's credential work without a trust store. But a store that's there and can't be read, such as one others could change, holds everything back, Meep's own permissions included, until it's fixed, since it might narrow them.
 
-**Meep's own folder.** No `meep.files.*` permission reaches `~/.meep` (or `MEEP_HOME`), however it's scoped, except its `trees` folder: the trust store, plugins, and the daemon's settings and tokens change only through `meep trust`, `Authorise`, `Revoke` and Meep itself. A path is judged by its real form, so a link into `~/.meep` from elsewhere is refused too. A tree in its own place, in `~/.meep/trees`, needs no permission at all.
+**Meep's own folder.** No `meep.files.*` permission reaches `~/.meep` (or `MEEP_HOME`), however it's scoped, except its `trees` folder: the trust store, plugins, and the daemon's settings change only through `meep trust`, `Authorise`, `Revoke` and Meep itself. A path is judged by its real form, so a link into `~/.meep` from elsewhere is refused too. A tree in its own place, in `~/.meep/trees`, needs no permission at all.
 
 **A pipeline's permissions and `authority=`.** A pipeline's own credential confers Meep's permissions as a reserved authority, `pipeline`, which needs no trust store, and which no authority in one can be called. A definition with no `authority=` allows pipelines. `#permission meep.files.write authority=home` in `permissions.meep` allows only messages whose line passes through a credential `home` conferred it to, and not pipelines on their own; `authority=home authority=pipeline` allows both.
 
@@ -348,6 +350,34 @@ Saves each message's text to a file, appending by default.
 - What a `{msg…}` hole gives can't make the path absolute, start it with `~` or climb out with `..`, unless `any-path=true`, so behind a Listen, `Save "~/inbox/{msg.Query['name']}.txt"` only writes in `~/inbox`. Holes that don't read the message, such as constants, aren't limited.
 - `root=` keeps every path inside a folder: relative paths start from it, and a path that leads anywhere else becomes an error, as in `Save "{msg.Name}.txt" root="~/inbox"`. It goes by the path as written, so a link inside the folder that points out of it is followed.
 
+### The daemon's clients
+`meep daemon` answers its API on a local socket, and with the settings' `listen`, at an https:// address for other machines. A client presents a credential with each request, in `Meep-Credential`, and signs the request with its key, as for `Verify` (HTTP Message Signatures, covering at least `@method`, `@authority`, `@path` and `@query`, and `content-digest` with a body). The daemon verifies both, and its credential's permissions, as a gate finds them, say what it may do:
+
+| Permission | Lets a client |
+|---|---|
+| `meep.daemon.observe` | list pipelines, watch their counts, read their graphs and source, tap modules, subscribe |
+| `meep.daemon.inject` | send messages into a running pipeline, which hold no more than the client's credential does |
+| `meep.daemon.control` | start, stop, reload and edit pipelines, and stop the daemon. A pipeline it starts holds no more of Meep's permissions than its credential does; it may edit only a pipeline that holds nothing its credential doesn't |
+
+- Over the local socket, the daemon's own user may send requests without a credential and do everything; anyone else needs one. From another machine, every request needs one.
+- A WebSocket (`/ws`) is opened with a signed upgrade, or, by a client that can't sign one, such as a browser's page, without a credential and then answering the daemon's challenge as for a Listen's. Every request over it is then that client's.
+- `meep daemon client <name> --permission meep.daemon.observe …` makes a key and a credential for a client in one step, issued by this machine's authority, and says how to use them.
+- What a client opened, a stream or a WebSocket, ends when its credential is revoked (`meep trust revoke`), when a grant or a definition change takes away what it was given, and when it expires.
+- `permissions.meep` can narrow these as any other, as in `#permission meep.daemon.control authority=home`. The daemon's own user, on its socket, isn't bound by them.
+- The protocol, for a client of your own such as Synesthesia, is in [clients.md](clients.md). `meep` and other clients take `MEEP_DAEMON` (an https:// address), `MEEP_CREDENTIAL` and `MEEP_IDENTITY` (a credential and its key), `MEEP_CLIENT_CERTIFICATE` and `MEEP_CLIENT_KEY` (for mutual TLS) and `MEEP_DAEMON_CA` (the authority to trust the daemon's certificate by).
+
+The daemon's settings file (`~/.meep/daemon/daemon.meep`) has, under `defaults`:
+
+```
+defaults
+    meep-names = "meep.example.com, proxy.example.com:443"   // names this host answers to besides its own
+    listen = "https://0.0.0.0:7380"       // the API for other machines, over TLS
+    certificate = "server.pem"            // its certificate, and key = "server.key" if the key is apart
+    client-certificate = "required"       // clients must also show a certificate from a root in roots/
+```
+
+`meep-names` counts for every `Verify` on the host too: a signed request or a connection's answer addressed to one of them is to this host.
+
 ### Send
 Sends messages on. Every Send is a passthrough: messages carry on downstream before the send has finished. Chosen by whether there's an address, and its scheme.
 
@@ -356,11 +386,12 @@ Sends messages on. Every Send is a passthrough: messages carry on downstream bef
 | Reply | none: replies through the message's lease | — | `text`, `status`, `content-type`, `error-reply`, `error-status`, `details`, `end`, `final` |
 | Broadcast | `to`: a Listen.WebSocket's name | — | `text` |
 | HTTP | `url`: `http://`, `https://` (POST) | `HttpResponse` | `text`, `content-type`, `timeout`, `max-size` |
-| TCP | `url`: `tcp://` | `TcpMessage`; `TcpConnected`/`TcpDisconnected` with `connections` | `text`, `end`, `length`, `timeout`, `tries`, `retry-delay`, `connections`, `max-size` |
-| WebSocket | `url`: `ws://`, `wss://` | `WebSocketText`, `WebSocketBinary`; `WebSocketConnected`/`WebSocketDisconnected` with `connections` | `text`, `timeout`, `tries`, `retry-delay`, `connections`, `max-size`, `ping`, `max-queued` |
+| TCP | `url`: `tcp://` | `TcpMessage`; `TcpConnected`/`TcpDisconnected` with `connections` | `text`, `end`, `length`, `credential`, `identity`, `timeout`, `tries`, `retry-delay`, `connections`, `max-size` |
+| WebSocket | `url`: `ws://`, `wss://` | `WebSocketText`, `WebSocketBinary`; `WebSocketConnected`/`WebSocketDisconnected` with `connections` | `text`, `credential`, `identity`, `timeout`, `tries`, `retry-delay`, `connections`, `max-size`, `ping`, `max-queued` |
 
 - Examples: `Send text="Hello"`, `Send "Room"`, `Send "https://api.example.com/claims"`
-- Needs: `meep.network.send` for the host and port, for HTTP (and each redirect), TCP and WebSocket. Replies and broadcasts need nothing: they answer connections a Listen accepted.
+- Needs: `meep.network.send` for the host and port, for HTTP (and each redirect), TCP and WebSocket. Replies and broadcasts need nothing: they answer connections a Listen accepted. With `credential=`, `meep.files.read` for the credential and its key.
+- `credential=` (a `-cert.pub` file) and `identity=` (its private key) make a TCP or WebSocket Send answer a Listen's `challenge=` when it connects, so the Listen's `Verify` knows who sent what. Both or neither. A Send with them expects every connection it opens to start with a challenge, and doesn't share connections with Sends that answer as someone else. An unencrypted Ed25519 key is used by Meep itself; any other, through `ssh-keygen -Y sign`, which can use ssh-agent.
 
 ## Not counted here
 

@@ -289,7 +289,7 @@ public sealed class SendWebSocket(SendWebSocketParameters parameters) : Connecti
     {
         ArgumentNullException.ThrowIfNull(parameters);
         var url = parameters.Url.Evaluate(message);
-        return IsWebSocket(url, out _) ? null : $"needs a ws:// or wss:// address, not {url}";
+        return IsWebSocket(url, out _) ? parameters.WhyNotProving() : $"needs a ws:// or wss:// address, not {url}";
     }
 
     private static bool IsWebSocket(string address, out Uri? uri) =>
@@ -311,9 +311,10 @@ public sealed class SendWebSocket(SendWebSocketParameters parameters) : Connecti
         var hostId = context.HostId is not null && MeepHosts.MayTell(endpoint, uri!.Host) ? context.HostId : null;
         var origin = hostId is not null ? context.Origin : null;
         var own = origin is not null && MeepHosts.IsMeep(endpoint, uri!.Host, uri.Port);
+        var proving = Proves(Parameters, message, context);
         if (origin is not null)
-            Joined.Leave(WebSocketClient.Key(uri!, own ? null : origin, reach));
-        return Joined.Join(WebSocketClient.Key(uri!, own ? origin : null, reach), context, Parameters.Connections, () => new WebSocketClient(uri!, Parameters, hostId, own ? origin : null, reach));
+            Joined.Leave(WebSocketClient.Key(uri!, own ? null : origin, reach) + proving);
+        return Joined.Join(WebSocketClient.Key(uri!, own ? origin : null, reach) + proving, context, Parameters.Connections, () => new WebSocketClient(uri!, Parameters, hostId, own ? origin : null, reach));
     }
 }
 
@@ -366,7 +367,7 @@ public sealed class SendTcp(SendTcpParameters parameters) : ConnectionSend<SendT
             return $"needs a tcp:// address with a port, not {url}";
         if (parameters.End is not null && parameters.Length is not null)
             return "takes end or length to tell where a message ends, not both";
-        return null;
+        return parameters.WhyNotProving();
     }
 
     private protected override string? End => Parameters.End;
@@ -379,7 +380,7 @@ public sealed class SendTcp(SendTcpParameters parameters) : ConnectionSend<SendT
             return null;
         }
         var reach = context.DemandEndpoint(MeepPermissions.NetworkSend, message, host, port);
-        return Joined.Join(TcpServerClient.Key(host, port, reach), context, Parameters.Connections, () => new TcpServerClient(url, host, port, Parameters, reach));
+        return Joined.Join(TcpServerClient.Key(host, port, reach) + Proves(Parameters, message, context), context, Parameters.Connections, () => new TcpServerClient(url, host, port, Parameters, reach));
     }
 }
 

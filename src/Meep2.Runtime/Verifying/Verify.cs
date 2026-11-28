@@ -20,7 +20,8 @@ namespace Meep2.Runtime;
 /// </para>
 /// <para>
 /// Proof of possession (Q253): a request signed with the credential's key (<c>Signature-Input</c> and <c>Signature</c>,
-/// RFC 9421), or with <c>bearer=true</c>, a credential whose issuer allows it to be used without proof
+/// RFC 9421), an answer to the challenge of the connection the message came on (a Listen's <c>challenge=</c>), or with
+/// <c>bearer=true</c>, a credential whose issuer allows it to be used without proof
 /// (<c>permit-bearer@meep</c>). Otherwise it fails with <c>NoProofOfPossession</c>.
 /// </para>
 /// </remarks>
@@ -48,9 +49,13 @@ public sealed class VerifyCredential(VerifyParameters parameters) : AInflection<
         if (Trust.Of(context) is not { } store)
             return Verification.Unchecked(credential, VerificationKind.Credential, VerificationFailureCode.UnknownAuthority, Trust.NoStore);
 
-        var verification = new Verification(credential, VerificationKind.Credential, store, DateTime.UtcNow);
+        var verification = new Verification(credential, VerificationKind.Credential, store, DateTime.UtcNow) { HostNames = HostNames.Of(context) };
         CredentialCheck.Check(verification, credential, message);
-        if (Ancestry.Of(message).OfType<IHttpRequest>().FirstOrDefault() is { } request && RequestSignature.IsSigned(request))
+        if (Proven.ConnectionOf(message, credential) is { } connection)
+        {
+            ConnectionCheck.Check(verification, credential, connection, parameters);
+        }
+        else if (Ancestry.Of(message).OfType<IHttpRequest>().FirstOrDefault() is { } request && RequestSignature.IsSigned(request))
         {
             RequestSignature.Check(verification, credential, request, parameters);
         }
@@ -62,7 +67,7 @@ public sealed class VerifyCredential(VerifyParameters parameters) : AInflection<
         {
             verification.Fail(VerificationFailureCode.NoProofOfPossession, parameters.Bearer
                 ? $"Nothing proves whoever presented {credential.KeyId}'s credential holds its key, and its issuer hasn't allowed it to be used without proof ({Credential.PermitBearerExtension})."
-                : $"Nothing proves whoever presented {credential.KeyId}'s credential holds its key: there's no signature over the request, and this Verify doesn't take bearer credentials (bearer=true).");
+                : $"Nothing proves whoever presented {credential.KeyId}'s credential holds its key: there's no signature over the request, no answer to a connection's challenge, and this Verify doesn't take bearer credentials (bearer=true).");
         }
         return verification.ToMessage();
     }
@@ -74,7 +79,7 @@ public sealed class VerifyCredential(VerifyParameters parameters) : AInflection<
 /// <see cref="VerifiedMessage"/> saying whether it passed. In Meeplang: <c>Verify from=msg.Headers["X-Client-Cert"] bearer=true</c>.
 /// </summary>
 /// <remarks>
-/// A certificate is proven by the TLS handshake that presented it (phase 7's mutual TLS), or, with <c>bearer=true</c>,
+/// A certificate is proven by the TLS handshake that presented it (a Listen's <c>client-certificate=</c>), or, with <c>bearer=true</c>,
 /// taken without proof. Otherwise it fails with <c>NoProofOfPossession</c>, after the chain has been checked.
 /// </remarks>
 [Verb("Verify", Inflection = "Certificate")]
@@ -101,7 +106,7 @@ public sealed class VerifyCertificate(VerifyParameters parameters) : AInflection
         if (Trust.Of(context) is not { } store)
             return Verification.Unchecked(certificate, VerificationKind.Certificate, VerificationFailureCode.UntrustedRoot, Trust.NoStore);
 
-        var verification = new Verification(certificate, VerificationKind.Certificate, store, DateTime.UtcNow);
+        var verification = new Verification(certificate, VerificationKind.Certificate, store, DateTime.UtcNow) { HostNames = HostNames.Of(context) };
         CertificateCheck.Check(verification, certificate, parameters.Usage);
         if (certificate.ProvenByTls)
             verification.Proof = Proof.Tls;

@@ -24,6 +24,14 @@ namespace Meep2.Modules;
 /// A connection stays open while the client keeps it open, and after that until every message from it has left the
 /// pipeline. <c>Send final=true</c> closes it sooner. A message longer than <c>max-size</c> closes the connection.
 /// </para>
+/// <para>
+/// With <c>challenge=required</c> or <c>optional</c>, Listen first sends each connection a line challenging it to prove
+/// who opened it, and the client answers with a line holding its credential and a signature (<see cref="ConnectionChallenge"/>,
+/// Q253), within 30 seconds. Every message from a connection that answered descends from its <see cref="ConnectionProof"/>,
+/// for <c>Verify</c>. TCP isn't encrypted, so someone in the middle could take a connection over after it answered, and
+/// <c>Verify</c> notes that. <c>required</c> closes a connection that doesn't answer well; <c>optional</c> reads a first
+/// line that isn't an answer as the start of its messages.
+/// </para>
 /// </remarks>
 [Verb("Listen", Inflection = "TCP")]
 [ChecksPermission(MeepPermissions.NetworkListen, "its host and port")]
@@ -107,17 +115,27 @@ public sealed class TcpListen(TcpListenParameters parameters) : ASource, IChosen
         var reason = "The client closed the connection.";
         using (lease.Hold())
         {
+            var (stream, origin) = parameters.Challenge == ChallengeMode.None
+                ? (lease.Stream, null)
+                : await ChallengeAsync(lease, parameters.Challenge, context, cancellationToken).ConfigureAwait(false);
+            if (stream is null)
+            {
+                await lease.CloseAsync().ConfigureAwait(false);
+                await lease.Closed.ConfigureAwait(false);
+                return;
+            }
+            var parents = origin is null ? default : new Parents(origin);
             if (parameters.Connections)
             {
-                context.Emit(new TcpConnected { RemoteAddress = lease.Remote, Connection = lease.Number }, lease);
+                context.Emit(new TcpConnected { RemoteAddress = lease.Remote, Connection = lease.Number, Parents = parents }, lease);
                 emitted = true;
             }
             try
             {
-                await foreach (var body in framing.ReadAsync(lease.Stream, parameters.MaxSize, cancellationToken).ConfigureAwait(false))
+                await foreach (var body in framing.ReadAsync(stream, parameters.MaxSize, cancellationToken).ConfigureAwait(false))
                 {
                     lease.From.Count(received: 1);
-                    context.Emit(new TcpMessage(Encoding.UTF8.GetString(body)) { Body = body, RemoteAddress = lease.Remote, Connection = lease.Number }, lease);
+                    context.Emit(new TcpMessage(Encoding.UTF8.GetString(body)) { Body = body, RemoteAddress = lease.Remote, Connection = lease.Number, Parents = parents }, lease);
                     emitted = true;
                 }
             }
@@ -136,11 +154,49 @@ public sealed class TcpListen(TcpListenParameters parameters) : ASource, IChosen
             }
 
             if (parameters.Connections)
-                context.Emit(new TcpDisconnected { RemoteAddress = lease.Remote, Connection = lease.Number, Reason = reason }, lease);
+                context.Emit(new TcpDisconnected { RemoteAddress = lease.Remote, Connection = lease.Number, Reason = reason, Parents = parents }, lease);
         }
         if (!emitted)
             await lease.CloseAsync().ConfigureAwait(false);
         await lease.Closed.ConfigureAwait(false);
+    }
+
+    // Challenges a new connection, and reads its answer: the stream to read its messages from, and what they descend
+    // from, or no stream if it's to be closed.
+    private static async Task<(Stream? Stream, Message? Origin)> ChallengeAsync(TcpConnectionLease lease, ChallengeMode mode, ModuleContext context, CancellationToken cancellationToken)
+    {
+        var nonce = context.Challenge();
+        string? why;
+        try
+        {
+            await lease.WriteAsync(ConnectionChallenge.ChallengeLine(nonce), "\n", close: false, cancellationToken).ConfigureAwait(false);
+            using var within = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            within.CancelAfter(Proving.AnswerWithin);
+            var (line, read) = await Proving.ReadLineAsync(lease.Stream, within.Token).ConfigureAwait(false);
+            if (line is not null && line.StartsWith(ConnectionChallenge.ProofWord, StringComparison.Ordinal))
+            {
+                if (Proving.Prove(context, nonce, line, binding: null, tls: null, out why) is { } proof)
+                    return (lease.Stream, proof);
+            }
+            else
+            {
+                context.ForgetChallenge(nonce);
+                if (mode == ChallengeMode.Optional)
+                    return (read.Length == 0 ? lease.Stream : new PrependedStream(read, lease.Stream), null);
+                why = line is null ? "it closed or sent too much before answering the challenge" : "its first line wasn't an answer to the challenge";
+            }
+        }
+        catch (Exception exception) when (exception is IOException or ObjectDisposedException or OperationCanceledException or SocketException)
+        {
+            context.ForgetChallenge(nonce);
+            if (cancellationToken.IsCancellationRequested)
+                return (null, null);
+            why = "it didn't answer the challenge in time";
+        }
+        context.CountDenied();
+        // Logged and counted, not emitted: nothing came from the connection for the pipeline to handle (Q330).
+        context.Notice($"closed the TCP connection from {lease.Remote}: {(why ?? "its answer wasn't good").TrimEnd('.')}.");
+        return (null, null);
     }
 }
 
@@ -167,4 +223,10 @@ public sealed record TcpListenParameters : ConnectionParameters
         get;
         init => field = value is null or > 0 ? value : throw new ArgumentOutOfRangeException(nameof(Length), "A message's length must be at least 1 byte.");
     }
+
+    /// <summary>
+    /// Whether to challenge each connection to prove who opened it (Q253): <c>none</c>, the default; <c>optional</c>,
+    /// which takes connections that don't answer; or <c>required</c>, which closes them.
+    /// </summary>
+    public ChallengeMode Challenge { get; init; }
 }

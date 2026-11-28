@@ -34,7 +34,7 @@ namespace Meep2.Daemon;
 /// </remarks>
 internal sealed class SocketSession(
     WebSocket socket,
-    Capabilities capabilities,
+    AccessGrant access,
     Func<ApiRequest, Task<ApiReply>> route,
     Func<DaemonException, Action<Utf8JsonWriter>> problem)
 {
@@ -278,7 +278,7 @@ internal sealed class SocketSession(
         return frame.Length;
     }
 
-    // A frame as a request, with the client's capabilities.
+    // A frame as a request, from the client the socket was opened by, with what it may do.
     private ApiRequest Read(JsonElement frame, CancellationToken aborted)
     {
         var method = frame.TryGetProperty("method", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString()!.ToUpperInvariant() : "GET";
@@ -291,7 +291,7 @@ internal sealed class SocketSession(
             ApiRequest.QueryOf(uri.Query),
             frame.TryGetProperty("text", out var text) && text.ValueKind == JsonValueKind.String ? text.GetString() : null,
             frame.TryGetProperty("json", out var json) ? json : null,
-            capabilities,
+            access,
             aborted);
     }
 
