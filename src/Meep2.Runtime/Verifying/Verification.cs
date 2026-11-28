@@ -25,6 +25,9 @@ internal sealed class Verification(Message subject, VerificationKind kind, Trust
     /// <summary>The moment it's checked at, in UTC.</summary>
     public DateTime Now => now;
 
+    /// <summary>The names this host answers to besides its own, from the daemon's <c>meep-names</c> setting (Q282).</summary>
+    public IReadOnlyList<string> HostNames { get; init; } = [];
+
     /// <summary>What has failed so far.</summary>
     public IReadOnlyList<VerificationFailure> Failures => _failures;
 

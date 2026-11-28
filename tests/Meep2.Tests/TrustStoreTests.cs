@@ -512,6 +512,27 @@ internal sealed class TestPki : IDisposable
         return request.Create(Root, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30), [(byte)(serial >> 8), (byte)serial]);
     }
 
+    /// <summary>
+    /// A certificate issued by the root, with its private key, for TLS: for a client, or for a server at 127.0.0.1 and
+    /// localhost.
+    /// </summary>
+    public X509Certificate2 IssueWithKey(string subject, int serial, bool server = false)
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var request = new CertificateRequest(subject, key, HashAlgorithmName.SHA256);
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
+        request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid(server ? "1.3.6.1.5.5.7.3.1" : "1.3.6.1.5.5.7.3.2")], critical: false));
+        if (server)
+        {
+            var names = new SubjectAlternativeNameBuilder();
+            names.AddIpAddress(System.Net.IPAddress.Loopback);
+            names.AddDnsName("localhost");
+            request.CertificateExtensions.Add(names.Build());
+        }
+        using var issued = request.Create(Root, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30), [(byte)(serial >> 8), (byte)serial]);
+        return issued.CopyWithPrivateKey(key);
+    }
+
     /// <summary>A CRL from the root revoking these certificates, as DER.</summary>
     public byte[] Crl(params X509Certificate2[] revoked) => Crl(DateTimeOffset.UtcNow.AddDays(7), revoked);
 

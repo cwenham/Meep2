@@ -11,7 +11,7 @@ namespace Meep2.Daemon;
 /// <param name="Query">The query's values.</param>
 /// <param name="Text">A text body, if any.</param>
 /// <param name="Json">A JSON body, if any.</param>
-/// <param name="Capabilities">What the client may do.</param>
+/// <param name="Access">Who the client is and what it may do.</param>
 /// <param name="Aborted">Cancelled if the client goes away.</param>
 internal sealed record ApiRequest(
     string Method,
@@ -19,9 +19,12 @@ internal sealed record ApiRequest(
     IReadOnlyDictionary<string, string> Query,
     string? Text,
     JsonElement? Json,
-    Capabilities Capabilities,
+    AccessGrant Access,
     CancellationToken Aborted)
 {
+    /// <summary>What the client may do.</summary>
+    public Capabilities Capabilities => Access.Capabilities;
+
     /// <summary>A query's values by name, as ASP.NET reads them, so the HTTP API and the WebSocket agree.</summary>
     public static IReadOnlyDictionary<string, string> QueryOf(IEnumerable<KeyValuePair<string, StringValues>> query) =>
         query.ToDictionary(q => q.Key, q => q.Value.ToString(), StringComparer.Ordinal);

@@ -34,10 +34,9 @@ internal sealed class DaemonApi(MeepDaemon daemon)
         daemon.Prune();
         return (request.Method, request.Parts) switch
         {
-            ("GET", []) => Allowed(request, Capabilities.None, () => About(request.Capabilities)),
+            ("GET", []) => Allowed(request, Capabilities.None, () => About(request.Access)),
             ("POST", ["subscribe"]) => Allowed(request, Capabilities.Observe, () => Subscribe(request)),
             ("POST", ["stop"]) => Allowed(request, Capabilities.Control, Stop),
-            ("POST", ["tokens", "reload"]) => Allowed(request, Capabilities.Control, ReloadTokens),
             ("GET", ["pipelines"]) => Allowed(request, Capabilities.Observe, List),
             ("POST", ["pipelines"]) => await AllowedAsync(request, Capabilities.Control, () => StartAsync(request)).ConfigureAwait(false),
             ("GET", ["pipelines", var name]) => Allowed(request, Capabilities.Observe, () => Answer.Json(200, daemon.Find(name).Detail(), DaemonJson.Default.PipelineDetail)),
@@ -118,12 +117,13 @@ internal sealed class DaemonApi(MeepDaemon daemon)
         return await handler().ConfigureAwait(false);
     }
 
-    // GET /: the daemon and what the client may do.
-    private Answer About(Capabilities capabilities)
+    // GET /: the daemon, and who the client is and what it may do.
+    private Answer About(AccessGrant access)
     {
         var identity = ((ISubscriptionHost)daemon).Identity;
-        return Answer.Json(200, new DaemonInfo(MeepDaemon.Version, Environment.ProcessId, daemon.SocketPath, CapabilityNames.Of(capabilities), [.. daemon.Names.Order()])
+        return Answer.Json(200, new DaemonInfo(MeepDaemon.Version, Environment.ProcessId, daemon.SocketPath, CapabilityNames.Of(access.Capabilities), [.. daemon.Names.Order()])
         {
+            Client = access.Who,
             Id = identity.Id,
             Names = identity.Names,
             Addresses = identity.Addresses,
@@ -134,14 +134,6 @@ internal sealed class DaemonApi(MeepDaemon daemon)
     }
 
     private SubscribeReply Subscribe(ApiRequest request) => new(new Subscription(SubscriptionPlan.Parse(request.Json), daemon));
-
-    // Reads the tokens file now, as meep daemon revoke asks, ending what revoked tokens opened (Q250).
-    private Answer ReloadTokens()
-    {
-        foreach (var name in daemon.Access.Reload())
-            daemon.Log($"the token {name} was revoked");
-        return new Answer(204, null);
-    }
 
     private Answer Stop()
     {
@@ -160,9 +152,20 @@ internal sealed class DaemonApi(MeepDaemon daemon)
             : throw new DaemonException(400, "Starting a pipeline needs a JSON body, such as {\"path\": \"/home/you/ticker.meep\"}.");
         if (start.Text is { } text && Encoding.UTF8.GetByteCount(text) > MaxPipelineText)
             throw new DaemonException(413, $"A pipeline's text can be at most {MaxPipelineText / (1024 * 1024)} MiB, as one from a URL can.");
-        var hosted = start.Text is not null
-            ? await daemon.StartPipelineAsync(new PipelineAddress(PipelineOrigin.Text, start.Name ?? "pipeline"), start.DeveloperMode, watch: false, start.Text, start.Name, request.Aborted).ConfigureAwait(false)
-            : await daemon.StartPipelineAsync(start.Path, start.DeveloperMode, start.Watch, request.Aborted).ConfigureAwait(false);
+        // A client with a credential starts a pipeline that holds no more of Meep's permissions than it does.
+        var starter = request.Access.Client is { } client ? daemon.Access.Gate.StarterOf(client) : null;
+        PipelineAddress address;
+        try
+        {
+            address = start.Text is not null ? new PipelineAddress(PipelineOrigin.Text, start.Name ?? "pipeline") : PipelineAddress.Parse(start.Path);
+        }
+        catch (FormatException exception)
+        {
+            throw new DaemonException(400, exception.Message);
+        }
+        var hosted = await daemon.StartPipelineAsync(address, start.DeveloperMode, start.Text is null && start.Watch, start.Text, start.Name, starter, request.Aborted).ConfigureAwait(false);
+        if (starter is not null)
+            daemon.Log($"[{hosted.Name}] was started by {request.Access.Who}, so it holds no more than {(starter.Permissions.Count == 0 ? "nothing" : string.Join(", ", starter.Permissions))}");
         return Answer.Json(201, hosted.Summary(), DaemonJson.Default.PipelineSummary);
     }
 
@@ -217,6 +220,10 @@ internal sealed class DaemonApi(MeepDaemon daemon)
     {
         var edit = EditRequestOf(request);
         var live = LiveOf(hosted);
+        // An edit runs with the pipeline's own credential, so a client may only edit a pipeline that holds nothing its
+        // own credential doesn't.
+        if (request.Access.Client is { } client && daemon.Access.Gate.WhyNotAll(client, live.Pipeline) is { } why)
+            throw new DaemonException(403, $"{request.Access.Who} may not edit {hosted.Name}: {why}, so an edit could use it.");
         var edits = edit.Edits!.Select(Reloading.EditOf).ToList();
         var next = await EditedAsync(hosted, live, edits, request.Aborted).ConfigureAwait(false);
         var change = await Reloading.ApplyAsync(live, next, hosted.BaseRegistry, hosted.Plugins, request.Aborted).ConfigureAwait(false);
@@ -446,6 +453,7 @@ internal sealed class DaemonApi(MeepDaemon daemon)
     });
 
     // Text, or JSON, sent into a module as a test.
+    // It holds what whoever sent it does (Q311): the pipeline's own credential for the daemon's own user, or the client's.
     private static Answer Inject(HostedPipeline hosted, string module, ApiRequest request)
     {
         var pipeline = Running(hosted);
@@ -453,7 +461,7 @@ internal sealed class DaemonApi(MeepDaemon daemon)
         Message message = request.Json is { } json ? new JsonMessage(json) : new TextMessage(request.Text ?? "");
         try
         {
-            pipeline.Inject(info, message);
+            pipeline.Inject(info, message, request.Access.Client ?? pipeline.OwnCredential);
         }
         catch (InvalidOperationException exception)
         {

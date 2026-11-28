@@ -97,4 +97,30 @@ public sealed record PipelineOptions
     public string? MeepFolder { get; init; } = Environment.GetEnvironmentVariable("MEEP_HOME") is { Length: > 0 } home
         ? home
         : Path.Combine(Meep2.Shared.HomeFolder.Path, ".meep");
+
+    /// <summary>
+    /// The names this host answers to besides its own, such as a public DNS name or a proxy's, from the daemon's
+    /// <c>meep-names</c> setting (Q282): each a host, or <c>host:port</c>. A signed request or a connection's proof
+    /// addressed to one of them is to this host, for every <c>Verify</c>, and <c>audience=</c> adds to them.
+    /// </summary>
+    public IReadOnlyList<string> MeepNames { get; init; } = [];
+
+    /// <summary>
+    /// The daemon client whose credential started the pipeline, if one did rather than the daemon's own user: the
+    /// pipeline's own credential then holds no more of Meep's permissions than the client's does, and nothing once the
+    /// client's key is revoked. Null for a pipeline the daemon's user, or Meep itself, started.
+    /// </summary>
+    public PipelineStarter? Starter { get; init; }
+}
+
+/// <summary>A daemon client that started a pipeline: its credential, and Meep's permissions it holds.</summary>
+/// <param name="Credential">The client's credential, whose revocation takes the pipeline's own credential away (Q332).</param>
+/// <param name="Permissions">Meep's own permissions its credential holds, as the daemon's gate found them.</param>
+public sealed record PipelineStarter(Credential Credential, IReadOnlyList<PermissionName> Permissions)
+{
+    /// <summary>The credential's key ID, for people.</summary>
+    public string KeyId => Credential.KeyId;
+
+    /// <summary>The SHA-256 fingerprint of its key.</summary>
+    public string KeyFingerprint => Credential.KeyFingerprint;
 }

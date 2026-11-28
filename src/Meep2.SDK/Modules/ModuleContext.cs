@@ -228,6 +228,74 @@ public abstract class ModuleContext
     {
     }
 
+    /// <summary>
+    /// The client certificate a TLS handshake proved its peer holds, as a <see cref="Certificate"/> marked
+    /// <see cref="Certificate.ProvenByTls"/>, for a Listen that asked for client certificates (Q266 C). Make the messages
+    /// from that connection descend from it, so <c>Verify</c> finds it. Only a Listen (a source whose verb's role is
+    /// <see cref="VerbRole.Inlet"/>) may call it, and only with the certificate its TLS handshake received.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The module isn't a Listen.</exception>
+    public Certificate ProvenByTls(System.Security.Cryptography.X509Certificates.X509Certificate2 peer)
+    {
+        ArgumentNullException.ThrowIfNull(peer);
+        ThrowUnlessInlet("mark a certificate as proven by TLS");
+        return Certificate.FromDer(peer.RawData).MarkProvenByTls();
+    }
+
+    /// <summary>
+    /// A new challenge for a connection, for a Listen with <c>challenge=</c> to send as
+    /// <see cref="ConnectionChallenge.ChallengeLine"/>. It can be answered once, within a minute, through
+    /// <see cref="ProveConnection"/>. Only a Listen may call it.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The module isn't a Listen, or too many challenges are waiting.</exception>
+    public string Challenge()
+    {
+        ThrowUnlessInlet("issue a connection challenge");
+        return Challenges.Issue();
+    }
+
+    /// <summary>
+    /// The proof a client's answer to <paramref name="nonce"/> makes, using up the challenge: make the messages from that
+    /// connection descend from it, so <c>Verify</c> can check it. Only a Listen may call it.
+    /// </summary>
+    /// <param name="nonce">The challenge this Listen sent, from <see cref="Challenge"/>.</param>
+    /// <param name="answer">The client's answer line.</param>
+    /// <param name="binding">Under TLS, <see cref="ConnectionChallenge.BindingOf"/> this Listen's own certificate; otherwise null.</param>
+    /// <param name="tls">The client's certificate, if TLS proved one too (<see cref="ProvenByTls"/>), which the proof then descends from.</param>
+    /// <exception cref="FormatException">The answer can't be read, or the challenge isn't outstanding.</exception>
+    /// <exception cref="InvalidOperationException">The module isn't a Listen.</exception>
+    public ConnectionProof ProveConnection(string nonce, string answer, string? binding, Certificate? tls = null)
+    {
+        ArgumentNullException.ThrowIfNull(nonce);
+        ArgumentNullException.ThrowIfNull(answer);
+        ThrowUnlessInlet("accept an answer to a connection challenge");
+        var proof = ConnectionProof.From(nonce, answer, binding, encrypted: binding is not null);
+        if (tls is not null)
+            proof.SetParents(new Parents(tls));
+        return proof;
+    }
+
+    /// <summary>Forgets a challenge that won't be answered, as when its connection closed first.</summary>
+    public void ForgetChallenge(string nonce) => Challenges.Forget(nonce);
+
+    /// <summary>Whether the module is a Listen, which may mark what its connections prove. The runtime provides it.</summary>
+    internal virtual bool IsInlet => false;
+
+    private void ThrowUnlessInlet(string what)
+    {
+        if (!IsInlet)
+            throw new InvalidOperationException($"Only a Listen may {what}.");
+    }
+
+    /// <summary>
+    /// Tells whoever runs the pipeline something about the module that isn't a message, such as a connection a Listen
+    /// closed before anything came from it: the daemon logs it, and <c>meep run</c> writes it to standard error. It
+    /// doesn't go into the pipeline.
+    /// </summary>
+    public virtual void Notice(string text)
+    {
+    }
+
     /// <summary>Why <paramref name="message"/> doesn't hold a permission, or null if it does. The runtime provides it.</summary>
     internal string? WhyNotHeld(string permission, Message message, string? target) =>
         WhyNotHeld(permission, message, target is null ? null : PermissionTarget.Of(target));

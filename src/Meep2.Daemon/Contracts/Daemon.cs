@@ -1,8 +1,16 @@
 namespace Meep2.Daemon;
 
-/// <summary>What the daemon says about itself, and what the asking client may do.</summary>
-public sealed record DaemonInfo(string Version, int ProcessId, string Socket, IReadOnlyList<string> Capabilities, IReadOnlyList<string> Pipelines)
+/// <summary>What the daemon says about itself, and who the asking client is and what it may do.</summary>
+/// <param name="Version">The daemon's version.</param>
+/// <param name="ProcessId">Its process.</param>
+/// <param name="Socket">Its local socket.</param>
+/// <param name="Permissions">The <c>meep.daemon.*</c> permissions the client holds, such as <c>meep.daemon.observe</c>.</param>
+/// <param name="Pipelines">The pipelines listed.</param>
+public sealed record DaemonInfo(string Version, int ProcessId, string Socket, IReadOnlyList<string> Permissions, IReadOnlyList<string> Pipelines)
 {
+    /// <summary>Who the client is: its credential's key ID, or the daemon's own user.</summary>
+    public string? Client { get; init; }
+
     /// <summary>The daemon's lasting ID, made the first time it ran and kept in <c>daemon/id</c> in Meep's folder.</summary>
     public string? Id { get; init; }
 

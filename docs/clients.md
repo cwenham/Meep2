@@ -1,0 +1,112 @@
+# Talking to the daemon with a credential
+
+How a client, such as `meep` itself or Synesthesia, proves who it is to `meep daemon`, and how a client of a pipeline proves who it is to a Listen. 
+
+Written for permissions phase 7, 27 November 2026. For what each permission allows, see [verbs.md](verbs.md#the-daemons-clients).
+
+## Who needs a credential
+
+| Where the client is | Without a credential | With one |
+|---|---|---|
+| The daemon's own user, on its local socket (`~/.meep/daemon/meep.sock`, also through an SSH tunnel) | everything | what the credential holds |
+| Another user on the same machine | refused (403) | what the credential holds |
+| Another machine, at the settings' `listen` address | refused (401) | what the credential holds |
+
+A credential is an OpenSSH user certificate, issued by an authority the daemon's trust store trusts (`meep trust add-authority`), whose `name@meep` extensions are its permissions. The daemon looks for `meep.daemon.observe`, `meep.daemon.inject` and `meep.daemon.control`, and grants recorded in the store count too.
+
+The quickest way, on the daemon's machine, makes a key and its credential together, in `~/.meep/clients/<name>` unless `--folder` says, and prints the environment variables a client sets:
+
+```bash
+meep daemon client dashboard --permission meep.daemon.observe
+```
+
+For a key the client holds already, such as one in the Secure Enclave:
+
+```bash
+meep trust issue ~/.ssh/synesthesia.pub --permission meep.daemon.observe --permission meep.daemon.control
+```
+
+or with any authority's key and `ssh-keygen -s ca -I synesthesia -n synesthesia -V +52w -O extension:meep.daemon.observe@meep synesthesia.pub`.
+
+## Signing a request
+
+Every request carries the credential and an HTTP Message Signature (RFC 9421) made with its key:
+
+```
+GET /pipelines HTTP/1.1
+Host: localhost
+Meep-Credential: ssh-ed25519-cert-v01@openssh.com AAAAIHNzaC1lZDI1NTE5LWNlcnQtdjAx…
+Signature-Input: meep=("@method" "@authority" "@path" "@query");created=1764280000;nonce="9b1c2e";keyid="SHA256:…"
+Signature: meep=:U1NIU0lH…:
+```
+
+- `Meep-Credential`: the certificate as its `-cert.pub` file has it, type and base64, or the base64 alone.
+- `Signature-Input`, labelled `meep`: what's covered, which must include `@method`, `@authority`, and `@path` and `@query` (or `@target-uri`); `content-digest` too when there's a body. Then `created` (Unix seconds), a `nonce` used once, and `keyid`, the SHA-256 fingerprint of the credential's key, as `ssh-keygen -l` prints it.
+- A body needs `Content-Digest: sha-256=:<base64 of its SHA-256>:` (RFC 9530), covered by the signature.
+- The signature base is RFC 9421's: one line for each covered component, `"<name>": <value>`, then `"@signature-params": ` and the `Signature-Input` value after `meep=`. `@authority` is the `Host` in lower case, with its port unless it's the scheme's default; `@query` is `?` when there's none.
+- `Signature` is an SSH signature (SSHSIG) of the signature base's UTF-8 bytes, in the `meep-request` namespace, in its binary form, base64 between colons. `ssh-keygen -Y sign -n meep-request -f key` makes one (it writes it armored: take the base64 between the lines).
+
+The daemon checks the certificate (its authority, dates, revocation), the signature, that `created` is within 60 seconds of its clock either way, that the nonce hasn't been seen within that time, and that `@authority` is one of its machine's names or addresses, or one of its `meep-names`. Over the local socket, send `Host: localhost`.
+
+An SSHSIG is, in SSH wire form: the six bytes `SSHSIG`, the number 1, the public key (the credential's key, not the certificate), the namespace, an empty string, the hash algorithm (`sha512`), and the signature over `SSHSIG`, the namespace, an empty string, `sha512` and the SHA-512 of the message. A client that holds its key in the Secure Enclave or a security key can make one itself: an `ecdsa-sha2-nistp256` key in the Secure Enclave works, as does an `sk-ssh-ed25519@openssh.com` key on a YubiKey.
+
+### What comes back
+
+- `GET /` answers with `permissions`, the `meep.daemon.*` permissions the client holds, and `client`, its credential's key ID, or "… the daemon's own user".
+- 401 when the credential or signature doesn't verify, with `details`, one line for each failure: `NoProofOfPossession`, `BadSignature`, `StaleSignature`, `Replayed`, `WrongAudience`, `Expired`, `Revoked`, `UnknownAuthority` and so on, each with a sentence for people.
+- 403 when it verifies but doesn't hold what the route needs: "That needs meep.daemon.inject, and your credential holds meep.daemon.observe."
+
+## A WebSocket
+
+`GET /ws` with an `Upgrade: websocket` is signed as any other request, with no body. Every request over the socket is then the signer's, without signing each frame: the daemon proved who opened the connection, and TLS, or the local socket, keeps anyone else out of it. When the signer's credential stops counting (it's revoked, it expires, or a grant or definition no longer gives it what it was given) the daemon closes the socket, saying "Its credential was revoked, expired, or no longer holds what it was given."
+
+A client signs the upgrade itself. .NET's `ClientWebSocket` does it when connected through an `HttpMessageInvoker` whose handler signs requests, as `DaemonClient.OpenSocketAsync` does.
+
+A client that can't sign an upgrade, such as a browser's page, opens `/ws` without a credential and answers a challenge instead (Q326). Unless it's the daemon's own user on the local socket, the daemon's first message is `MEEP-CHALLENGE 1 <nonce>`, and the client's first must be the answer, exactly as for [a Listen's challenge](#the-connection-challenge): `<address>` is the `/ws` address it connected to, such as `wss://studio.example.net:7380/ws`, and from another machine the binding is the daemon's certificate. Within 30 seconds; a bad answer, or none, closes the socket with a policy-violation close and the reason. After that the socket is the answerer's, as if it had signed its upgrade. `DaemonConnection.AnswerChallenge` makes `DaemonClient` do this.
+
+## Another machine
+
+The daemon's settings file:
+
+```
+defaults
+    listen = "https://0.0.0.0:7380"
+    certificate = "server.pem"
+    key = "server.key"
+    client-certificate = "required"
+    meep-names = "studio.example.net"
+```
+
+- `listen` takes https:// only, at an address to bind to. Put names the machine is reached by, such as a public one, in `meep-names`, so signatures for them verify.
+- With `client-certificate = "required"`, the TLS handshake refuses a client without a certificate that chains to a root in the trust store's `roots/` (`meep trust add-root`), in date and allowed for client authentication. It's a door, not a key: the client still needs a credential for each request. `optional` checks one that's shown.
+- `meep` reaches such a daemon with `MEEP_DAEMON=https://studio.example.net:7380`, `MEEP_CREDENTIAL` and `MEEP_IDENTITY` (the credential and its private key), `MEEP_CLIENT_CERTIFICATE` and `MEEP_CLIENT_KEY`, and `MEEP_DAEMON_CA`, a certificate to trust the daemon's by (its authority's, or its own).
+- A client should try all of a name's addresses at once, or IPv4 first: a `.local` name often has an IPv6 link-local address first that doesn't answer, and a signed request held up for a minute arrives stale.
+
+## The connection challenge
+
+A pipeline's `Listen` with `challenge=required` or `optional` (TCP and WebSocket) asks each connection to prove who opened it, once, rather than signing every message.
+
+```
+server: MEEP-CHALLENGE 1 <nonce>
+client: MEEP-PROOF 1 <address> <credential base64> <signature base64>
+```
+
+- On a WebSocket each is a text message; on TCP, a line ending in a line feed, before anything else.
+- `<address>` is what the client connected to, as it wrote it: `ws://host:port/path/`, `wss://…` or `tcp://host:port`, with no spaces. Its host must be one of the server's names or addresses, or one of its `meep-names`, or in `audience=` on its `Verify`.
+- The signature is an SSHSIG in the `meep-connection` namespace, binary, base64, of the UTF-8 text:
+
+  ```
+  meep-connection 1
+  nonce: <nonce>
+  address: <address>
+  binding: <under TLS, the SHA-256 of the server's certificate, in lower-case hex; otherwise none>
+  ```
+
+  each line ending in a line feed. The binding is SHA-256 over the whole certificate as DER, whatever algorithm signed it: like RFC 5929's `tls-server-end-point`, but not the same, since that picks its hash from the certificate's signature algorithm, so don't use a library's `tls-server-end-point` for it. Under TLS the binding is the certificate the client received; if something in the middle presented its own, the signature won't match the server's and `Verify` fails it. (RFC 9266's TLS exporter would be better, and .NET has no way to read it; see `permissions-phase-7.md`.)
+- A nonce can be answered once, within a minute. A Listen with `challenge=required` closes a connection whose first message isn't an answer; `Verify` decides whether a good-looking answer is good.
+- Messages from the connection descend from its `ConnectionProof`, which `Verify` without `from=` checks: the credential against the trust store, then the signature, once for the connection. The result has `Proof` `Connection`, and over ws:// or tcp:// a note that someone in the middle could have taken the connection over after the challenge.
+- A Meep pipeline answers with `Send "wss://…" credential="me-cert.pub" identity="~/.ssh/me"`.
+
+## Mutual TLS for a Listen
+
+`Listen "https://…" client-certificate=required` (or `wss://`) asks clients for a certificate in the handshake and takes any; each request or WebSocket message descends from it, marked proven by TLS, and `Verify` without `from=` checks it against `roots/`, with `Proof` `Tls`. A certificate says who someone is, not what they may do: X.509 certificates carry no Meep permissions, so a gate needs a credential as well, or a `Verify.Permission` that a pipeline's own logic grants on the strength of the certificate.

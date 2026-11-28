@@ -1,3 +1,4 @@
+using Meep2.SDK.Security;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
 
@@ -22,6 +23,20 @@ public abstract class ConnectionSend<TParameters> : APassthrough<Message>, IAsyn
     public Computed<string> Address => Parameters.Url;
 
     private protected TParameters Parameters { get; }
+
+    /// <summary>
+    /// What a connection that answers challenges adds to its key, so it isn't shared with Sends that don't, or that
+    /// answer with another credential, once the message is found to hold <c>meep.files.read</c> for the credential and
+    /// its key. Empty for a Send without <c>credential=</c>.
+    /// </summary>
+    private protected static string Proves(SendConnectionParameters parameters, Message message, ModuleContext context)
+    {
+        if (parameters.Credential is not { } credential || parameters.Identity is not { } identity)
+            return "";
+        context.DemandFile(MeepPermissions.FilesRead, message, Meep2.Shared.HomeFolder.Expand(credential));
+        context.DemandFile(MeepPermissions.FilesRead, message, Meep2.Shared.HomeFolder.Expand(identity));
+        return $" proving with {credential}";
+    }
 
     /// <summary>The connections this module has joined, by address.</summary>
     private protected Connections Joined { get; } = new();

@@ -28,22 +28,43 @@ internal sealed class TcpServerClient(string address, string host, int port, Sen
         var client = new TcpClient();
         try
         {
-            if (reach == NetworkReach.Any)
-            {
-                await client.ConnectAsync(host, port, cancellationToken).ConfigureAwait(false);
-            }
-            else
-            {
-                client.Client.Dispose();
-                client.Client = await Reaching.ConnectAsync(host, port, reach, cancellationToken).ConfigureAwait(false);
-            }
+            client.Client.Dispose();
+            client.Client = reach == NetworkReach.Any
+                ? await Racing.ConnectAsync(host, port, cancellationToken).ConfigureAwait(false)
+                : await Reaching.ConnectAsync(host, port, reach, cancellationToken).ConfigureAwait(false);
         }
         catch
         {
             client.Dispose();
             throw;
         }
+        if (parameters.Credential is { } credential && parameters.Identity is { } identity)
+        {
+            try
+            {
+                await AnswerAsync(client.GetStream(), credential, identity, cancellationToken).ConfigureAwait(false);
+            }
+            catch
+            {
+                client.Dispose();
+                throw;
+            }
+        }
         _client = client;
+    }
+
+    // Answers the server's challenge, its first line, with the credential (Q253).
+    private async Task AnswerAsync(Stream stream, string credential, string identity, CancellationToken cancellationToken)
+    {
+        using var within = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        within.CancelAfter(Proving.AnswerWithin);
+        var (line, _) = await Proving.ReadLineAsync(stream, within.Token).ConfigureAwait(false);
+        if (line is null)
+            throw new IOException("the server closed the connection, or sent too much, before a challenge to answer with the credential");
+        using var prover = ConnectionProver.Load(credential, identity);
+        var answer = await prover.AnswerAsync(line, Address, server: null, cancellationToken).ConfigureAwait(false);
+        await stream.WriteAsync(Encoding.UTF8.GetBytes(answer + "\n"), cancellationToken).ConfigureAwait(false);
+        await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
     }
 
     protected override async IAsyncEnumerable<object> ReadAsync()

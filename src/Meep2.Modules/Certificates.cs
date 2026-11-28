@@ -50,3 +50,13 @@ internal static class Certificates
         return X509CertificateLoader.LoadPkcs12(pem.Export(X509ContentType.Pkcs12), password: null);
     }
 }
+
+/// <summary>Loads a server's TLS certificate, as Listens do, for hosts such as the daemon's API.</summary>
+public static class ServerCertificates
+{
+    /// <summary>
+    /// Loads a certificate and its key: a PKCS#12 file (.pfx or .p12) without a password, or a PEM file, with its key in
+    /// it or in <paramref name="key"/>.
+    /// </summary>
+    public static X509Certificate2 Load(string certificate, string? key) => Certificates.Load(certificate, key);
+}

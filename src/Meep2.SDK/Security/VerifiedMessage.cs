@@ -155,7 +155,7 @@ public enum Proof
 internal static class RuntimeOnly
 {
     /// <summary>Whether <paramref name="message"/> is one only the runtime may make.</summary>
-    public static bool Is(Message message) => message is VerifiedMessage or Certificate { ProvenByTls: true };
+    public static bool Is(Message message) => message is VerifiedMessage or Certificate { ProvenByTls: true } or ConnectionProof { IsGenuine: true };
 
     /// <summary>Whether <paramref name="message"/> or any of its ancestors is one only the runtime may make.</summary>
     public static bool IsIn(Message message)

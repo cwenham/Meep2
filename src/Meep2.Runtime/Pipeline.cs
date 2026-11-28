@@ -174,6 +174,12 @@ public sealed class Pipeline : IAsyncDisposable
     /// </summary>
     internal VerifiedMessage Credential { get; private set; }
 
+    /// <summary>
+    /// The runtime's verification of the pipeline's own credential (Q252), which every message from its sources descends
+    /// from. A host sends a message in as the pipeline's own with <see cref="Inject(ModuleInfo, Message, VerifiedMessage?)"/>.
+    /// </summary>
+    public VerifiedMessage OwnCredential => Credential;
+
     /// <summary>Cancelled when the pipeline gives up waiting for messages to finish. Modules receive it.</summary>
     internal CancellationToken AbortToken { get; }
 
@@ -371,7 +377,22 @@ public sealed class Pipeline : IAsyncDisposable
     /// The message has been emitted before, or it or an ancestor is a <see cref="VerifiedMessage"/> or a certificate
     /// proven by TLS, which only the pipeline's own modules may make.
     /// </exception>
-    public void Inject(ModuleInfo module, Message message)
+    public void Inject(ModuleInfo module, Message message) => Inject(module, message, sender: null);
+
+    /// <summary>
+    /// Sends a new message into a running pipeline, as <see cref="Inject(ModuleInfo, Message)"/> does, descending from
+    /// <paramref name="sender"/>'s verification, so it holds what the sender does (Q311): the pipeline's own
+    /// (<see cref="OwnCredential"/>), for the daemon's own user, or a daemon client's, from <see cref="ClientGate"/>.
+    /// </summary>
+    /// <param name="module">The module to send it to.</param>
+    /// <param name="message">A new message, with no parents.</param>
+    /// <param name="sender">Who sent it, or null for nobody, so it holds nothing.</param>
+    /// <exception cref="InvalidOperationException">The pipeline isn't running.</exception>
+    /// <exception cref="ArgumentException">
+    /// The message has been emitted before or has parents of its own, it or an ancestor is a verification or proof only
+    /// the runtime may make, or <paramref name="sender"/> isn't this pipeline's own verification or a client's.
+    /// </exception>
+    public void Inject(ModuleInfo module, Message message, VerifiedMessage? sender)
     {
         ArgumentNullException.ThrowIfNull(message);
         var node = NodeOf(module);
@@ -382,8 +403,17 @@ public sealed class Pipeline : IAsyncDisposable
         if (RuntimeOnly.IsIn(message))
             throw new ArgumentException("A message carrying a verification, or a certificate proven by TLS, can't be injected: only a pipeline's own Verify and Listens make them.", nameof(message));
 
-        // A message sent in comes from outside the pipeline, so it doesn't descend from the pipeline's own credential:
-        // it holds nothing until injecting clients present credentials of their own (phase 7).
+        // A message sent in comes from outside the pipeline, so it holds only what whoever sent it does: the pipeline's
+        // own credential for the daemon's user, a client's verified credential, or nothing.
+        if (sender is not null)
+        {
+            if (!sender.IsGenuine || !sender.IsStamped || !(ReferenceEquals(sender, Credential) || ReferenceEquals(sender.EmittedBy, ClientGate.Emitter)))
+                throw new ArgumentException("Only this pipeline's own verification, or a daemon client's, can send a message in.", nameof(sender));
+            if (message.Parents.Count > 0)
+                throw new ArgumentException("A message sent in with a sender can't have parents of its own.", nameof(message));
+            message.SetParents(new Parents(sender));
+            message.ExpiresTimestamp = Deadline.Earliest(message.ExpiresTimestamp, sender.ExpiresTimestamp);
+        }
         List<TrackingScope>? created = null;
         Stamper.StampInjected(message, this, ref created);
         if (Tracing.IsOn)

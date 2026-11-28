@@ -32,6 +32,20 @@ internal static class PipelineCredentials
             held = [];
             notes.Add($"It's signed by {credential.Holder}, but {revoked} So it holds nothing.");
         }
+        if (options.Starter is { } starter)
+        {
+            // Started by a daemon client: no more than its credential holds, and nothing once its key is revoked.
+            credential = credential with { StartedBy = starter.KeyId, StarterFingerprint = starter.KeyFingerprint, StarterCredential = starter.Credential };
+            if (store?.Revocations.WhyRevoked(starter.Credential) is { } starterRevoked)
+            {
+                held = [];
+                notes.Add($"It was started by {starter.KeyId}, but {starterRevoked} So it holds nothing.");
+            }
+            else
+            {
+                held = Within(held, starter.Permissions);
+            }
+        }
         if (options.Holds is { } holds)
         {
             var kept = new List<PermissionName>();
@@ -64,13 +78,35 @@ internal static class PipelineCredentials
         return verified;
     }
 
+    /// <summary>
+    /// What both lists hold: each permission in <paramref name="held"/> that one in <paramref name="limit"/> covers, and
+    /// each in <paramref name="limit"/> that one in <paramref name="held"/> covers, the narrower of the two.
+    /// </summary>
+    internal static IReadOnlyList<PermissionName> Within(IReadOnlyList<PermissionName> held, IReadOnlyList<PermissionName> limit)
+    {
+        var kept = new List<PermissionName>();
+        foreach (var permission in held)
+        {
+            if (limit.Any(l => l.Covers(permission)))
+                kept.Add(permission);
+        }
+        foreach (var permission in limit)
+        {
+            if (!kept.Contains(permission) && held.Any(h => h.Covers(permission)) && !kept.Any(k => k.Covers(permission)))
+                kept.Add(permission);
+        }
+        return kept;
+    }
+
     /// <summary>Who a pipeline's verification is of, as a refusal starts: "This pipeline's own credential, the owner's (alice),".</summary>
     public static string Who(PipelineCredential credential) => credential.Vouch switch
     {
         PipelineVouch.Owner => $"This pipeline's own credential, the owner's ({credential.Holder}),",
         PipelineVouch.Signer => $"This pipeline's own credential, {credential.Holder}'s,",
         _ => $"This pipeline has no credential of its own, as {credential.Why}, so it",
-    };
+    } is var who && credential.StartedBy is { } starter && credential.Vouch != PipelineVouch.Nobody
+        ? $"{who[..^1]}, as started by {starter},"
+        : who;
 }
 
 /// <summary>

@@ -21,6 +21,7 @@ internal sealed class WebSocketClient(Uri uri, SendWebSocketParameters parameter
     : SharedClient(Key(uri, origin, reach), uri.OriginalString, parameters.Tries, parameters.RetryDelay)
 {
     private volatile WebSocketLink? _link;
+    private HttpMessageInvoker? _invoker;
 
     /// <summary>The key of the connection to an address: shared, or for one Send's origin alone.</summary>
     public static string Key(Uri uri, string? origin = null, NetworkReach reach = NetworkReach.Any) =>
@@ -50,16 +51,29 @@ internal sealed class WebSocketClient(Uri uri, SendWebSocketParameters parameter
                 marked = MeepHosts.Marked.Asked;
             }
         }
+        // A Send that answers challenges notes the server's certificate, which its answer covers under TLS.
+        var proving = parameters.Credential is not null && parameters.Identity is not null;
+        System.Security.Cryptography.X509Certificates.X509Certificate? server = null;
+        bool Seen(object sender, System.Security.Cryptography.X509Certificates.X509Certificate? certificate, System.Security.Cryptography.X509Certificates.X509Chain? chain, System.Net.Security.SslPolicyErrors errors)
+        {
+            server = certificate is null ? null : new System.Security.Cryptography.X509Certificates.X509Certificate2(certificate);
+            return errors == System.Net.Security.SslPolicyErrors.None;
+        }
         try
         {
-            if (reach == NetworkReach.Any)
-            {
-                await socket.ConnectAsync(uri, cancellationToken).ConfigureAwait(false);
-            }
-            else
+            if (!proving)
             {
                 await socket.ConnectAsync(uri, Reaching.Invoker(reach), cancellationToken).ConfigureAwait(false);
             }
+            else
+            {
+                var handler = Reaching.Handler(reach);
+                handler.SslOptions.RemoteCertificateValidationCallback = Seen;
+                _invoker = new HttpMessageInvoker(handler);
+                await socket.ConnectAsync(uri, _invoker, cancellationToken).ConfigureAwait(false);
+            }
+            if (proving)
+                await AnswerAsync(socket, server, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (Reaching.Refusal(exception) is { } denied)
         {
@@ -83,6 +97,29 @@ internal sealed class WebSocketClient(Uri uri, SendWebSocketParameters parameter
         _link = new WebSocketLink(socket, parameters.MaxQueued);
     }
 
+    // Answers the server's challenge, its first message, with the credential (Q253).
+    private async Task AnswerAsync(ClientWebSocket socket, System.Security.Cryptography.X509Certificates.X509Certificate? server, CancellationToken cancellationToken)
+    {
+        using var within = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        within.CancelAfter(Proving.AnswerWithin);
+        var buffer = new byte[Proving.MaxAnswer];
+        var count = 0;
+        ValueWebSocketReceiveResult result;
+        do
+        {
+            if (count == buffer.Length)
+                throw new IOException("the server's first message was too long to be a challenge to answer with the credential");
+            result = await socket.ReceiveAsync(buffer.AsMemory(count), within.Token).ConfigureAwait(false);
+            if (result.MessageType == WebSocketMessageType.Close)
+                throw new IOException("the server closed the connection before a challenge to answer with the credential");
+            count += result.Count;
+        }
+        while (!result.EndOfMessage);
+        using var prover = ConnectionProver.Load(parameters.Credential!, parameters.Identity!);
+        var answer = await prover.AnswerAsync(System.Text.Encoding.UTF8.GetString(buffer, 0, count), uri.OriginalString, server, cancellationToken).ConfigureAwait(false);
+        await socket.SendAsync(System.Text.Encoding.UTF8.GetBytes(answer), WebSocketMessageType.Text, endOfMessage: true, cancellationToken).ConfigureAwait(false);
+    }
+
     protected override async IAsyncEnumerable<object> ReadAsync()
     {
         var link = _link ?? throw new IOException("not connected");
@@ -100,8 +137,12 @@ internal sealed class WebSocketClient(Uri uri, SendWebSocketParameters parameter
 
     protected override long SizeOf(object payload) => ((Frame)payload).Bytes.Length;
 
-    protected override Task CloseConnectionAsync() =>
-        _link?.CloseAsync(WebSocketCloseStatus.NormalClosure, "Goodbye.") ?? Task.CompletedTask;
+    protected override async Task CloseConnectionAsync()
+    {
+        if (_link is { } link)
+            await link.CloseAsync(WebSocketCloseStatus.NormalClosure, "Goodbye.").ConfigureAwait(false);
+        _invoker?.Dispose();
+    }
 
     protected override int? CloseStatus => _link?.CloseStatus;
 

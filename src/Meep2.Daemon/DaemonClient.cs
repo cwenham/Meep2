@@ -9,22 +9,47 @@ using System.Text.Json.Serialization.Metadata;
 
 namespace Meep2.Daemon;
 
-/// <summary>Talks to a <see cref="MeepDaemon"/> through its control socket, as the meep command does.</summary>
+/// <summary>
+/// Talks to a <see cref="MeepDaemon"/>, as the meep command does: through its local socket, or at an https:// address
+/// from another machine. With a credential (<see cref="DaemonConnection.Credential"/>), it presents it and signs every
+/// request, and a WebSocket's upgrade, with its key (phase 7).
+/// </summary>
 public sealed class DaemonClient : IDisposable
 {
     private readonly SocketsHttpHandler _handler;
+    private readonly HttpMessageHandler _sending;
     private readonly HttpClient _http;
-    private readonly string? _token;
+    private readonly Uri _socketUri;
 
-    /// <summary>Connects to the daemon on a socket, showing a token if one is given.</summary>
-    public DaemonClient(string socketPath, string? token = null)
+    /// <summary>Connects to the daemon on its local socket, as its own user, without a credential.</summary>
+    public DaemonClient(string socketPath)
+        : this(new DaemonConnection { Address = socketPath })
     {
-        ArgumentNullException.ThrowIfNull(socketPath);
-        SocketPath = socketPath;
-        _token = token;
-        var handler = _handler = new SocketsHttpHandler
+    }
+
+    /// <summary>Connects to the daemon as <paramref name="connection"/> says.</summary>
+    public DaemonClient(DaemonConnection connection)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        Connection = connection;
+        SocketPath = connection.Address;
+        _handler = new SocketsHttpHandler();
+        Uri baseAddress;
+        if (connection.IsRemote)
         {
-            ConnectCallback = async (_, cancellationToken) =>
+            baseAddress = new Uri(connection.Address.TrimEnd('/') + "/");
+            _socketUri = new Uri(new UriBuilder(baseAddress) { Scheme = "wss" }.Uri, "ws");
+            connection.ConfigureTls(_handler.SslOptions);
+            // Every address the name has is tried, the next a moment after the last, and the first to connect wins, so
+            // an address that doesn't answer, such as an IPv6 link-local one a .local name often has first, can't hold
+            // up a request until its signature is stale.
+            _handler.ConnectCallback = async (context, cancellationToken) =>
+                new NetworkStream(await Meep2.Modules.Racing.ConnectAsync(context.DnsEndPoint.Host, context.DnsEndPoint.Port, cancellationToken).ConfigureAwait(false), ownsSocket: true);
+        }
+        else
+        {
+            var socketPath = connection.Address;
+            _handler.ConnectCallback = async (_, cancellationToken) =>
             {
                 var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
                 try
@@ -37,14 +62,19 @@ public sealed class DaemonClient : IDisposable
                     socket.Dispose();
                     throw;
                 }
-            },
-        };
-        _http = new HttpClient(handler, disposeHandler: false) { BaseAddress = new Uri("http://meep/"), Timeout = Timeout.InfiniteTimeSpan };
-        if (token is not null)
-            _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            };
+            // localhost, which the daemon answers to, so a signature over the authority verifies.
+            baseAddress = new Uri("http://localhost/");
+            _socketUri = new Uri("ws://localhost/ws");
+        }
+        _sending = connection.Signing() is { } signing ? new SigningHandler(signing.Credential, signing.Signer) { InnerHandler = _handler } : _handler;
+        _http = new HttpClient(_sending, disposeHandler: false) { BaseAddress = baseAddress, Timeout = Timeout.InfiniteTimeSpan };
     }
 
-    /// <summary>The control socket.</summary>
+    /// <summary>How it connects.</summary>
+    public DaemonConnection Connection { get; }
+
+    /// <summary>The control socket, or the remote daemon's address.</summary>
     public string SocketPath { get; }
 
     /// <summary>The daemon, and what this client may do.</summary>
@@ -111,10 +141,6 @@ public sealed class DaemonClient : IDisposable
     public Task StopAsync(string name, CancellationToken cancellationToken = default) =>
         SendAsync(HttpMethod.Delete, $"pipelines/{Uri.EscapeDataString(name)}", null, cancellationToken);
 
-    /// <summary>Asks the daemon to read its tokens file now, ending what tokens taken out of it opened.</summary>
-    public Task ReloadTokensAsync(CancellationToken cancellationToken = default) =>
-        SendAsync(HttpMethod.Post, "tokens/reload", null, cancellationToken);
-
     /// <summary>Asks the daemon to stop its pipelines and then itself.</summary>
     public Task StopDaemonAsync(CancellationToken cancellationToken = default) =>
         SendAsync(HttpMethod.Post, "stop", null, cancellationToken);
@@ -168,12 +194,15 @@ public sealed class DaemonClient : IDisposable
     {
         var socket = new ClientWebSocket();
         socket.Options.CollectHttpResponseDetails = true;
-        if (_token is not null)
-            socket.Options.SetRequestHeader("Authorization", $"Bearer {_token}");
+        var answering = Connection.AnswerChallenge && Connection.Signing() is not null;
         try
         {
-            using var invoker = new HttpMessageInvoker(_handler, disposeHandler: false);
-            await socket.ConnectAsync(new Uri("ws://meep/ws"), invoker, cancellationToken).ConfigureAwait(false);
+            // Through the signing handler, so the upgrade presents the credential and is signed, unless the socket is to
+            // answer a challenge instead (Q326).
+            using var invoker = new HttpMessageInvoker(answering ? _handler : _sending, disposeHandler: false);
+            await socket.ConnectAsync(_socketUri, invoker, cancellationToken).ConfigureAwait(false);
+            if (answering)
+                await AnswerAsync(socket, cancellationToken).ConfigureAwait(false);
             return new DaemonSocket(socket);
         }
         catch (WebSocketException exception)
@@ -182,12 +211,38 @@ public sealed class DaemonClient : IDisposable
             socket.Dispose();
             throw status == 0
                 ? NoDaemon(exception)
-                : new DaemonException(status, $"The daemon refused the WebSocket with {status}. {(status is 401 or 403 ? "The token, or your user, may not use it." : "")}".TrimEnd(), innerException: exception);
+                : new DaemonException(status, $"The daemon refused the WebSocket with {status}. {(status is 401 or 403 ? "Your credential, or your user, may not use it." : "")}".TrimEnd(), innerException: exception);
         }
     }
 
+    // Answers the daemon's challenge, the socket's first message, with the credential.
+    private async Task AnswerAsync(ClientWebSocket socket, CancellationToken cancellationToken)
+    {
+        var buffer = new byte[16 * 1024];
+        var count = 0;
+        ValueWebSocketReceiveResult result;
+        do
+        {
+            result = await socket.ReceiveAsync(buffer.AsMemory(count), cancellationToken).ConfigureAwait(false);
+            if (result.MessageType == WebSocketMessageType.Close)
+                throw new DaemonException(401, $"The daemon closed the WebSocket before challenging it: {socket.CloseStatusDescription}");
+            count += result.Count;
+        }
+        while (!result.EndOfMessage && count < buffer.Length);
+        if (!Meep2.SDK.Security.ConnectionChallenge.TryReadChallenge(Encoding.UTF8.GetString(buffer, 0, count), out var nonce))
+            throw new DaemonException(400, "The daemon's first message on the WebSocket wasn't a challenge.");
+        var (credential, signer) = Connection.Signing()!.Value;
+        var address = _socketUri.OriginalString;
+        var signed = Meep2.SDK.Security.ConnectionChallenge.SignedData(nonce, address, Meep2.SDK.Security.ConnectionChallenge.BindingOf(Connection.IsRemote ? Connection.ServerCertificate : null));
+        var signature = await signer.SignAsync(signed, Meep2.SDK.Security.ConnectionChallenge.Namespace, cancellationToken).ConfigureAwait(false);
+        var answer = Meep2.SDK.Security.ConnectionChallenge.AnswerLine(address, credential, signature.ToBinary());
+        await socket.SendAsync(Encoding.UTF8.GetBytes(answer), WebSocketMessageType.Text, endOfMessage: true, cancellationToken).ConfigureAwait(false);
+    }
+
     /// <summary>The message for a daemon that isn't there, saying how to start one.</summary>
-    public DaemonException NoDaemon(Exception? cause = null) => new(0, $"""
+    public DaemonException NoDaemon(Exception? cause = null) => Connection.IsRemote
+        ? new(0, $"No meep daemon answered at {SocketPath}: {cause?.InnerException?.Message ?? cause?.Message ?? "it didn't answer"}", innerException: cause)
+        : new(0, $"""
         No meep daemon is running on {SocketPath}.
         Start one in a terminal of its own with:  meep daemon
         Or set it up to start when you log in:    meep daemon install
@@ -197,7 +252,10 @@ public sealed class DaemonClient : IDisposable
     public void Dispose()
     {
         _http.Dispose();
+        if (!ReferenceEquals(_sending, _handler))
+            _sending.Dispose();
         _handler.Dispose();
+        Connection.Dispose();
     }
 
     // Server-sent events: each is an event line and a data line of JSON, ending with a blank line.
@@ -247,7 +305,11 @@ public sealed class DaemonClient : IDisposable
         {
             response = await _http.SendAsync(request, completion, cancellationToken).ConfigureAwait(false);
         }
-        catch (HttpRequestException exception) when (exception.InnerException is SocketException or IOException)
+        catch (HttpRequestException exception) when (Connection.IsRemote && WhyTlsFailed(exception) is { } why)
+        {
+            throw new DaemonException(0, why, innerException: exception);
+        }
+        catch (HttpRequestException exception) when (exception.InnerException is SocketException or IOException || exception.HttpRequestError == HttpRequestError.ResponseEnded)
         {
             throw NoDaemon(exception);
         }
@@ -266,5 +328,20 @@ public sealed class DaemonClient : IDisposable
             }
             throw new DaemonException((int)response.StatusCode, problem?.Error ?? $"The daemon answered {(int)response.StatusCode} {response.ReasonPhrase}.", problem?.Details);
         }
+    }
+
+    // Why a remote daemon's TLS handshake failed, in words, or null if it didn't fail there.
+    private string? WhyTlsFailed(HttpRequestException exception)
+    {
+        if (exception.HttpRequestError == HttpRequestError.SecureConnectionError || exception.InnerException is System.Security.Authentication.AuthenticationException)
+        {
+            return Connection.ClientCertificate is null
+                ? $"The TLS handshake with {SocketPath} failed: its certificate isn't one this client trusts (set MEEP_DAEMON_CA to its authority), or it needs a client certificate (MEEP_CLIENT_CERTIFICATE)."
+                : $"The TLS handshake with {SocketPath} failed: its certificate isn't one this client trusts (set MEEP_DAEMON_CA to its authority), or it doesn't accept the client certificate {Connection.ClientCertificate}, which must come from a root in its trust store.";
+        }
+        if ((exception.HttpRequestError == HttpRequestError.ResponseEnded || exception.InnerException is IOException { InnerException: not SocketException { SocketErrorCode: SocketError.ConnectionRefused or SocketError.HostUnreachable or SocketError.TimedOut } })
+            && Connection.ClientCertificate is null)
+            return $"{SocketPath} closed the connection before answering, as a daemon does that needs a client certificate. Set MEEP_CLIENT_CERTIFICATE, and MEEP_CLIENT_KEY if its key is apart.";
+        return null;
     }
 }

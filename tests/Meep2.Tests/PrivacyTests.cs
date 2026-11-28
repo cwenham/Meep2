@@ -91,17 +91,13 @@ public class PrivacyTests
     }
 
     [Test]
-    public async Task Saved_trees_and_token_files_are_yours_alone()
+    public async Task Saved_trees_are_yours_alone()
     {
         using var folder = new TemporaryFolder();
         var tree = BayesTree.Open(Path.Combine(folder.Path, "topics.json"));
         tree.Learn("Science", "gravity waves");
         await tree.SaveAsync();
-        var tokens = Path.Combine(folder.Path, "daemon", "tokens");
-        DaemonTokens.Create(tokens, "dashboard", Capabilities.Observe);
 
         await Assert.That(File.GetUnixFileMode(tree.Path)).IsEqualTo(PrivateFolders.File);
-        await Assert.That(File.GetUnixFileMode(tokens)).IsEqualTo(PrivateFolders.File);
-        await Assert.That(File.GetUnixFileMode(Path.GetDirectoryName(tokens)!)).IsEqualTo(PrivateFolders.Folder);
     }
 }

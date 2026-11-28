@@ -22,6 +22,21 @@ internal sealed class DaemonConfigReader(string file, string folder)
         return config;
     }
 
+    /// <summary>Checks that settings that go together do, such as <c>listen</c> and <c>certificate</c>.</summary>
+    public void CheckTogether(DaemonConfig config, SourceSpan span)
+    {
+        if (config.Listen is not null && config.Certificate is null)
+            Problem(span, "listen needs certificate, the daemon's TLS certificate, as in certificate = \"server.pem\".");
+        if (config.Listen is null && (config.Certificate ?? config.Key) is not null)
+            Problem(span, "certificate and key are for listen, which isn't set.");
+        if (config.Listen is null && config.ClientCertificate != Meep2.Modules.ClientCertificates.None)
+            Problem(span, "client-certificate is for listen, which isn't set.");
+        if (config.Certificate is { } certificate && !File.Exists(certificate))
+            Problem(span, $"There's no certificate file {certificate}.");
+        if (config.Key is { } key && !File.Exists(key))
+            Problem(span, $"There's no key file {key}.");
+    }
+
     /// <summary>The pipeline files its <c>Start</c> lines name, with full paths.</summary>
     public List<DaemonStart> Starts(IReadOnlyList<SettingsLine> lines)
     {
@@ -70,8 +85,32 @@ internal sealed class DaemonConfigReader(string file, string folder)
             case "meep-host-public":
                 Problem(setting.Span, "meep-host-public is true or false: whether Listens tell clients anywhere this daemon's ID, not only those on private addresses.");
                 return config;
+            case "meep-names" when setting.Value is string list
+                && list.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) is { Length: > 0 } names
+                && names.All(n => Meep2.Modules.MeepHosts.Named(n) is not null):
+                return config with { MeepNames = names };
+            case "meep-names":
+                Problem(setting.Span, "meep-names is the names this host answers to besides its own, separated by commas, each a host or a host and port, as in \"meep.example.com, proxy.example.com:443\".");
+                return config;
+            case "listen" when setting.Value is string listen && Uri.TryCreate(listen, UriKind.Absolute, out var at) && at.Scheme == Uri.UriSchemeHttps:
+                return config with { Listen = listen };
+            case "listen":
+                Problem(setting.Span, "listen is an https:// address for the daemon's API to take clients from other machines, as in \"https://0.0.0.0:7380\". Only https:// is taken, since clients sign their requests and need TLS to keep them private.");
+                return config;
+            case "certificate" when setting.Value is string certificate:
+                return config with { Certificate = DaemonConfig.Resolve(certificate, folder) };
+            case "key" when setting.Value is string key:
+                return config with { Key = DaemonConfig.Resolve(key, folder) };
+            case "certificate" or "key":
+                Problem(setting.Span, $"{name} is a file, as in \"server.pem\": the certificate, and its key if it's in a file of its own, for listen.");
+                return config;
+            case "client-certificate" when setting.Value is string mode && Enum.TryParse<Meep2.Modules.ClientCertificates>(mode, ignoreCase: true, out var clients):
+                return config with { ClientCertificate = clients };
+            case "client-certificate":
+                Problem(setting.Span, "client-certificate is none, optional or required: whether clients connecting to listen must show a certificate from a root in the trust store (mutual TLS).");
+                return config;
             default:
-                Problem(setting.Span, $"The daemon has no setting called {name}. Its settings are otlp, sample, meep-hosts and meep-host-public.");
+                Problem(setting.Span, $"The daemon has no setting called {name}. Its settings are otlp, sample, meep-hosts, meep-host-public, meep-names, listen, certificate, key and client-certificate.");
                 return config;
         }
     }

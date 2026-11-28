@@ -42,6 +42,14 @@ internal static class VerifySubject
         {
             if (message is T subject)
                 return new SubjectRead<T>(subject, null) { IsMessage = true };
+            if (Proven.Of(message) is { } proven)
+            {
+                // What the message's connection proved: a credential its challenge was answered with, or a TLS client certificate.
+                if (proven is T found)
+                    return new SubjectRead<T>(found, null) { IsMessage = true };
+                if (proven is ConnectionProof { Credential: T presented })
+                    return new SubjectRead<T>(presented, null) { IsMessage = true };
+            }
             if (message is not IHasText hasText)
                 return new SubjectRead<T>(null, $"A {message.GetType().Name} isn't a credential, certificate or permission, and has no text to read one from. Say where it is with from=.");
             text = hasText.Text;
@@ -75,6 +83,7 @@ internal static class VerifySubject
         Certificate => VerificationKind.Certificate,
         Permission => VerificationKind.Permission,
         Credential => VerificationKind.Credential,
+        _ when Proven.Of(message) is { } proven => proven is Certificate ? VerificationKind.Certificate : VerificationKind.Credential,
         IHasText text => KindOfText(text.Text),
         _ => VerificationKind.Credential,
     };
@@ -111,4 +120,34 @@ internal sealed record SubjectRead<T>(T? Subject, string? Problem)
 {
     /// <summary>Whether the subject is the message itself, rather than read from text.</summary>
     public bool IsMessage { get; init; }
+}
+
+/// <summary>
+/// What a message's connection proved, if anything: the nearest genuine <see cref="ConnectionProof"/> or certificate
+/// proven by TLS among its ancestors, which a Listen with <c>challenge=</c> or <c>client-certificate=</c> puts at the top
+/// of every message from a connection. A <c>Verify</c> without <c>from=</c> verifies it.
+/// </summary>
+internal static class Proven
+{
+    /// <summary>The nearest proof or TLS certificate among the message's ancestors, or null if there's none.</summary>
+    public static Message? Of(Message message)
+    {
+        foreach (var ancestor in Ancestry.Of(message))
+        {
+            if (ancestor is ConnectionProof { IsGenuine: true } or Certificate { ProvenByTls: true })
+                return ancestor;
+        }
+        return null;
+    }
+
+    /// <summary>The genuine proof of a connection, among the message's ancestors, made with <paramref name="credential"/>'s key, or null.</summary>
+    public static ConnectionProof? ConnectionOf(Message message, Credential credential)
+    {
+        foreach (var ancestor in Ancestry.Of(message))
+        {
+            if (ancestor is ConnectionProof { IsGenuine: true } proof && proof.Credential.Key.Span.SequenceEqual(credential.Key.Span))
+                return proof;
+        }
+        return null;
+    }
 }

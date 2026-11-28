@@ -425,7 +425,7 @@ internal static class TrustCommands
         return text;
     }
 
-    private static Task<ProgramResult> SshKeygenAsync(IEnumerable<string> arguments, CancellationToken cancellationToken) =>
+    internal static Task<ProgramResult> SshKeygenAsync(IEnumerable<string> arguments, CancellationToken cancellationToken) =>
         ProgramRunner.RunAsync("ssh-keygen", arguments, cancellationToken: cancellationToken);
 
     private static async Task<int> FailAsync(TextWriter error, string message, int code)

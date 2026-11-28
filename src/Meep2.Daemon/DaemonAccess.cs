@@ -1,123 +1,179 @@
+using Meep2.Runtime;
+using Meep2.SDK.Messages;
+using Meep2.SDK.Security;
+
 namespace Meep2.Daemon;
 
 /// <summary>
-/// Who may do what through the daemon's API: a token's holder what the token names (<see cref="DaemonTokens"/>), and
-/// without one, the daemon's own user everything and nobody else anything.
+/// Who may do what through the daemon's API (phase 7). A client presents a credential with each request
+/// (<c>Meep-Credential</c>) and signs the request with its key; the daemon verifies both as <c>Verify</c> would, and the
+/// credential's <c>meep.daemon.observe</c>, <c>.inject</c> and <c>.control</c> permissions, as gates find them, say what
+/// it may do. Without a credential, over the local socket only, the daemon's own user may do everything, and nobody else
+/// anything.
 /// </summary>
 /// <remarks>
-/// The tokens file is looked at no more than once a second (P3), and again at once, at most every 100 ms, for a token it
-/// doesn't know, so a token made a moment ago works straight away. When a token is taken out of the file, what was
-/// opened with it ends: <c>meep daemon revoke</c> tells the daemon at once (<see cref="Reload"/>), and a file edited by
-/// hand is noticed within a second of the next request that shows a token (Q250).
+/// What a client opened ends when its credential stops counting: when the trust store changes (a revocation, a grant
+/// taken away, a definition narrowed), the daemon checks every open stream and socket again, and ends those whose
+/// credential no longer holds what it was given; and each ends when its credential expires.
 /// </remarks>
-/// <param name="tokensFile">The tokens file, read again whenever it changes.</param>
-internal sealed class DaemonAccess(string tokensFile)
+internal sealed class DaemonAccess : IDisposable
 {
-    // How long the tokens file is trusted not to have changed before it's looked at again.
-    private static readonly TimeSpan s_lookEvery = TimeSpan.FromSeconds(1);
+    private readonly ClientGate _gate;
+    private readonly Lock _watching = new();
+    private readonly Dictionary<AccessGrant, CancellationTokenSource> _open = new(ReferenceEqualityComparer.Instance);
+    private readonly Action<string> _log;
 
-    // The least time between looks for a token it doesn't know, so a client showing bad tokens can't make it look on
-    // every request.
-    private static readonly TimeSpan s_lookAgainEvery = TimeSpan.FromMilliseconds(100);
-
-    private readonly Lock _reading = new();
-    private readonly Dictionary<string, CancellationTokenSource> _holders = new(StringComparer.Ordinal);
-    private DaemonTokens _tokens = DaemonTokens.Load("");
-    private DateTime _tokensWritten;
-    // Far enough back that the first look is due, and not so far that subtracting it from now overflows.
-    private long _lookedAt = long.MinValue / 2;
-    private long _lookedAgainAt = long.MinValue / 2;
-
-    /// <summary>What a client may do, by its <c>Authorization</c> header, or else by the user the system says <paramref name="peer"/> is.</summary>
-    /// <exception cref="DaemonException">The token isn't known, or the client isn't the daemon's user.</exception>
-    public AccessGrant GrantOf(string authorization, uint? peer)
+    /// <summary>Watches <paramref name="gate"/>'s trust store, to end what clients opened when their credentials stop counting.</summary>
+    public DaemonAccess(ClientGate gate, Action<string> log)
     {
-        if (authorization.StartsWith("Bearer ", StringComparison.Ordinal))
-            return Find(authorization["Bearer ".Length..].Trim()) ?? throw new DaemonException(401, "That token isn't one this daemon knows.");
+        _gate = gate;
+        _log = log;
+        gate.Trust.Changed += CheckAgainHandler;
+    }
+
+    /// <summary>The gate clients' credentials are checked at.</summary>
+    public ClientGate Gate => _gate;
+
+    /// <summary>
+    /// What a client may do: by the credential its request presents and signs, or for a request over the local
+    /// socket without one, by the user the system says <paramref name="peer"/> is. Dispose the grant when the request
+    /// ends.
+    /// </summary>
+    /// <param name="request">The request, as the daemon read it, for its headers, method, address and body.</param>
+    /// <param name="local">Whether it came over the local socket, where the system says who the client is.</param>
+    /// <param name="peer">The user the system says is on the other end of the local socket, if it said.</param>
+    /// <exception cref="DaemonException">The credential didn't verify, or there's none and the client isn't the daemon's user.</exception>
+    public AccessGrant GrantOf(IHttpRequest request, bool local, uint? peer)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (request.Headers.Keys.Any(k => string.Equals(k, "Meep-Credential", StringComparison.OrdinalIgnoreCase)))
+            return Verified(request);
+        return Unproven(local, peer);
+    }
+
+    /// <summary>
+    /// Refuses a request before its body is read (Q329): one with a credential that wouldn't verify whatever the
+    /// request proves, one from another machine without a credential, and one without a credential over the local
+    /// socket from anyone but the daemon's own user. What's left is checked in full, body and all, by <see cref="GrantOf"/>.
+    /// </summary>
+    /// <exception cref="DaemonException">It's refused, saying why.</exception>
+    public void Admit(IReadOnlyDictionary<string, string> headers, bool local, uint? peer)
+    {
+        ArgumentNullException.ThrowIfNull(headers);
+        if (headers.FirstOrDefault(h => string.Equals(h.Key, "Meep-Credential", StringComparison.OrdinalIgnoreCase)).Value is { Length: > 0 } credential)
+        {
+            if (_gate.WhyNotAdmitted(credential) is { } why)
+                throw new DaemonException(401, "The request's credential didn't verify.", why);
+            return;
+        }
+        Unproven(local, peer);
+    }
+
+    /// <summary>Whether a client without a credential is the daemon's own user, over the local socket.</summary>
+    public static bool IsOwner(bool local, uint? peer) =>
+        local && (PeerCredentials.CurrentUser is not { } owner || peer == owner);
+
+    /// <summary>
+    /// What a client may do that answered a WebSocket's challenge (Q326): what its credential's <c>meep.daemon.*</c>
+    /// permissions allow, watched for revocation as a signed request's are. Dispose it when the socket ends.
+    /// </summary>
+    /// <exception cref="DaemonException">The answer didn't verify.</exception>
+    public AccessGrant GrantOfAnswer(string nonce, string answer, string? binding) => Granted(_gate.VerifyAnswer(nonce, answer, binding));
+
+    // A request without a credential: the daemon's own user, over the local socket, or refused.
+    private static AccessGrant Unproven(bool local, uint? peer)
+    {
+        if (!local)
+            throw new DaemonException(401, "A request from another machine needs a credential (Meep-Credential) and a signature with its key (Signature-Input and Signature).");
         var owner = PeerCredentials.CurrentUser;
         if (owner is null || peer == owner)
-            return new AccessGrant(Capabilities.All, CancellationToken.None);
-        throw new DaemonException(403, $"Only the user running the daemon may use it without a token, and you're user {peer?.ToString() ?? "unknown"}.");
+            return AccessGrant.Owner;
+        throw new DaemonException(403, $"Only the user running the daemon may use it without a credential, and you're user {peer?.ToString() ?? "unknown"}. Present a credential that holds meep.daemon.observe, .inject or .control, and sign the request.");
     }
 
     /// <summary>Throws unless <paramref name="have"/> includes <paramref name="need"/>.</summary>
-    /// <exception cref="DaemonException">It doesn't, saying which capability is needed.</exception>
+    /// <exception cref="DaemonException">It doesn't, saying which permission is needed.</exception>
     public static void Require(Capabilities have, Capabilities need)
     {
         if (need != Capabilities.None && !have.HasFlag(need))
-            throw new DaemonException(403, $"That needs the {CapabilityNames.Of(need)[0]} capability, and you have {(have == Capabilities.None ? "none" : string.Join(", ", CapabilityNames.Of(have)))}.");
+            throw new DaemonException(403, $"That needs {CapabilityNames.PermissionOf(need)}, and your credential holds {(have == Capabilities.None ? "none of meep.daemon.*" : string.Join(", ", CapabilityNames.Of(have)))}.");
     }
 
-    /// <summary>Reads the tokens file now, ending what was opened with tokens taken out of it. Returns their names.</summary>
-    public IReadOnlyList<string> Reload()
-    {
-        var revoked = new List<(string Name, CancellationTokenSource Holders)>();
-        lock (_reading)
-            Look(revoked);
-        End(revoked);
-        return [.. revoked.Select(r => r.Name)];
-    }
+    // A client with a credential: verified, and given what its meep.daemon.* permissions allow.
+    private AccessGrant Verified(IHttpRequest request) => Granted(_gate.Verify(request));
 
-    // The grant a token gives, or null if it isn't one, looking at the file first when it's time to.
-    private AccessGrant? Find(string token)
+    // A client whose credential was verified, by its request's signature or its answer to a challenge.
+    private AccessGrant Granted(VerifiedMessage client)
     {
-        var revoked = new List<(string Name, CancellationTokenSource Holders)>();
-        try
+        if (!client.Success)
+            throw new DaemonException(401, "The request's credential didn't verify.", [.. client.Failures.Select(f => $"{f.Code}: {f.Reason}")]);
+        var capabilities = CapabilitiesOf(client);
+        var ending = new CancellationTokenSource();
+        if (client.Subject is Credential { ValidBefore: { } until })
         {
-            lock (_reading)
+            var left = until - DateTime.UtcNow;
+            if (left <= TimeSpan.Zero)
+                ending.Cancel();
+            else if (left < TimeSpan.FromDays(24))
+                ending.CancelAfter(left);
+        }
+        var grant = AccessGrant.Of(capabilities, client, ending.Token, Forget);
+        lock (_watching)
+            _open[grant] = ending;
+        return grant;
+    }
+
+    // What a client's meep.daemon.* permissions allow, as gates find them.
+    private Capabilities CapabilitiesOf(VerifiedMessage client)
+    {
+        var capabilities = Capabilities.None;
+        foreach (var (capability, permission) in CapabilityNames.All)
+        {
+            if (_gate.WhyNot(client, permission) is null)
+                capabilities |= capability;
+        }
+        return capabilities;
+    }
+
+    private void Forget(AccessGrant grant)
+    {
+        CancellationTokenSource? ending;
+        lock (_watching)
+            _open.Remove(grant, out ending);
+        ending?.Dispose();
+    }
+
+    /// <summary>
+    /// Checks every open stream's and socket's credential again, as after the trust store changed, ending those that
+    /// no longer hold all they were given. Returns who they were.
+    /// </summary>
+    public IReadOnlyList<string> CheckAgain()
+    {
+        List<(AccessGrant Grant, CancellationTokenSource Ending)> open;
+        lock (_watching)
+            open = [.. _open.Select(o => (o.Key, o.Value))];
+        var ended = new List<string>();
+        foreach (var (grant, ending) in open)
+        {
+            if (grant.Client is not { } client || (CapabilitiesOf(client) & grant.Capabilities) == grant.Capabilities)
+                continue;
+            try
             {
-                var now = Environment.TickCount64;
-                if (now - _lookedAt >= (long)s_lookEvery.TotalMilliseconds)
-                    Look(revoked);
-                var found = _tokens.Find(token);
-                if (found is null && now - _lookedAgainAt >= (long)s_lookAgainEvery.TotalMilliseconds)
-                {
-                    _lookedAgainAt = now;
-                    Look(revoked);
-                    found = _tokens.Find(token);
-                }
-                return found is var (name, capabilities) ? new AccessGrant(capabilities, HoldersOf(name).Token) : null;
+                ending.Cancel();
+                ended.Add(grant.Who);
+            }
+            catch (ObjectDisposedException)
+            {
+                // It ended meanwhile.
             }
         }
-        finally
-        {
-            End(revoked);
-        }
+        foreach (var who in ended.Distinct())
+            _log($"what {who} had open was closed, as its credential no longer holds what it was given");
+        return ended;
     }
 
-    // Reads the file again if it has changed since it was read, noting the holders of tokens it no longer has. Called
-    // under the lock.
-    private void Look(List<(string Name, CancellationTokenSource Holders)> revoked)
-    {
-        _lookedAt = Environment.TickCount64;
-        var written = File.Exists(tokensFile) ? File.GetLastWriteTimeUtc(tokensFile) : default;
-        if (written == _tokensWritten)
-            return;
-        var next = DaemonTokens.Load(tokensFile);
-        foreach (var name in _tokens.GoneFrom(next))
-        {
-            if (_holders.Remove(name, out var holders))
-                revoked.Add((name, holders));
-        }
-        _tokens = next;
-        _tokensWritten = written;
-    }
+    /// <inheritdoc/>
+    public void Dispose() => _gate.Trust.Changed -= CheckAgainHandler;
 
-    // What's cancelled when the token called name is revoked. Called under the lock.
-    private CancellationTokenSource HoldersOf(string name)
-    {
-        if (!_holders.TryGetValue(name, out var holders))
-            _holders[name] = holders = new CancellationTokenSource();
-        return holders;
-    }
-
-    // Ends what revoked tokens opened, outside the lock, since what it ends may run at once.
-    private static void End(List<(string Name, CancellationTokenSource Holders)> revoked)
-    {
-        foreach (var (_, holders) in revoked)
-        {
-            holders.Cancel();
-            holders.Dispose();
-        }
-    }
+    private void CheckAgainHandler() => _ = CheckAgain();
 }

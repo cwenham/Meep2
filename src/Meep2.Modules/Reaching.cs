@@ -42,42 +42,38 @@ internal static class Reaching
             throw new PermissionDeniedException(new PermissionName(MeepPermissions.NetworkSend),
                 $"{name} is at {string.Join(", ", addresses.Select(a => a.ToString()))}, and the message may send only to {reach.Describe()} addresses there (meep.network.send:{reach.Describe()}).");
         }
-        var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-        try
-        {
-            await socket.ConnectAsync(allowed, port, cancellationToken).ConfigureAwait(false);
-            return socket;
-        }
-        catch
-        {
-            socket.Dispose();
-            throw;
-        }
+        return await Racing.ConnectAsync(allowed, port, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
     /// An HTTP handler for connections limited to <paramref name="reach"/>, or one with no limit for
     /// <see cref="NetworkReach.Any"/>. Each reach has a pool of its own, so a connection made without a limit is never
-    /// reused for a request that has one.
+    /// reused for a request that has one. Either way it races a name's addresses (<see cref="Racing"/>, Q331).
     /// </summary>
     public static SocketsHttpHandler Handler(NetworkReach reach)
     {
         var handler = new SocketsHttpHandler();
-        if (reach != NetworkReach.Any)
-        {
-            handler.ConnectCallback = async (context, cancellationToken) =>
+        handler.ConnectCallback = reach == NetworkReach.Any
+            ? async (context, cancellationToken) =>
+                new NetworkStream(await Racing.ConnectAsync(context.DnsEndPoint.Host, context.DnsEndPoint.Port, cancellationToken).ConfigureAwait(false), ownsSocket: true)
+            : async (context, cancellationToken) =>
                 new NetworkStream(await ConnectAsync(context.DnsEndPoint.Host, context.DnsEndPoint.Port, reach, cancellationToken).ConfigureAwait(false), ownsSocket: true);
-        }
         return handler;
     }
 
     // Invokers for WebSockets limited to one reach, kept for the process, as a WebSocket may use its invoker for as long
     // as it's open.
+    private static readonly HttpMessageInvoker s_any = new(Handler(NetworkReach.Any));
     private static readonly HttpMessageInvoker s_public = new(Handler(NetworkReach.Public));
     private static readonly HttpMessageInvoker s_private = new(Handler(NetworkReach.Private));
 
-    /// <summary>The invoker for a WebSocket's handshake limited to <paramref name="reach"/>, which mustn't be <see cref="NetworkReach.Any"/>.</summary>
-    public static HttpMessageInvoker Invoker(NetworkReach reach) => reach == NetworkReach.Public ? s_public : s_private;
+    /// <summary>The invoker for a WebSocket's handshake limited to <paramref name="reach"/>, or with no limit for <see cref="NetworkReach.Any"/>.</summary>
+    public static HttpMessageInvoker Invoker(NetworkReach reach) => reach switch
+    {
+        NetworkReach.Any => s_any,
+        NetworkReach.Public => s_public,
+        _ => s_private,
+    };
 
     /// <summary>The refusal inside <paramref name="exception"/>, as HTTP and WebSocket clients wrap what a connection callback throws, or null.</summary>
     public static PermissionDeniedException? Refusal(Exception exception)

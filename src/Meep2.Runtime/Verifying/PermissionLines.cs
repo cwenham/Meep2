@@ -203,6 +203,8 @@ internal sealed class PermissionLines(TrustStore? store, DateTime? now = null)
             who = PipelineCredentials.Who(pipeline);
             if (pipeline.KeyFingerprint is { } signer && store?.Revocations.WhyKeyRevoked(signer) is { } revoked)
                 return $"{who} no longer counts: {revoked}";
+            if (pipeline.StarterCredential is { } starter && store?.Revocations.WhyRevoked(starter) is { } starterRevoked)
+                return $"{who} no longer counts: {pipeline.StartedBy}, who started it, has been revoked. {starterRevoked}";
             held = [.. verified.Permissions.Select(permission => new Conferred(permission, Permission.PipelineAuthority))];
         }
         else if (verified.Subject is Credential credential)

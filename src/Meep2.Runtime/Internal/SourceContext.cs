@@ -10,6 +10,10 @@ internal sealed class SourceContext(SourceNode node) : NodeContext<SourceNode>(n
     private volatile bool _closed;
     private volatile bool _emitted;
 
+    // Whether the source's verb is a Listen's family, which alone may mark what its connections prove (Q266 C).
+    internal override bool IsInlet => Node.Instances.FirstOrDefault() is { } module
+        && System.Reflection.CustomAttributeExtensions.GetCustomAttribute<RoleAttribute>(module.GetType()) is { Role: VerbRole.Inlet };
+
     public override void ContinueTrace(Message message, string traceParent)
     {
         ArgumentNullException.ThrowIfNull(message);

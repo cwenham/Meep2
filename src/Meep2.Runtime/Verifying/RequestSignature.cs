@@ -144,7 +144,7 @@ internal static class RequestSignature
         if (input.Parameter("expires") is long expires && DateTime.UnixEpoch.AddSeconds(Math.Clamp(expires, 0, 253402300799)) <= now)
             return new(VerificationFailureCode.StaleSignature, "Its signature has expired, as its Signature-Input says.");
 
-        if (Audience.WhyNot(uri, parameters.Audience) is { } wrong)
+        if (Audience.WhyNot(uri, parameters.Audience, verification.HostNames) is { } wrong)
             return new(VerificationFailureCode.WrongAudience, wrong);
 
         return Nonces.Use($"{credential.KeyFingerprint} {nonce}", made + parameters.Window, now) switch
@@ -269,9 +269,9 @@ internal static class RequestSignature
 }
 
 /// <summary>
-/// Whether a signed request was addressed to this server: its <c>@authority</c> is one of the names in
-/// <c>audience=</c>, or without it, one of this machine's own names or addresses. A request signed for another server
-/// and passed on here can't then be used.
+/// Whether a signed request, or a connection's proof, was addressed to this server: its authority is one of the names
+/// in the daemon's <c>meep-names</c> setting (Q282), or one in <c>audience=</c>, or without <c>audience=</c>, one of this
+/// machine's own names or addresses. A request signed for another server and passed on here can't then be used.
 /// </summary>
 internal static class Audience
 {
@@ -279,24 +279,40 @@ internal static class Audience
     private static (long At, HashSet<string> Names) s_own = (0, []);
 
     /// <summary>Why <paramref name="uri"/>'s authority isn't in the audience, or null if it is.</summary>
-    public static string? WhyNot(Uri uri, string? audience)
+    /// <param name="uri">The address signed for.</param>
+    /// <param name="audience">The names <c>audience=</c> gives, if it's written, which take the place of this machine's own.</param>
+    /// <param name="hostNames">The names the host answers to besides, from <c>meep-names</c>, which always count.</param>
+    public static string? WhyNot(Uri uri, string? audience, IReadOnlyList<string> hostNames)
     {
         var host = Normal(uri.Host);
         var port = uri.Port;
+        if (Listed(hostNames, host, port))
+            return null;
         if (audience is not null)
         {
-            foreach (var entry in audience.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            {
-                var (allowedHost, allowedPort) = HostAndPort(entry);
-                if (Normal(allowedHost) == host && (allowedPort is null || allowedPort == port))
-                    return null;
-            }
-            return $"Its signature is for {RequestSignature.AuthorityOf(uri)}, which isn't among the names this Verify answers to: {audience}.";
+            if (Listed(audience.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), host, port))
+                return null;
+            return $"Its signature is for {RequestSignature.AuthorityOf(uri)}, which isn't among the names this Verify answers to: {audience}{Besides(hostNames)}.";
         }
         return OwnNames().Contains(host)
             ? null
-            : $"Its signature is for {RequestSignature.AuthorityOf(uri)}, which isn't one of this machine's names. Give the names it may be addressed by with audience=.";
+            : $"Its signature is for {RequestSignature.AuthorityOf(uri)}, which isn't one of this machine's names{Besides(hostNames)}. Give the names it may be addressed by with audience=, or for every pipeline, in the daemon's meep-names setting.";
     }
+
+    // Whether host and port are among entries, each a host, or a host and port.
+    private static bool Listed(IEnumerable<string> entries, string host, int port)
+    {
+        foreach (var entry in entries)
+        {
+            var (allowedHost, allowedPort) = HostAndPort(entry.Trim());
+            if (Normal(allowedHost) == host && (allowedPort is null || allowedPort == port))
+                return true;
+        }
+        return false;
+    }
+
+    private static string Besides(IReadOnlyList<string> hostNames) =>
+        hostNames.Count == 0 ? "" : $", or the daemon's meep-names ({string.Join(", ", hostNames)})";
 
     // An audience entry's host and port, if it has one: host, host:port, [v6] or [v6]:port.
     private static (string Host, int? Port) HostAndPort(string entry)

@@ -5,7 +5,7 @@ namespace Meep2.Daemon;
 /// <summary>How a <see cref="MeepDaemon"/> runs.</summary>
 public sealed record DaemonOptions
 {
-    /// <summary>Where plugins come from, and Meep's own folder, <c>~/.meep</c> or <c>MEEP_HOME</c>, which holds the daemon's socket and tokens.</summary>
+    /// <summary>Where plugins come from, and Meep's own folder, <c>~/.meep</c> or <c>MEEP_HOME</c>, which holds the daemon's socket and trust store.</summary>
     public required PluginOptions Plugins { get; init; }
 
     /// <summary>
@@ -53,9 +53,27 @@ public sealed record DaemonOptions
     /// <summary>The control socket.</summary>
     public string Socket => SocketPath ?? DefaultSocket(Plugins.Home);
 
-    /// <summary>The file of tokens that give clients narrower capabilities.</summary>
-    public string TokensFile => Path.Combine(Plugins.Home, "daemon", "tokens");
+    /// <summary>
+    /// The names this host answers to besides its own, from the settings file's <c>meep-names</c> (Q282): each a host,
+    /// or a host and port. A request signed for one of them, to the daemon or to a pipeline's <c>Verify</c>, is to this host.
+    /// </summary>
+    public IReadOnlyList<string> MeepNames { get; init; } = [];
+
+    /// <summary>
+    /// Where the daemon's API also takes clients from other machines, over TLS, with credentials: from the settings file's
+    /// <c>listen</c>, <c>certificate</c>, <c>key</c> and <c>client-certificate</c>. Null for the local socket alone.
+    /// </summary>
+    public RemoteAccess? Remote { get; init; }
 
     /// <summary>The usual control socket for a Meep folder: <c>daemon/meep.sock</c> inside it.</summary>
     public static string DefaultSocket(string home) => Path.Combine(home, "daemon", "meep.sock");
 }
+
+/// <summary>Where and how the daemon's API takes clients from other machines.</summary>
+/// <param name="Url">An https:// address to listen at, such as <c>https://0.0.0.0:7380</c>.</param>
+/// <param name="Certificate">The TLS certificate: a PEM file, or a PKCS#12 file without a password.</param>
+/// <param name="Key">The certificate's key, when it's in a PEM file of its own.</param>
+/// <param name="ClientCertificate">
+/// Whether clients must also show a certificate (mutual TLS), which must verify against a root in the trust store.
+/// </param>
+public sealed record RemoteAccess(string Url, string Certificate, string? Key = null, Meep2.Modules.ClientCertificates ClientCertificate = Meep2.Modules.ClientCertificates.None);

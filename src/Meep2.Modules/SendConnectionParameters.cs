@@ -38,4 +38,21 @@ public abstract record SendConnectionParameters : ConnectionParameters
         get;
         init => field = value >= TimeSpan.Zero ? value : throw new ArgumentOutOfRangeException(nameof(RetryDelay), "The delay can't be less than zero.");
     } = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// A credential to answer a Listen's connection challenge with (Q253): its <c>-cert.pub</c> file, read once the
+    /// message holds <c>meep.files.read</c> for it. Needs <see cref="Identity"/>. A Send with one expects every
+    /// connection it opens to start with a challenge.
+    /// </summary>
+    public string? Credential { get; init; }
+
+    /// <summary>
+    /// The credential's private key, to sign the answer with: an unencrypted Ed25519 key is used by Meep itself, and
+    /// any other through <c>ssh-keygen -Y sign</c>, which can use ssh-agent.
+    /// </summary>
+    public string? Identity { get; init; }
+
+    /// <summary>Why the credential and identity don't go together, or null if they do.</summary>
+    internal string? WhyNotProving() =>
+        (Credential is null) == (Identity is null) ? null : "needs both credential= and identity= to answer a challenge, or neither";
 }

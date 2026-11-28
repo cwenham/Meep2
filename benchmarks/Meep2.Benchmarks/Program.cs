@@ -25,7 +25,7 @@ if (args is ["meep-permissions", ..])
 if (args is ["fam", ..])
     return await Meep2.Benchmarks.FamCost.RunAsync(args);
 
-// API requests a second with a token (P3): dotnet run -c Release -- requests [--clients 8] [--seconds 10]
+// API requests a second with a signed credential, or as the owner (P3): dotnet run -c Release -- requests [--clients 8] [--seconds 10] [--owner]
 if (args is ["requests", ..])
     return await Meep2.Benchmarks.RequestRate.RunAsync(args);
 
