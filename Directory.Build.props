@@ -7,4 +7,36 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
+
+  <!--
+    Meep2's version is 2.0.<patch>, where <patch> counts the commits on this branch's
+    first-parent line since VersionBase, the last commit before versioning began.
+    So each commit merged to main, and each commit on a feature branch, builds a new
+    patch version, and building the same commit twice gives the same version.
+    Without git (a source archive, say), the version is 2.0.0.
+    Only the projects under src/ are versioned this way: the test plugins keep the
+    versions their tests install them by.
+  -->
+  <PropertyGroup>
+    <VersionMajor>2</VersionMajor>
+    <VersionMinor>0</VersionMinor>
+    <VersionBase>fa6b467</VersionBase>
+  </PropertyGroup>
+
+  <Target Name="MeepVersion" BeforeTargets="GetAssemblyVersion;GenerateNuspec;_GetProjectVersion" Condition="$(MSBuildProjectDirectory.StartsWith('$(MSBuildThisFileDirectory)src'))">
+    <Exec Command="git rev-list --count --first-parent $(VersionBase)..HEAD" WorkingDirectory="$(MSBuildThisFileDirectory)"
+          ConsoleToMSBuild="true" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low" EchoOff="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_MeepPatch" />
+      <Output TaskParameter="ExitCode" PropertyName="_MeepGitExit" />
+    </Exec>
+    <PropertyGroup>
+      <_MeepPatch Condition="'$(_MeepGitExit)' != '0'">0</_MeepPatch>
+      <Version>$(VersionMajor).$(VersionMinor).$(_MeepPatch)</Version>
+      <VersionPrefix>$(Version)</VersionPrefix>
+      <AssemblyVersion>$(Version).0</AssemblyVersion>
+      <FileVersion>$(Version).0</FileVersion>
+      <InformationalVersion>$(Version)</InformationalVersion>
+      <PackageVersion>$(Version)</PackageVersion>
+    </PropertyGroup>
+  </Target>
 </Project>
