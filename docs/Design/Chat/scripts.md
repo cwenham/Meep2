@@ -539,3 +539,38 @@ Added 30 November 2026, on `scripts-editing`, from `scripts-run`.
   - The VS Code grammar embeds Lua (`source.lua`, VS Code's own) for a named script's lines, a parameter's (`name = lua:`), fenced lines (which may sit further left than the header), and `lua'…'`, and colours `script`, `library`, a script's and a library's names, and the language. A script's lines end at the first line that isn't indented deeper than its header. `package.json` maps the embedded scopes to `lua`, so comments and brackets work as Lua's inside them. The grammar test has 23 new checks, 77 in all.
   - Found in passing: `vscode-textmate` drops a rule whose embedded grammar can't be found, so the grammar test gives it an empty stand-in for Lua. In VS Code, Lua's grammar is built in; with that extension turned off, scripts would be coloured as Meeplang.
 - **Q355 (JavaScript next, later).** Noted: JavaScript through Jint comes after Lua has been used in the projects that need scripting, not before.
+
+## Step 6: packaging
+
+Built 30 November 2026 on `scripts-packaging`, from `scripts-editing`. Meep has no release process in the repository yet; the installed copies, such as strawberry.local's, are self-contained publishes of `meep` for one platform. So this step makes sure any such publish carries Lua, and checks one on each kind of machine there is to hand.
+
+### What was built
+
+- **A check after publishing `meep`** (`CheckLuaIsPublished`, in `Meep2.Cli.csproj`): a publish for a platform whose output has no Lua library fails, saying which platforms Meep supports, rather than shipping a `meep` whose scripts can't run. A publish for no particular platform passes if it keeps the `runtimes` folder, where every platform's library is.
+- **`THIRD-PARTY-NOTICES.md`**, at the repository's root and beside `meep` in every publish, with Lua's and KeraLua's MIT licences.
+
+### Checked
+
+Published self-contained for each 64-bit platform (Q337 A), from this Mac:
+
+| Platform | Lua's library | Ran a pipeline with a script |
+|---|---|---|
+| osx-x64 | `liblua54.dylib`, universal (x86_64 and arm64) | yes, on this Mac |
+| osx-arm64 | the same file | not to hand |
+| linux-x64 | `liblua54.so`, ELF x86-64 | not to hand |
+| linux-arm64 | `liblua54.so`, ELF aarch64 | yes, on strawberry.local |
+| win-x64 | `lua54.dll`, PE32+ x86-64 | not to hand |
+| win-arm64 | `lua54.dll`, PE32+ Aarch64 | not to hand |
+| linux-arm (32-bit) | none | the publish fails, as it should |
+
+On both machines, `meep run` of a pipeline that reads a file and `Run`s a named script on it printed the script's table as JSON, with `_VERSION` "Lua 5.4". The Pi's copy and its test folder are deleted; the installed daemon wasn't touched.
+
+### New questions
+
+**Q356.** `THIRD-PARTY-NOTICES.md` lists only what scripts brought in. Meep's releases also include BouncyCastle (MIT), LibGit2Sharp (MIT) with libgit2's native library (GPL 2 with a linking exception, which allows shipping it unchanged with Meep), NuGet's client libraries and OpenTelemetry (both Apache 2.0, which asks for their NOTICE files too), and .NET's own runtime in a self-contained publish (MIT). Shall I fill in the rest, as a small task of its own? I'd do it before Meep's first release, from each package's own licence file.
+
+**Answer:**
+
+**Q357.** Should Meep have a release process in the repository: a script, or a GitHub Actions workflow, that publishes `meep` for the six platforms, zips each with its SHA-256, and runs the test suite on Linux, the Mac and Windows first? It would be the first time Meep's tests run on Windows, which none of its work has yet. I'd write the workflow when you're ready to make a first release, since it's also where signing `meep` itself, as plugins are signed, would go.
+
+**Answer:**
