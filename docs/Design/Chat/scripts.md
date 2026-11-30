@@ -1,0 +1,308 @@
+# Embedded scripts
+
+Written 30 November 2026, on the branch `scripts-design` from `main` at 4ea988d. A design for scripts written inside Meeplang: inline under a verb, named at the top or bottom of a `.meep` file, or named in an included file's library, run sandboxed and gated by the permissions built in `permissions.md`. Nothing is built yet. It gathers what was settled in chat on 23 and 29 November (Q333–Q336, answered below) and asks new questions from Q337; please answer inline.
+
+## The idea, as I understand it
+
+- Some new verbs (yours to choose; see Q340) take a script instead of, or beside, a Meeplang expression.
+- A script can be written in three places:
+  - **inline**, under the verb that uses it, and usable only there;
+  - **named**, at the left margin, before or after the pipeline's modules;
+  - **named in a library**, a named container in another Meeplang file brought in with `#include`.
+- Named scripts can be passed anywhere a script is taken.
+- Scripts are compiled once and run as fast as the engine allows, and are sandboxed so they can't reach the rest of the system except through Meep, under Meep's permissions.
+
+## What's already there to build on
+
+- **The parser** ([LineParser.cs](../../../src/Meep2.Meeplang/Parsing/LineParser.cs)) splits a file into lines and lexes each one on its own. Nothing spans lines except by indentation. Script text must never reach the `Lexer`: `//` is a Meeplang comment but Lua's floor division, and quotes and braces mean things in Meeplang.
+- **Templates** are named, declared at the left margin, and usable after an `#include`, which is the shape named scripts want.
+- **`defaults`**, a block before the modules, holds settings for the whole pipeline (`on-error` today).
+- **Permissions** (`permissions.md`, phases 1–7):
+  - `meep.scripts.run` is defined but nothing uses it yet.
+  - [writing-verbs.md](../../writing-verbs.md) sets the contract for a verb that runs scripts: the script's messages descend from the message it ran for; it may read the security types but never construct a `VerifiedMessage` or a `ConnectionProof`, or mark a certificate as proven by TLS; and a language that can reach .NET's reflection runs as trusted code.
+  - `ModuleContext.Demand`, `DemandFile` and `DemandEndpoint` check a message's permissions against a target. Scopes after a colon (Q260), `#holds`, `@permission`, `@proof`, `[ChecksPermission]` for tools, and re-checking running modules when the store changes (Q319).
+- **Signing and pinning:** a pipeline's signature or `#sha256=` pin covers its whole text, so it covers its scripts. Files a pipeline includes from this machine are checked for ownership (Q320).
+
+## Syntax
+
+A script's body is the lines indented deeper than its header, blank lines included, with their common indent taken off. This is the rule Meeplang already uses for what belongs to a module. A line at the header's indent or less ends the script. Settings go on the header line, since the lines under it are the body.
+
+**Named, at the left margin, before or after the modules:**
+
+```
+script Fahrenheit lua
+    return msg.celsius * 9 / 5 + 32
+```
+
+**In a library, in another file:**
+
+```
+// conversions.meep
+library Conversions
+    script Fahrenheit lua
+        return msg.celsius * 9 / 5 + 32
+```
+
+used as `Conversions.Fahrenheit` once the file is `#include`d.
+
+**Inline, confined to the verb it's under**, with a language-tagged raw string for one line:
+
+```
+Run                                      // the first scripted verb (Q340)
+    value = lua:
+        local f = msg.celsius * 9 / 5 + 32
+        return f
+    where = lua'msg.size > 1024'
+```
+
+The one-line form works because the lexer can see an identifier followed at once by a raw string.
+
+**With permissions**, as worked out below:
+
+```
+#holds meep.files.read "meep.scripts.run:lua"
+
+defaults
+    script-timeout = 2s
+
+script NoteTitle lua holds="meep.files.read:~/notes/**" @permission=ReadNotes
+    local text = meep.read("~/notes/" .. msg.name)
+    return text:match("^# (.-)\n")
+
+Listen "http://0.0.0.0:8080/notes" signature=required
+    Verify from=msg.Headers["Meep-Credential"]
+        Run @proof=signed
+            title = NoteTitle          // ReadNotes travels with the script
+            kb = lua:                  // inline: holds nothing, only computes
+                return msg.size / 1024
+```
+
+### What the parser needs
+
+- In `LineParser.Parse`'s loop, when a line opens a script (a `script` header, or a parameter whose value is `lang:`), take the raw lines that follow until the indent falls back, record the line each starts on, and skip them. About 100 lines. The recorded lines let an engine's error at the script's line 3 be reported at the right line of the `.meep` file.
+- `script` and `library` become reserved at the left margin, as `template` is (Q339).
+- `meep lsp`'s colouring ([LspTokens.cs](../../../src/Meep2.Cli/Lsp/LspTokens.cs)) lexes each line alone, so it needs a pass over the whole file to know which lines are script, and colours them as plain text or hands them to the editor.
+- The VS Code grammar (`editors/vscode`) can embed `source.lua` for highlighting. TextMate grammars end an indented block with a `begin`/`while` rule, as YAML's block strings do.
+- The risk with indentation: a multi-line string inside a script with text at the left margin would end the script early. Fences are the alternative (Q338).
+
+## Languages
+
+### Lua, first
+
+- Lua's sandbox is the best understood of any embeddable language: a chunk runs with an environment table holding only what it's given, and an instruction-count hook and a custom allocator limit time and memory.
+- **Through KeraLua, not NLua.** KeraLua is a thin binding of Lua 5.4's C API. NLua is built on it and adds a bridge to .NET objects (`luanet`, `import`) that reaches .NET's reflection, which the scripts contract forbids. Meep would write its own small bridge on KeraLua: a read-only view of the message, the `meep` functions below, and nothing else.
+- Speed: Lua 5.4 is an interpreter, not a compiler. Compiling once means loading each script's chunk once and calling it for each message. For most scripts, passing the message's fields across will cost more than running the script, so fields are handed over lazily, when the script reads them, not copied whole.
+- LuaJIT would compile to machine code, but it's Lua 5.1 and needs its own builds. Something to measure later, not to start with.
+
+### Packaging Lua's native library
+
+Checked 30 November against NuGet and the KeraLua repository. KeraLua 1.4.11 was published 19 October 2026, has no dependencies, and is MIT licensed, as Lua is. Its `.nuspec` puts Lua's library in `runtimes/<rid>/native/`:
+
+| Platform | Covered |
+|---|---|
+| Windows x64, x86, arm64 (and arm) | yes, `lua54.dll` |
+| Linux x64 | yes, `liblua54.so` |
+| Linux arm64, which covers 64-bit Raspberry Pi OS (strawberry.local) | yes, `liblua54.so` |
+| Linux arm, 32-bit Raspberry Pi OS | **no** |
+| macOS | one `runtimes/osx/` build, used for both `osx-x64` and `osx-arm64`. Whether it's universal (both architectures) isn't stated; check with `lipo -info` before relying on it on Apple silicon. |
+
+Its Linux builds are made in Docker on Ubuntu 18, so they need only an old glibc and should load on any current Debian.
+
+Meep can package them. `dotnet publish` for a runtime identifier copies that platform's `runtimes/<rid>/native` files beside the app, and a publish for no particular platform keeps the whole `runtimes` folder and picks the right one when it starts. A release built per platform carries one small library (a few hundred KB). Two gaps, each simple to fill by building Lua ourselves (about 30 C files, no dependencies) and shipping the result under the same folder name:
+
+- 32-bit Raspberry Pi OS, if Meep is to run there (Q337);
+- the Mac, if KeraLua's build turns out not to be universal.
+
+The alternative is a Lua written in C#, such as Lua-CSharp, which needs no native library at all and runs wherever .NET does, at some cost in speed and maturity (Q337).
+
+### Other languages, later
+
+- **C# is dropped (Q334).** Roslyn would be the fastest, but C# can reach reflection, get round `Demand`, forge a `VerifiedMessage`, and ignore `#holds`, so none of the gates below would hold it. It can come back later, most likely in a worker process with the operating system's sandbox.
+- **JavaScript through Jint** (C#, with limits on memory, time, recursion and statements built in) and **WebAssembly through Wasmtime** (compiled close to native speed, metered by "fuel") would fit the same gates (Q343).
+
+## Permissions
+
+Three gates. The answers to Q333–Q336 are built into what follows.
+
+### 1. May this pipeline run scripts in this language?
+
+- `meep.scripts.run` is scoped by language (Q333): `meep.scripts.run:lua`, and later `:js` or `:wasm`. A pipeline's own credential holds the unscoped name, which covers every language. `#holds "meep.scripts.run:lua"` narrows it, and `#holds` without it gives it up.
+- Checked when the pipeline is built, for each language its scripts use, as a gated source is. Following Q319, a running script verb is checked again when the trust store or `#holds` changes, and one that no longer passes stops.
+- A fixed `[RequiresPermission(MeepPermissions.ScriptsRun)]`, as the contract in `writing-verbs.md` has it today, would refuse a pipeline that holds only `meep.scripts.run:lua`: phase 6 found a scoped holding doesn't cover the plain name. So the scripted verbs check in code, with `Demand(MeepPermissions.ScriptsRun, message, language)`, and carry `[ChecksPermission]` so `meep lsp` shows it. The contract changes to say so.
+
+### 2. May this message run this script?
+
+- **By default**, each scripted verb demands `meep.scripts.run:<language>` against each message. Every message from a source descends from the pipeline's verification, so this passes wherever gate 1 did. A message sent in with the daemon's inject holds nothing until its client presents a credential, so it runs no scripts.
+- **The pipeline's author** adds `@permission=Name` and `@proof=…`, on the verb's line or on a named script's header. As Q263 settled, a pipeline can add gates but never remove one.
+- **A named script carries its gate.** `@permission` on a `script` header applies wherever the script is used, as if written on the line of every verb that uses it. A verb's own `@permission` adds to it. So a library can say "only for ReadNotes", and a pipeline using it can't drop that.
+
+### 3. What may the script do?
+
+- A script has no `io`, `os`, `require`, `load` of text or bytecode, `debug`, or `package`. What it can do on the machine goes through a small `meep` table, whose functions check, as Meep's own verbs do, against **the message the script is running for**:
+  - `meep.read(path)` calls `DemandFile(meep.files.read, message, path)`;
+  - later, `meep.fetch(address)` would call `DemandEndpoint(meep.network.send, …)`, and so on.
+- So a script never does more than its message holds, and Meep's folder (Q321) and the `public`/`private` network scopes (Q313) apply to it unchanged.
+- **A script holds nothing unless `holds=` says otherwise (Q335).** What a script may use is what its message holds narrowed by its `holds=`. Without that narrowing, a script under a Listen would hold all of `meep.files.*`, since anonymous requests descend from the pipeline's verification. With it, an inline script, which has no `holds=`, only computes, and a library script's header lists what it needs, as a manifest, which `meep lsp` can show. This is the plan's attenuation idea, done in the host, with no signed caveats needed.
+- `holds=` lists Meep's own permissions, with scopes, as `#holds` does. Anything else is a load error.
+- A refusal is a `PermissionDenied`, made by the runtime, following the verb's error policy and counted as denied, as everywhere else.
+- `msg.holds("ReadNotes")` asks and `meep.demand("ReadNotes")` refuses, for checks a script wants to make itself, as `context.Demand` does in code.
+
+### What scripts can make
+
+- A script returns data (numbers, text, tables), and the verb's host builds the message from it. A script can't name a message type to construct, so the security types, which only verbs make, are out of reach by construction. A script that has a credential's text emits it as text for `Parse`.
+- It can read `Credential`, `Certificate`, `Permission`, `Grant`, `AuthorityKey`, `PipelineCredential` and `VerifiedMessage` among a message's family, through the same read-only view as the message.
+- Its messages descend from the message it ran for, as the contract says.
+
+### Signing, pinning and the cache
+
+- Nothing new is needed. A script is part of the `.meep` text, so the pipeline's signature or pin covers it, and a library's file gets Q320's ownership check, or its own pin.
+- Compiled chunks are cached by a hash of the script's text and language, so the same script in two modules compiles once.
+
+## Limits
+
+- **Time (Q336):** a parameter on each scripted verb, `timeout`, defaulting to 1,000 ms for each run, which a pipeline can set for all its scripts in `defaults`:
+
+  ```
+  defaults
+      script-timeout = 250ms
+  ```
+
+  The verb's own `timeout=` wins over the pipeline's default. Lua's instruction-count hook looks at the clock every few thousand instructions and stops the script when it's over.
+- **Memory:** a custom allocator for each Lua state refuses to grow past a limit, which also stops a single call such as `string.rep("x", 1e10)` that the instruction hook can't interrupt. The default is Q341.
+- Going over a limit is an error that follows the error policy, saying which limit and the script's name and line, not a `PermissionDenied`.
+
+## Order of work
+
+1. The parser: script blocks, indented and fenced, `script` and `library`, the one-line form, `.lua` includes, line mapping, and `meep lsp`'s colouring. Tests that a script's text never reaches the lexer.
+2. The Lua host on KeraLua: the sandboxed environment, loading `.lua` modules, the read-only message view, the chunk cache, limits, and errors mapped to `.meep` lines. Measured on this Mac and strawberry.local.
+3. Gates 1 and 2: `meep.scripts.run:<language>` checked in code, `@permission` on named scripts, `[ChecksPermission]`, and the change to `writing-verbs.md`'s contract.
+4. Gate 3: `holds=` and the `meep` table, starting with `meep.read`.
+5. `Run`, the first scripted verb, then the others you have in mind (Q340).
+6. Packaging: a release per platform with Lua's library, and the gaps from Q337.
+
+## Answered in chat
+
+**Q333.** Scope `meep.scripts.run` by language, or keep it a plain name and add a permission for trusted languages?
+
+**Answer:** Scope by language.
+
+**Q334.** C# can't be held to `#holds`. A separate `meep.scripts.trusted`, only with `--dev` or a plugin signer, or a sandboxed worker process?
+
+**Answer:** Drop C# for now. It can come back if it's needed.
+
+**Q335.** Should a script hold nothing unless `holds=` says otherwise, or whatever its message holds?
+
+**Answer:** Nothing unless `holds=` says otherwise.
+
+**Q336.** Limits as parameters, or as scopes on the permission?
+
+**Answer:** Parameters with defaults, starting at 1,000 ms, which a pipeline can override at the top of its file as it does other defaults.
+
+## Questions
+
+**Q337.** KeraLua has no build for 32-bit Raspberry Pi OS (`linux-arm`). Which?
+- A: Meep doesn't support 32-bit Linux; strawberry.local and current Raspberry Pi OS are 64-bit.
+- B: Build Lua ourselves for `linux-arm` and ship it in the same layout.
+- C: Use a Lua written in C# (such as Lua-CSharp) everywhere, with no native library, at some cost in speed.
+
+I'd do A, and B only if someone needs it.
+
+**Answer:** A.
+
+**Q338.** Script bodies end where the indent falls back. Should Meeplang also take fenced bodies (```` ```lua ```` … ```` ``` ````) for scripts whose strings need text at the left margin? I'd start with indentation only and add fences if one is missed.
+
+**Answer:** Take fenced bodies as well.
+
+**Q339.** `script` and `library` become reserved words at the left margin, as `template` is. Are those the names you want, and is a library a block in a file (`library Conversions`, as above), or the file itself, named by its `#include` (`#include "conversions.meep" as Conversions`)?
+
+**Answer:** Those names are fine. Can the type of file be determined by its extension (`.meep`, `.lua`, etc.)?
+
+**Q340.** Which verbs take scripts? You mentioned planning new ones. The choices I see:
+- A: one verb, such as `Script`, which runs a script for each message and emits what it returns;
+- B: a script anywhere a parameter takes a computed value, as `where = lua'…'` on `Where`, so every verb gains them;
+- C: the new verbs you have in mind, each saying which of its parameters take a script.
+
+B touches every verb and makes the per-message gate apply to modules that aren't otherwise gated, so I'd do C, with A as the first.
+
+**Answer:** C, beginning with `Run` which is the same as your `Script`.
+
+**Q341.** What memory limit should a script have by default? I'd say 16 MB for each Lua state, set the same way as `script-timeout` (`script-memory` in `defaults`, `memory=` on the verb).
+
+**Answer:** Okay, 16 MB.
+
+**Q342.** Should the daemon's settings set a ceiling on `script-timeout` and `script-memory`, so a pipeline from a URL can't ask for an hour and a gigabyte? I'd add one, at 10 s and 256 MB, checked when the pipeline is built.
+
+**Answer:** Yes, with your suggested defaults.
+
+**Q343.** Is a second sandboxed language wanted soon (JavaScript through Jint, or WebAssembly through Wasmtime), or Lua alone until it's been used?
+
+**Answer:** JavaScript and WebAssembly would be the next.
+
+**Q344.** Should a script keep anything between messages? Options:
+- A: nothing: a fresh environment for each run, so each message is handled alone, as Meep's verbs mostly are;
+- B: a `state` table kept for each module, for counters and caches, cleared when the pipeline changes.
+
+A keeps scripts easy to reason about and to run on several threads; B makes some scripts much simpler. I'd start with A.
+
+**Answer:** A.
+
+**Q345.** May a script call a named script? I'd let a named script be called from another as a function in its environment, if both are in the same pipeline or library, with the caller's `holds=` applying to both, so calling a library script never adds to what a script may do.
+
+**Answer:** Yes, with your suggested restrictions.
+
+## After your answers
+
+Added 30 November 2026. How each answer changes the design above. Where the two differ, this section wins.
+
+- **Q337 (A).** Meep supports 64-bit platforms only. Releases carry KeraLua's libraries for Windows x64, x86 and arm64, Linux x64 and arm64, and the Mac. The Mac's library is checked with `lipo -info` when packaging starts; if it isn't universal, we build Lua for the missing architecture.
+- **Q338 (fences too).** A script's body is either indented, as above, or fenced. A fence opens on the line after the header (or after `name = lua:`) with ```` ``` ````, and ends at the next line that is only ```` ``` ```` at the same indent. Inside a fence, indentation means nothing to Meeplang: the closing fence's indent is taken off every line, as C#'s raw strings do, and a line further left keeps what it has. A fence may name its language (```` ```lua ````), which must match the header's if both do, and lets editors highlight it.
+
+  ```
+  script Banner lua
+      ```
+      return [[
+  Meep
+  ]] .. msg.name
+      ```
+  ```
+- **Q339 (`script` and `library`; and by extension).** Yes: an included file can be told apart by its extension. See Q346 for how a `.lua` file becomes a library.
+- **Q340 (C, starting with `Run`).** `Run` runs a script for each message and emits what it returns. Other verbs come later, each saying which of its parameters take a script. Examples above now use `Run`.
+- **Q341 (16 MB).** `memory=` on a scripted verb, `script-memory` in `defaults`, 16 MB unless set.
+- **Q342 (a ceiling, 10 s and 256 MB).** The daemon's settings (`~/.meep/daemon/daemon.meep`, under `defaults`) take `script-timeout-limit` and `script-memory-limit`, which default to 10 s and 256 MB, and `meep run` uses the same defaults. A pipeline asking for more is refused when it's built, saying which limit and where it's set.
+- **Q343.** JavaScript (Jint) and WebAssembly (Wasmtime) are next after Lua, each as a scope of `meep.scripts.run` (`:js`, `:wasm`) behind the same three gates.
+- **Q344 (A).** Each run gets a fresh environment. The compiled chunk is kept, but nothing a script sets survives to the next message, so runs can go on several threads at once, one Lua state each, from a small pool.
+- **Q345 (yes).** A named script can call another named script from the same pipeline or library as a function in its environment. The caller's `holds=` applies to the whole call, so calling a library script never adds to what a script may do; the called script's own `@permission` must also pass, against the same message.
+
+## New questions
+
+**Q346.** How should an included `.lua` file be read? Writing scripts in their own files gets editors' full support for Lua (highlighting, completion, linters), which an embedded script only partly has.
+- A: The file is one named script, named after the file (`fahrenheit.lua` → `Fahrenheit`), its whole text the body.
+- B: The file is a Lua module, as Lua writes them: it returns a table of functions, and each becomes a named script in a library named after the file, or by `as`:
+
+  ```lua
+  -- conversions.lua
+  local M = {}
+  function M.Fahrenheit(msg) return msg.celsius * 9 / 5 + 32 end
+  function M.Kelvin(msg) return msg.celsius + 273.15 end
+  return M
+  ```
+
+  ```
+  #include "conversions.lua" as Conversions holds="meep.files.read:~/data/**" @permission=ReadData
+  ```
+
+  A `.lua` file can't write `holds=` or `@permission` in Meeplang, so they go on the `#include` line and apply to every script in it. Because of Q344, the module's chunk runs afresh for each run, so a value kept at the module's top level doesn't last between messages either.
+- C: Both: a file that returns a table is B, one that returns anything else is A.
+
+I'd do B: it's how Lua people write shared code, and it gives a library several scripts from one file. The same rule would carry to `.js` (a module's exports) and `.wasm` (its exported functions).
+
+**Answer:** B.
+
+**Q347.** Should `#include` of a `.lua` file be pinnable and checked as a `.meep` include is: Q320's ownership check for a file on this machine, and `#sha256=` for one from a URL or Git? I'd say yes, the same in every way, since a script library is as much the pipeline's code as an included `.meep` file.
+
+**Answer:** Yes.
+
+### After these answers
+
+- **Q346 (B).** An included `.lua` file is a Lua module: it returns a table of functions, each a named script in a library named after the file (`conversions.lua` → `Conversions`) or by `as`. `holds=` and `@permission` on the `#include` line apply to every script in it. A file that doesn't return a table of functions is a load error saying so. `.js` and `.wasm` will follow the same rule with their exports.
+- **Q347 (yes).** A `.lua` include is checked exactly as a `.meep` one: Q320's ownership check for a file on this machine, withdrawing the pipeline's credential if it fails, and `#sha256=` for one from a URL or Git. The parser's step in "Order of work" includes reading `.lua` includes, and the Lua host's step loading them.
