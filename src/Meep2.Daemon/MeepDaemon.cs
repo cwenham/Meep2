@@ -1,3 +1,4 @@
+using Meep2.SDK.Modules;
 using System.Collections.Concurrent;
 using System.Reflection;
 using Meep2.Daemon.Subscriptions;
@@ -281,7 +282,7 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
             throw new DaemonException(400, $"Only a file on this machine can be watched, and {address} isn't one.");
         var hosted = Reserve(name ?? address.Name, address, developerMode);
         hosted.Starter = starter;
-        var bootstrap = new PipelineBootstrap(hosted, Log, _trust, _options.MeepNames);
+        var bootstrap = new PipelineBootstrap(hosted, Log, _trust, _options);
         var pipeline = bootstrap.Build(text, _options.Catalog, ((ISubscriptionHost)this).Identity.Id);
         hosted.Bootstrap = pipeline;
         hosted.Finished = Task.Run(() => RunBootstrapAsync(hosted, bootstrap, pipeline), CancellationToken.None);

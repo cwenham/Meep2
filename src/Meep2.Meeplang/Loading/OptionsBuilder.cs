@@ -1,3 +1,4 @@
+using Meep2.SDK.Modules;
 using Meep2.Meeplang.Compilation;
 using Meep2.Meeplang.Parsing;
 using Meep2.Meeplang.Syntax;
@@ -14,7 +15,7 @@ namespace Meep2.Meeplang.Loading;
 /// <param name="diagnostics">Where mistakes are reported.</param>
 internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnostics)
 {
-    private static readonly string[] s_defaults = ["buffer", "expires", "on-error", "keep-finished"];
+    private static readonly string[] s_defaults = ["buffer", "expires", "on-error", "keep-finished", "script-timeout", "script-memory"];
     private static readonly string[] s_modifiers = ["buffer", "bypass", "errors", "no-errors", "expires", "accept-expired", "on-error", "permission", "proof"];
 
     /// <summary>The pipeline's constants, included files' first, so the pipeline's own can't be redeclared by them unnoticed.</summary>
@@ -55,7 +56,34 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
             options = options with { Permissions = [.. syntax.Permissions.Select(p => p.Permission)] };
         if (syntax.Holds is { } holds)
             options = options with { Holds = [.. holds.SelectMany(h => h.Permissions)] };
+        if (options.ScriptLimits.WhyNot(options.ScriptCeiling) is { } tooMuch
+            && syntax.Defaults.LastOrDefault(s => s.Name is "script-timeout" or "script-memory") is { } asked)
+        {
+            diagnostics.Error(tooMuch, asked.Value.Span);
+        }
         return options;
+    }
+
+    /// <summary>A script's time limit, a duration longer than zero, as <c>script-timeout</c> and <c>timeout=</c> take; or null, having said why.</summary>
+    public static TimeSpan? ScriptTimeout(ExpressionSyntax value, Diagnostics diagnostics)
+    {
+        if (!TryConstant(value, diagnostics, out var result))
+            return null;
+        if (result is TimeSpan timeout && timeout > TimeSpan.Zero)
+            return timeout;
+        diagnostics.Error("A script's time limit is a duration longer than zero, as in 250ms or 2s.", value.Span);
+        return null;
+    }
+
+    /// <summary>A script's memory limit in bytes, as <c>script-memory</c> and <c>memory=</c> take; or null, having said why.</summary>
+    public static long? ScriptMemory(ExpressionSyntax value, Diagnostics diagnostics)
+    {
+        if (!TryConstant(value, diagnostics, out var result))
+            return null;
+        if (result is not null && Dynamic.TryConvert(result, typeof(long), out var converted) && converted is long bytes && bytes >= ScriptLimits.LeastMemory)
+            return bytes;
+        diagnostics.Error($"A script's memory limit is a number of bytes, at least {ScriptLimits.LeastMemory:N0} (1 MB), as in 32 * 1024 * 1024.", value.Span);
+        return null;
     }
 
     /// <summary>A module's options, from its modifiers and from which message types its expressions fit.</summary>
@@ -153,6 +181,14 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
             case "keep-finished":
                 return Lifetime(setting.Value, "keep-finished = 24h", allowZero: true) is { } keep
                     ? options with { KeepFinished = keep == Timeout.InfiniteTimeSpan ? TimeSpan.Zero : keep }
+                    : options;
+            case "script-timeout":
+                return ScriptTimeout(setting.Value, diagnostics) is { } timeout
+                    ? options with { ScriptLimits = options.ScriptLimits with { Timeout = timeout } }
+                    : options;
+            case "script-memory":
+                return ScriptMemory(setting.Value, diagnostics) is { } memory
+                    ? options with { ScriptLimits = options.ScriptLimits with { Memory = memory } }
                     : options;
             default:
                 diagnostics.Error($"There's no default called {setting.Name}." + Suggestions.For(setting.Name, s_defaults), setting.NameSpan);

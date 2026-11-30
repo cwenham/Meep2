@@ -1,3 +1,4 @@
+using Meep2.SDK.Modules;
 using Meep2.Meeplang;
 using Meep2.Meeplang.Syntax;
 
@@ -109,8 +110,18 @@ internal sealed class DaemonConfigReader(string file, string folder)
             case "client-certificate":
                 Problem(setting.Span, "client-certificate is none, optional or required: whether clients connecting to listen must show a certificate from a root in the trust store (mutual TLS).");
                 return config;
+            case "script-timeout-limit" when setting.Value is TimeSpan timeout && timeout > TimeSpan.Zero:
+                return config with { ScriptCeiling = config.ScriptCeiling with { Timeout = timeout } };
+            case "script-timeout-limit":
+                Problem(setting.Span, "script-timeout-limit is the longest any pipeline's script may run for each message, a duration, as in 10s.");
+                return config;
+            case "script-memory-limit" when setting.Value is decimal bytes && bytes == decimal.Truncate(bytes) && bytes >= ScriptLimits.LeastMemory && bytes <= long.MaxValue:
+                return config with { ScriptCeiling = config.ScriptCeiling with { Memory = (long)bytes } };
+            case "script-memory-limit":
+                Problem(setting.Span, $"script-memory-limit is the most memory any pipeline's script may use, in bytes, at least {ScriptLimits.LeastMemory:N0}, as in 256 * 1024 * 1024.");
+                return config;
             default:
-                Problem(setting.Span, $"The daemon has no setting called {name}. Its settings are otlp, sample, meep-hosts, meep-host-public, meep-names, listen, certificate, key and client-certificate.");
+                Problem(setting.Span, $"The daemon has no setting called {name}. Its settings are otlp, sample, meep-hosts, meep-host-public, meep-names, listen, certificate, key, client-certificate, script-timeout-limit and script-memory-limit.");
                 return config;
         }
     }

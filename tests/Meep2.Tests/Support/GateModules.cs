@@ -86,3 +86,18 @@ public sealed record CalcParameters
     [Positional]
     public required EmbeddedScript Script { get; init; }
 }
+
+/// <summary>Keeps every script it's given, so a test can see what became of them once the pipeline finished.</summary>
+[Verb("KeepScript")]
+[EmitsInput]
+public sealed class KeepScript(CalcParameters parameters) : AInflection<Message>
+{
+    public static readonly System.Collections.Concurrent.ConcurrentBag<EmbeddedScript> Kept = [];
+
+    protected override ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
+    {
+        Kept.Add(parameters.Script);
+        context.Emit(message);
+        return ValueTask.CompletedTask;
+    }
+}

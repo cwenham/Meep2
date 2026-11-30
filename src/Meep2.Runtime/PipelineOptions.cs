@@ -1,3 +1,4 @@
+using Meep2.SDK.Modules;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Security;
 using Meep2.Security;
@@ -15,6 +16,18 @@ public sealed record PipelineOptions
     /// Provisional until benchmarks suggest a better default.
     /// </summary>
     public int BufferSize { get; init; } = 1024;
+
+    /// <summary>
+    /// How long a script embedded in the pipeline may run for each message, and how much memory it may use, unless the
+    /// module that runs it says otherwise. Meeplang's <c>script-timeout</c> and <c>script-memory</c> under <c>defaults</c>.
+    /// </summary>
+    public ScriptLimits ScriptLimits { get; init; } = ScriptLimits.Default;
+
+    /// <summary>
+    /// The most the pipeline's scripts may ask for, set by whoever runs it, such as the daemon's
+    /// <c>script-timeout-limit</c> and <c>script-memory-limit</c> (Q342). A pipeline that asks for more doesn't load.
+    /// </summary>
+    public ScriptLimits ScriptCeiling { get; init; } = ScriptLimits.Ceiling;
 
     /// <summary>
     /// After the pipeline is asked to stop, how long messages already in it get to finish. After that, modules are

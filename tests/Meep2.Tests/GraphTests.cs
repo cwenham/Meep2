@@ -313,6 +313,7 @@ public class GraphTests
             ["Learn"] = VerbRole.Step,
             ["Listen"] = VerbRole.Inlet,
             ["Read"] = VerbRole.Source,
+            ["Run"] = VerbRole.Step,
             ["Save"] = VerbRole.Outlet,
             ["Send"] = VerbRole.Outlet,
             ["Tap"] = VerbRole.Tap,

@@ -493,3 +493,39 @@ Added 30 November 2026, still on `scripts-holds`. The whole suite passes, 1037 o
 - **`Racing` and `Reaching` moved** from `Meep2.Modules` to `Meep2.Shared`, which now references the SDK, so `meep.fetch` connects exactly as Fetch, Send and the daemon's client do rather than through a copy.
 - **`DemandEndpoint` takes an `Attenuation`** too. The addresses a connection may reach are those both the message and the attenuation allow: a script holding `meep.network.send:public` connects only to public addresses, even for a message that may send anywhere.
 - **`meep.fetch` blocks in .NET**, where the time limit's hook can't run, so it's given only the time the script has left; running out is the script's timeout. Its body is held to the memory the script has left, as `meep.read`'s is.
+
+## Step 5: Run, limits, and closing scripts
+
+Built 30 November 2026 on `scripts-run`, from `scripts-holds`. The whole suite passes but for `Listen_takes_https_with_a_certificate`, the known flaky test, which failed once and passes on its own; 6 tests are new (`RunTests`), and the build has no warnings. `verbs.md` has a new section, Scripts, on `Run`, the `meep` library, the defaults and the daemon's ceilings.
+
+### What was built
+
+- **`Run`** (`Meep2.Modules`): runs a script for each message and emits what it returns. The message it was given is passed on as it is; text, numbers, booleans, lists and tables become a `JsonMessage`; `nil` emits nothing, so `Run` filters as well as computes. Another message, or one inside a table, or an object that isn't data, is an error.
+- **`holds=`, `timeout=` and `memory=` on a module's line** (Q352, Q336): any verb that takes an `EmbeddedScript` takes them for its script, unless its own parameters have those names. `holds=` is for a script written on the line; a named script has its own, and giving it another is an error.
+- **Limits** (Q336, Q341, Q342):
+  - `ScriptLimits` moved from `Meep2.Scripting` to the SDK, so `PipelineOptions` can carry them: `ScriptLimits` (the pipeline's, from `script-timeout` and `script-memory` under `defaults`) and `ScriptCeiling` (the most they may be, set by whoever runs the pipeline).
+  - The daemon's settings take `script-timeout-limit` and `script-memory-limit`; `meep run` uses the defaults, 10 s and 256 MB.
+  - A limit above the ceiling, or memory below 1 MB, is a load error where it's written: "A script may run for at most 10 s on this machine, not 60 s."
+  - A named script a module runs with other limits is compiled again for it; the pipeline's own compile is shared by every module that uses the defaults.
+- **Closing scripts** (Q351): `PipelineBuilder.Owns(resource)` gives the pipeline what its modules use, to dispose of when it finishes. The loader hands it every script it compiled. It's held weakly, so a script a live change leaves unused is closed by its finalizer, and each Lua state tells the collector about its native memory (`GC.AddMemoryPressure`) so that happens before memory runs short.
+
+### Decisions I made while building
+
+- **Disposed when the pipeline finishes, not when a module goes.** A module kept across a live change can carry on with its old parameters while taking a new spec, so disposing scripts by spec could close one still running. Finishing is the one moment nothing can be using them; between, the collector knows what's unused.
+- **Memory in bytes**, as Listen's `max-size` is, and since settings are expressions, `script-memory = 32 * 1024 * 1024` reads plainly.
+- **A script written on a module's line is named after the module and the parameter**, as in "Calc's script, at notes.meep line 5", and refusals say "Inline's script holds none of Meep's permissions", using the module's `as` name when it has one.
+- **`PipelineBootstrap` takes the daemon's options** rather than one more argument for each setting it passes on to pipelines (now the names it answers to and the script ceilings).
+
+### Found in passing
+
+- **`meep lsp` compiles scripts on each edit**, since drafts are defined as pipelines are, and a script file's top level runs once to list its functions. That's what lets the editor show a script's mistakes, and it's sandboxed and limited like any run; the states it makes are closed by finalizers.
+
+### New questions
+
+**Q354.** Step 1 left `meep lsp` offering Meeplang's completions inside a script's lines, and the VS Code grammar not colouring them as Lua. Should I do those next: no Meeplang completions or hovers inside scripts, and the grammar embedding `source.lua` for indented and fenced bodies and `lua'…'`? I'd do it before another language, as it's what anyone writing scripts sees first.
+
+**Answer:**
+
+**Q355.** Q343 put JavaScript and WebAssembly next. Which first? I'd do JavaScript through Jint first: it's C#, so there's no native library, and its own limits on time, memory, recursion and statements fit the gates as they are. WebAssembly needs Wasmtime's native library and a way to compile scripts written inline, which is a bigger design.
+
+**Answer:**

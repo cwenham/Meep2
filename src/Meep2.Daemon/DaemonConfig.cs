@@ -1,3 +1,4 @@
+using Meep2.SDK.Modules;
 using System.Globalization;
 using Meep2.Meeplang;
 using Meep2.Meeplang.Parsing;
@@ -51,6 +52,9 @@ public sealed record DaemonConfig
 
     /// <summary>The names this host answers to besides its own, each a host or <c>host:port</c> (Q282).</summary>
     public IReadOnlyList<string> MeepNames { get; init; } = [];
+
+    /// <summary>The most a pipeline's scripts may ask for: <c>script-timeout-limit</c> and <c>script-memory-limit</c> (Q342).</summary>
+    public ScriptLimits ScriptCeiling { get; init; } = ScriptLimits.Ceiling;
 
     /// <summary>An https:// address for the API to take clients from other machines, or null for the local socket alone.</summary>
     public string? Listen { get; init; }

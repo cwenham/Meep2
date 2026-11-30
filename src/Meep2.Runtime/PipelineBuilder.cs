@@ -134,10 +134,23 @@ public sealed class PipelineBuilder
     }
 
     /// <summary>Makes a pipeline that's ready to run. The builder can be used again afterwards.</summary>
-    public Pipeline Build() => new(Name, Options, [.. _specs], [.. _connections]);
+    public Pipeline Build() => new(Name, Options, [.. _specs], [.. _connections], [.. _resources]);
+
+    /// <summary>
+    /// Gives the pipeline something its modules use, such as a compiled script, to dispose of when it finishes, if
+    /// nothing has let go of it first. It's held weakly: one a live change leaves unused is left to its finalizer.
+    /// </summary>
+    public PipelineBuilder Owns(IDisposable resource)
+    {
+        ArgumentNullException.ThrowIfNull(resource);
+        _resources.Add(resource);
+        return this;
+    }
+
+    private readonly List<IDisposable> _resources = [];
 
     /// <summary>What the builder has so far, for changing a running pipeline into it.</summary>
-    internal PipelineDefinition Definition() => new(Name, Options, [.. _specs], [.. _connections]);
+    internal PipelineDefinition Definition() => new(Name, Options, [.. _specs], [.. _connections], [.. _resources]);
 
     private static InflectionSpec Spec(ModuleInfo info, VerbInflection inflection) =>
         new(info, inflection.Create, inflection.WhyNot) { Parameters = inflection.Parameters, Reconfigure = inflection.Reconfigure };

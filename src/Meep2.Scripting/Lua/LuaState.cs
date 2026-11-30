@@ -34,6 +34,9 @@ internal sealed unsafe class LuaState : IDisposable
 {
     private static readonly byte[] s_sandbox = ReadSandbox();
 
+    // About what a state with the sandbox and a small script holds in native memory, which the collector can't see.
+    private const long NativePressure = 256 * 1024;
+
     private readonly Allowance _allowance;
     private readonly GCHandle _allowanceHandle;
     private readonly GCHandle _self;
@@ -67,6 +70,7 @@ internal sealed unsafe class LuaState : IDisposable
         _state = lua_newstate(&Allocate, GCHandle.ToIntPtr(_allowanceHandle));
         if (_state == 0)
             throw new OutOfMemoryException("Lua couldn't make a state.");
+        GC.AddMemoryPressure(NativePressure); // so the collector finalizes states nothing uses before memory runs short
         try
         {
             Open();
@@ -147,6 +151,7 @@ internal sealed unsafe class LuaState : IDisposable
             _allowance.Strict = false;
             lua_close(_state);
             _state = 0;
+            GC.RemoveMemoryPressure(NativePressure);
         }
         if (_self.IsAllocated)
             _self.Free();

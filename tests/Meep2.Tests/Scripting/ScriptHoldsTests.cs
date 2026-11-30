@@ -49,7 +49,7 @@ public class ScriptHoldsTests
             """);
 
         await Assert.That(Denial(run, "InlineRefused").Needed.Single()).IsEqualTo(PermissionName.Parse("meep.files.read"));
-        await Assert.That(Denial(run, "InlineRefused").Reasons.Single()).StartsWith("script holds none of Meep's permissions, so it can't use meep.files.read on");
+        await Assert.That(Denial(run, "InlineRefused").Reasons.Single()).StartsWith("Inline's script holds none of Meep's permissions, so it can't use meep.files.read on");
         await Assert.That(Denial(run).Reasons.Single()).StartsWith($"Narrow holds only meep.files.read:{folder.Path}/**, which doesn't allow meep.files.read on");
     }
 
