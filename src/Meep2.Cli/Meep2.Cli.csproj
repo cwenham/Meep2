@@ -24,6 +24,7 @@
   <ItemGroup>
     <!-- The licences of what releases include, such as Lua's, beside the meep command. -->
     <None Include="..\..\THIRD-PARTY-NOTICES.md" Link="THIRD-PARTY-NOTICES.md" CopyToPublishDirectory="PreserveNewest" CopyToOutputDirectory="Never" />
+    <None Include="..\..\licenses\*" Link="licenses\%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" CopyToOutputDirectory="Never" />
   </ItemGroup>
 
   <!--

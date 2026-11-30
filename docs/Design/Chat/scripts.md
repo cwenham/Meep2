@@ -569,8 +569,13 @@ On both machines, `meep run` of a pipeline that reads a file and `Run`s a named 
 
 **Q356.** `THIRD-PARTY-NOTICES.md` lists only what scripts brought in. Meep's releases also include BouncyCastle (MIT), LibGit2Sharp (MIT) with libgit2's native library (GPL 2 with a linking exception, which allows shipping it unchanged with Meep), NuGet's client libraries and OpenTelemetry (both Apache 2.0, which asks for their NOTICE files too), and .NET's own runtime in a self-contained publish (MIT). Shall I fill in the rest, as a small task of its own? I'd do it before Meep's first release, from each package's own licence file.
 
-**Answer:**
+**Answer:** Yes.
 
 **Q357.** Should Meep have a release process in the repository: a script, or a GitHub Actions workflow, that publishes `meep` for the six platforms, zips each with its SHA-256, and runs the test suite on Linux, the Mac and Windows first? It would be the first time Meep's tests run on Windows, which none of its work has yet. I'd write the workflow when you're ready to make a first release, since it's also where signing `meep` itself, as plugins are signed, would go.
 
-**Answer:**
+**Answer:** Okay, wait until the first release.
+
+### After these answers
+
+- **Q356 (yes).** `THIRD-PARTY-NOTICES.md` now lists everything a release includes, with its version, copyright and licence, and the `licenses` folder holds each licence and notices file, copied unchanged from its package (and .NET's from the SDK). Both go beside `meep` in every publish. libgit2's native library is the one under the GPL (version 2, with a linking exception that allows shipping it unchanged beside Meep).
+- **Q357 (at the first release).** The release workflow waits until then.

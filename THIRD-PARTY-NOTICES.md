@@ -1,27 +1,19 @@
 # Third-party notices
 
-Meep's releases include the software below, under the licences that follow. This file lists what Meep's embedded scripts brought in; other dependencies are to be added (see `docs/Design/Chat/scripts.md`, Q356).
+Meep's releases include the software below. Each is used under its own licence, whose text is in the `licenses` folder beside this file. Versions are those Meep 2 builds with as of 30 November 2026 (`Directory.Packages.props`).
 
-## Lua 5.4
+| Software | Version | Copyright | Licence | Text |
+|---|---|---|---|---|
+| Lua (native library, built by KeraLua) | 5.4.9 | Lua.org, PUC-Rio | MIT | `licenses/Lua.txt` |
+| KeraLua | 1.4.11 | Vinicius Jarina | MIT | `licenses/KeraLua.txt` |
+| BouncyCastle.Cryptography | 2.7.0 | The Legion of the Bouncy Castle Inc. | MIT | `licenses/BouncyCastle.md` |
+| LibGit2Sharp | 0.32.0 | LibGit2Sharp contributors | MIT | `licenses/LibGit2Sharp.md` |
+| libgit2 (native library, from LibGit2Sharp.NativeBinaries 2.0.324) | | the libgit2 contributors | GPL 2 with a linking exception, and the licences of the code it includes | `licenses/libgit2.txt` |
+| NuGet.Protocol, NuGet.Packaging, NuGet.Configuration, NuGet.Common, NuGet.Frameworks, NuGet.Versioning | 7.9.0 | Microsoft Corporation | Apache 2.0 | `licenses/Apache-2.0.txt` |
+| Newtonsoft.Json (used by NuGet's libraries) | 13.0.3 | James Newton-King | MIT | `licenses/Newtonsoft.Json.md` |
+| OpenTelemetry, OpenTelemetry.Api, OpenTelemetry.Api.ProviderBuilderExtensions, OpenTelemetry.Exporter.OpenTelemetryProtocol | 1.20.1 | The OpenTelemetry Authors | Apache 2.0, with its own notices | `licenses/Apache-2.0.txt`, `licenses/OpenTelemetry-notices.txt` |
+| .NET's runtime and libraries, in a self-contained publish, and Microsoft.Extensions.* and System.Security.Cryptography.* packages | 11.0 / 10.0 | .NET Foundation and Contributors, Microsoft Corporation | MIT, with .NET's own notices | `licenses/dotnet.txt`, `licenses/dotnet-notices.txt` |
 
-The Lua interpreter's native library (`lua54.dll`, `liblua54.so`, `liblua54.dylib`), as built and packaged by KeraLua.
+libgit2's licence is the GPL, version 2, with an exception that lets it be linked with and shipped beside other programs, Meep among them, unchanged; `licenses/libgit2.txt` gives its terms in full, and those of the code libgit2 includes.
 
-Copyright © 1994–2026 Lua.org, PUC-Rio. <https://www.lua.org/license.html>
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
-## KeraLua 1.4.11
-
-<https://github.com/NLua/KeraLua>
-
-Copyright (c) 2019 Vinicius Jarina
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+When a dependency is added or its version changes, update this table, and copy its licence and any notices file from its package into `licenses`.
