@@ -705,6 +705,29 @@ public class GateTests
     /// A trust store with ReadNotes, WriteNotes and Other defined, and alice's credential holding some of them, which
     /// she may use without proof, in a file.
     /// </summary>
+    [Test]
+    public async Task A_named_scripts_own_gate_lets_a_verified_message_run_it_and_refuses_one_without()
+    {
+        Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
+        using var lab = await GateLab.CreateAsync("ReadNotes");
+
+        var run = await TestRun.Start($"""
+            script Shout lua @permission=ReadNotes
+                return string.upper(msg.Text or "verified")
+            Read "{lab.File}"
+                Verify bearer=true
+                    Calc Shout
+                        Sink as Shouted
+            Numbers to=1
+                Calc Shout as Anonymous
+                    Sink as Refused @errors
+            """, trust: TrustStoreSource.Of(lab.Store()));
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(run.At("Shouted").Single().ToText()).IsEqualTo("VERIFIED");
+        await Assert.That(Denials(run, "Refused").Single().Needed).IsEquivalentTo([Name("ReadNotes")]);
+    }
+
     private sealed class GateLab : IDisposable
     {
         private GateLab(VerifyLab lab, Credential credential, string file)

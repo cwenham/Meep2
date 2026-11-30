@@ -18,6 +18,9 @@ internal sealed class BoundParameters
     /// <summary>Parameters worked out for each message, for checking and for deciding which types skip the module.</summary>
     public List<ICheckedComputed> Computed { get; } = [];
 
+    /// <summary>The scripts its parameters take, whose gates the module carries.</summary>
+    public List<ScriptUse> Scripts { get; } = [];
+
     /// <summary>Modules named by <see cref="ModuleReference"/> parameters, which feed this one.</summary>
     public List<(string Name, SourceSpan Span)> References { get; } = [];
 
@@ -29,7 +32,7 @@ internal sealed class BoundParameters
 /// under it. Parameter names match the record's properties ignoring case and hyphens, so <c>max-size</c> sets
 /// <c>MaxSize</c>.
 /// </summary>
-internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostics, PipelineSyntax pipeline, ModuleRegistry registry)
+internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostics, PipelineSyntax pipeline, ModuleRegistry registry, ScriptCatalog scripts)
 {
     public BoundParameters Bind(ModuleSyntax module, ModuleRegistration registration)
     {
@@ -176,6 +179,13 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
 
         if (type == typeof(Book))
             return FindBook(syntax, name);
+
+        if (type == typeof(EmbeddedScript))
+        {
+            var use = scripts.Resolve(syntax, name);
+            result.Scripts.Add(use);
+            return use.Script;
+        }
 
         if (type.IsEnum)
         {

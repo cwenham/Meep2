@@ -1,3 +1,4 @@
+using Meep2.Scripting;
 using Meep2.Meeplang.Compilation;
 using Meep2.Meeplang.Parsing;
 using Meep2.Meeplang.Syntax;
@@ -40,9 +41,10 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         CheckNames();
 
         var scope = Scope(constants);
+        var scripts = new ScriptCatalog(syntax, diagnostics, ScriptLimits.Default);
         foreach (var node in _ordered)
         {
-            _verbs.Bind(node, scope);
+            _verbs.Bind(node, scope, scripts);
             node.Options = _options.For(node);
         }
         if (diagnostics.HasErrors)

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Meep2.Scripting.Lua;
 using Meep2.SDK.Messages;
+using Meep2.SDK.Modules;
 
 namespace Meep2.Scripting;
 
@@ -15,7 +16,7 @@ namespace Meep2.Scripting;
 /// var fahrenheit = script.Run(message);
 /// </code>
 /// </example>
-public sealed class LuaScript : IDisposable
+public sealed class LuaScript : EmbeddedScript, IDisposable
 {
     private readonly ConcurrentBag<LuaState> _idle = [];
     private bool _disposed;
@@ -26,6 +27,12 @@ public sealed class LuaScript : IDisposable
         Limits = limits;
         Function = function;
     }
+
+    /// <inheritdoc/>
+    public override string Name => Function is null ? Source.Name : $"{Source.Name}.{Function}";
+
+    /// <inheritdoc/>
+    public override string Language => "lua";
 
     /// <summary>The script's text and where it's written.</summary>
     public ScriptSource Source { get; }
@@ -66,7 +73,7 @@ public sealed class LuaScript : IDisposable
     /// for one), text, a list, a dictionary with text keys, or a value from the message itself.
     /// </summary>
     /// <exception cref="ScriptException">It raised an error, ran out of time or memory, or returned something that can't go in a message.</exception>
-    public object? Run(Message? message)
+    public override object? Run(Message? message)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var state = _idle.TryTake(out var idle) ? idle : new LuaState(Source, Limits, Function);

@@ -48,10 +48,10 @@ internal sealed class VerbResolver(ModuleRegistry registry, PipelineSyntax synta
     /// Fills in parameters for each inflection the line could mean. Inflections whose parameters records don't fit
     /// the line are left out, and so are ones whose parameters refuse what the line asks (Q22).
     /// </summary>
-    public void Bind(LoadNode node, CompileScope scope)
+    public void Bind(LoadNode node, CompileScope scope, ScriptCatalog scripts)
     {
         var groups = node.Registrations.GroupBy(r => r.ParametersType).ToList();
-        if (!(groups.Count == 1 ? BindOne(node, groups[0], scope) : BindEach(node, groups, scope)))
+        if (!(groups.Count == 1 ? BindOne(node, groups[0], scope, scripts) : BindEach(node, groups, scope, scripts)))
             return;
         ChooseByParameters(node);
         if (node.Registration.IsSource && node.Candidates.Count > 1)
@@ -153,9 +153,9 @@ internal sealed class VerbResolver(ModuleRegistry registry, PipelineSyntax synta
     }
 
     // Inflections that share one parameters record: bound once, with mistakes reported. False if it didn't bind.
-    private bool BindOne(LoadNode node, IGrouping<Type?, ModuleRegistration> group, CompileScope scope)
+    private bool BindOne(LoadNode node, IGrouping<Type?, ModuleRegistration> group, CompileScope scope, ScriptCatalog scripts)
     {
-        var bound = new ParameterBinder(scope, diagnostics, syntax, registry).Bind(node.Syntax, group.First());
+        var bound = new ParameterBinder(scope, diagnostics, syntax, registry, scripts).Bind(node.Syntax, group.First());
         if (bound.Failed)
             return false;
         foreach (var registration in group)
@@ -165,13 +165,13 @@ internal sealed class VerbResolver(ModuleRegistry registry, PipelineSyntax synta
 
     // Inflections with several parameters records: each bound, keeping those the line fits. If it fits none, the
     // problems with the closest are reported, and it's false.
-    private bool BindEach(LoadNode node, List<IGrouping<Type?, ModuleRegistration>> groups, CompileScope scope)
+    private bool BindEach(LoadNode node, List<IGrouping<Type?, ModuleRegistration>> groups, CompileScope scope, ScriptCatalog scripts)
     {
         var attempts = new List<Diagnostics>();
         foreach (var group in groups)
         {
             var problems = new Diagnostics(syntax.Source.Path);
-            var bound = new ParameterBinder(scope, problems, syntax, registry).Bind(node.Syntax, group.First());
+            var bound = new ParameterBinder(scope, problems, syntax, registry, scripts).Bind(node.Syntax, group.First());
             attempts.Add(problems);
             if (bound.Failed)
                 continue;

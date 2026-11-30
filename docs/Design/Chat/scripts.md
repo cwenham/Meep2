@@ -408,3 +408,39 @@ I'd do A: a script's cost is dominated by reading members and setting up each ru
 **Q349.** Should a view keep what it has read, in a Lua table, so a second read of the same member stays in Lua? It would make a script that reads `msg.x` in a loop much faster, at the cost of a table for each view a run reads more than once. I'd do it with the `Run` verb (step 5), where real scripts will show whether it's needed.
 
 **Answer:** Leave for step 5.
+
+## Step 3: gates
+
+Built 30 November 2026 on `scripts-gates`, from `scripts-host`. The whole suite passes but for `Listen_takes_https_with_a_certificate`, which failed in two full runs and passed on its own; it failed in one of two full runs on step 2's commit too, and on `main` before the permissions work, so it's the known flaky test, not this step. 8 tests are new (`ScriptGateTests`, and one in `GateTests`), and the build has no warnings.
+
+### What was built
+
+- **`EmbeddedScript`** in the SDK: what a verb takes as a parameter to run a script, with `Name`, `Language` and `Run(message)`. `LuaScript` is one. (Named so, not `Script`, which clashed with the tests' own helper and would with plugins' names.)
+- **Binding.** A parameter of type `EmbeddedScript` takes a script written under it (`script = lua:`), on one line (`lua'…'`), or named (`Triple`, `Maths.Square`, `Conversions.Double` for a script file's function). `ScriptCatalog` holds a pipeline's named scripts, from its own file and every file it includes, compiled when the pipeline loads, used or not, so their mistakes are reported then, at the line of the file they're on. A script file's functions are found by running it once, sandboxed (Q350). Errors: no such script, with a suggestion; a value that isn't a script; a script that doesn't compile.
+- **Gate 2** is the module's own gate. A module that takes a script gets `meep.scripts.run:<language>` among its `@permission`s, and a named script's `@permission` and `@proof` too, as if written on its line. So the runtime's gate checks every message, refuses with a `PermissionDenied` that follows the error policy, counts and traces it, and `meep lsp` and the graph's lock show it, as for any gate. A pipeline's own credential holding `meep.scripts.run`, or `meep.scripts.run:lua`, covers it.
+- **Gate 1**: a module whose gates include `meep.scripts.run` can't start unless the pipeline's own credential holds it for the language, so `#holds meep.files.read` stops a pipeline with a Lua script from starting: "Calc #2 can't start: it runs scripts, which needs meep.scripts.run:lua, and the pipeline doesn't hold it."
+- **`writing-verbs.md`**'s contract for scripts is rewritten for `EmbeddedScript`: the verb checks nothing itself, calls `Run(message)` with the message it's handling, and lets a failure throw, which the runtime makes an error of.
+
+### Decisions I made while building
+
+- **Gate 2 is declared, not checked in each verb's code.** The design said scripted verbs would `Demand` `meep.scripts.run:<language>`, since phase 6 found a fixed `[RequiresPermission]` on a plain name refuses scoped holdings. But the gate needs the scoped name, `meep.scripts.run:lua`, which both `meep.scripts.run` and `meep.scripts.run:lua` cover, so a gate works. Declared, it applies to any verb that takes a script, a plugin's too, is counted and traced, and shows in tools, and no verb can forget it. `[ChecksPermission]` isn't needed for it.
+- **Gate 1 isn't checked again when the store changes.** Every message descends from the pipeline's own verification, so when the pipeline stops holding `meep.scripts.run`, gate 2 refuses every message at once. Only the start needs a check of its own, so a pipeline that could never run its scripts doesn't start.
+- **A script and a constant may share a name**: the parameter's type says which is meant.
+- **Limits are the defaults** (1 s, 16 MB) until step 5 adds `script-timeout` and `script-memory` under `defaults`, the daemon's ceilings, and the verb's own.
+
+### Not done in this step
+
+- **Closing Lua states.** Nothing tells a pipeline's scripts it has stopped, so their Lua states are closed by finalizers when the modules holding them are collected (Q351).
+- **The `Run` verb**, step 5. The tests use a verb of their own, `Calc`.
+
+### New questions
+
+**Q350.** A script file's functions are found when the pipeline loads by running the file once, in the sandbox and within its limits, so `Conversions.Missing` is reported then. That runs a file's top level before gate 1 has checked the pipeline may run Lua at all. Keep it, or don't run it at load, and report a missing function when a message first reaches it?
+
+I'd keep it: it's sandboxed and limited like any run, and reporting mistakes when a pipeline loads is worth more than the difference.
+
+**Answer:**
+
+**Q351.** Should a pipeline close the scripts its modules use when it stops, rather than leaving it to finalizers? I'd let the loader hand them to the pipeline to dispose of when it finishes, and to a live change to dispose of those it no longer uses, with `Run` in step 5.
+
+**Answer:**

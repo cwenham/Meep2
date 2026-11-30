@@ -69,12 +69,27 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
             else
                 options = With(options, node, modifier);
         }
+        options = WithScripts(options, node);
         if (options.Proofs.Count > 0 && options.Permissions.Count == 0 && node.Registration.RequiredPermissions.Count == 0
             && node.Syntax.Modifiers.FirstOrDefault(m => m.Name == "proof") is { } proof)
         {
             diagnostics.Error($"@proof says how a gate's credentials must be proven, but {node.Syntax.Verb} isn't a gate: give it @permission too.", proof.Span);
         }
         return WithHandlesType(options, node);
+    }
+
+    // A module that takes a script is gated on meep.scripts.run for its language, and on a named script's own
+    // @permission and @proof, as if they were written on the module's line (scripts.md, gate 2).
+    private static NodeOptions WithScripts(NodeOptions options, LoadNode node)
+    {
+        var uses = node.Candidates.SelectMany(c => c.Parameters.Scripts).ToList();
+        if (uses.Count == 0)
+            return options;
+        return options with
+        {
+            Permissions = [.. options.Permissions.Union(uses.SelectMany(u => u.Permissions))],
+            Proofs = [.. options.Proofs.Union(uses.SelectMany(u => u.Proofs))],
+        };
     }
 
     /// <summary>
@@ -210,14 +225,23 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
     // or null, having reported why.
     private Proof[]? Proofs(ModifierSyntax modifier)
     {
-        const string Needs = "@proof needs the kind of proof a gate's credentials must have been verified with: signed (any proof that whoever presented them holds their key), request, connection, tls or pipeline (the pipeline's own credential), as in @proof=signed; or any, to accept a bearer credential where the verb would need proof.";
         if (modifier.Value is null)
         {
-            diagnostics.Error(Needs, modifier.Span);
+            diagnostics.Error(ProofNeeds, modifier.Span);
             return null;
         }
-        Proof[]? proofs = syntax.TextOf(modifier.Value.Span).Trim('"') switch
-        {
+        var proofs = ProofsOf(syntax.TextOf(modifier.Value.Span).Trim('"'));
+        if (proofs is null)
+            diagnostics.Error(ProofNeeds, modifier.Value.Span);
+        return proofs;
+    }
+
+    /// <summary>What @proof needs, for its errors.</summary>
+    public const string ProofNeeds = "@proof needs the kind of proof a gate's credentials must have been verified with: signed (any proof that whoever presented them holds their key), request, connection, tls or pipeline (the pipeline's own credential), as in @proof=signed; or any, to accept a bearer credential where the verb would need proof.";
+
+    /// <summary>The kinds of proof @proof's value names, or null if it names none.</summary>
+    public static Proof[]? ProofsOf(string? text) => text switch
+    {
             "signed" => [Proof.RequestSignature, Proof.Connection, Proof.Tls],
             "request" => [Proof.RequestSignature],
             "connection" => [Proof.Connection],
@@ -226,10 +250,6 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
             "any" => Enum.GetValues<Proof>(),
             _ => null,
         };
-        if (proofs is null)
-            diagnostics.Error(Needs, modifier.Value.Span);
-        return proofs;
-    }
 
     // @buffer's size, or null, having reported why.
     private int? Buffer(ModifierSyntax modifier)
