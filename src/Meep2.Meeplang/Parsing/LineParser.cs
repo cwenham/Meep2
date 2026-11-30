@@ -17,6 +17,11 @@ internal sealed class LineParser(SourceFile source, bool isInclude = false)
     private readonly List<PermissionDirective> _permissions = [];
     private List<HoldsDirective>? _holds;
     private readonly List<ModuleSyntax> _modules = [];
+    private readonly List<ScriptBlock> _scripts = [];
+    private readonly List<LibraryBlock> _libraries = [];
+
+    // A script whose header was on the line just parsed, waiting for its lines, which follow it.
+    private PendingScript? _pendingScript;
 
     // Open blocks, outermost first. Null owner means the left margin.
     private readonly List<(int Indent, object? Owner)> _levels = [(0, null)];
@@ -27,14 +32,146 @@ internal sealed class LineParser(SourceFile source, bool isInclude = false)
 
     public PipelineSyntax Parse()
     {
-        var lines = source.Text.Split('\n');
+        var lines = source.Text.Split('\n').Select(line => line.TrimEnd('\r')).ToArray();
         for (var i = 0; i < lines.Length; i++)
-            ParseLine(lines[i].TrimEnd('\r'), i + 1);
+        {
+            ParseLine(lines[i], i + 1);
+            if (_pendingScript is { } pending)
+            {
+                // A script's lines are taken as they are, never lexed as Meeplang: // is Lua's floor division.
+                _pendingScript = null;
+                i = TakeScript(lines, i, pending);
+            }
+        }
 
         CheckFeeders(_modules);
         foreach (var template in _templates)
             CheckFeeders(template.Body);
-        return new PipelineSyntax(source, _defaults, _constants, _plugins, _modules, _diagnostics.Items, _templates, _includes) { Permissions = _permissions, Holds = _holds };
+        return new PipelineSyntax(source, _defaults, _constants, _plugins, _modules, _diagnostics.Items, _templates, _includes)
+        {
+            Permissions = _permissions,
+            Holds = _holds,
+            Scripts = _scripts,
+            Libraries = _libraries,
+        };
+    }
+
+    /// <summary>
+    /// A script file brought in by an <c>#include</c> line, as a library whose scripts are the functions the file's
+    /// module returns (Q346). Its text is kept whole, for its language to read.
+    /// </summary>
+    internal static PipelineSyntax ScriptFile(SourceFile file, string language, IncludeDirective include)
+    {
+        var diagnostics = new Diagnostics(file.Path) { SpanFile = file.Path };
+        var lines = file.Text.Split('\n').Select(line => line.TrimEnd('\r')).ToArray();
+        var name = include.Alias ?? ScriptLanguages.LibraryName(file.Path) ?? "Library";
+        var library = new LibraryBlock(name, include.Span, file.Path);
+        var script = new ScriptBlock(null, include.Span, language, include.Span, library, file.Path)
+        {
+            Settings = include.Settings,
+            Modifiers = include.Modifiers,
+            Body = new ScriptBody(lines, 1, new int[lines.Length], file.Path, 1, lines.Length),
+        };
+        List<ScriptBlock> scripts = [];
+        if (string.IsNullOrWhiteSpace(file.Text))
+            diagnostics.Error($"{file.Path} has nothing in it. A {language} file included as a library returns a table of its functions.", new SourceSpan(1, 1, 0, file.Path));
+        else
+            scripts.Add(script);
+        return new PipelineSyntax(file, [], [], [], [], diagnostics.Items) { Scripts = scripts, Libraries = [library] };
+    }
+
+    // A script header waiting for its lines: the header's indent, the script's language, where to report a problem,
+    // and what to do with the lines once they're read. A header with a mistake in it still owns the lines under it,
+    // which are passed over quietly rather than read as Meeplang.
+    private sealed record PendingScript(int Indent, string? Language, SourceSpan Header, Action<ScriptBody>? Complete)
+    {
+        public static PendingScript PassOver(int indent) => new(indent, null, default, null);
+    }
+
+    // Reads a script's lines after its header at lines[header]: fenced with ``` on the line after it, or every line
+    // indented deeper than the header, blank lines among them. Returns the index of the last line it took.
+    private int TakeScript(string[] lines, int header, PendingScript pending)
+    {
+        var next = header + 1;
+        if (next < lines.Length && Fence(lines[next]) is var (fenceIndent, fenceLanguage) && fenceIndent > pending.Indent)
+            return TakeFenced(lines, next, fenceIndent, fenceLanguage, pending);
+
+        var last = header;
+        for (var i = next; i < lines.Length; i++)
+        {
+            if (string.IsNullOrWhiteSpace(lines[i]))
+                continue;
+            if (MeasureIndent(lines[i]).Indent <= pending.Indent)
+                break;
+            last = i;
+        }
+        if (last == header)
+        {
+            if (pending.Complete is null)
+                return header;
+            _diagnostics.Error("This script has no lines. Indent them under it, or put them between ``` lines under it.", pending.Header);
+            return header;
+        }
+        var taken = lines[next..(last + 1)];
+        var common = taken.Where(line => !string.IsNullOrWhiteSpace(line)).Min(line => MeasureIndent(line).Indent);
+        Complete(pending, taken, common, next + 1, next + 1, last + 1);
+        return last;
+    }
+
+    // A fenced script: its lines run from the one after the opening ``` to the next line that is only ``` at the same
+    // indent, which is taken off every line, as C#'s raw strings do. Indentation inside means nothing to Meeplang.
+    private int TakeFenced(string[] lines, int open, int indent, string? language, PendingScript pending)
+    {
+        var fence = new SourceSpan(open + 1, MeasureIndent(lines[open]).ContentStart + 1, lines[open].Trim().Length, _diagnostics.SpanFile);
+        if (language is not null && pending.Language is not null && language != pending.Language)
+            _diagnostics.Error($"This fence says {language}, but the script is in {pending.Language}.", fence);
+        for (var close = open + 1; close < lines.Length; close++)
+        {
+            if (lines[close].Trim() == "```" && MeasureIndent(lines[close]).Indent == indent)
+            {
+                Complete(pending, lines[(open + 1)..close], indent, open + 2, open + 1, close + 1);
+                return close;
+            }
+        }
+        if (pending.Complete is not null)
+            _diagnostics.Error("This ``` isn't closed. End the script with ``` on a line of its own, lined up with this one.", fence);
+        return lines.Length - 1;
+    }
+
+    // Gives a pending script its lines, with up to indent columns of each line's indentation taken off.
+    private void Complete(PendingScript pending, string[] taken, int indent, int firstLine, int firstCovered, int lastCovered)
+    {
+        if (pending.Complete is null)
+            return;
+        var stripped = new int[taken.Length];
+        var text = new string[taken.Length];
+        for (var i = 0; i < taken.Length; i++)
+        {
+            var line = taken[i];
+            var (at, width) = (0, 0);
+            // A fenced line further left than the fence keeps its indentation, as text in a long string may need.
+            var keep = MeasureIndent(line).Indent < indent;
+            while (!keep && at < line.Length && width < indent && line[at] is ' ' or '\t')
+            {
+                width += line[at] == '\t' ? TabWidth : 1;
+                at++;
+            }
+            stripped[i] = at;
+            text[i] = line[at..];
+        }
+        pending.Complete(new ScriptBody(text, firstLine, stripped, _diagnostics.SpanFile, firstCovered, lastCovered));
+    }
+
+    // A line that opens a fence: its indent and the language after the ```, if any. Null if it isn't one.
+    private static (int Indent, string? Language)? Fence(string line)
+    {
+        var trimmed = line.Trim();
+        if (!trimmed.StartsWith("```", StringComparison.Ordinal))
+            return null;
+        var language = trimmed[3..].Trim();
+        if (language.Contains('`'))
+            return null;
+        return (MeasureIndent(line).Indent, language.Length == 0 ? null : language);
     }
 
     private void ParseLine(string text, int lineNumber)
@@ -71,12 +208,24 @@ internal sealed class LineParser(SourceFile source, bool isInclude = false)
         }
 
         var first = tokens[0];
+        if (owner is LibraryBlock && !(first.IsWord("script") && tokens[1].Kind == TokenKind.Identifier))
+        {
+            _lastOpener = null;
+            _diagnostics.Error("Only scripts go in a library, each starting with a line such as script Name lua.", first.Span);
+            return;
+        }
         if (first.Kind == TokenKind.Identifier && tokens[1].Kind != TokenKind.Symbol)
         {
             switch (first.Text)
             {
                 case "template":
                     ParseTemplateHeader(tokens, owner);
+                    return;
+                case "script":
+                    ParseScriptHeader(tokens, owner, indent);
+                    return;
+                case "library":
+                    ParseLibraryHeader(tokens, owner);
                     return;
             }
         }
@@ -88,6 +237,11 @@ internal sealed class LineParser(SourceFile source, bool isInclude = false)
         if (first.IsWord("const"))
         {
             ParseConstant(tokens, owner);
+            return;
+        }
+        if (first.Kind == TokenKind.Identifier && tokens[1].Is("=") && tokens[2].Kind == TokenKind.Identifier && tokens[3].Is(":"))
+        {
+            ParseInlineScript(tokens, owner, indent);
             return;
         }
         if (first.Kind == TokenKind.Identifier && tokens[1].Is("="))
@@ -486,7 +640,8 @@ internal sealed class LineParser(SourceFile source, bool isInclude = false)
         return words;
     }
 
-    // #include "file.meep": at the margin, before the modules, like #plugin.
+    // #include "file.meep" [sha256:…]: at the margin, before the modules, like #plugin. A script file takes
+    // [as Name] [holds="…"] [@permission=Name] [@proof=…] too, in any order after the file (Q346).
     private void ParseInclude(List<DirectiveWord> words, int indent)
     {
         var name = words[0];
@@ -502,25 +657,81 @@ internal sealed class LineParser(SourceFile source, bool isInclude = false)
             _diagnostics.Error("#include goes before the templates and modules.", name.Span);
             return;
         }
-        if (words is not ([_, { Quoted: true }] or [_, { Quoted: true }, { Quoted: false }]))
+        if (words.Count < 2 || !words[1].Quoted)
         {
             _diagnostics.Error("Write an include as #include \"file.meep\", with the file in quotes, and sha256: and its SHA-256 after it to pin it.", name.Span);
             return;
         }
         var file = words[1];
+        var language = ScriptLanguages.OfFile(file.Text);
         string? sha = null;
-        if (words.Count == 3)
+        string? alias = null;
+        List<ArgumentSyntax> settings = [];
+        List<ModifierSyntax> modifiers = [];
+        for (var i = 2; i < words.Count; i++)
         {
-            var pin = words[2];
-            sha = pin.Text.StartsWith("sha256:", StringComparison.Ordinal) ? pin.Text["sha256:".Length..].ToLowerInvariant() : null;
-            if (sha is not { Length: 64 } || !sha.All(char.IsAsciiHexDigit))
+            var word = words[i];
+            if (!word.Quoted && word.Text.StartsWith("sha256:", StringComparison.Ordinal) && sha is null)
             {
-                _diagnostics.Error("A pin is written as sha256: and the file's SHA-256, 64 hexadecimal digits, as in #include \"shared.meep\" sha256:3f9a….", pin.Span);
+                sha = word.Text["sha256:".Length..].ToLowerInvariant();
+                if (sha is not { Length: 64 } || !sha.All(char.IsAsciiHexDigit))
+                {
+                    _diagnostics.Error("A pin is written as sha256: and the file's SHA-256, 64 hexadecimal digits, as in #include \"shared.meep\" sha256:3f9a….", word.Span);
+                    return;
+                }
+                continue;
+            }
+            if (language is null)
+            {
+                _diagnostics.Error("An include of a Meeplang file takes only its file and a pin, as in #include \"shared.meep\" sha256:3f9a…. 'as', holds= and @ are for a script file, such as \"conversions.lua\".", word.Span);
                 return;
             }
+            if (word is { Quoted: false, Text: "as" } && alias is null)
+            {
+                if (i + 1 >= words.Count || words[i + 1].Quoted || !IsIdentifier(words[i + 1].Text))
+                {
+                    _diagnostics.Error("A library's name after 'as' is a word of letters and digits, such as Conversions.", i + 1 < words.Count ? words[i + 1].Span : word.Span);
+                    return;
+                }
+                alias = words[++i].Text;
+                continue;
+            }
+            if (!word.Quoted && word.Text.StartsWith("holds=", StringComparison.Ordinal) && settings.Count == 0)
+            {
+                var value = Unquoted(word.Text["holds=".Length..]);
+                var valueSpan = new SourceSpan(word.Span.Line, word.Span.Column + "holds=".Length, word.Span.Length - "holds=".Length, word.Span.File);
+                settings.Add(new ArgumentSyntax("holds", new LiteralSyntax(value, valueSpan), word.Span with { Length = "holds".Length }) { Span = word.Span });
+                continue;
+            }
+            if (!word.Quoted && word.Text.StartsWith('@'))
+            {
+                var equals = word.Text.IndexOf('=');
+                var modifier = equals < 0 ? word.Text[1..] : word.Text[1..equals];
+                if (modifier is not ("permission" or "proof"))
+                {
+                    _diagnostics.Error($"A script file takes @permission and @proof, not @{modifier}, which goes on the module that uses it.", word.Span);
+                    return;
+                }
+                ExpressionSyntax? value = equals < 0
+                    ? null
+                    : new LiteralSyntax(Unquoted(word.Text[(equals + 1)..]), new SourceSpan(word.Span.Line, word.Span.Column + equals + 1, word.Span.Length - equals - 1, word.Span.File));
+                modifiers.Add(new ModifierSyntax(modifier, value, word.Span));
+                continue;
+            }
+            _diagnostics.Error($"Unexpected {word.Text}. An include of a script file is written as #include \"conversions.lua\" as Conversions, then sha256:… to pin it, holds=\"…\", @permission=Name or @proof=….", word.Span);
+            return;
         }
-        _includes.Add(new IncludeDirective(file.Text, SourceSpan.Between(name.Span, words[^1].Span), sha));
+        if (language is not null && alias is null && ScriptLanguages.LibraryName(file.Text) is null)
+        {
+            _diagnostics.Error($"{Path.GetFileName(file.Text)} isn't a name Meeplang can give a library. Name it with 'as', as in #include \"{file.Text}\" as Conversions.", file.Span);
+            return;
+        }
+        _includes.Add(new IncludeDirective(file.Text, SourceSpan.Between(name.Span, words[^1].Span), sha) { Alias = alias, Settings = settings, Modifiers = modifiers });
     }
+
+    // A directive's value without the quotes around it, if it has them.
+    private static string Unquoted(string text) =>
+        text.Length >= 2 && text[0] is '"' or '\'' && text[^1] == text[0] ? text[1..^1] : text;
 
     // template Name or template Name(Parameter, Parameter = default): the modules indented under it are its body.
     private void ParseTemplateHeader(List<Token> tokens, object? owner)
@@ -598,6 +809,134 @@ internal sealed class LineParser(SourceFile source, bool isInclude = false)
         _templates.Add(template);
         _seenModule = true;
         _lastOpener = template;
+    }
+
+    // library Name: the scripts indented under it are its own, used as Name.Script.
+    private void ParseLibraryHeader(List<Token> tokens, object? owner)
+    {
+        _lastOpener = null;
+        var first = tokens[0];
+        if (owner is not null)
+        {
+            _diagnostics.Error("'library' goes at the left margin.", first.Span);
+            return;
+        }
+        var name = tokens[1];
+        if (name.Kind != TokenKind.Identifier || !ExpectEnd(tokens[2]))
+        {
+            if (name.Kind != TokenKind.Identifier)
+                _diagnostics.Error("Write a library as: library Name, with its scripts indented under it.", first.Span);
+            return;
+        }
+        if (_libraries.Any(l => l.Name == name.Text))
+        {
+            _diagnostics.Error($"There's already a library called {name.Text}.", name.Span);
+            return;
+        }
+        var library = new LibraryBlock(name.Text, name.Span, source.Path);
+        _libraries.Add(library);
+        _lastOpener = library;
+    }
+
+    // script Name lua [holds="…"] [@permission=Name] [@proof=…]: at the left margin or in a library, with its lines
+    // indented under it or fenced with ``` (Q338). Its modifiers apply wherever it's used.
+    private void ParseScriptHeader(List<Token> tokens, object? owner, int indent)
+    {
+        _lastOpener = null;
+        _pendingScript = PendingScript.PassOver(indent);
+        var first = tokens[0];
+        if (owner is not (null or LibraryBlock))
+        {
+            _diagnostics.Error("'script' goes at the left margin, or in a library.", first.Span);
+            return;
+        }
+        var name = tokens[1];
+        var language = tokens[2];
+        if (language.Kind != TokenKind.Identifier)
+        {
+            _diagnostics.Error("Write a script as: script Name lua, with its lines indented under it.", language.Kind == TokenKind.End ? name.Span : language.Span);
+            return;
+        }
+        if (ScriptLanguages.WhyNotKnown(language.Text) is { } unknown)
+        {
+            _diagnostics.Error(unknown, language.Span);
+            return;
+        }
+        List<ArgumentSyntax> settings = [];
+        List<ModifierSyntax> modifiers = [];
+        var position = 3;
+        while (tokens[position].Kind != TokenKind.End)
+        {
+            var token = tokens[position];
+            int? next;
+            if (token.Is("@"))
+                next = ParseModifier(tokens, position, modifiers.Add);
+            else if (token.IsWord("holds") && tokens[position + 1].Is("="))
+                next = ParseArgument(tokens, position, token.Text, position + 2, settings.Add);
+            else
+            {
+                _diagnostics.Error($"Unexpected {token}. A script's line takes holds=\"…\", which of Meep's permissions it may use, and @permission or @proof.", token.Span);
+                return;
+            }
+            if (next is null)
+                return;
+            position = next.Value;
+        }
+        foreach (var modifier in modifiers.Where(m => m.Name is not ("permission" or "proof")))
+        {
+            _diagnostics.Error($"A script takes @permission and @proof, not @{modifier.Name}, which goes on the module that uses it.", modifier.Span);
+            return;
+        }
+        var library = owner as LibraryBlock;
+        if (_scripts.Any(s => s.Library == library && s.Name == name.Text))
+        {
+            _diagnostics.Error(library is null ? $"There's already a script called {name.Text}." : $"{library.Name} already has a script called {name.Text}.", name.Span);
+            return;
+        }
+        var script = new ScriptBlock(name.Text, name.Span, language.Text, language.Span, library, source.Path) { Settings = settings, Modifiers = modifiers };
+        _pendingScript = new PendingScript(indent, language.Text, name.Span, body =>
+        {
+            script.Body = body;
+            _scripts.Add(script);
+        });
+    }
+
+    // name = lua: under a module, with the script's lines under it: a script only that module uses.
+    private void ParseInlineScript(List<Token> tokens, object? owner, int indent)
+    {
+        _lastOpener = null;
+        _pendingScript = PendingScript.PassOver(indent);
+        var name = tokens[0];
+        var language = tokens[2];
+        var colon = tokens[3];
+        if (tokens[4].Kind != TokenKind.End)
+        {
+            _diagnostics.Error($"Put the script's lines under {name.Text} = {language.Text}:, indented. For a script of one line, write {language.Text}'…'.", tokens[4].Span);
+            return;
+        }
+        if (ScriptLanguages.WhyNotKnown(language.Text) is { } unknown)
+        {
+            _diagnostics.Error(unknown, language.Span);
+            return;
+        }
+        if (owner is not ModuleSyntax module)
+        {
+            _diagnostics.Error(owner is List<ArgumentSyntax>
+                ? "Settings under 'defaults' don't take scripts."
+                : $"The parameter {name.Text} needs to be indented under the module it belongs to.", name.Span);
+            return;
+        }
+        if (module.Children.Count > 0)
+        {
+            _diagnostics.Error($"Write {module.Verb}'s parameters before the modules under it.", name.Span);
+            return;
+        }
+        var header = SourceSpan.Between(language.Span, colon.Span);
+        _pendingScript = new PendingScript(indent, language.Text, header, body =>
+        {
+            module.AddArgument(new ArgumentSyntax(name.Text, new ScriptSyntax(language.Text, body, header), name.Span) { Span = SourceSpan.Between(name.Span, colon.Span) });
+            module.Extent = module.Extent.To(new SourceSpan(body.LastCovered, 1, 0, body.File));
+        });
     }
 
     private void ParseDefaultsHeader(Token first, object? owner)
@@ -750,7 +1089,7 @@ internal sealed class LineParser(SourceFile source, bool isInclude = false)
         if (token.IsWord("as"))
             return ParseName(tokens, position, module);
         if (token.Is("@"))
-            return ParseModifier(tokens, position, module);
+            return ParseModifier(tokens, position, module.AddModifier);
         if (token.IsWord("by"))
         {
             // A key, as in Zip by msg.OrderId (Q130): the by parameter, written as a keyword.
@@ -759,10 +1098,10 @@ internal sealed class LineParser(SourceFile source, bool isInclude = false)
                 _diagnostics.Error("Write by without =, as in by msg.Key.", token.Span);
                 return null;
             }
-            return ParseArgument(tokens, position, "by", position + 1, module);
+            return ParseArgument(tokens, position, "by", position + 1, module.AddArgument);
         }
         if (token.Kind == TokenKind.Identifier && tokens[position + 1].Is("="))
-            return ParseArgument(tokens, position, token.Text, position + 2, module);
+            return ParseArgument(tokens, position, token.Text, position + 2, module.AddArgument);
         _diagnostics.Error($"Unexpected {token}. After a module's value, write name=value, by key, as Name, or @modifier.", token.Span);
         return null;
     }
@@ -785,7 +1124,7 @@ internal sealed class LineParser(SourceFile source, bool isInclude = false)
         return position + 2;
     }
 
-    private int? ParseModifier(List<Token> tokens, int position, ModuleSyntax module)
+    private int? ParseModifier(List<Token> tokens, int position, Action<ModifierSyntax> add)
     {
         var at = tokens[position];
         var name = tokens[position + 1];
@@ -804,19 +1143,19 @@ internal sealed class LineParser(SourceFile source, bool isInclude = false)
                 return null;
             position = parser.Position;
         }
-        module.AddModifier(new ModifierSyntax(name.Text, value, SourceSpan.Between(at.Span, tokens[position - 1].Span)));
+        add(new ModifierSyntax(name.Text, value, SourceSpan.Between(at.Span, tokens[position - 1].Span)));
         return position;
     }
 
     // name=value, or by key: the name's token at position, and its value from valueAt.
-    private int? ParseArgument(List<Token> tokens, int position, string name, int valueAt, ModuleSyntax module)
+    private int? ParseArgument(List<Token> tokens, int position, string name, int valueAt, Action<ArgumentSyntax> add)
     {
         var token = tokens[position];
         var parser = new ExpressionParser(tokens, valueAt, _diagnostics);
         var value = parser.Parse();
         if (value is null)
             return null;
-        module.AddArgument(new ArgumentSyntax(name, value, token.Span) { Span = SourceSpan.Between(token.Span, tokens[parser.Position - 1].Span) });
+        add(new ArgumentSyntax(name, value, token.Span) { Span = SourceSpan.Between(token.Span, tokens[parser.Position - 1].Span) });
         return parser.Position;
     }
 

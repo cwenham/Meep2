@@ -42,14 +42,27 @@ public sealed record PluginDirective(PluginOrigin Origin, string Name, string? V
     };
 }
 
-/// <summary>An <c>#include "file.meep"</c> line, which brings in another file's templates and constants.</summary>
+/// <summary>
+/// An <c>#include "file.meep"</c> line, which brings in another file's templates, constants and scripts, or an
+/// <c>#include "file.lua" as Name</c> line, which brings in a script file as a library (Q346).
+/// </summary>
 /// <param name="Path">The file, as written: relative paths are from the including file's folder.</param>
 /// <param name="Span">Where the line is.</param>
 /// <param name="Sha256">
 /// The SHA-256 the file must have, from <c>sha256:…</c> after it: a pin (Q136). A file trusted by a signature or a
 /// pin then pins what it includes too, so one pin covers a pipeline and everything it includes.
 /// </param>
-public sealed record IncludeDirective(string Path, SourceSpan Span, string? Sha256 = null);
+public sealed record IncludeDirective(string Path, SourceSpan Span, string? Sha256 = null)
+{
+    /// <summary>For a script file, the library's name from <c>as Name</c>, or null to name it after the file.</summary>
+    public string? Alias { get; init; }
+
+    /// <summary>For a script file, its settings, such as <c>holds="…"</c>, which apply to every script in it.</summary>
+    public IReadOnlyList<ArgumentSyntax> Settings { get; init; } = [];
+
+    /// <summary>For a script file, its modifiers, such as <c>@permission=ReadData</c>, which apply to every script in it.</summary>
+    public IReadOnlyList<ModifierSyntax> Modifiers { get; init; } = [];
+}
 
 /// <summary>
 /// A <c>#permission</c> line, which narrows a permission the trust store defines for this pipeline's gates (Q257): a

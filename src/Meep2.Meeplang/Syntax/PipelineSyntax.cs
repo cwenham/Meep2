@@ -56,6 +56,15 @@ public sealed class PipelineSyntax
     /// </summary>
     public IReadOnlyList<HoldsDirective>? Holds { get; init; }
 
+    /// <summary>
+    /// The named scripts, in order: those at the left margin, those in <c>library</c> blocks, or for a script file an
+    /// <c>#include</c> brought in, the file itself.
+    /// </summary>
+    public IReadOnlyList<ScriptBlock> Scripts { get; init; } = [];
+
+    /// <summary>The <c>library</c> blocks, in order.</summary>
+    public IReadOnlyList<LibraryBlock> Libraries { get; init; } = [];
+
     /// <summary>The files <c>#include</c> brought in, and those they brought in, parsed, in the order they were met.</summary>
     public IReadOnlyList<PipelineSyntax> Included => _included;
 
@@ -79,7 +88,7 @@ public sealed class PipelineSyntax
     /// </summary>
     internal PipelineSyntax WithModules(IReadOnlyList<ModuleSyntax> modules)
     {
-        var copy = new PipelineSyntax(Source, Defaults, Constants, Plugins, modules, [], Templates, Includes) { Permissions = Permissions, Holds = Holds };
+        var copy = new PipelineSyntax(Source, Defaults, Constants, Plugins, modules, [], Templates, Includes) { Permissions = Permissions, Holds = Holds, Scripts = Scripts, Libraries = Libraries };
         copy._diagnostics.AddRange(_diagnostics);
         copy._included.AddRange(_included);
         return copy;

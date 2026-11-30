@@ -87,6 +87,7 @@ internal static class ExpressionCompiler
         UnarySyntax unary => UsesMessage(unary.Operand),
         BinarySyntax binary => UsesMessage(binary.Left) || UsesMessage(binary.Right),
         IsSyntax test => UsesMessage(test.Operand),
+        ScriptSyntax => true, // a script runs for each message
         TemplateSyntax template => template.Parts.OfType<HolePart>().Any(hole => UsesMessage(hole.Expression)),
         _ => false,
     };

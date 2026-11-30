@@ -306,3 +306,32 @@ I'd do B: it's how Lua people write shared code, and it gives a library several 
 
 - **Q346 (B).** An included `.lua` file is a Lua module: it returns a table of functions, each a named script in a library named after the file (`conversions.lua` → `Conversions`) or by `as`. `holds=` and `@permission` on the `#include` line apply to every script in it. A file that doesn't return a table of functions is a load error saying so. `.js` and `.wasm` will follow the same rule with their exports.
 - **Q347 (yes).** A `.lua` include is checked exactly as a `.meep` one: Q320's ownership check for a file on this machine, withdrawing the pipeline's credential if it fails, and `#sha256=` for one from a URL or Git. The parser's step in "Order of work" includes reading `.lua` includes, and the Lua host's step loading them.
+
+## Step 1: the parser
+
+Built 30 November 2026 on `scripts-parser`, from `scripts-design`. The whole suite passes, 993 of 993, 16 of them new (`ScriptParsingTests`), and the build has no warnings.
+
+### What was built
+
+- **Syntax** (`Syntax/ScriptSyntax.cs`): `ScriptLanguages` (only `lua` for now, and `.lua` for files), `ScriptBody` (the text, and `At(line, column)` to turn a place in the script into a place in the file), `ScriptSyntax` for a parameter's own script, `ScriptBlock` for a named script or a script file, and `LibraryBlock`. `PipelineSyntax` has `Scripts` and `Libraries`. `IncludeDirective` has `Alias`, `Settings` and `Modifiers`.
+- **Named scripts:** `script Name lua` at the left margin or in a `library`, before or after the modules, in the pipeline's own file or an included `.meep` file. The header takes `holds=` and `@permission` and `@proof`, and nothing else.
+- **Libraries:** `library Name`, holding only scripts, each name once.
+- **A parameter's own script:** `name = lua:` under a module, with its lines under it, which the module's extent then covers. Not under `defaults`.
+- **One line:** `lua'…'`, the language's name right against the quote, wherever an expression goes.
+- **Bodies:** every line indented deeper than the header, blank lines among them, with their common indent taken off; or fenced, opening with ```` ``` ```` (and perhaps the language) on the line after the header, closing with ```` ``` ```` alone at the same indent. Script lines never reach the lexer.
+- **Script files:** `#include "conversions.lua"`, with `sha256:…`, `as Name`, `holds="…"`, `@permission=…` and `@proof=…` in any order after the file. The file becomes a library named after it (`Conversions`), holding one `ScriptBlock` whose `IsModule` is true; which functions it has is for the Lua host to find out. `meep pin` pins a script file by its SHA without reading it as Meeplang.
+- **Mistakes:** a script header with a mistake in it still owns the lines under it, which are passed over, so one mistake gives one error, not one for every line of Lua.
+- **Elsewhere:** the expression binder refuses a script in a parameter, saying only a verb that runs scripts takes one (none does yet); `ExpressionText` writes a script as `lua'…'`, for matching modules on live edits; `meep lsp`'s colouring leaves script lines for the editor, and colours `script`, `library`, a script's name and language, and a library's name.
+
+### Decisions I made while building
+
+- **A fenced line further left than the fence keeps its indentation.** The fence's indent is taken off the lines that have at least that much; a line with less keeps what it has, so text in a long string comes out as written. Q338's words ("a line further left keeps what it has") read both ways; this is the reading that never changes a line that couldn't have been indented for Meeplang's sake.
+- **Named scripts don't count as modules** for "goes before the modules", so `defaults`, `const` and the directives may come after a script at the top.
+- **A `.meep` include refuses `as`, `holds=` and `@`**, rather than ignoring them.
+- **A script file's library name** is the file's name with its first letter in capitals, and must be a word Meeplang can use; `unit-tools.lua` needs `as`.
+
+### Not done in this step
+
+- **The VS Code grammar** (`editors/vscode`) doesn't yet embed `source.lua`, so script lines have no colour there. `meep lsp` leaves them uncoloured on purpose, for that.
+- **Completion and hover** in `meep lsp` still offer Meeplang's words inside a script's lines.
+- **Using a named script** (`title = NoteTitle`) parses as a name, as any other does; resolving it is for the loader, with the Lua host in step 2.

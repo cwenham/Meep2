@@ -37,7 +37,7 @@ public static class Highlighter
 
     private const int Declaration = 1, Readonly = 2, DefaultLibrary = 4;
 
-    private static readonly HashSet<string> s_keywords = ["defaults", "const", "template", "as", "is", "not", "and", "or", "by", "true", "false", "null"];
+    private static readonly HashSet<string> s_keywords = ["defaults", "const", "template", "script", "library", "as", "is", "not", "and", "or", "by", "true", "false", "null"];
     private static readonly HashSet<string> s_operators = ["==", "!=", "<=", ">=", "<", ">", "+", "-", "*", "/", "%", "="];
 
     /// <summary>The tokens to colour in a parsed file's own text, in order, none overlapping.</summary>
@@ -52,8 +52,12 @@ public static class Highlighter
         var lines = syntax.Source.Text.Split('\n').Select(l => l.TrimEnd('\r')).ToArray();
         var paint = new Painter(lines);
         var tokens = new List<Token>[lines.Length];
+        var scriptLines = ScriptLines(syntax);
         for (var i = 0; i < lines.Length; i++)
-            tokens[i] = Lexical(lines[i], i + 1, paint);
+        {
+            // A script's own lines are left for the editor to colour as their language, not lexed as Meeplang.
+            tokens[i] = scriptLines.Contains(i + 1) ? Lexer.LexLine("", i + 1).Tokens : Lexical(lines[i], i + 1, paint);
+        }
 
         var templates = syntax.Templates.Concat(syntax.Included.SelectMany(i => i.Templates)).Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
         var constants = syntax.Constants.Concat(syntax.Included.SelectMany(i => i.Constants)).Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
@@ -81,10 +85,37 @@ public static class Highlighter
             foreach (var module in template.Body)
                 walker.Module(module, parameters);
         }
+        foreach (var library in syntax.Libraries)
+            walker.Paint(library.NameSpan, Namespace, Declaration);
+        foreach (var script in syntax.Scripts.Where(s => !s.IsModule))
+        {
+            walker.Paint(script.NameSpan, Function, Declaration);
+            walker.Paint(script.LanguageSpan, Keyword, 0);
+            foreach (var setting in script.Settings)
+            {
+                walker.Paint(setting.NameSpan, Parameter, 0);
+                walker.Expression(setting.Value, []);
+            }
+        }
         foreach (var module in syntax.Modules)
             walker.Module(module, []);
         return paint.Tokens();
     }
+
+    // The lines of this file that are scripts' own text: named scripts' and those written under a parameter, but not
+    // a one-line lua'…', which shares its line with Meeplang.
+    private static HashSet<int> ScriptLines(PipelineSyntax syntax)
+    {
+        var bodies = syntax.Scripts.Select(s => s.Body)
+            .Concat(syntax.Modules.Concat(syntax.Templates.SelectMany(t => t.Body)).SelectMany(InlineScripts)
+                .Where(s => s.Body.FirstCovered != s.Span.Line)
+                .Select(s => s.Body))
+            .Where(b => b.File is null);
+        return [.. bodies.SelectMany(b => Enumerable.Range(b.FirstCovered, b.LastCovered - b.FirstCovered + 1))];
+    }
+
+    private static IEnumerable<ScriptSyntax> InlineScripts(ModuleSyntax module) =>
+        module.Arguments.Select(a => a.Value).OfType<ScriptSyntax>().Concat(module.Children.SelectMany(InlineScripts));
 
     // The words of a line as the lexer finds them, coloured by what they are wherever they are: keywords, strings,
     // numbers, operators, modifiers, message types after is, members after a dot, and the comment.
@@ -268,6 +299,9 @@ public static class Highlighter
                     break;
                 case IsSyntax test:
                     Expression(test.Operand, parameters);
+                    break;
+                case ScriptSyntax script:
+                    Paint(script.Span with { Length = script.Language.Length }, Keyword, 0);
                     break;
                 case TemplateSyntax template:
                     foreach (var hole in template.Parts.OfType<HolePart>())

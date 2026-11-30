@@ -49,6 +49,12 @@ internal static class Pinning
         if (!File.Exists(path))
             throw new InvalidOperationException($"There's no file {path} to pin.");
 
+        if (ScriptLanguages.OfFile(path) is not null)
+        {
+            // A script file includes nothing, so its SHA is all there is to it.
+            within.Remove(path);
+            return done[path] = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(path)));
+        }
         var text = File.ReadAllText(path);
         var syntax = MeeplangParser.Parse(new SourceFile(path, text), _ => ""); // only its own #include lines are needed
         var lines = text.Split('\n');
