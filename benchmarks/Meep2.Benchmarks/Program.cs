@@ -21,6 +21,10 @@ if (args is ["gates", ..])
 if (args is ["meep-permissions", ..])
     return await Meep2.Benchmarks.MeepPermissionCost.RunAsync(args);
 
+// What a Lua script costs for each message (scripts, step 2): dotnet run -c Release -- scripts [--runs 200000]
+if (args is ["scripts", ..])
+    return Meep2.Benchmarks.ScriptCost.Run(args);
+
 // The memory the fam chain keeps alive (M8, for Q7): dotnet run -c Release -- fam [--messages 100000]
 if (args is ["fam", ..])
     return await Meep2.Benchmarks.FamCost.RunAsync(args);

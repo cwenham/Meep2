@@ -335,3 +335,76 @@ Built 30 November 2026 on `scripts-parser`, from `scripts-design`. The whole sui
 - **The VS Code grammar** (`editors/vscode`) doesn't yet embed `source.lua`, so script lines have no colour there. `meep lsp` leaves them uncoloured on purpose, for that.
 - **Completion and hover** in `meep lsp` still offer Meeplang's words inside a script's lines.
 - **Using a named script** (`title = NoteTitle`) parses as a name, as any other does; resolving it is for the loader, with the Lua host in step 2.
+
+## Step 2: the Lua host
+
+Built 30 November 2026 on `scripts-host`, from `scripts-parser`. The whole suite passes, 1016 of 1016, 23 of them new (`LuaScriptTests`), and the build has no warnings. In one full run `Meep_run_sends_spans_and_metrics_to_a_collector` failed with "Address already in use", a port clash in its test server; it passed in three runs on its own and in the next full run.
+
+### What was built
+
+- **`Meep2.Scripting`**, a new project, so nothing else in Meep depends on a native library. It references only the SDK.
+- **KeraLua 1.4.11 for Lua's native library only** (Lua 5.4.9). Meep calls Lua's C API itself (`LuaNative`), with unmanaged function pointers for callbacks, rather than through KeraLua's wrapper, which marshals delegates and makes an object for every coroutine.
+- **`LuaScript`**: `Compile(source, limits, function?)`, `Run(message)` and `FunctionsOf(source, limits)` for a module's file (Q346). It keeps a pool of Lua states, one for each message it's running for at once, each with the script compiled in it once.
+- **`ScriptSource`** (the text, its name, its file and first line), **`ScriptLimits`** (time and memory, with `Default` at 1 s and 16 MB, `Ceiling` at 10 s and 256 MB, and `WhyNot(ceiling)`), and **`ScriptException`** with a `ScriptFailure`: `Syntax`, `Runtime`, `Timeout`, `Memory` or `Result`. Errors name the line of the file: "NoteTitle, at notes.meep line 13: attempt to perform arithmetic on a nil value".
+- **The sandbox** (`Sandbox.lua`, run once in each state, in the host's own environment):
+  - A script sees `assert`, `error`, `getmetatable`, `ipairs`, `next`, `pairs`, `pcall`, `rawequal`, `rawget`, `rawlen`, `rawset`, `select`, `setmetatable`, `tonumber`, `tostring`, `type`, `xpcall`, `_VERSION`, and `string`, `table`, `math`, `utf8` and `coroutine`. No `io`, `os`, `debug`, `package`, `require`, `load`, `loadfile`, `dofile`, `print` or `collectgarbage`, and no `string.dump`.
+  - Text only, never bytecode.
+  - Each run has its own globals, a table that reads through to a shared base, so nothing a run sets reaches the next (Q344).
+  - The libraries are reached through userdata that read through to copies of them and refuse changes, `rawset` included. The metatable all strings share is hidden.
+- **Messages are read through views**: userdata whose reading is done in .NET (`MemberReader`).
+  - Public properties, then members of messages whose members are only known when they arrive (`IHasDynamicMembers`, as JSON messages are), then JSON, dictionaries, and lists counted from 1, as Lua counts. `pairs` and `#` work on them.
+  - Only data: no method is called but a property's getter. Types, members, assemblies, delegates, streams, tasks, leases, and anything in `System.Reflection`, `System.IO`, `System.Threading`, `System.Runtime`, `System.Diagnostics`, `System.Security` and the like read as nothing.
+  - A view can't be changed. Times are ISO 8601 text, durations seconds, IDs and enums text, bytes Lua strings.
+  - `IHasDynamicMembers` has a new member with a default, `MemberNames`, for `pairs`; `JsonMessage` lists its object's names.
+- **What a script returns** becomes .NET values: nothing, booleans, numbers as decimals, text, lists for sequences, dictionaries with text keys for other tables, and a view's own value for a view, so `return msg` passes the message on. A function, a coroutine, a table key that isn't text or a whole number, or tables nested more than 64 deep, is a `Result` failure.
+- **The time limit**: the debug library's hook runs a Lua function every 10,000 instructions, which asks .NET whether time is up. When it is, it raises a timeout and sets the hook to raise again at every instruction, so a script that catches it with `pcall` can't carry on. Coroutines a script makes get the same hook. Tests stop a plain loop, a loop inside `pcall`, a loop in a `table.sort` comparison, and loops in coroutines.
+- **The memory limit**: Lua's allocator is Meep's own, which refuses to grow a state past its limit while a script runs. Lua then collects garbage and tries again before raising a memory error. Tests stop a huge `string.rep`, a growing table and a doubling string, and the state works afterwards.
+
+### Decisions I made while building
+
+- **No Lua error is ever raised from .NET.** Lua raises errors with `longjmp`, which mustn't jump over .NET's frames. So callbacks return whether they worked and the Lua wrappers in `Sandbox.lua` raise the error, and the time limit is raised by a Lua function, not by a hook written in .NET. That also lets it stop code that can't yield, such as a `table.sort` comparison, which a hook that yields couldn't.
+- **The allocator is lenient outside a script's run**, and inside callbacks, so .NET's own calls into Lua, which aren't protected, can't fail for want of memory. A callback can push more than the limit (a large member of a message), but only what the message already holds.
+- **A missing member is `nil`**, as Lua has it, not an error as in Meeplang, so `if msg.x then` works. Members are found as Meeplang finds them, properties first.
+- **Lua's floats become decimals by their shortest text**, so `21.5 * 9 / 5 + 32` is `70.7`, not `70.700000000000002842…`. Integers become decimals. A float too large for a decimal stays a double.
+- **`type(string)` is `"userdata"`**, not `"table"`, since the libraries are userdata so `rawset` can't change them. Calling them is unchanged.
+- **A pool for each script**, not a cache across scripts by hash, as the design said. Compiling takes microseconds, and a pool for each script keeps one script's states from ever holding another's.
+
+### Performance
+
+Measured with `dotnet run -c Release -- scripts`, one thread, best of five, per run:
+
+| | this Mac (Xeon W-2140B, x64) | strawberry.local (Pi 4, arm64) |
+|---|---|---|
+| `return nil` | 1.6 µs | 3.6 µs |
+| a property, arithmetic | 2.9 µs | 9.0 µs |
+| JSON members, arithmetic | 3.1 µs | 10.6 µs |
+| a table of three fields | 4.9 µs | 14.5 µs |
+| a string built from parts | 4.4 µs | 13.7 µs |
+| `pairs` over a JSON message | 14.2 µs | 51 µs |
+| a loop of 1,000,000 steps | 25 ms | 33.5 ms (17.3 ms without the time limit's hook) |
+| every processor at once | 2.7 million runs a second | 380,000 runs a second |
+
+- **Making each run's globals** cost 11–16 µs when it copied the base and made five library tables; reading through to a shared base brought it to the figures above.
+- **The time limit's hook** roughly halves Lua's speed in a tight loop, since in Lua 5.4 any count hook makes the VM check at every instruction, however rarely the hook runs. It adds about 0.9 µs to each run.
+- **Reading a member** costs about 1.3 µs on the Mac and 5 µs on the Pi: a call from Lua into .NET and back. Keeping what a view has read in a Lua table, so a second read stays in Lua, would help scripts that read the same member often.
+- **KeraLua's Mac library is built without optimisation** (`-O0`: every argument is written to the stack and read back). Its Linux builds, x64 and arm64, are optimised. So this Mac's figures for Lua's own work are slower than they should be; the Pi's aren't. See Q348.
+
+### Found in passing
+
+- **KeraLua's Mac library is universal** (x86_64 and arm64), checked with `lipo -info`, so it covers Apple silicon.
+- **KeraLua's package carries Lua 5.4.9.**
+
+### New questions
+
+**Q348.** KeraLua's Mac library is built without optimisation, and Lua 5.4's count hook halves its speed in tight loops. Both would be fixed by building Lua ourselves: 33 C files, no dependencies, for each platform Meep supports, with a small change so the time limit is checked where loops jump back rather than by a count hook. That's a native build in Meep's release for six platforms (Windows x64, x86 and arm64; Linux x64 and arm64; the Mac, universal), in place of KeraLua's.
+- A: Keep KeraLua's libraries as they are for now, and build our own when scripts' speed matters.
+- B: Build Lua ourselves for the Mac only, optimised, for now.
+- C: Build our own for every platform now, with the cheaper time check.
+
+I'd do A: a script's cost is dominated by reading members and setting up each run, not Lua's own speed, and the Pi, where speed matters most, already has an optimised build.
+
+**Answer:**
+
+**Q349.** Should a view keep what it has read, in a Lua table, so a second read of the same member stays in Lua? It would make a script that reads `msg.x` in a loop much faster, at the cost of a table for each view a run reads more than once. I'd do it with the `Run` verb (step 5), where real scripts will show whether it's needed.
+
+**Answer:**

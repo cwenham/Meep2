@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Runs scripts embedded in pipelines, sandboxed: Lua 5.4 through KeraLua, which carries Lua's native library for
+    each platform. Kept apart so nothing else in Meep depends on a native library.
+  -->
+  <PropertyGroup>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Lua\Sandbox.lua" LogicalName="Meep2.Scripting.Lua.Sandbox.lua" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="KeraLua" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Meep2.SDK\Meep2.SDK.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Meep2.Tests" />
+    <InternalsVisibleTo Include="Meep2.Benchmarks" />
+  </ItemGroup>
+</Project>
