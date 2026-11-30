@@ -1,3 +1,4 @@
+using Meep2.Shared;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Net.WebSockets;
@@ -44,7 +45,7 @@ public sealed class DaemonClient : IDisposable
             // an address that doesn't answer, such as an IPv6 link-local one a .local name often has first, can't hold
             // up a request until its signature is stale.
             _handler.ConnectCallback = async (context, cancellationToken) =>
-                new NetworkStream(await Meep2.Modules.Racing.ConnectAsync(context.DnsEndPoint.Host, context.DnsEndPoint.Port, cancellationToken).ConfigureAwait(false), ownsSocket: true);
+                new NetworkStream(await Meep2.Shared.Racing.ConnectAsync(context.DnsEndPoint.Host, context.DnsEndPoint.Port, cancellationToken).ConfigureAwait(false), ownsSocket: true);
         }
         else
         {

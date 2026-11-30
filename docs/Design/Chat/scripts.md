@@ -474,8 +474,22 @@ Built 30 November 2026 on `scripts-holds`, from `scripts-gates`. The whole suite
 
 **Q352.** A script written under a parameter holds nothing, and there's nowhere to give it `holds=`, so it can only compute. Should a scripted verb's line take `holds=` for the scripts written on it, as in `Run holds="meep.files.read:~/notes/**"` with the script under it? I'd say yes, with `Run` in step 5: a short script that reads one file shouldn't have to be named to do it.
 
-**Answer:**
+**Answer:** Yes, let's do that in Step 5.
 
 **Q353.** What should `meep` offer next, after `read`? The design mentions `meep.fetch`. I'd add, each checked as `read` is: `meep.exists(path)` and `meep.list(folder)` (both under `meep.files.read`), and `meep.fetch(url)` (under `meep.network.send`, with the public and private scopes checked at connect time as Fetch does). Writing files I'd leave to `Save`, downstream, so what a pipeline writes stays visible in its graph. Which, if any, and when?
 
-**Answer:**
+**Answer:** Do `read`, `exists`, `list` and `fetch`. An yes, `Save` must remain outside the script's abilities: anything it produces should go in a message emitted downstream.
+
+### After these answers
+
+Added 30 November 2026, still on `scripts-holds`. The whole suite passes, 1037 of 1037 (3 new).
+
+- **Q352 (yes, in step 5).** See step 5.
+- **Q353 (`read`, `exists`, `list`, `fetch`; never writing).** Built, each checked against the message and the script's `holds=`:
+  - `meep.exists(path)`: whether there's a file or folder there, under `meep.files.read`, so whether something exists is no easier to learn than what's in it.
+  - `meep.list(folder)`: the names in it, sorted, a folder's with `/` after it; at most 100,000.
+  - `meep.fetch(url)`: GETs an `http://` or `https://` address and gives the body and the status, under `meep.network.send`. Redirects are followed by hand, up to five, each checked again. A `public` or `private` scope, the message's or the script's, limits which addresses it connects to, checked at connect time as Fetch checks it; an address written as one is checked at once.
+  - A script has no way to write: what it makes goes in the message it returns, for a `Save` downstream, where the graph shows it.
+- **`Racing` and `Reaching` moved** from `Meep2.Modules` to `Meep2.Shared`, which now references the SDK, so `meep.fetch` connects exactly as Fetch, Send and the daemon's client do rather than through a copy.
+- **`DemandEndpoint` takes an `Attenuation`** too. The addresses a connection may reach are those both the message and the attenuation allow: a script holding `meep.network.send:public` connects only to public addresses, even for a message that may send anywhere.
+- **`meep.fetch` blocks in .NET**, where the time limit's hook can't run, so it's given only the time the script has left; running out is the script's timeout. Its body is held to the memory the script has left, as `meep.read`'s is.

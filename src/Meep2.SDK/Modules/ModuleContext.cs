@@ -197,35 +197,44 @@ public abstract class ModuleContext
     /// <param name="message">The message whose credentials count, or null for the pipeline's own credential, as a source has.</param>
     /// <param name="host">The host, as the address names it.</param>
     /// <param name="port">The port.</param>
+    /// <param name="within">
+    /// What the part of the module doing this may use, such as a script's <c>holds=</c>, which must allow it too; or null.
+    /// The connection may then reach only addresses both allow.
+    /// </param>
     /// <returns>The addresses the connection may reach: <see cref="NetworkReach.Any"/>, unless only a keyword scope allowed it.</returns>
     /// <exception cref="PermissionDeniedException">The message, or the pipeline, doesn't hold it for this endpoint.</exception>
     /// <exception cref="FormatException"><paramref name="permission"/> isn't a permission's name.</exception>
-    public NetworkReach DemandEndpoint(string permission, Message? message, string host, int port)
+    public NetworkReach DemandEndpoint(string permission, Message? message, string host, int port, Attenuation? within = null)
     {
         ArgumentNullException.ThrowIfNull(host);
         var endpoint = PermissionTarget.Endpoint(host, port);
-        var why = WhyNotHeld(permission, message, endpoint);
-        if (why is null)
-            return NetworkReach.Any;
+        var held = Reach(host, port, target => WhyNotHeld(permission, message, target));
+        var allowed = within is null ? NetworkReach.Any : Reach(host, port, target => WhyNotWithin(within, permission, target));
+        var reach = held & allowed;
+        if (reach != NetworkReach.None)
+            return reach;
+        var why = held == NetworkReach.None ? WhyNotHeld(permission, message, endpoint) : WhyNotWithin(within, permission, endpoint);
+        throw new PermissionDeniedException(PermissionName.Parse(permission), why ?? $"{permission} doesn't allow {host}:{port}.");
+    }
 
-        // Not by name: perhaps by the kind of address it's at, which an address written as one shows now, and a name
-        // only when connecting.
-        var reach = NetworkReach.None;
+    // The addresses a check allows a connection to reach: any, if it allows the endpoint by name or the address it's
+    // written as; otherwise public or private addresses by keyword scope (Q313), checked when connecting; or none.
+    private static NetworkReach Reach(string host, int port, Func<PermissionTarget, string?> whyNot)
+    {
+        if (whyNot(PermissionTarget.Endpoint(host, port)) is null)
+            return NetworkReach.Any;
         if (System.Net.IPAddress.TryParse(host.Trim('[', ']'), out var literal))
         {
             var of = NetworkAddresses.ReachOf(literal);
-            if (of != NetworkReach.None && WhyNotHeld(permission, message, PermissionTarget.Addresses(of, port)) is null)
-                return NetworkReach.Any;
+            return of != NetworkReach.None && whyNot(PermissionTarget.Addresses(of, port)) is null ? NetworkReach.Any : NetworkReach.None;
         }
-        else
+        var reach = NetworkReach.None;
+        foreach (var each in new[] { NetworkReach.Public, NetworkReach.Private })
         {
-            foreach (var each in new[] { NetworkReach.Public, NetworkReach.Private })
-            {
-                if (WhyNotHeld(permission, message, PermissionTarget.Addresses(each, port)) is null)
-                    reach |= each;
-            }
+            if (whyNot(PermissionTarget.Addresses(each, port)) is null)
+                reach |= each;
         }
-        return reach != NetworkReach.None ? reach : throw new PermissionDeniedException(PermissionName.Parse(permission), why);
+        return reach;
     }
 
     /// <summary>

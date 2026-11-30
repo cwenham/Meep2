@@ -176,7 +176,10 @@ internal sealed unsafe class LuaState : IDisposable
         PushCallback(&Read);
         PushCallback(&Demand);
         PushCallback(&Holds);
-        if (lua_pcallk(_state, 10, 3, 0, 0, 0) != Ok)
+        PushCallback(&Exists);
+        PushCallback(&List);
+        PushCallback(&Fetch);
+        if (lua_pcallk(_state, 13, 3, 0, 0, 0) != Ok)
             throw new InvalidOperationException("Meep's Lua sandbox didn't start: " + ToText(_state, -1));
         _viewMeta = luaL_ref(_state, RegistryIndex);
         _functions = luaL_ref(_state, RegistryIndex);
@@ -652,6 +655,128 @@ internal sealed unsafe class LuaState : IDisposable
         lua_pushboolean(L, holds ? 1 : 0);
         return 2;
     });
+
+    // A path as Meep's verbs read one: ~ is the home folder, and the rest is from Meep's working folder.
+    private static string FullPath(nint state, string what) => Path.GetFullPath(HomeFolder.Expand(TextArgument(state, 1, what)));
+
+    // meep.exists(path): whether there's a file or folder there, if the script may read it.
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int Exists(nint state) => Callback(state, static (self, L) =>
+    {
+        var path = FullPath(L, "meep.exists");
+        self.ContextFor("meep.exists").DemandFile(MeepPermissions.FilesRead, self.MessageFor("meep.exists"), path, self._holds);
+        lua_pushboolean(L, 1);
+        lua_pushboolean(L, File.Exists(path) || Directory.Exists(path) ? 1 : 0);
+        return 2;
+    });
+
+    // meep.list(folder): the names in a folder, sorted, a folder's with / after it, if the script may read it.
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int List(nint state) => Callback(state, static (self, L) =>
+    {
+        const int Most = 100_000;
+        var path = FullPath(L, "meep.list");
+        self.ContextFor("meep.list").DemandFile(MeepPermissions.FilesRead, self.MessageFor("meep.list"), path, self._holds);
+        if (!Directory.Exists(path))
+            throw new DirectoryNotFoundException($"There's no folder {path}.");
+        var names = new DirectoryInfo(path).EnumerateFileSystemInfos()
+            .Select(entry => entry is DirectoryInfo ? entry.Name + "/" : entry.Name)
+            .Take(Most + 1)
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        if (names.Count > Most)
+            throw new InvalidOperationException($"{path} has more than {Most:N0} things in it, more than meep.list gives.");
+        lua_pushboolean(L, 1);
+        lua_createtable(L, names.Count, 0);
+        for (var i = 0; i < names.Count; i++)
+        {
+            PushString(L, names[i]);
+            lua_rawseti(L, -2, i + 1);
+        }
+        return 2;
+    });
+
+    // meep.fetch(url): GETs an address, if the message may send there and the script's holds= allows it, following up
+    // to five redirects, each checked again. Gives the body and the status. It blocks in .NET, where the time limit's
+    // hook can't run, so it has only the time the script has left, and its body only the memory.
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int Fetch(nint state) => Callback(state, static (self, L) =>
+    {
+        var text = TextArgument(L, 1, "meep.fetch");
+        if (!Uri.TryCreate(text, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+            throw new ArgumentException($"meep.fetch needs an http:// or https:// address, not {text}.");
+        var (body, status) = self.Get(uri);
+        lua_pushboolean(L, 1);
+        PushBytes(L, body);
+        lua_pushinteger(L, status);
+        return 3;
+    });
+
+    private static readonly Dictionary<NetworkReach, HttpClient> s_clients = new()
+    {
+        [NetworkReach.Any] = Client(NetworkReach.Any),
+        [NetworkReach.Public] = Client(NetworkReach.Public),
+        [NetworkReach.Private] = Client(NetworkReach.Private),
+    };
+
+    private static HttpClient Client(NetworkReach reach)
+    {
+        var handler = Reaching.Handler(reach);
+        handler.AllowAutoRedirect = false; // each redirect is checked against the permissions before it's followed
+        return new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+    }
+
+    private (byte[] Body, int Status) Get(Uri uri)
+    {
+        var context = ContextFor("meep.fetch");
+        var message = MessageFor("meep.fetch");
+        var left = TimeSpan.FromSeconds((double)(_deadline - Stopwatch.GetTimestamp()) / Stopwatch.Frequency);
+        using var time = new CancellationTokenSource(left > TimeSpan.Zero ? left : TimeSpan.Zero);
+        try
+        {
+            for (var hops = 0; ; hops++)
+            {
+                var reach = context.DemandEndpoint(MeepPermissions.NetworkSend, message, uri.IdnHost, uri.Port, _holds);
+                using var response = s_clients[reach].GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, time.Token).GetAwaiter().GetResult();
+                if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is { } location)
+                {
+                    if (hops >= 5)
+                        throw new InvalidOperationException($"{uri} redirected more than five times.");
+                    uri = location.IsAbsoluteUri ? location : new Uri(uri, location);
+                    continue;
+                }
+                return (ReadBody(response, time.Token), (int)response.StatusCode);
+            }
+        }
+        catch (OperationCanceledException) when (time.IsCancellationRequested)
+        {
+            _expired = true;
+            throw new TimeoutException($"{uri} didn't answer in the time the script had left.");
+        }
+        catch (Exception exception) when (Reaching.Refusal(exception) is { } denied && !ReferenceEquals(denied, exception))
+        {
+            throw denied; // refused when connecting, by the kind of address the name had
+        }
+    }
+
+    // A response's body, refused if it's more than the memory the script has left.
+    private byte[] ReadBody(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        var left = Math.Max(_allowance.Limit - _allowance.Used, 0);
+        if (response.Content.Headers.ContentLength > left)
+            throw new InvalidOperationException($"The answer is {Megabytes(response.Content.Headers.ContentLength.Value)}, more than the {Megabytes(left)} the script's memory limit leaves.");
+        using var stream = response.Content.ReadAsStream(cancellationToken);
+        using var body = new MemoryStream();
+        var buffer = new byte[81920];
+        int read;
+        while ((read = stream.Read(buffer)) > 0)
+        {
+            if (body.Length + read > left)
+                throw new InvalidOperationException($"The answer is more than the {Megabytes(left)} the script's memory limit leaves.");
+            body.Write(buffer, 0, read);
+        }
+        return body.ToArray();
+    }
 
     // Empty userdata, for the sandbox's libraries, which it gives a metatable.
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]

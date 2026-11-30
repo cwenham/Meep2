@@ -1,3 +1,4 @@
+using Meep2.Shared;
 using System.Net.Sockets;
 using System.Text;
 using Meep2.SDK.Messages;

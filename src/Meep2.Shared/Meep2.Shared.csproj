@@ -4,4 +4,8 @@
     durations, and a value or why there isn't one. Public so every Meep assembly can use them, but not promised to
     plugins: plugins compile against Meep2.SDK only, and this assembly isn't packaged with it (Q240).
   -->
+  <ItemGroup>
+    <!-- For connecting only where a message's permissions allow (Reaching), which Meep's verbs and scripts share. -->
+    <ProjectReference Include="..\Meep2.SDK\Meep2.SDK.csproj" />
+  </ItemGroup>
 </Project>

@@ -53,6 +53,7 @@ internal static unsafe partial class LuaNative
     [LibraryImport(Library)] public static partial void lua_pushcclosure(nint state, delegate* unmanaged[Cdecl]<nint, int> function, int upvalues);
     [LibraryImport(Library)] public static partial int lua_rawgeti(nint state, int index, long n);
     [LibraryImport(Library)] public static partial int lua_rawget(nint state, int index);
+    [LibraryImport(Library)] public static partial void lua_rawseti(nint state, int index, long n);
     [LibraryImport(Library)] public static partial void lua_createtable(nint state, int arrayItems, int fields);
     [LibraryImport(Library)] public static partial void* lua_newuserdatauv(nint state, nuint size, int userValues);
     [LibraryImport(Library)] public static partial int lua_setmetatable(nint state, int index);

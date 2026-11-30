@@ -185,4 +185,101 @@ public class ScriptHoldsTests
 
         await Assert.That(run.At("Failed").OfType<Meep2.SDK.Messages.ErrorMessage>().Single().Error).Contains("meep can't be changed");
     }
+
+    [Test]
+    public async Task A_script_sees_whether_files_exist_and_lists_folders_it_may_read()
+    {
+        using var folder = new TemporaryFolder();
+        File.WriteAllText(Path.Combine(folder.Path, "b.txt"), "b");
+        File.WriteAllText(Path.Combine(folder.Path, "a.txt"), "a");
+        Directory.CreateDirectory(Path.Combine(folder.Path, "inner"));
+
+        var run = await TestRun.Start($"""
+            script Look lua holds="meep.files.read:{folder.Path}/**"
+                return tostring(meep.exists("{folder.Path}/a.txt")) .. "," .. tostring(meep.exists("{folder.Path}/z.txt")) .. ":" .. table.concat(meep.list("{folder.Path}/"), ",")
+            Numbers to=1
+                Calc Look
+                    Sink
+                Calc lua'return meep.exists("{folder.Path}/a.txt")' as Inline
+                    Sink as Refused @errors
+            """);
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(Texts(run)).IsEquivalentTo(["true,false:a.txt,b.txt,inner/"]);
+        await Assert.That(Denial(run).Needed.Single()).IsEqualTo(PermissionName.Parse("meep.files.read"));
+    }
+
+    [Test]
+    public async Task A_script_fetches_where_its_holds_and_its_message_allow()
+    {
+        await using var server = new TestServer(context => context.Request.Url!.AbsolutePath switch
+        {
+            "/away" => Redirect(context, "http://example.invalid/elsewhere"),
+            "/slow" => Task.Delay(TimeSpan.FromSeconds(5)).ContinueWith(_ => TestServer.Reply(context, 200, "late")).Unwrap(),
+            _ => TestServer.Reply(context, 200, "hello", "text/plain"),
+        });
+        var port = new Uri(server.Url).Port;
+
+        var run = await TestRun.Start($"""
+            script Get lua holds="meep.network.send:127.0.0.1:{port}"
+                local body, status = meep.fetch("{server.Url}/hi")
+                return body .. " " .. status
+            script Private lua holds="meep.network.send:private"
+                local body = meep.fetch("{server.Url}/hi")
+                return body
+            script Away lua holds="meep.network.send:127.0.0.1:{port}"
+                return meep.fetch("{server.Url}/away")
+            script Public lua holds="meep.network.send:public"
+                return meep.fetch("{server.Url}/hi")
+            script ByName lua holds="meep.network.send:public"
+                return meep.fetch("http://localhost:{port}/hi")
+            Numbers to=1
+                Calc Get
+                    Sink
+                Calc Private
+                    Sink as Privately
+                Calc Away
+                    Sink as AwayRefused @errors
+                Calc Public
+                    Sink as PublicRefused @errors
+                Calc ByName
+                    Sink as ByNameRefused @errors
+                Calc lua'return meep.fetch("{server.Url}/hi")' as Inline
+                    Sink as Refused @errors
+            """);
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(Texts(run)).IsEquivalentTo(["hello 200"]);
+        await Assert.That(Texts(run, "Privately")).IsEquivalentTo(["hello"]);
+        await Assert.That(Denial(run, "AwayRefused").Reasons.Single()).Contains("doesn't allow meep.network.send on example.invalid:80");
+        await Assert.That(Denial(run, "PublicRefused").Reasons.Single()).Contains("holds only meep.network.send:public, which doesn't allow meep.network.send on 127.0.0.1");
+        await Assert.That(Denial(run, "ByNameRefused").Reasons.Single()).Contains("may send only to public addresses there");
+        await Assert.That(Denial(run).Needed.Single()).IsEqualTo(PermissionName.Parse("meep.network.send"));
+    }
+
+    [Test]
+    public async Task A_fetch_has_only_the_time_the_script_has_left()
+    {
+        await using var server = new TestServer(context => Task.Delay(TimeSpan.FromSeconds(5)).ContinueWith(_ => TestServer.Reply(context, 200, "late")).Unwrap());
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var run = await TestRun.Start($"""
+            script Slow lua holds="meep.network.send"
+                return meep.fetch("{server.Url}/slow")
+            Numbers to=1
+                Calc Slow
+                    Sink as Failed @errors
+            """);
+
+        await Assert.That(run.At("Failed").OfType<Meep2.SDK.Messages.ErrorMessage>().Single().Error).Contains("ran for longer than its time limit");
+        await Assert.That(watch.Elapsed).IsLessThan(TimeSpan.FromSeconds(4));
+    }
+
+    private static async Task Redirect(System.Net.HttpListenerContext context, string location)
+    {
+        context.Response.StatusCode = 302;
+        context.Response.RedirectLocation = location;
+        context.Response.Close();
+        await Task.CompletedTask;
+    }
 }

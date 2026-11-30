@@ -4,7 +4,7 @@
 -- What .NET passes in: functions that check the time limit and read the message's view. They never raise errors
 -- themselves (a Lua error from .NET would jump over .NET's frames), so the wrappers here raise them instead.
 
-local expired, vindex, vlen, vnext, vtostring, veq, newproxy, mread, mdemand, mholds = ...
+local expired, vindex, vlen, vnext, vtostring, veq, newproxy, mread, mdemand, mholds, mexists, mlist, mfetch = ...
 
 local sethook, setupvalue, setmeta = debug.sethook, debug.setupvalue, debug.setmetatable
 local error, next, pairs, ipairs, type, rawget, setmetatable, select = error, next, pairs, ipairs, type, rawget, setmetatable, select
@@ -82,6 +82,21 @@ local meep = {
         local ok, value = mholds(name)
         if ok then return value end
         error(value, 2)
+    end,
+    exists = function(path)
+        local ok, value = mexists(path)
+        if ok then return value end
+        error(value, 2)
+    end,
+    list = function(folder)
+        local ok, value = mlist(folder)
+        if ok then return value end
+        error(value, 2)
+    end,
+    fetch = function(url)
+        local ok, body, status = mfetch(url)
+        if ok then return body, status end
+        error(body, 2)
     end,
 }
 
