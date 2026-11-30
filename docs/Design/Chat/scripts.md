@@ -439,8 +439,8 @@ Built 30 November 2026 on `scripts-gates`, from `scripts-host`. The whole suite 
 
 I'd keep it: it's sandboxed and limited like any run, and reporting mistakes when a pipeline loads is worth more than the difference.
 
-**Answer:**
+**Answer:** Keep it.
 
 **Q351.** Should a pipeline close the scripts its modules use when it stops, rather than leaving it to finalizers? I'd let the loader hand them to the pipeline to dispose of when it finishes, and to a live change to dispose of those it no longer uses, with `Run` in step 5.
 
-**Answer:**
+**Answer:** Okay, let's do that in step 5.
