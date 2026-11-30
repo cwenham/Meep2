@@ -58,4 +58,10 @@ public interface IHasDynamicMembers
 {
     /// <summary>Reads a member by name. Returns false if the message has no member with that name.</summary>
     bool TryGetMember(string name, out object? value);
+
+    /// <summary>
+    /// The names of the members it has, for a script to iterate over them. None unless the message says; it should
+    /// list what <see cref="TryGetMember"/> finds.
+    /// </summary>
+    IEnumerable<string> MemberNames => [];
 }

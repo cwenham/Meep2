@@ -1,7 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 
-namespace Meep2.Modules;
+namespace Meep2.Shared;
 
 /// <summary>
 /// Connects to a host by trying each of its addresses, starting the next a quarter of a second after the last, IPv4

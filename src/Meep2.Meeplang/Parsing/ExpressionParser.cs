@@ -102,6 +102,19 @@ internal sealed class ExpressionParser(List<Token> tokens, int position, Diagnos
         }
     }
 
+    // lua'…': a script of one line, the language's name written right against the quote.
+    private ScriptSyntax? ParseOneLineScript(Token language, Token raw)
+    {
+        if (ScriptLanguages.WhyNotKnown(language.Text) is { } unknown)
+        {
+            diagnostics.Error(unknown, language.Span);
+            return null;
+        }
+        position += 2;
+        var body = new ScriptBody([(string)raw.Value!], raw.Line, [raw.Column], raw.File, raw.Line, raw.Line);
+        return new ScriptSyntax(language.Text, body, SourceSpan.Between(language.Span, raw.Span));
+    }
+
     private ExpressionSyntax? ParsePrefix()
     {
         var token = Current;
@@ -133,6 +146,8 @@ internal sealed class ExpressionParser(List<Token> tokens, int position, Diagnos
                         return operand is null ? null : new UnarySyntax("not", operand, SourceSpan.Between(token.Span, operand.Span));
                     }
                 }
+                if (tokens[position + 1] is { Kind: TokenKind.RawString } raw && raw.Column == token.Column + token.Length)
+                    return ParseOneLineScript(token, raw);
                 if (s_reservedWords.Contains(token.Text))
                 {
                     diagnostics.Error($"Expected a value, not '{token.Text}'.", token.Span);

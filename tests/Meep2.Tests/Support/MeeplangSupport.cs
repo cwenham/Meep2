@@ -219,6 +219,8 @@ public sealed class TestRun
             .Add(typeof(WritesNote))
             .Add(typeof(Derive))
             .Add(typeof(Glance))
+            .Add(typeof(Calc))
+            .Add(typeof(KeepScript))
             .AddMessageType(typeof(Word))
             .AddMessageType(typeof(Number))
             .Add<WriteLine, WriteLineParameters>("WriteLine", p => new WriteLine(p, output));

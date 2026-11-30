@@ -1,3 +1,4 @@
+using Meep2.Scripting;
 using Meep2.Meeplang.Compilation;
 using Meep2.Meeplang.Parsing;
 using Meep2.Meeplang.Syntax;
@@ -18,6 +19,9 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
     private readonly List<LoadNode> _ordered = [];
     private readonly VerbResolver _verbs = new(registry, syntax, diagnostics);
     private readonly OptionsBuilder _options = new(syntax, diagnostics);
+
+    // The scripts this load compiled, which the pipeline disposes of when it finishes (Q351).
+    private ScriptCatalog? _scripts;
 
     // The pipeline's modules once templates are copied in.
     private IReadOnlyList<ModuleSyntax> _modules = syntax.Modules;
@@ -40,9 +44,10 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         CheckNames();
 
         var scope = Scope(constants);
+        var scripts = _scripts = new ScriptCatalog(syntax, diagnostics, options.ScriptLimits, options.ScriptCeiling);
         foreach (var node in _ordered)
         {
-            _verbs.Bind(node, scope);
+            _verbs.Bind(node, scope, scripts);
             node.Options = _options.For(node);
         }
         if (diagnostics.HasErrors)
@@ -90,6 +95,8 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
             foreach (var upstream in node.Upstream)
                 builder.Connect(infos[upstream], infos[node]);
         }
+        foreach (var script in _scripts?.Compiled ?? [])
+            builder.Owns(script);
         return new LoadedModules(
             builder,
             ReferenceEquals(_modules, syntax.Modules) ? syntax : syntax.WithModules(_modules),

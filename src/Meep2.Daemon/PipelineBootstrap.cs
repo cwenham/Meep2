@@ -1,3 +1,4 @@
+using Meep2.SDK.Modules;
 using System.Collections.Concurrent;
 using Meep2.Meeplang.Hosting;
 using Meep2.Modules;
@@ -16,7 +17,7 @@ namespace Meep2.Daemon;
 /// <param name="hosted">The pipeline it loads, which also says where from, with which verbs and plugins.</param>
 /// <param name="log">Writes a line to the daemon's log.</param>
 /// <param name="trust">The daemon's trust store, which the pipeline's Verify modules check against.</param>
-internal sealed class PipelineBootstrap(HostedPipeline hosted, Action<string> log, TrustStoreSource trust, IReadOnlyList<string> meepNames)
+internal sealed class PipelineBootstrap(HostedPipeline hosted, Action<string> log, TrustStoreSource trust, DaemonOptions daemon)
 {
     private readonly ConcurrentQueue<string> _problems = new();
     private readonly TaskCompletionSource<bool> _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -69,7 +70,8 @@ internal sealed class PipelineBootstrap(HostedPipeline hosted, Action<string> lo
         {
             HostId = hostId,
             Trust = trust,
-            MeepNames = meepNames,
+            MeepNames = daemon.MeepNames,
+            ScriptCeiling = daemon.ScriptCeiling,
             Starter = hosted.Starter,
             MeepFolder = hosted.Plugins.Home,
             // A file read here earns its credential now; one from elsewhere gets what Build finds on its PipelineText.

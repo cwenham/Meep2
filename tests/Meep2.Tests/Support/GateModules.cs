@@ -65,3 +65,39 @@ public sealed class Glance : APassthrough<Message>
 {
     protected override ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 }
+
+/// <summary>Runs a script for each message and emits what it returned, as text: a verb that takes a script.</summary>
+[Verb("Calc")]
+[Emits(typeof(TextMessage))]
+public sealed class Calc(CalcParameters parameters) : AInflection<Message>
+{
+    protected override ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
+    {
+        var value = parameters.Script.Run(message, context);
+        context.Emit(new TextMessage(Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture) ?? ""));
+        return ValueTask.CompletedTask;
+    }
+}
+
+/// <summary>Parameters for <see cref="Calc"/>.</summary>
+public sealed record CalcParameters
+{
+    /// <summary>The script.</summary>
+    [Positional]
+    public required EmbeddedScript Script { get; init; }
+}
+
+/// <summary>Keeps every script it's given, so a test can see what became of them once the pipeline finished.</summary>
+[Verb("KeepScript")]
+[EmitsInput]
+public sealed class KeepScript(CalcParameters parameters) : AInflection<Message>
+{
+    public static readonly System.Collections.Concurrent.ConcurrentBag<EmbeddedScript> Kept = [];
+
+    protected override ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
+    {
+        Kept.Add(parameters.Script);
+        context.Emit(message);
+        return ValueTask.CompletedTask;
+    }
+}

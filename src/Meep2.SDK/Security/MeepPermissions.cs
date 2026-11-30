@@ -35,7 +35,7 @@ public static class MeepPermissions
     /// <summary>Sending on the network to an address of the pipeline's choosing: Fetch.HTTP, and Send.HTTP, TCP and WebSocket.</summary>
     public const string NetworkSend = "meep.network.send";
 
-    /// <summary>Running a script embedded in a pipeline. Nothing in Meep runs scripts yet.</summary>
+    /// <summary>Running a script embedded in a pipeline, scoped by its language, as in <c>meep.scripts.run:lua</c>.</summary>
     public const string ScriptsRun = "meep.scripts.run";
 
     /// <summary>Watching the daemon: its pipelines, counts and taps. A daemon client's credential must hold it.</summary>

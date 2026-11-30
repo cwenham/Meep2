@@ -90,7 +90,9 @@ public static class MeeplangParser
                 root.AddDiagnostic(new Diagnostic(DiagnosticSeverity.Error, $"There's no file {path} to include.", include.Span, from.Source.Path));
                 continue;
             }
-            var included = new LineParser(new SourceFile(path, text), isInclude: true).Parse();
+            var included = ScriptLanguages.OfFile(path) is { } language
+                ? LineParser.ScriptFile(new SourceFile(path, text), language, include)
+                : new LineParser(new SourceFile(path, text), isInclude: true).Parse();
             root.AddIncluded(included);
             Include(root, included, includes, [.. including, path]);
         }

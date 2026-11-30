@@ -325,7 +325,7 @@ public sealed class ConnectionProofTests
         var started = System.Diagnostics.Stopwatch.StartNew();
         // 192.0.2.1 is kept for documentation, so nothing answers there; tried one after the other, it would hold
         // the connection up until it timed out.
-        using var socket = await Meep2.Modules.Racing.ConnectAsync([IPAddress.Parse("192.0.2.1"), IPAddress.Loopback], port, CancellationToken.None);
+        using var socket = await Meep2.Shared.Racing.ConnectAsync([IPAddress.Parse("192.0.2.1"), IPAddress.Loopback], port, CancellationToken.None);
 
         await Assert.That(((IPEndPoint)socket.RemoteEndPoint!).Address).IsEqualTo(IPAddress.Loopback);
         await Assert.That(started.Elapsed).IsLessThan(TimeSpan.FromSeconds(5));

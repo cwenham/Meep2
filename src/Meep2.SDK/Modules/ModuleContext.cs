@@ -140,11 +140,15 @@ public abstract class ModuleContext
     /// What the module is about to touch, such as a file's full path, which a scoped permission the message holds must
     /// match (<see cref="PermissionName.Allows"/>). Null needs the permission as named.
     /// </param>
+    /// <param name="within">
+    /// What the part of the module doing this may use, such as a script's <c>holds=</c>, which must allow it too; or null.
+    /// </param>
     /// <exception cref="PermissionDeniedException">The message doesn't hold it.</exception>
     /// <exception cref="FormatException"><paramref name="permission"/> isn't a permission's name.</exception>
-    public void Demand(string permission, Message message, string? target = null)
+    public void Demand(string permission, Message message, string? target = null, Attenuation? within = null)
     {
-        if (WhyNotHeld(permission, message, target) is { } why)
+        var on = target is null ? null : PermissionTarget.Of(target);
+        if ((WhyNotWithin(within, permission, on) ?? WhyNotHeld(permission, message, target)) is { } why)
             throw new PermissionDeniedException(PermissionName.Parse(permission), why);
     }
 
@@ -153,7 +157,8 @@ public abstract class ModuleContext
     /// refusing it.
     /// </summary>
     /// <exception cref="FormatException"><paramref name="permission"/> isn't a permission's name.</exception>
-    public bool Holds(string permission, Message message, string? target = null) => WhyNotHeld(permission, message, target) is null;
+    public bool Holds(string permission, Message message, string? target = null, Attenuation? within = null) =>
+        WhyNotWithin(within, permission, target is null ? null : PermissionTarget.Of(target)) is null && WhyNotHeld(permission, message, target) is null;
 
     /// <summary>
     /// Refuses unless <paramref name="message"/> may <paramref name="permission"/> the file at <paramref name="path"/>,
@@ -164,12 +169,16 @@ public abstract class ModuleContext
     /// <param name="permission">The permission's name, as in <c>meep.files.read</c>.</param>
     /// <param name="message">The message whose credentials count, or null for the pipeline's own credential, as a source has.</param>
     /// <param name="path">The file, as the module will open it.</param>
+    /// <param name="within">
+    /// What the part of the module doing this may use, such as a script's <c>holds=</c>, which must allow it too; or null.
+    /// </param>
     /// <exception cref="PermissionDeniedException">The message, or the pipeline, doesn't hold it for this file.</exception>
     /// <exception cref="FormatException"><paramref name="permission"/> isn't a permission's name.</exception>
-    public void DemandFile(string permission, Message? message, string path)
+    public void DemandFile(string permission, Message? message, string path, Attenuation? within = null)
     {
         ArgumentNullException.ThrowIfNull(path);
-        if (WhyNotHeld(permission, message, PermissionTarget.File(Path.GetFullPath(path))) is { } why)
+        var file = PermissionTarget.File(Path.GetFullPath(path));
+        if ((WhyNotWithin(within, permission, file) ?? WhyNotHeld(permission, message, file)) is { } why)
             throw new PermissionDeniedException(PermissionName.Parse(permission), why);
     }
 
@@ -188,35 +197,44 @@ public abstract class ModuleContext
     /// <param name="message">The message whose credentials count, or null for the pipeline's own credential, as a source has.</param>
     /// <param name="host">The host, as the address names it.</param>
     /// <param name="port">The port.</param>
+    /// <param name="within">
+    /// What the part of the module doing this may use, such as a script's <c>holds=</c>, which must allow it too; or null.
+    /// The connection may then reach only addresses both allow.
+    /// </param>
     /// <returns>The addresses the connection may reach: <see cref="NetworkReach.Any"/>, unless only a keyword scope allowed it.</returns>
     /// <exception cref="PermissionDeniedException">The message, or the pipeline, doesn't hold it for this endpoint.</exception>
     /// <exception cref="FormatException"><paramref name="permission"/> isn't a permission's name.</exception>
-    public NetworkReach DemandEndpoint(string permission, Message? message, string host, int port)
+    public NetworkReach DemandEndpoint(string permission, Message? message, string host, int port, Attenuation? within = null)
     {
         ArgumentNullException.ThrowIfNull(host);
         var endpoint = PermissionTarget.Endpoint(host, port);
-        var why = WhyNotHeld(permission, message, endpoint);
-        if (why is null)
-            return NetworkReach.Any;
+        var held = Reach(host, port, target => WhyNotHeld(permission, message, target));
+        var allowed = within is null ? NetworkReach.Any : Reach(host, port, target => WhyNotWithin(within, permission, target));
+        var reach = held & allowed;
+        if (reach != NetworkReach.None)
+            return reach;
+        var why = held == NetworkReach.None ? WhyNotHeld(permission, message, endpoint) : WhyNotWithin(within, permission, endpoint);
+        throw new PermissionDeniedException(PermissionName.Parse(permission), why ?? $"{permission} doesn't allow {host}:{port}.");
+    }
 
-        // Not by name: perhaps by the kind of address it's at, which an address written as one shows now, and a name
-        // only when connecting.
-        var reach = NetworkReach.None;
+    // The addresses a check allows a connection to reach: any, if it allows the endpoint by name or the address it's
+    // written as; otherwise public or private addresses by keyword scope (Q313), checked when connecting; or none.
+    private static NetworkReach Reach(string host, int port, Func<PermissionTarget, string?> whyNot)
+    {
+        if (whyNot(PermissionTarget.Endpoint(host, port)) is null)
+            return NetworkReach.Any;
         if (System.Net.IPAddress.TryParse(host.Trim('[', ']'), out var literal))
         {
             var of = NetworkAddresses.ReachOf(literal);
-            if (of != NetworkReach.None && WhyNotHeld(permission, message, PermissionTarget.Addresses(of, port)) is null)
-                return NetworkReach.Any;
+            return of != NetworkReach.None && whyNot(PermissionTarget.Addresses(of, port)) is null ? NetworkReach.Any : NetworkReach.None;
         }
-        else
+        var reach = NetworkReach.None;
+        foreach (var each in new[] { NetworkReach.Public, NetworkReach.Private })
         {
-            foreach (var each in new[] { NetworkReach.Public, NetworkReach.Private })
-            {
-                if (WhyNotHeld(permission, message, PermissionTarget.Addresses(each, port)) is null)
-                    reach |= each;
-            }
+            if (whyNot(PermissionTarget.Addresses(each, port)) is null)
+                reach |= each;
         }
-        return reach != NetworkReach.None ? reach : throw new PermissionDeniedException(PermissionName.Parse(permission), why);
+        return reach;
     }
 
     /// <summary>
@@ -295,6 +313,25 @@ public abstract class ModuleContext
     public virtual void Notice(string text)
     {
     }
+
+    // Why what a part of the module may use doesn't allow a permission on a target, or null if it does, or there's
+    // nothing narrowing it, or the permission isn't one of Meep's own, which is all an attenuation narrows.
+    private string? WhyNotWithin(Attenuation? within, string permission, PermissionTarget? target)
+    {
+        if (within is null)
+            return null;
+        var needed = PermissionName.Parse(permission);
+        if (!MeepPermissions.IsReserved(needed.Name))
+            return null;
+        var allowed = within.Holds.Any(held => target is null ? held.Covers(needed) : held.Scope is null ? held.Name == needed.Name : AllowsWithin(held, needed.Name, target));
+        return allowed ? null : within.WhyNot(permission, target?.Text);
+    }
+
+    /// <summary>
+    /// Whether holding a scoped permission allows it on a target, matched as gates match it: a file's scope by its real
+    /// form. The runtime provides it; on its own, a scope is matched as written.
+    /// </summary>
+    internal virtual bool AllowsWithin(PermissionName held, string name, PermissionTarget target) => held.Allows(name, target.Text);
 
     /// <summary>Why <paramref name="message"/> doesn't hold a permission, or null if it does. The runtime provides it.</summary>
     internal string? WhyNotHeld(string permission, Message message, string? target) =>

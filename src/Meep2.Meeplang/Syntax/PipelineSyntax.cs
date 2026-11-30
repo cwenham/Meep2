@@ -56,6 +56,15 @@ public sealed class PipelineSyntax
     /// </summary>
     public IReadOnlyList<HoldsDirective>? Holds { get; init; }
 
+    /// <summary>
+    /// The named scripts, in order: those at the left margin, those in <c>library</c> blocks, or for a script file an
+    /// <c>#include</c> brought in, the file itself.
+    /// </summary>
+    public IReadOnlyList<ScriptBlock> Scripts { get; init; } = [];
+
+    /// <summary>The <c>library</c> blocks, in order.</summary>
+    public IReadOnlyList<LibraryBlock> Libraries { get; init; } = [];
+
     /// <summary>The files <c>#include</c> brought in, and those they brought in, parsed, in the order they were met.</summary>
     public IReadOnlyList<PipelineSyntax> Included => _included;
 
@@ -79,11 +88,40 @@ public sealed class PipelineSyntax
     /// </summary>
     internal PipelineSyntax WithModules(IReadOnlyList<ModuleSyntax> modules)
     {
-        var copy = new PipelineSyntax(Source, Defaults, Constants, Plugins, modules, [], Templates, Includes) { Permissions = Permissions, Holds = Holds };
+        var copy = new PipelineSyntax(Source, Defaults, Constants, Plugins, modules, [], Templates, Includes) { Permissions = Permissions, Holds = Holds, Scripts = Scripts, Libraries = Libraries };
         copy._diagnostics.AddRange(_diagnostics);
         copy._included.AddRange(_included);
         return copy;
     }
+
+    /// <summary>
+    /// The lines of this file that are scripts' own text: named scripts' bodies, and those written under a parameter,
+    /// fences included, but not a one-line <c>lua'…'</c>, which shares its line with Meeplang.
+    /// </summary>
+    public IReadOnlySet<int> ScriptLines()
+    {
+        var bodies = Scripts.Where(s => !s.IsModule).Select(s => s.Body)
+            .Concat(InlineScripts().Where(s => s.Body.FirstCovered != s.Span.Line).Select(s => s.Body))
+            .Where(b => b.File is null);
+        return bodies.SelectMany(b => Enumerable.Range(b.FirstCovered, b.LastCovered - b.FirstCovered + 1)).ToHashSet();
+    }
+
+    /// <summary>
+    /// Whether a place in this file, counting lines and columns from 1, is in a script's own text: on a script's
+    /// lines, or between the quotes of a one-line <c>lua'…'</c>. Tools that know Meeplang leave such places alone.
+    /// </summary>
+    public bool IsInScript(int line, int column) =>
+        ScriptLines().Contains(line)
+        || InlineScripts().Any(s => s.Body.FirstCovered == s.Span.Line && s.Span.File is null && s.Span.Line == line
+            && column > s.Span.Column + s.Language.Length && column < s.Span.Column + s.Span.Length);
+
+    // The scripts written as parameters' values in this file's modules and templates.
+    private IEnumerable<ScriptSyntax> InlineScripts() =>
+        Modules.Concat(Templates.SelectMany(t => t.Body)).SelectMany(InlineScriptsOf);
+
+    private static IEnumerable<ScriptSyntax> InlineScriptsOf(ModuleSyntax module) =>
+        module.Arguments.Select(a => a.Value).Append(module.Positional).OfType<ScriptSyntax>()
+            .Concat(module.Children.SelectMany(InlineScriptsOf));
 
     /// <summary>The source text a span covers.</summary>
     public string TextOf(SourceSpan span)

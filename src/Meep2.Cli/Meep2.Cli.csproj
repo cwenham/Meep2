@@ -21,4 +21,24 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Meep2.Tests" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The licences of what releases include, such as Lua's, beside the meep command. -->
+    <None Include="..\..\THIRD-PARTY-NOTICES.md" Link="THIRD-PARTY-NOTICES.md" CopyToPublishDirectory="PreserveNewest" CopyToOutputDirectory="Never" />
+    <None Include="..\..\licenses\*" Link="licenses\%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" CopyToOutputDirectory="Never" />
+  </ItemGroup>
+
+  <!--
+    Scripts need Lua's native library beside meep (scripts.md, step 6). KeraLua's package carries it for each 64-bit
+    platform Meep supports (Q337), and a publish for one of them copies it in; a publish for a platform it doesn't
+    carry, such as 32-bit Linux, would leave scripts unable to run, so it fails here rather than ship. A publish for no
+    particular platform keeps every platform's library under runtimes/.
+  -->
+  <Target Name="CheckLuaIsPublished" AfterTargets="Publish">
+    <PropertyGroup>
+      <_MeepLuaFound Condition="Exists('$(PublishDir)lua54.dll') Or Exists('$(PublishDir)liblua54.so') Or Exists('$(PublishDir)liblua54.dylib')">true</_MeepLuaFound>
+      <_MeepLuaFound Condition="'$(RuntimeIdentifier)' == '' And Exists('$(PublishDir)runtimes')">true</_MeepLuaFound>
+    </PropertyGroup>
+    <Error Condition="'$(_MeepLuaFound)' != 'true'"
+           Text="meep was published for $(RuntimeIdentifier) without Lua's native library, so embedded scripts couldn't run. Meep supports win-x64, win-arm64, linux-x64, linux-arm64, osx-x64 and osx-arm64, which KeraLua's package carries a library for." />
+  </Target>
 </Project>

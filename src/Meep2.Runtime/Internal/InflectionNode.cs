@@ -110,8 +110,19 @@ internal sealed class InflectionNode : Node
     public override IEnumerable<AModule> Instances =>
         [.. _slots.Select(slot => slot.Module).OfType<AModule>()];
 
+    /// <summary>
+    /// Makes the module's inflections, unless it runs scripts in a language the pipeline's own credential doesn't hold
+    /// <c>meep.scripts.run</c> for (scripts.md, gate 1). Each message is checked as well, at the module's gate; this
+    /// refuses at the start what every message would be refused for.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">It runs scripts the pipeline may not run.</exception>
     public override void CreateModule()
     {
+        if (ScriptRefusal() is { } refusal)
+        {
+            throw new InvalidOperationException(
+                $"{Info} can't start: it runs scripts, which needs {string.Join(" and ", refusal.Needed)}, and the pipeline doesn't hold it. {string.Join(" ", refusal.Reasons)}");
+        }
         foreach (var slot in _slots)
             slot.Module = Create(slot);
         IsPassthrough = _slots[0].Module!.IsPassthrough;
@@ -121,6 +132,13 @@ internal sealed class InflectionNode : Node
         IsGated = Options.Permissions.Count > 0 || _slots.Any(slot => slot.Requires.Length > 0);
         _routes.Clear();
         _lastRoute = null;
+    }
+
+    // Why the pipeline's own credential doesn't hold meep.scripts.run for the scripts the module runs, or null.
+    private Refusal? ScriptRefusal()
+    {
+        var scripts = Options.Permissions.Where(p => p.Name == MeepPermissions.ScriptsRun).ToArray();
+        return scripts.Length == 0 ? null : new Gate(Pipeline.Gates, scripts).Check(Pipeline.Credential);
     }
 
     /// <summary>

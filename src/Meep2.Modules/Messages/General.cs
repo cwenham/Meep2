@@ -78,6 +78,10 @@ public sealed record JsonMessage(JsonElement Value) : Message, IHasText, IHasDyn
         return false;
     }
 
+    /// <summary>The names of a JSON object's members, or none for any other JSON.</summary>
+    IEnumerable<string> IHasDynamicMembers.MemberNames =>
+        Value.ValueKind == JsonValueKind.Object ? Value.EnumerateObject().Select(p => p.Name) : [];
+
     /// <summary>Prints the JSON.</summary>
     protected override bool PrintMembers(StringBuilder builder)
     {

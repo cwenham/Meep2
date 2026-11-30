@@ -1,3 +1,4 @@
+using Meep2.SDK.Modules;
 using Meep2.Plugins;
 
 namespace Meep2.Daemon;
@@ -58,6 +59,12 @@ public sealed record DaemonOptions
     /// or a host and port. A request signed for one of them, to the daemon or to a pipeline's <c>Verify</c>, is to this host.
     /// </summary>
     public IReadOnlyList<string> MeepNames { get; init; } = [];
+
+    /// <summary>
+    /// The most the scripts in the daemon's pipelines may ask for, from the settings file's <c>script-timeout-limit</c>
+    /// and <c>script-memory-limit</c> (Q342): 10 s and 256 MB unless they say.
+    /// </summary>
+    public ScriptLimits ScriptCeiling { get; init; } = ScriptLimits.Ceiling;
 
     /// <summary>
     /// Where the daemon's API also takes clients from other machines, over TLS, with credentials: from the settings file's

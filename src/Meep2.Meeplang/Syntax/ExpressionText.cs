@@ -62,6 +62,9 @@ public static class ExpressionText
                 text.Append(test.Negated ? " is not " : " is ").Append(test.TypeName);
                 Close(text, inner);
                 break;
+            case ScriptSyntax script:
+                text.Append(script.Language).Append('\'').Append(script.Body.Text.Replace("'", "''", StringComparison.Ordinal)).Append('\'');
+                break;
             default:
                 text.Append(expression);
                 break;

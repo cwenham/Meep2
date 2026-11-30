@@ -1,3 +1,4 @@
+using Meep2.SDK.Modules;
 using System.Globalization;
 using System.Text.Json;
 using Meep2.Daemon;
@@ -40,6 +41,7 @@ internal static class DaemonCommands
             MeepHosts = [.. settings.MeepHosts, .. config.MeepHosts],
             MeepHostPublic = config.MeepHostPublic || settings.MeepHostPublic,
             MeepNames = config.MeepNames,
+            ScriptCeiling = config.ScriptCeiling,
             Remote = config.Listen is { } listen ? new RemoteAccess(listen, config.Certificate!, config.Key, config.ClientCertificate) : null,
         });
         try

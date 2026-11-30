@@ -18,6 +18,9 @@ internal sealed class BoundParameters
     /// <summary>Parameters worked out for each message, for checking and for deciding which types skip the module.</summary>
     public List<ICheckedComputed> Computed { get; } = [];
 
+    /// <summary>The scripts its parameters take, whose gates the module carries.</summary>
+    public List<ScriptUse> Scripts { get; } = [];
+
     /// <summary>Modules named by <see cref="ModuleReference"/> parameters, which feed this one.</summary>
     public List<(string Name, SourceSpan Span)> References { get; } = [];
 
@@ -29,8 +32,11 @@ internal sealed class BoundParameters
 /// under it. Parameter names match the record's properties ignoring case and hyphens, so <c>max-size</c> sets
 /// <c>MaxSize</c>.
 /// </summary>
-internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostics, PipelineSyntax pipeline, ModuleRegistry registry)
+internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostics, PipelineSyntax pipeline, ModuleRegistry registry, ScriptCatalog scripts)
 {
+    private ScriptSettings? _scriptSettings;
+    private string _label = "";
+
     public BoundParameters Bind(ModuleSyntax module, ModuleRegistration registration)
     {
         var result = new BoundParameters();
@@ -61,6 +67,22 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
         var positional = properties.FirstOrDefault(p => p.IsDefined(typeof(PositionalAttribute)));
         var assigned = new HashSet<PropertyInfo>();
 
+        // A verb that takes a script takes holds=, timeout= and memory= for it too, unless it has parameters of its own
+        // by those names (Q352, Q336).
+        var arguments = module.Arguments;
+        _scriptSettings = null;
+        _label = module.Name ?? module.Verb;
+        if (properties.Any(p => p.PropertyType == typeof(EmbeddedScript)))
+        {
+            var settings = arguments
+                .Where(a => ScriptCatalog.SettingNames.Contains(Normalize(a.Name)) && !properties.Any(p => Normalize(p.Name) == Normalize(a.Name)))
+                .ToList();
+            arguments = [.. arguments.Except(settings)];
+            _scriptSettings = scripts.Settings(settings, _label);
+            if (_scriptSettings is null)
+                result.Failed = true;
+        }
+
         if (module.Positional is { } value)
         {
             if (positional is null)
@@ -74,7 +96,7 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
             }
         }
 
-        foreach (var argument in module.Arguments)
+        foreach (var argument in arguments)
         {
             var property = properties.FirstOrDefault(p => Normalize(p.Name) == Normalize(argument.Name));
             if (property is null)
@@ -176,6 +198,13 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
 
         if (type == typeof(Book))
             return FindBook(syntax, name);
+
+        if (type == typeof(EmbeddedScript))
+        {
+            var use = scripts.Resolve(syntax, name, _label, _scriptSettings);
+            result.Scripts.Add(use);
+            return use.Script;
+        }
 
         if (type.IsEnum)
         {

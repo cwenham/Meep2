@@ -23,6 +23,7 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
         UnarySyntax unary => Unary(unary),
         BinarySyntax binary => Binary(binary),
         IsSyntax test => Is(test),
+        ScriptSyntax script => throw new BindException($"Only a verb that runs scripts takes a {script.Language} script, and this one doesn't.", script.Span),
         _ => throw new BindException($"Meeplang can't compile {syntax.GetType().Name} yet.", syntax.Span),
     };
 

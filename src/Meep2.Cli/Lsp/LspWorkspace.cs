@@ -91,4 +91,15 @@ internal sealed class LspWorkspace(PluginOptions? plugins) : IDisposable
 
     /// <inheritdoc/>
     public void Dispose() => _plugins?.Dispose();
+
+    /// <summary>Whether the position a request names is in a script's own text, where Meeplang's help doesn't apply.</summary>
+    public bool InScript(JsonNode parameters)
+    {
+        if (Of(parameters) is not { } document)
+            return false;
+        var syntax = document.Syntax is { } parsed && parsed.Source.Text == document.Text ? parsed : Parse(document.Path, document.Text);
+        var line = parameters["position"]!["line"]!.GetValue<int>() + 1;
+        var column = parameters["position"]!["character"]!.GetValue<int>() + 1;
+        return syntax.IsInScript(line, column);
+    }
 }

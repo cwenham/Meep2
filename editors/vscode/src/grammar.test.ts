@@ -22,6 +22,20 @@ const sample = [
   /* 14 */ `        Where msg is not Reading or fam.Board.Count >= 2`,
   /* 15 */ `            Transit.Departures.Live`,
   /* 16 */ `    Distribute 4 by msg.CustomerId as Spread`,
+  /* 17 */ `script Halve lua holds="meep.files.read"`,
+  /* 18 */ `    local Interval = msg.count // 2`,
+  /* 19 */ ``,
+  /* 20 */ `    return Interval`,
+  /* 21 */ `library Tools`,
+  /* 22 */ `    script Twice lua`,
+  /* 23 */ `        return 2`,
+  /* 24 */ `Run`,
+  /* 25 */ `    value = lua:`,
+  /* 26 */ `        \`\`\`lua`,
+  /* 27 */ `Where = [[`,
+  /* 28 */ `        \`\`\``,
+  /* 29 */ `    Where lua'msg.x > 1' as Small`,
+  /* 30 */ `Interval 1s`,
 ];
 
 // [line, text on that line, the scope its tokens should have, or null for none but the file's own].
@@ -81,6 +95,28 @@ const expected: [number, string, string | null][] = [
   [16, "by", "keyword.other.by.meeplang"],
   [16, "msg", "variable.language.meeplang"],
   [16, "as", "keyword.other.as.meeplang"],
+  [17, "script", "keyword.other.script.meeplang"],
+  [17, "Halve", "entity.name.function.script.meeplang"],
+  [17, "lua", "keyword.other.language.meeplang"],
+  [17, "holds", "variable.parameter.meeplang"],
+  [18, "Interval", "meta.embedded.block.lua"],
+  [18, "// 2", "meta.embedded.block.lua"],
+  [20, "Interval", "meta.embedded.block.lua"],
+  [21, "library", "keyword.other.library.meeplang"],
+  [21, "Tools", "entity.name.namespace.library.meeplang"],
+  [22, "Twice", "entity.name.function.script.meeplang"],
+  [23, "return 2", "meta.embedded.block.lua"],
+  [24, "Run", "entity.name.type.module.meeplang"],
+  [25, "value", "variable.parameter.meeplang"],
+  [25, "lua", "keyword.other.language.meeplang"],
+  [26, "```", "punctuation.definition.fence.meeplang"],
+  [27, "Where", "meta.embedded.block.lua"],
+  [28, "```", "punctuation.definition.fence.meeplang"],
+  [29, "Where", "entity.name.type.module.meeplang"],
+  [29, "lua", "keyword.other.language.meeplang"],
+  [29, "msg.x > 1", "meta.embedded.line.lua"],
+  [29, "as", "keyword.other.as.meeplang"],
+  [30, "Interval", "entity.name.type.module.meeplang"],
 ];
 
 async function loadGrammar(): Promise<IGrammar> {
@@ -92,7 +128,13 @@ async function loadGrammar(): Promise<IGrammar> {
       createOnigScanner: (patterns: string[]) => new oniguruma.OnigScanner(patterns),
       createOnigString: (text: string) => new oniguruma.OnigString(text),
     }),
-    loadGrammar: async (scope: string) => (scope === "source.meeplang" ? parseRawGrammar(readFileSync(path, "utf8"), path) : null),
+    // VS Code has a Lua grammar of its own; an empty stand-in is enough to see where the grammar embeds it.
+    loadGrammar: async (scope: string) =>
+      scope === "source.meeplang"
+        ? parseRawGrammar(readFileSync(path, "utf8"), path)
+        : scope === "source.lua"
+          ? parseRawGrammar(JSON.stringify({ scopeName: "source.lua", patterns: [] }), "lua.json")
+          : null,
   });
   const grammar = await registry.loadGrammar("source.meeplang");
   if (!grammar) throw new Error("The grammar didn't load.");

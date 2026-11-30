@@ -1,6 +1,6 @@
 # Verbs and inflections
 
-The verbs Meeplang has so far, as of 26 November 2026, from the `[Verb]` attributes in `src/Meep2.Modules`, and the security verbs `Verify`, `Parse`, `Authorise` and `Revoke`, which the runtime provides itself (`src/Meep2.Runtime/Verifying`), since only the runtime may make a verification, and the others work with the trust store beside it. A verb with more than one inflection has a class for each. The runtime picks one by the message's type or by the parameters (usually the address's scheme), and `Verb.Inflection` names one directly, as in `Fetch.HTTP`.
+The verbs Meeplang has so far, as of 30 November 2026, from the `[Verb]` attributes in `src/Meep2.Modules`, and the security verbs `Verify`, `Parse`, `Authorise` and `Revoke`, which the runtime provides itself (`src/Meep2.Runtime/Verifying`), since only the runtime may make a verification, and the others work with the trust store beside it. A verb with more than one inflection has a class for each. The runtime picks one by the message's type or by the parameters (usually the address's scheme), and `Verb.Inflection` names one directly, as in `Fetch.HTTP`.
 
 Parameters are written in kebab case (`max-size`, `save-every`). The positional parameter, written straight after the verb without a name, is shown in the Positional column.
 
@@ -21,6 +21,7 @@ Parameters are written in kebab case (`max-size`, `save-every`). The positional 
 | Distribute | — | Routes its input | router |
 | Learn | — | Emits its input | step |
 | Classify | — | Inflection | step |
+| Run | — | Inflection, and emits its input | step |
 | Forget | — | Emits its input | step |
 | Verify | Credential, Certificate, Permission | Inflection | step |
 | Parse | Text | Inflection | step |
@@ -30,7 +31,7 @@ Parameters are written in kebab case (`max-size`, `save-every`). The positional 
 | Save | — | Passthrough | outlet (declared) |
 | Send | Reply, Broadcast, HTTP, TCP, WebSocket | Passthrough | outlet (declared) |
 
-21 verbs, 35 inflections in all, counting `Authorise` and `Authorize` once.
+22 verbs, 36 inflections in all, counting `Authorise` and `Authorize` once.
 
 Verbs that touch the machine need Meep's own permissions, which every pipeline you run holds unless it starts with less: see [Meep's own permissions](#meeps-own-permissions).
 
@@ -132,6 +133,49 @@ Spreads messages across copies of the branch below it; messages with the same ke
 - Positional: `copies`
 - Parameters: `by`
 - Example: `Distribute 4 by msg.CustomerId`
+
+## Scripts
+
+### Run
+Runs a script for each message, sandboxed, and emits what it returns: the message it was given, passed on as it is; text, a number, a boolean, a list or a table, as a JSON message; or, for `nil`, nothing, so a script can filter as well as compute. Another message, or a message inside a table, is an error.
+
+- Positional: `script`: a script on one line (`lua'…'`), one under it (`script = lua:`, its lines indented or between ```` ``` ```` lines), or a named one (`Fahrenheit`, `Conversions.Fahrenheit`).
+- Parameters for the script, on Run's line: `holds` (Meep's permissions a script written there may use, as `#holds` lists them; a named script has its own), `timeout` (default the pipeline's `script-timeout`, 1 s) and `memory` (bytes, default the pipeline's `script-memory`, 16 MB).
+- Needs: `meep.scripts.run` for the script's language, for each message and for the pipeline, to start; and any `@permission` and `@proof` a named script has.
+- Example:
+  ```
+  Run lua'return msg.size / 1024'
+  Run Conversions.Fahrenheit timeout=250ms
+  Run holds="meep.files.read:~/notes/**"
+      script = lua:
+          return meep.read("~/notes/" .. msg.name)
+  ```
+
+A script reads the message as `msg`, read-only: its properties, JSON members by name, lists from 1. It has Lua's `string`, `table`, `math`, `utf8` and `coroutine`, and Meep's `meep`, each checked against both the message and the script's `holds=`:
+
+| | Needs | Gives |
+|---|---|---|
+| `meep.read(path)` | `meep.files.read` on the file | its bytes |
+| `meep.exists(path)` | `meep.files.read` on the path | whether there's a file or folder |
+| `meep.list(folder)` | `meep.files.read` on the folder | its names, sorted, folders with `/` |
+| `meep.fetch(url)` | `meep.network.send` on the host and port | the body and the status, following up to five redirects, each checked |
+| `meep.demand(name)` | — | refuses the run unless the message holds it |
+| `meep.holds(name)` | — | whether the message holds it |
+
+A refusal the script doesn't catch with `pcall` makes a `PermissionDenied`. A script can't write files or send messages: what it makes goes in what it returns. Named scripts, libraries and script files are written as `docs/Design/Chat/scripts.md` sets out:
+
+```
+script Fahrenheit lua holds="meep.files.read:~/data/**" @permission=ReadData
+    return msg.celsius * 9 / 5 + 32
+
+library Conversions
+    script Kelvin lua
+        return msg.celsius + 273.15
+
+#include "units.lua" as Units
+```
+
+Under `defaults`, `script-timeout` (a duration) and `script-memory` (bytes) set the pipeline's limits, at most what whoever runs it allows: the daemon's settings take `script-timeout-limit` and `script-memory-limit`, 10 s and 256 MB unless they say.
 
 ## Classification
 
@@ -301,7 +345,7 @@ What Meep does on the machine is gated by permissions Meep defines itself, under
 | `meep.files.write` | Save, Learn when it saves, Forget | the file's real path |
 | `meep.network.listen` | every Listen | its host and port, as written |
 | `meep.network.send` | Fetch.HTTP, and Send.HTTP, TCP and WebSocket (not a reply, nor a broadcast to a Listen's clients) | the host and port it sends to, and each redirect's |
-| `meep.scripts.run` | embedded scripts, when Meep has them | — |
+| `meep.scripts.run` | Run, and any verb that takes a script, scoped by the script's language | the language, as in `meep.scripts.run:lua` |
 | `meep.daemon.observe`, `.inject`, `.control` | the daemon's clients: see [the daemon's clients](#the-daemons-clients) | — |
 
 **A pipeline's own credential.** Every message a source emits descends from a verification the runtime makes when the pipeline starts, of the pipeline's own credential. So the messages hold what the pipeline does, and a gate, or a check in a verb, finds it on every line. Which credential a pipeline gets depends on where it came from:

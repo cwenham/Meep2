@@ -56,8 +56,9 @@ public sealed class Pipeline : IAsyncDisposable
     private volatile bool _aborting;
     private string? _stoppedBecause;
 
-    internal Pipeline(string name, PipelineOptions options, NodeSpec[] specs, (ModuleInfo From, ModuleInfo To)[] connections)
+    internal Pipeline(string name, PipelineOptions options, NodeSpec[] specs, (ModuleInfo From, ModuleInfo To)[] connections, IDisposable[]? resources = null)
     {
+        Adopt(resources ?? []);
         if (options.DrainTimeout < TimeSpan.Zero && options.DrainTimeout != Timeout.InfiniteTimeSpan)
             throw new ArgumentOutOfRangeException(nameof(options), options.DrainTimeout, "DrainTimeout can't be negative, except Timeout.InfiniteTimeSpan.");
 
@@ -474,6 +475,7 @@ public sealed class Pipeline : IAsyncDisposable
     {
         var (specs, connections, options) = (change.Next.Specs, change.Next.Connections, change.Next.Options);
         var plan = ChangePlan.Of(change, _nodesByModule, _nodes, SameShape, NewNode);
+        Adopt(change.Next.Resources);
         await CreateAllAsync(plan.Created).ConfigureAwait(false);
         var removed = _nodes.Where(node => !plan.Kept.Contains(node)).ToList();
 
@@ -613,6 +615,7 @@ public sealed class Pipeline : IAsyncDisposable
         {
             _abort.Dispose();
             _stopSources.Dispose();
+            DisposeResources();
             return;
         }
 
@@ -685,7 +688,44 @@ public sealed class Pipeline : IAsyncDisposable
                 await node.DisposeModuleAsync().ConfigureAwait(false);
             _abort.Dispose();
             _stopSources.Dispose(); // its token, kept as StoppingToken, still reads as it was (M7)
+            DisposeResources();
             _finished.TrySetResult();
+        }
+    }
+
+    // What the modules use that the pipeline disposes of when it finishes (PipelineBuilder.Owns), held weakly, so one a
+    // live change leaves unused can be collected, and its finalizer close it, before the pipeline finishes.
+    private readonly List<WeakReference<IDisposable>> _resources = [];
+
+    private void Adopt(IDisposable[] resources)
+    {
+        lock (_resources)
+        {
+            _resources.RemoveAll(weak => !weak.TryGetTarget(out _));
+            _resources.AddRange(resources.Select(resource => new WeakReference<IDisposable>(resource)));
+        }
+    }
+
+    private void DisposeResources()
+    {
+        List<WeakReference<IDisposable>> resources;
+        lock (_resources)
+        {
+            resources = [.. _resources];
+            _resources.Clear();
+        }
+        foreach (var weak in resources)
+        {
+            if (!weak.TryGetTarget(out var resource))
+                continue;
+            try
+            {
+                resource.Dispose();
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                Notify($"{Name} couldn't dispose of something its modules used: {exception.Message}");
+            }
         }
     }
 

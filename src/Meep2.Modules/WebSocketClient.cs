@@ -1,3 +1,4 @@
+using Meep2.Shared;
 using System.Net.WebSockets;
 using Meep2.SDK.Security;
 using Meep2.SDK.Messages;

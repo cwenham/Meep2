@@ -7,6 +7,7 @@
     <ProjectReference Include="..\Meep2.SDK\Meep2.SDK.csproj" />
     <ProjectReference Include="..\Meep2.Shared\Meep2.Shared.csproj" />
     <ProjectReference Include="..\Meep2.Runtime\Meep2.Runtime.csproj" />
+    <ProjectReference Include="..\Meep2.Scripting\Meep2.Scripting.csproj" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Meep2.Tests" />
