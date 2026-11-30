@@ -24,19 +24,24 @@ public static class MeepCommand
                                                 --meep-hosts gives these hosts, known to be Meep, where messages
                                                 come from, as studio.local,10.0.0.5:8080.
                                                 --detach runs it in the background, with its output in a log.
-          meep daemon [--dev] [--otlp <url>] [--sample <share>] [--meep-host-public] [--meep-hosts <hosts>] [--config <file>] [<file.meep> ...]
+          meep daemon [--dev] [--otlp <url>] [--sample <share>] [--meep-host-public] [--meep-hosts <hosts>] [--socket-group <group>] [--config <file>] [<file.meep> ...]
                                                 Run the daemon, which hosts pipelines, until Ctrl+C. It starts
                                                 the files given, and those its settings file lists.
-          meep daemon install [options] [<file.meep> ...]
-                                                Run the daemon as a service that starts when you log in
-          meep daemon uninstall                 Stop and remove the service
+                                                --socket-group lets that group's members connect to its socket,
+                                                with credentials.
+          meep daemon install [--system --user <name>] [options] [<file.meep> ...]
+                                                Run the daemon as a service that starts when you log in, or with
+                                                --system --user, run by root, one that starts with this machine
+                                                and runs as that user, with its Meep folder in their home
+          meep daemon uninstall [--system]      Stop and remove the service
           meep daemon stop                      Stop the daemon
           meep daemon client <name> --permission meep.daemon.observe [--permission …] [--folder <folder>] [--valid <time>]
                                                 Make a key and a credential for a client of the daemon, issued by
                                                 this machine's authority, in ~/.meep/clients/<name> unless
                                                 --folder says, and show how a client uses them
           meep daemon socket                    Show the daemon's socket, in full, and its ID, a line each,
-                                                as for ssh host meep daemon socket before ssh -L
+                                                as for ssh host meep daemon socket before ssh -L; MEEP_DAEMON's
+                                                if it's set
           The commands below reach the daemon on its local socket, as its own user. To reach one elsewhere, or
           as anyone else, set MEEP_DAEMON to its https:// address, MEEP_CREDENTIAL and MEEP_IDENTITY to a
           credential holding meep.daemon.observe, .inject or .control and its key, and for mutual TLS,
@@ -122,12 +127,13 @@ public static class MeepCommand
             ["--help"] or ["-h"] or ["help"] => await WriteAsync(output, Usage, 0).ConfigureAwait(false),
             ["--version"] or ["version"] => await WriteAsync(output, $"meep {Version} on .NET {Environment.Version}", 0).ConfigureAwait(false),
             ["run", .. var rest] => await RunAsync(context, rest).ConfigureAwait(false),
-            ["daemon", "install", .. var rest] => HostSettings.Parse(rest, error) is { Detach: false } install
-                ? await DaemonCommands.InstallAsync(install, context.Options(), output, error, cancellationToken).ConfigureAwait(false)
+            ["daemon", "install", .. var rest] => ServiceTarget.Parse(rest, error) is { } target && HostSettings.Parse(target.Rest, error) is { Detach: false } install
+                ? await DaemonCommands.InstallAsync(target, install, context.Options(), output, error, cancellationToken).ConfigureAwait(false)
                 : 2,
             ["daemon", "client", var name, .. var rest] => await DaemonCommands.ClientCredentialAsync(name, rest, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
             ["daemon", "socket"] => await DaemonCommands.SocketAsync(context.Options(), output, error, cancellationToken).ConfigureAwait(false),
-            ["daemon", "uninstall"] => await DaemonCommands.UninstallAsync(context.Options(), output, error, cancellationToken).ConfigureAwait(false),
+            ["daemon", "uninstall"] => await DaemonCommands.UninstallAsync(false, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
+            ["daemon", "uninstall", "--system"] => await DaemonCommands.UninstallAsync(true, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
             ["daemon", .. var rest] when rest is not ["stop"] => await DaemonAsync(context, rest).ConfigureAwait(false),
             ["daemon", "stop"] or ["start", ..] or ["list"] or ["stop", _] or ["stats", ..] or ["tap", ..] or ["inject", ..] or ["reload", ..] or ["source", _] or ["edit", ..] =>
                 await ClientAsync(context, args).ConfigureAwait(false),
@@ -191,7 +197,7 @@ public static class MeepCommand
     private static async Task<int> DaemonAsync(CommandContext context, string[] rest)
     {
         if (HostSettings.Parse(rest, context.Error) is not { Detach: false } daemon)
-            return await WriteAsync(context.Error, "meep daemon takes pipeline files to start, with --dev, --otlp <url>, --sample <share>, --meep-host-public, --meep-hosts <hosts> or --config <file>. To run it in the background, use meep daemon install.", 2).ConfigureAwait(false);
+            return await WriteAsync(context.Error, "meep daemon takes pipeline files to start, with --dev, --otlp <url>, --sample <share>, --meep-host-public, --meep-hosts <hosts>, --socket-group <group> or --config <file>. To run it in the background, use meep daemon install.", 2).ConfigureAwait(false);
         return await DaemonCommands.RunAsync(daemon, context.Options(daemon.DeveloperMode), context.Output, context.Error, context.Cancellation).ConfigureAwait(false);
     }
 

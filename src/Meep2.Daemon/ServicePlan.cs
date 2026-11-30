@@ -16,4 +16,17 @@ public sealed record ServiceCommand(IReadOnlyList<string> Words, bool MayFail = 
 /// <param name="Install">Commands that load and start it, once the file is written.</param>
 /// <param name="Uninstall">Commands that stop and unload it, before the file is deleted.</param>
 /// <param name="Logs">Where to see what the daemon logs.</param>
-public sealed record ServicePlan(string System, string File, string Content, IReadOnlyList<ServiceCommand> Install, IReadOnlyList<ServiceCommand> Uninstall, string Logs);
+public sealed record ServicePlan(string System, string File, string Content, IReadOnlyList<ServiceCommand> Install, IReadOnlyList<ServiceCommand> Uninstall, string Logs)
+{
+    /// <summary>The user a system service runs as, or null for a service of your own.</summary>
+    public string? RunAs { get; init; }
+
+    /// <summary>Log files the service manager writes to, made beforehand so they belong to the user the service runs as.</summary>
+    public IReadOnlyList<string> LogFiles { get; init; } = [];
+
+    /// <summary>Commands to run once the service's file is deleted, such as telling systemd to read its files again.</summary>
+    public IReadOnlyList<ServiceCommand> AfterRemoval { get; init; } = [];
+
+    /// <summary>Whether this is a system service, which starts with the machine, rather than one of yours.</summary>
+    public bool IsSystem => RunAs is not null;
+}

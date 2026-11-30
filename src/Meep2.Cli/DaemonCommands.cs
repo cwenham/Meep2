@@ -42,6 +42,7 @@ internal static class DaemonCommands
             MeepHostPublic = config.MeepHostPublic || settings.MeepHostPublic,
             MeepNames = config.MeepNames,
             ScriptCeiling = config.ScriptCeiling,
+            SocketGroup = settings.SocketGroup ?? config.SocketGroup,
             Remote = config.Listen is { } listen ? new RemoteAccess(listen, config.Certificate!, config.Key, config.ClientCertificate) : null,
         });
         try
@@ -56,13 +57,37 @@ internal static class DaemonCommands
         }
     }
 
-    // meep daemon install: the daemon as a service that starts when you log in.
-    public static async Task<int> InstallAsync(HostSettings settings, PluginOptions plugins, TextWriter output, TextWriter error, CancellationToken cancellationToken)
+    // meep daemon install: the daemon as a service that starts when you log in, or with --system --user <name>, one
+    // that starts with the machine and runs as that user, keeping its Meep folder in their home.
+    public static async Task<int> InstallAsync(ServiceTarget target, HostSettings settings, PluginOptions plugins, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
         if (!DaemonService.Supported)
         {
             await error.WriteLineAsync("meep daemon install knows launchd, on macOS, and systemd, on Linux. On Windows, run meep daemon in a terminal of its own for now.").ConfigureAwait(false);
             return 2;
+        }
+        SystemUser? runAs = null;
+        if (target.System)
+        {
+            if (!SystemAccounts.IsRoot)
+            {
+                await error.WriteLineAsync($"A system service is installed by root: sudo meep daemon install --system --user {target.User} ….").ConfigureAwait(false);
+                return 1;
+            }
+            runAs = SystemAccounts.User(target.User!);
+            if (runAs is null)
+            {
+                await error.WriteLineAsync($"There's no user called {target.User} on this machine.").ConfigureAwait(false);
+                return 1;
+            }
+            if (runAs.Id == 0)
+            {
+                await error.WriteLineAsync("The daemon doesn't run as root. Make a user of its own for it, such as meep.").ConfigureAwait(false);
+                return 1;
+            }
+            // Its own Meep folder, in its home, unless MEEP_HOME was given to sudo.
+            if (System.Environment.GetEnvironmentVariable("MEEP_HOME") is not { Length: > 0 })
+                plugins = plugins with { Home = runAs.MeepHome };
         }
         var missing = settings.Files.FirstOrDefault(file => !File.Exists(file));
         if (missing is not null)
@@ -71,7 +96,15 @@ internal static class DaemonCommands
             return 1;
         }
         var command = MeepExecutable.Command().Concat(["daemon", .. settings.Options(), .. settings.Files.Select(Path.GetFullPath)]).ToList();
-        var plan = DaemonService.Plan(command, plugins.Home, MeepExecutable.Environment(plugins.Home));
+        var environment = MeepExecutable.Environment(plugins.Home);
+        if (runAs is not null)
+        {
+            environment["MEEP_HOME"] = plugins.Home;
+            environment["HOME"] = runAs.Home;
+            if (MeepExecutable.FolderOthersCannotReach(command[0]) is { } closed)
+                await error.WriteLineAsync($"Warning: {closed} isn't open to other users, so {runAs.Name} may not be able to run {command[0]}. Install meep somewhere every user can reach, such as /usr/local/lib/meep.").ConfigureAwait(false);
+        }
+        var plan = DaemonService.Plan(command, plugins.Home, environment, runAs?.Name);
         try
         {
             await DaemonService.InstallAsync(plan, plugins.Home, cancellationToken).ConfigureAwait(false);
@@ -81,24 +114,42 @@ internal static class DaemonCommands
             await error.WriteLineAsync($"Wrote {plan.File}, but couldn't start it: {exception.Message}").ConfigureAwait(false);
             return 1;
         }
-        await output.WriteLineAsync($"""
-            Installed the daemon as a {plan.System} service, in {plan.File}
-            It's starting now, and will start whenever you log in. It's restarted if it fails.
-            Its log: {plan.Logs}
-            Remove it with: meep daemon uninstall
-            """).ConfigureAwait(false);
+        await output.WriteLineAsync(runAs is null
+            ? $"""
+                Installed the daemon as a {plan.System} service, in {plan.File}
+                It's starting now, and will start whenever you log in. It's restarted if it fails.
+                Its log: {plan.Logs}
+                Remove it with: meep daemon uninstall
+                """
+            : $"""
+                Installed the daemon as a {plan.System} system service, in {plan.File}
+                It's starting now as {runAs.Name}, and will start whenever this machine starts. It's restarted if it fails.
+                Its Meep folder: {plugins.Home}
+                Its socket: {Meep2.Daemon.DaemonOptions.DefaultSocket(plugins.Home)}
+                Its log: {plan.Logs}
+                {(settings.SocketGroup is { } group
+                    ? $"Members of {group} may connect, with a credential: MEEP_DAEMON={Meep2.Daemon.DaemonOptions.DefaultSocket(plugins.Home)}, and MEEP_CREDENTIAL and MEEP_IDENTITY from sudo -u {runAs.Name} -H meep daemon client <name> --permission …"
+                    : $"Only {runAs.Name} can reach its socket. To let others connect with credentials, add --socket-group <group>, or listen in its settings file.")}
+                Remove it with: sudo meep daemon uninstall --system
+                """).ConfigureAwait(false);
         return 0;
     }
 
-    // meep daemon uninstall: stops the service and removes it.
-    public static async Task<int> UninstallAsync(PluginOptions plugins, TextWriter output, TextWriter error, CancellationToken cancellationToken)
+    // meep daemon uninstall [--system]: stops the service and removes it.
+    public static async Task<int> UninstallAsync(bool system, PluginOptions plugins, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
         if (!DaemonService.Supported)
         {
             await error.WriteLineAsync("meep daemon install and uninstall know launchd, on macOS, and systemd, on Linux.").ConfigureAwait(false);
             return 2;
         }
-        var plan = DaemonService.Plan(MeepExecutable.Command(), plugins.Home, new Dictionary<string, string>());
+        if (system && !SystemAccounts.IsRoot)
+        {
+            await error.WriteLineAsync("A system service is removed by root: sudo meep daemon uninstall --system").ConfigureAwait(false);
+            return 1;
+        }
+        // Which user a system service runs as doesn't change how it's removed.
+        var plan = DaemonService.Plan(MeepExecutable.Command(), plugins.Home, new Dictionary<string, string>(), system ? "root" : null);
         try
         {
             var removed = await DaemonService.UninstallAsync(plan, cancellationToken).ConfigureAwait(false);
@@ -190,14 +241,22 @@ internal static class DaemonCommands
     // or the one it will take when it starts; whether it's running goes to standard error.
     public static async Task<int> SocketAsync(PluginOptions plugins, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
-        var socket = Path.GetFullPath(DaemonOptions.DefaultSocket(plugins.Home));
+        // MEEP_DAEMON's daemon if it names one, such as a system service's socket in another user's home; else this
+        // user's own, whose ID is known before it starts.
+        using var connection = DaemonConnection.FromEnvironment(plugins.Home);
+        var own = DaemonOptions.DefaultSocket(plugins.Home);
+        var address = connection.IsRemote ? connection.Address : Path.GetFullPath(Meep2.Shared.HomeFolder.Expand(connection.Address));
+        var isOwn = !connection.IsRemote && address == Path.GetFullPath(own);
         string id;
         string? note = null;
         using (var client = new DaemonClient(new DaemonConnection
         {
-            Address = socket,
-            Credential = Environment.GetEnvironmentVariable("MEEP_CREDENTIAL") is { Length: > 0 } credential ? credential : null,
-            Identity = Environment.GetEnvironmentVariable("MEEP_IDENTITY") is { Length: > 0 } identity ? identity : null,
+            Address = address,
+            Credential = connection.Credential,
+            Identity = connection.Identity,
+            ClientCertificate = connection.ClientCertificate,
+            ClientKey = connection.ClientKey,
+            ServerAuthority = connection.ServerAuthority,
         }))
         {
             try
@@ -205,15 +264,23 @@ internal static class DaemonCommands
                 var info = await client.InfoAsync(cancellationToken).ConfigureAwait(false);
                 id = info.Id ?? HostIdentity.IdOf(plugins.Home);
             }
-            catch (DaemonException exception)
+            catch (DaemonException exception) when (isOwn)
             {
                 id = HostIdentity.IdOf(plugins.Home);
                 note = exception.Status == 0
                     ? "No daemon is running there now; the ID is the one it will take when it starts."
                     : $"The daemon is running, but wouldn't say who it is: {exception.Message}";
             }
+            catch (DaemonException exception)
+            {
+                await output.WriteLineAsync(address).ConfigureAwait(false);
+                await error.WriteLineAsync(exception.Status == 0
+                    ? $"MEEP_DAEMON names {address}, but no daemon answered there, so its ID isn't known: {exception.Message}"
+                    : $"The daemon at {address} (MEEP_DAEMON) wouldn't say who it is: {exception.Message}").ConfigureAwait(false);
+                return 1;
+            }
         }
-        await output.WriteLineAsync(socket).ConfigureAwait(false);
+        await output.WriteLineAsync(address).ConfigureAwait(false);
         await output.WriteLineAsync(id).ConfigureAwait(false);
         if (note is not null)
             await error.WriteLineAsync(note).ConfigureAwait(false);

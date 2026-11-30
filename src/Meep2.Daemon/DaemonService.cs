@@ -5,8 +5,10 @@ using Meep2.Shared;
 namespace Meep2.Daemon;
 
 /// <summary>
-/// Sets the daemon up as a service that starts when you log in and is restarted if it fails (Q116): a launchd agent on
-/// macOS, a systemd user service on Linux. <c>meep daemon install</c> and <c>meep daemon uninstall</c>.
+/// Sets the daemon up as a service that's restarted if it fails (Q116), with <c>meep daemon install</c> and
+/// <c>meep daemon uninstall</c>: for you, starting when you log in, as a launchd agent on macOS or a systemd user service
+/// on Linux; or, with <c>--system --user</c>, for a user of its own, starting when the machine starts, as a launchd
+/// daemon or a systemd system service, which root installs.
 /// </summary>
 public static class DaemonService
 {
@@ -23,22 +25,32 @@ public static class DaemonService
     /// <param name="command">The command that runs the daemon: meep's path, then <c>daemon</c> and its options.</param>
     /// <param name="home">Meep's folder, where the daemon keeps its socket and, under launchd, its logs.</param>
     /// <param name="environment">Variables the daemon needs, such as <c>DOTNET_ROOT</c> and <c>MEEP_HOME</c>.</param>
+    /// <param name="runAs">
+    /// For a system service, which starts with the machine, the user it runs as; null for a service of your own, which
+    /// starts when you log in.
+    /// </param>
     /// <exception cref="PlatformNotSupportedException">This isn't macOS or Linux.</exception>
-    public static ServicePlan Plan(IReadOnlyList<string> command, string home, IReadOnlyDictionary<string, string> environment)
+    public static ServicePlan Plan(IReadOnlyList<string> command, string home, IReadOnlyDictionary<string, string> environment, string? runAs = null)
     {
         ArgumentNullException.ThrowIfNull(command);
         ArgumentNullException.ThrowIfNull(home);
         ArgumentNullException.ThrowIfNull(environment);
         var user = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         if (OperatingSystem.IsMacOS())
-            return Launchd(command, home, environment, Path.Combine(user, "Library", "LaunchAgents", Label + ".plist"), PeerCredentials.CurrentUser ?? 0);
+            return runAs is null
+                ? Launchd(command, home, environment, Path.Combine(user, "Library", "LaunchAgents", Label + ".plist"), $"gui/{PeerCredentials.CurrentUser ?? 0}")
+                : Launchd(command, home, environment, Path.Combine("/Library", "LaunchDaemons", Label + ".plist"), "system", runAs);
         if (OperatingSystem.IsLinux())
-            return Systemd(command, environment, Path.Combine(Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") is { Length: > 0 } config ? config : Path.Combine(user, ".config"), "systemd", "user", Unit));
+            return runAs is null
+                ? Systemd(command, environment, Path.Combine(Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") is { Length: > 0 } config ? config : Path.Combine(user, ".config"), "systemd", "user", Unit))
+                : Systemd(command, environment, Path.Combine("/etc", "systemd", "system", Unit), runAs);
         throw new PlatformNotSupportedException("meep daemon install knows launchd, on macOS, and systemd, on Linux. On Windows, run meep daemon in a terminal of its own for now.");
     }
 
-    /// <summary>A launchd agent, for macOS.</summary>
-    public static ServicePlan Launchd(IReadOnlyList<string> command, string home, IReadOnlyDictionary<string, string> environment, string file, uint user)
+    /// <summary>A launchd job, for macOS: an agent in your session, or a daemon of the system's that runs as <paramref name="runAs"/>.</summary>
+    /// <param name="domain">launchd's domain: <c>gui/</c> and your user ID for an agent, <c>system</c> for a daemon.</param>
+    /// <param name="runAs">The user a daemon runs as, or null for an agent, which runs as you.</param>
+    public static ServicePlan Launchd(IReadOnlyList<string> command, string home, IReadOnlyDictionary<string, string> environment, string file, string domain, string? runAs = null)
     {
         var logs = Path.Combine(home, "daemon");
         var plist = new StringBuilder("""
@@ -53,6 +65,8 @@ public static class DaemonService
         foreach (var word in command)
             plist.Append($"        <string>{SecurityElement.Escape(word)}</string>\n");
         plist.Append("    </array>\n");
+        if (runAs is not null)
+            plist.Append($"    <key>UserName</key>\n    <string>{SecurityElement.Escape(runAs)}</string>\n");
         if (environment.Count > 0)
         {
             plist.Append("    <key>EnvironmentVariables</key>\n    <dict>\n");
@@ -76,44 +90,56 @@ public static class DaemonService
         plist.Append($"    <key>StandardErrorPath</key>\n    <string>{SecurityElement.Escape(Path.Combine(logs, "daemon.log"))}</string>\n");
         plist.Append("</dict>\n</plist>\n");
 
-        var domain = $"gui/{user}";
         return new ServicePlan(
             "launchd",
             file,
             plist.ToString(),
             [new(["launchctl", "bootout", $"{domain}/{Label}"], MayFail: true), new(["launchctl", "bootstrap", domain, file])],
             [new(["launchctl", "bootout", $"{domain}/{Label}"], MayFail: true)],
-            $"{Path.Combine(logs, "daemon.log")}, and its pipelines' output in {Path.Combine(logs, "output.log")}");
+            $"{Path.Combine(logs, "daemon.log")}, and its pipelines' output in {Path.Combine(logs, "output.log")}")
+        {
+            RunAs = runAs,
+            LogFiles = [Path.Combine(logs, "output.log"), Path.Combine(logs, "daemon.log")],
+        };
     }
 
-    /// <summary>A systemd user service, for Linux.</summary>
-    public static ServicePlan Systemd(IReadOnlyList<string> command, IReadOnlyDictionary<string, string> environment, string file)
+    /// <summary>A systemd service, for Linux: a user service of yours, or a system service that runs as <paramref name="runAs"/>.</summary>
+    /// <param name="runAs">The user a system service runs as, or null for a user service, which runs as you.</param>
+    public static ServicePlan Systemd(IReadOnlyList<string> command, IReadOnlyDictionary<string, string> environment, string file, string? runAs = null)
     {
         var unit = new StringBuilder("""
             [Unit]
             Description=Meep daemon, which hosts Meeplang pipelines
 
-            [Service]
-
             """);
+        if (runAs is not null)
+            unit.Append("Wants=network-online.target\nAfter=network-online.target\n");
+        unit.Append("\n[Service]\n");
+        if (runAs is not null)
+            unit.Append("User=").Append(Quote(runAs)).Append('\n');
         unit.Append("ExecStart=").AppendJoin(' ', command.Select(Quote)).Append('\n');
         foreach (var (name, value) in environment.OrderBy(e => e.Key, StringComparer.Ordinal))
             unit.Append("Environment=").Append(Quote($"{name}={value}")).Append('\n');
-        unit.Append("""
+        unit.Append($"""
             Restart=on-failure
             RestartSec=5
 
             [Install]
-            WantedBy=default.target
+            WantedBy={(runAs is null ? "default.target" : "multi-user.target")}
 
             """);
+        string[] systemctl = runAs is null ? ["systemctl", "--user"] : ["systemctl"];
         return new ServicePlan(
             "systemd",
             file,
             unit.ToString(),
-            [new(["systemctl", "--user", "daemon-reload"]), new(["systemctl", "--user", "enable", Unit]), new(["systemctl", "--user", "restart", Unit])],
-            [new(["systemctl", "--user", "disable", "--now", Unit], MayFail: true)],
-            $"journalctl --user -u {Unit}");
+            [new([.. systemctl, "daemon-reload"]), new([.. systemctl, "enable", Unit]), new([.. systemctl, "restart", Unit])],
+            [new([.. systemctl, "disable", "--now", Unit], MayFail: true)],
+            runAs is null ? $"journalctl --user -u {Unit}" : $"journalctl -u {Unit}")
+        {
+            RunAs = runAs,
+            AfterRemoval = [new([.. systemctl, "daemon-reload"], MayFail: true)],
+        };
 
         // systemd's own quoting: double quotes, with backslashes and quotes escaped, and % doubled.
         static string Quote(string word) =>
@@ -122,12 +148,28 @@ public static class DaemonService
 
     /// <summary>Writes the service's file and runs the commands that start it.</summary>
     /// <param name="plan">The plan.</param>
-    /// <param name="home">Meep's folder, made first so the service's logs have somewhere to go.</param>
+    /// <param name="home">
+    /// Meep's folder, made first so the service's logs have somewhere to go. For a system service, it and its logs are
+    /// given to the user the service runs as.
+    /// </param>
     /// <exception cref="InvalidOperationException">A command failed. The message has what it said.</exception>
     public static async Task InstallAsync(ServicePlan plan, string home, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(plan);
-        Meep2.Shared.PrivateFolders.Create(Path.Combine(home, "daemon"));
+        var daemon = Meep2.Shared.PrivateFolders.Create(Path.Combine(home, "daemon"));
+        foreach (var log in plan.LogFiles.Where(log => !File.Exists(log)))
+            File.Create(log, 0, FileOptions.None).Dispose();
+        if (!OperatingSystem.IsWindows())
+        {
+            foreach (var log in plan.LogFiles)
+                File.SetUnixFileMode(log, Meep2.Shared.PrivateFolders.File);
+        }
+        if (plan.RunAs is { } name)
+        {
+            var user = SystemAccounts.User(name) ?? throw new InvalidOperationException($"There's no user called {name} on this machine.");
+            foreach (var path in new[] { Path.GetFullPath(home), daemon }.Concat(plan.LogFiles))
+                SystemAccounts.ChangeOwner(path, user.Id, user.Group);
+        }
         Directory.CreateDirectory(Path.GetDirectoryName(plan.File)!);
         await File.WriteAllTextAsync(plan.File, plan.Content, cancellationToken).ConfigureAwait(false);
         foreach (var command in plan.Install)
@@ -143,8 +185,8 @@ public static class DaemonService
         foreach (var command in plan.Uninstall)
             await RunAsync(command, cancellationToken).ConfigureAwait(false);
         File.Delete(plan.File);
-        if (plan.System == "systemd")
-            await RunAsync(new ServiceCommand(["systemctl", "--user", "daemon-reload"], MayFail: true), cancellationToken).ConfigureAwait(false);
+        foreach (var command in plan.AfterRemoval)
+            await RunAsync(command, cancellationToken).ConfigureAwait(false);
         return true;
     }
 

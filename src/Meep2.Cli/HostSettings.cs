@@ -38,6 +38,9 @@ internal sealed record HostSettings
     /// <summary>--config: the daemon's settings file (meep daemon only).</summary>
     public string? Config { get; set; }
 
+    /// <summary>--socket-group: share the daemon's socket with a group, as <c>socket-group</c> does in its settings (meep daemon only).</summary>
+    public string? SocketGroup { get; set; }
+
     /// <summary>--detached-to: this is the background process of meep run --detach, and its output goes to this file.</summary>
     public string? DetachedTo { get; set; }
 
@@ -64,6 +67,11 @@ internal sealed record HostSettings
         {
             yield return "--sample";
             yield return sample.ToString(CultureInfo.InvariantCulture);
+        }
+        if (SocketGroup is not null)
+        {
+            yield return "--socket-group";
+            yield return SocketGroup;
         }
         if (Config is not null)
         {
@@ -119,6 +127,13 @@ internal sealed record HostSettings
                     settings.Config = next;
                     i++;
                     break;
+                case "--socket-group" when next is { Length: > 0 } && !next.StartsWith('-'):
+                    settings.SocketGroup = next;
+                    i++;
+                    break;
+                case "--socket-group":
+                    error.WriteLine("--socket-group needs a group on this machine, such as meep, whose members may connect to the daemon's socket with credentials.");
+                    return null;
                 case "--detached-to" when next is not null:
                     settings.DetachedTo = next;
                     i++;

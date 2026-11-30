@@ -9,7 +9,7 @@ Written for permissions phase 7, 27 November 2026. For what each permission allo
 | Where the client is | Without a credential | With one |
 |---|---|---|
 | The daemon's own user, on its local socket (`~/.meep/daemon/meep.sock`, also through an SSH tunnel) | everything | what the credential holds |
-| Another user on the same machine | refused (403) | what the credential holds |
+| Another user on the same machine, in the daemon's `socket-group` (otherwise they can't open the socket at all) | refused (403) | what the credential holds |
 | Another machine, at the settings' `listen` address | refused (401) | what the credential holds |
 
 A credential is an OpenSSH user certificate, issued by an authority the daemon's trust store trusts (`meep trust add-authority`), whose `name@meep` extensions are its permissions. The daemon looks for `meep.daemon.observe`, `meep.daemon.inject` and `meep.daemon.control`, and grants recorded in the store count too.
@@ -63,6 +63,29 @@ An SSHSIG is, in SSH wire form: the six bytes `SSHSIG`, the number 1, the public
 A client signs the upgrade itself. .NET's `ClientWebSocket` does it when connected through an `HttpMessageInvoker` whose handler signs requests, as `DaemonClient.OpenSocketAsync` does.
 
 A client that can't sign an upgrade, such as a browser's page, opens `/ws` without a credential and answers a challenge instead (Q326). Unless it's the daemon's own user on the local socket, the daemon's first message is `MEEP-CHALLENGE 1 <nonce>`, and the client's first must be the answer, exactly as for [a Listen's challenge](#the-connection-challenge): `<address>` is the `/ws` address it connected to, such as `wss://studio.example.net:7380/ws`, and from another machine the binding is the daemon's certificate. Within 30 seconds; a bad answer, or none, closes the socket with a policy-violation close and the reason. After that the socket is the answerer's, as if it had signed its upgrade. `DaemonConnection.AnswerChallenge` makes `DaemonClient` do this.
+
+## A daemon that starts with the machine
+
+A daemon installed for you starts when you log in. To have one start with the machine, before anyone logs in, root installs it as a system service that runs as a user of its own, such as `meep`, keeping its Meep folder in that user's home:
+
+```bash
+sudo meep daemon install --system --user meep --socket-group meep
+```
+
+On macOS that's a launchd daemon, `/Library/LaunchDaemons/io.github.cwenham.meep.plist`, logging to `daemon/daemon.log` in its Meep folder; on Linux, a systemd system service, `/etc/systemd/system/meep.service`, logging to `journalctl -u meep.service`. `sudo meep daemon uninstall --system` removes it. Install meep where its user can reach it, such as `/usr/local/lib/meep`, since a program in your own home may be closed to it; the installer warns if it seems to be. Its pipelines run as that user, so they read and write only what it may.
+
+Only the daemon's own user, now `meep`, can open its socket unless it's shared. There are two ways for others to connect, both with credentials:
+
+- **Share the socket with a group** (`socket-group = "meep"` in the settings file, or `--socket-group meep`). The socket becomes readable and writable by the group (660), and the folders from its Meep folder down to it passable by the group but not listable (710). The daemon's user must be in the group, and the group must be able to pass through its home folder. Members connect with `MEEP_DAEMON` set to the socket's path, such as `/Users/meep/.meep/daemon/meep.sock`, and `MEEP_CREDENTIAL` and `MEEP_IDENTITY`. This keeps the daemon off the network.
+- **Listen over TLS** on localhost or further, as for [another machine](#another-machine). Choose this where clients can't share a group with the daemon's user, or need to reach it from elsewhere too.
+
+Credentials come from the daemon's user's authority, issued as that user, into its own `clients/` folder, then copied to the client's user:
+
+```bash
+sudo -u meep -H meep daemon client alice --permission meep.daemon.observe --permission meep.daemon.inject
+sudo cp -R /Users/meep/.meep/clients/alice ~alice/.meep/clients/meep
+sudo chown -R alice ~alice/.meep/clients/meep
+```
 
 ## Another machine
 

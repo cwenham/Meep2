@@ -46,13 +46,23 @@ public static class PrivateFolders
     }
 
     /// <summary>
-    /// Narrows a folder that's there already to the user alone (700) if others can reach into it. Returns whether it
-    /// did. Does nothing on Windows, or if the folder isn't there.
+    /// What a folder of Meep's may also allow without being narrowed: its group may pass through it (710), but not list
+    /// or change it. The daemon gives its folders that when <c>socket-group</c> shares its socket, so the group can reach
+    /// the socket by name and nothing else.
+    /// </summary>
+    public const UnixFileMode Passable = Folder | UnixFileMode.GroupExecute;
+
+    /// <summary>
+    /// Narrows a folder that's there already to the user alone (700) if others can list it, change it or pass through
+    /// it, other than its group passing through (<see cref="Passable"/>). Returns whether it did. Does nothing on
+    /// Windows, or if the folder isn't there.
     /// </summary>
     public static bool Narrow(string folder)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(folder);
-        if (OperatingSystem.IsWindows() || !Directory.Exists(folder) || (System.IO.File.GetUnixFileMode(folder) & ~Folder) == 0)
+        if (OperatingSystem.IsWindows() || !Directory.Exists(folder))
+            return false;
+        if ((System.IO.File.GetUnixFileMode(folder) & ~Passable) == 0)
             return false;
         System.IO.File.SetUnixFileMode(folder, Folder);
         return true;

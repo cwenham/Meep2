@@ -107,6 +107,11 @@ internal sealed class DaemonConfigReader(string file, string folder)
                 return config;
             case "client-certificate" when setting.Value is string mode && Enum.TryParse<Meep2.Modules.ClientCertificates>(mode, ignoreCase: true, out var clients):
                 return config with { ClientCertificate = clients };
+            case "socket-group" when setting.Value is string group && group.Length > 0 && !group.Any(char.IsWhiteSpace):
+                return config with { SocketGroup = group };
+            case "socket-group":
+                Problem(setting.Span, "socket-group is a group on this machine, as in \"meep\", whose members may connect to the daemon's socket with credentials.");
+                return config;
             case "client-certificate":
                 Problem(setting.Span, "client-certificate is none, optional or required: whether clients connecting to listen must show a certificate from a root in the trust store (mutual TLS).");
                 return config;
@@ -121,7 +126,7 @@ internal sealed class DaemonConfigReader(string file, string folder)
                 Problem(setting.Span, $"script-memory-limit is the most memory any pipeline's script may use, in bytes, at least {ScriptLimits.LeastMemory:N0}, as in 256 * 1024 * 1024.");
                 return config;
             default:
-                Problem(setting.Span, $"The daemon has no setting called {name}. Its settings are otlp, sample, meep-hosts, meep-host-public, meep-names, listen, certificate, key, client-certificate, script-timeout-limit and script-memory-limit.");
+                Problem(setting.Span, $"The daemon has no setting called {name}. Its settings are otlp, sample, meep-hosts, meep-host-public, meep-names, listen, certificate, key, client-certificate, socket-group, script-timeout-limit and script-memory-limit.");
                 return config;
         }
     }
