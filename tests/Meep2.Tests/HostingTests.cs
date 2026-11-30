@@ -482,7 +482,7 @@ public class HostingTests
             "/Users/me/.meep",
             new Dictionary<string, string> { ["DOTNET_ROOT"] = "/Users/me/.dotnet" },
             Path.Combine(folder.Path, DaemonService.Label + ".plist"),
-            501);
+            "gui/501");
 
         await Assert.That(plan.Content).Contains("<string>/Users/me/my &lt;pipes&gt;/ticker.meep</string>");
         await Assert.That(plan.Content).Contains("<key>DOTNET_ROOT</key>\n        <string>/Users/me/.dotnet</string>");
@@ -518,6 +518,24 @@ public class HostingTests
             "systemctl --user daemon-reload",
             "systemctl --user enable meep.service",
             "systemctl --user restart meep.service"]);
+    }
+
+    [Test]
+    public async Task A_system_service_is_installed_by_root()
+    {
+        Skip.When(OperatingSystem.IsWindows() || SystemAccounts.IsRoot, "This checks what happens without root, on macOS and Linux.");
+        using var folder = new TemporaryFolder();
+
+        var (install, _, installError) = await Meep(folder.Path, "daemon", "install", "--system", "--user", "meep");
+        var (uninstall, _, uninstallError) = await Meep(folder.Path, "daemon", "uninstall", "--system");
+        var (alone, _, aloneError) = await Meep(folder.Path, "daemon", "install", "--system");
+
+        await Assert.That(install).IsEqualTo(1);
+        await Assert.That(installError).Contains("A system service is installed by root: sudo meep daemon install --system --user meep");
+        await Assert.That(uninstall).IsEqualTo(1);
+        await Assert.That(uninstallError).Contains("sudo meep daemon uninstall --system");
+        await Assert.That(alone).IsEqualTo(2);
+        await Assert.That(aloneError).Contains("--system and --user go together");
     }
 
     [Test]

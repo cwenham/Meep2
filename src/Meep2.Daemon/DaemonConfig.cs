@@ -27,6 +27,7 @@ public sealed record DaemonStart(string Path, bool DeveloperMode = false, bool W
 ///     listen = "https://0.0.0.0:7380"    // the API for clients on other machines, with credentials
 ///     certificate = "server.pem"         // listen's TLS certificate, and key = "server.key" if its key is apart
 ///     client-certificate = "required"    // clients must also show a certificate from a root in the trust store
+///     socket-group = "meep"              // members of this group may connect to the socket, with credentials
 /// const Pipelines = "~/pipelines"
 /// Start "{Pipelines}/ticker.meep" watch=true
 /// Start "feed.meep" dev=true
@@ -67,6 +68,9 @@ public sealed record DaemonConfig
 
     /// <summary>Whether clients of <see cref="Listen"/> must show a certificate from a root in the trust store (mutual TLS).</summary>
     public Meep2.Modules.ClientCertificates ClientCertificate { get; init; }
+
+    /// <summary>A group whose members may connect to the control socket, with credentials, or null for the daemon's user alone.</summary>
+    public string? SocketGroup { get; init; }
 
     /// <summary>The usual settings file for a Meep folder.</summary>
     public static string DefaultPath(string home) => System.IO.Path.Combine(home, "daemon", "daemon.meep");

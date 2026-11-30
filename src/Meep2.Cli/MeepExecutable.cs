@@ -14,6 +14,22 @@ internal static class MeepExecutable
     }
 
     /// <summary>
+    /// The first folder above <paramref name="program"/> that other users can't pass through, or null if they can reach
+    /// it, for warning that a service running as another user may not be able to start it.
+    /// </summary>
+    public static string? FolderOthersCannotReach(string program)
+    {
+        if (OperatingSystem.IsWindows())
+            return null;
+        for (var folder = Path.GetDirectoryName(Path.GetFullPath(program)); folder is not null; folder = Path.GetDirectoryName(folder))
+        {
+            if (!File.GetUnixFileMode(folder).HasFlag(UnixFileMode.OtherExecute))
+                return folder;
+        }
+        return null;
+    }
+
+    /// <summary>
     /// Variables meep needs when something else starts it: where .NET is, if it isn't in the usual place, and
     /// Meep's folder, if it isn't the usual one.
     /// </summary>

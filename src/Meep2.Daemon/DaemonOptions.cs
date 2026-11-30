@@ -21,6 +21,12 @@ public sealed record DaemonOptions
     /// <summary>The control socket's path, unless it's the usual <see cref="DefaultSocket"/>.</summary>
     public string? SocketPath { get; init; }
 
+    /// <summary>
+    /// A group to share the control socket with, from <c>--socket-group</c> or the settings file's <c>socket-group</c>, so
+    /// its members can connect, with credentials, as the daemon's own user can without. Null keeps it to that user.
+    /// </summary>
+    public string? SocketGroup { get; init; }
+
     /// <summary>Where the pipelines' WriteLine output goes.</summary>
     public TextWriter Output { get; init; } = Console.Out;
 

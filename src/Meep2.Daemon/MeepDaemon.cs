@@ -147,6 +147,7 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
     public async Task StartAsync(CancellationToken cancellationToken = default)
     {
         var socket = Path.GetFullPath(SocketPath);
+        var group = _options.SocketGroup is { } shared ? SocketSharing.GroupOf(shared) : (uint?)null;
         ControlSocket.Prepare(socket);
         _identity = new HostInfo(HostIdentity.IdOf(_options.Plugins.Home), await MachineAddresses.NamesAsync(cancellationToken).ConfigureAwait(false), MachineAddresses.Addresses(), Version, Environment.ProcessId);
         // Meep hosts the settings name, and those learned before, get origins from the first request (Q213).
@@ -159,7 +160,9 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
 
         _control = new ControlSocket(Access, new DaemonApi(this).RouteAsync, _stopping.Token);
         await _control.StartAsync(socket, _options.Remote, cancellationToken).ConfigureAwait(false);
-        Log($"meep daemon {Version} is listening on {socket}");
+        if (group is { } groupId && !OperatingSystem.IsWindows())
+            SocketSharing.Share(socket, _options.Plugins.Home, _options.SocketGroup!, groupId);
+        Log($"meep daemon {Version} is listening on {socket}{(group is null ? "" : $", shared with the group {_options.SocketGroup}")}");
         if (_options.Remote is { } remote)
             Log($"meep daemon takes clients with credentials at {remote.Url}{(remote.ClientCertificate == Meep2.Modules.ClientCertificates.Required ? ", which must show a certificate from a root in the trust store" : "")}");
         // The trust store is read and watched from now, so one that can't be read is reported as the daemon starts.
