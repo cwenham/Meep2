@@ -403,8 +403,8 @@ Measured with `dotnet run -c Release -- scripts`, one thread, best of five, per 
 
 I'd do A: a script's cost is dominated by reading members and setting up each run, not Lua's own speed, and the Pi, where speed matters most, already has an optimised build.
 
-**Answer:**
+**Answer:** A.
 
 **Q349.** Should a view keep what it has read, in a Lua table, so a second read of the same member stays in Lua? It would make a script that reads `msg.x` in a loop much faster, at the cost of a table for each view a run reads more than once. I'd do it with the `Run` verb (step 5), where real scripts will show whether it's needed.
 
-**Answer:**
+**Answer:** Leave for step 5.
