@@ -3,81 +3,202 @@
   "name": "Meeplang",
   "scopeName": "source.meeplang",
   "patterns": [
-    { "include": "#comment" },
-    { "include": "#directive" },
-    { "include": "#header" },
-    { "include": "#module" },
-    { "include": "#feeder" },
-    { "include": "#expression" }
+    {
+      "include": "#comment"
+    },
+    {
+      "include": "#directive"
+    },
+    {
+      "include": "#script-block"
+    },
+    {
+      "include": "#script-parameter"
+    },
+    {
+      "include": "#header"
+    },
+    {
+      "include": "#module"
+    },
+    {
+      "include": "#feeder"
+    },
+    {
+      "include": "#expression"
+    }
   ],
   "repository": {
-    "comment": { "name": "comment.line.double-slash.meeplang", "match": "//.*$" },
+    "comment": {
+      "name": "comment.line.double-slash.meeplang",
+      "match": "//.*$"
+    },
     "directive": {
       "match": "^(#(?:plugin|include))\\b(.*?)(?=\\s*//|$)",
       "captures": {
-        "1": { "name": "keyword.control.directive.meeplang" },
+        "1": {
+          "name": "keyword.control.directive.meeplang"
+        },
         "2": {
           "patterns": [
-            { "include": "#string" },
-            { "include": "#raw-string" },
-            { "match": "\\bas\\b", "name": "keyword.other.as.meeplang" },
-            { "match": "sha256:[0-9a-fA-F…]+", "name": "constant.other.sha.meeplang" }
+            {
+              "include": "#string"
+            },
+            {
+              "include": "#raw-string"
+            },
+            {
+              "match": "\\bas\\b",
+              "name": "keyword.other.as.meeplang"
+            },
+            {
+              "match": "sha256:[0-9a-fA-F…]+",
+              "name": "constant.other.sha.meeplang"
+            }
           ]
         }
       }
     },
     "header": {
       "patterns": [
-        { "match": "^(defaults)\\s*$", "captures": { "1": { "name": "keyword.other.defaults.meeplang" } } },
+        {
+          "match": "^(defaults)\\s*$",
+          "captures": {
+            "1": {
+              "name": "keyword.other.defaults.meeplang"
+            }
+          }
+        },
         {
           "match": "^(const)\\s+([A-Za-z_]\\w*)",
           "captures": {
-            "1": { "name": "keyword.other.const.meeplang" },
-            "2": { "name": "variable.other.constant.meeplang" }
+            "1": {
+              "name": "keyword.other.const.meeplang"
+            },
+            "2": {
+              "name": "variable.other.constant.meeplang"
+            }
           }
         },
         {
           "match": "^(template)\\s+([A-Za-z_]\\w*)",
           "captures": {
-            "1": { "name": "keyword.other.template.meeplang" },
-            "2": { "name": "entity.name.function.template.meeplang" }
+            "1": {
+              "name": "keyword.other.template.meeplang"
+            },
+            "2": {
+              "name": "entity.name.function.template.meeplang"
+            }
+          }
+        },
+        {
+          "match": "^(library)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.library.meeplang"
+            },
+            "2": {
+              "name": "entity.name.namespace.library.meeplang"
+            }
           }
         }
       ]
     },
-    "feeder": { "match": "^\\s*(\\+)(?=\\s)", "captures": { "1": { "name": "keyword.operator.feeder.meeplang" } } },
+    "feeder": {
+      "match": "^\\s*(\\+)(?=\\s)",
+      "captures": {
+        "1": {
+          "name": "keyword.operator.feeder.meeplang"
+        }
+      }
+    },
     "module": {
       "match": "^\\s*(?:(\\+)\\s+)?([A-Z]\\w*(?:\\.[A-Z]\\w*){0,2})(?=\\s|$)",
       "captures": {
-        "1": { "name": "keyword.operator.feeder.meeplang" },
-        "2": { "name": "entity.name.type.module.meeplang" }
+        "1": {
+          "name": "keyword.operator.feeder.meeplang"
+        },
+        "2": {
+          "name": "entity.name.type.module.meeplang"
+        }
       }
     },
     "expression": {
       "patterns": [
-        { "include": "#comment" },
-        { "include": "#string" },
-        { "include": "#raw-string" },
-        { "match": "@[A-Za-z][\\w-]*", "name": "storage.modifier.meeplang" },
+        {
+          "include": "#comment"
+        },
+        {
+          "include": "#string"
+        },
+        {
+          "include": "#lua-line"
+        },
+        {
+          "include": "#raw-string"
+        },
+        {
+          "match": "@[A-Za-z][\\w-]*",
+          "name": "storage.modifier.meeplang"
+        },
         {
           "match": "\\b(as)\\s+([A-Za-z_]\\w*)",
-          "captures": { "1": { "name": "keyword.other.as.meeplang" }, "2": { "name": "variable.other.name.meeplang" } }
+          "captures": {
+            "1": {
+              "name": "keyword.other.as.meeplang"
+            },
+            "2": {
+              "name": "variable.other.name.meeplang"
+            }
+          }
         },
-        { "match": "(?<![.\\w])by\\b(?!\\s*=)", "name": "keyword.other.by.meeplang" },
+        {
+          "match": "(?<![.\\w])by\\b(?!\\s*=)",
+          "name": "keyword.other.by.meeplang"
+        },
         {
           "match": "\\b(is(?:\\s+not)?)\\s+([A-Za-z_][\\w.]*)",
           "captures": {
-            "1": { "name": "keyword.operator.is.meeplang" },
-            "2": { "name": "entity.name.type.message.meeplang" }
+            "1": {
+              "name": "keyword.operator.is.meeplang"
+            },
+            "2": {
+              "name": "entity.name.type.message.meeplang"
+            }
           }
         },
-        { "match": "\\b(and|or|not)\\b", "name": "keyword.operator.logical.meeplang" },
-        { "match": "\\b(true|false|null|none|never)\\b", "name": "constant.language.meeplang" },
-        { "match": "\\b(msg|fam)\\b", "name": "variable.language.meeplang" },
-        { "match": "\\b\\d+(?:\\.\\d+)?(?:ms|s|m|h|d)\\b", "name": "constant.numeric.duration.meeplang" },
-        { "match": "\\b\\d+(?:\\.\\d+)?%?", "name": "constant.numeric.meeplang" },
-        { "match": "\\b([A-Za-z_][\\w-]*)\\s*(?==)", "captures": { "1": { "name": "variable.parameter.meeplang" } } },
-        { "match": "==|!=|<=|>=|<|>|\\+|-|\\*|/|%|=", "name": "keyword.operator.meeplang" }
+        {
+          "match": "\\b(and|or|not)\\b",
+          "name": "keyword.operator.logical.meeplang"
+        },
+        {
+          "match": "\\b(true|false|null|none|never)\\b",
+          "name": "constant.language.meeplang"
+        },
+        {
+          "match": "\\b(msg|fam)\\b",
+          "name": "variable.language.meeplang"
+        },
+        {
+          "match": "\\b\\d+(?:\\.\\d+)?(?:ms|s|m|h|d)\\b",
+          "name": "constant.numeric.duration.meeplang"
+        },
+        {
+          "match": "\\b\\d+(?:\\.\\d+)?%?",
+          "name": "constant.numeric.meeplang"
+        },
+        {
+          "match": "\\b([A-Za-z_][\\w-]*)\\s*(?==)",
+          "captures": {
+            "1": {
+              "name": "variable.parameter.meeplang"
+            }
+          }
+        },
+        {
+          "match": "==|!=|<=|>=|<|>|\\+|-|\\*|/|%|=",
+          "name": "keyword.operator.meeplang"
+        }
       ]
     },
     "string": {
@@ -85,18 +206,36 @@
       "begin": "\"",
       "end": "\"",
       "patterns": [
-        { "match": "\\\\.", "name": "constant.character.escape.meeplang" },
-        { "match": "\\{\\{|\\}\\}", "name": "constant.character.escape.meeplang" },
+        {
+          "match": "\\\\.",
+          "name": "constant.character.escape.meeplang"
+        },
+        {
+          "match": "\\{\\{|\\}\\}",
+          "name": "constant.character.escape.meeplang"
+        },
         {
           "name": "meta.template.expression.meeplang",
           "begin": "\\{",
           "end": "(?::([^}]*))?\\}",
-          "beginCaptures": { "0": { "name": "punctuation.section.template.begin.meeplang" } },
-          "endCaptures": {
-            "0": { "name": "punctuation.section.template.end.meeplang" },
-            "1": { "name": "constant.other.format.meeplang" }
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.section.template.begin.meeplang"
+            }
           },
-          "patterns": [ { "include": "#expression" } ]
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.section.template.end.meeplang"
+            },
+            "1": {
+              "name": "constant.other.format.meeplang"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#expression"
+            }
+          ]
         }
       ]
     },
@@ -104,7 +243,123 @@
       "name": "string.quoted.single.meeplang",
       "begin": "'",
       "end": "'(?!')",
-      "patterns": [ { "match": "''", "name": "constant.character.escape.meeplang" } ]
+      "patterns": [
+        {
+          "match": "''",
+          "name": "constant.character.escape.meeplang"
+        }
+      ]
+    },
+    "script-block": {
+      "comment": "script Name lua …, with its lines under it: Lua until a line that isn't indented deeper than the header (scripts.md).",
+      "begin": "^([ \\t]*)(script)[ \\t]+([A-Za-z_]\\w*)[ \\t]+([a-z]+)\\b(.*)$",
+      "end": "^(?![ \\t]*$)(?!\\1[ \\t]+\\S)",
+      "beginCaptures": {
+        "2": {
+          "name": "keyword.other.script.meeplang"
+        },
+        "3": {
+          "name": "entity.name.function.script.meeplang"
+        },
+        "4": {
+          "name": "keyword.other.language.meeplang"
+        },
+        "5": {
+          "patterns": [
+            {
+              "include": "#expression"
+            }
+          ]
+        }
+      },
+      "contentName": "meta.embedded.block.lua",
+      "patterns": [
+        {
+          "include": "#lua-fence"
+        },
+        {
+          "include": "source.lua"
+        }
+      ]
+    },
+    "script-parameter": {
+      "comment": "name = lua:, with the script's lines under it.",
+      "begin": "^([ \\t]*)([A-Za-z_][\\w-]*)[ \\t]*(=)[ \\t]*([a-z]+)(:)[ \\t]*(//.*)?$",
+      "end": "^(?![ \\t]*$)(?!\\1[ \\t]+\\S)",
+      "beginCaptures": {
+        "2": {
+          "name": "variable.parameter.meeplang"
+        },
+        "3": {
+          "name": "keyword.operator.meeplang"
+        },
+        "4": {
+          "name": "keyword.other.language.meeplang"
+        },
+        "5": {
+          "name": "punctuation.separator.script.meeplang"
+        },
+        "6": {
+          "name": "comment.line.double-slash.meeplang"
+        }
+      },
+      "contentName": "meta.embedded.block.lua",
+      "patterns": [
+        {
+          "include": "#lua-fence"
+        },
+        {
+          "include": "source.lua"
+        }
+      ]
+    },
+    "lua-fence": {
+      "comment": "A script's lines between ``` lines, which may sit further left than the script's header.",
+      "begin": "^([ \\t]*)(```)(\\w*)[ \\t]*$",
+      "end": "^\\1(```)[ \\t]*$",
+      "beginCaptures": {
+        "2": {
+          "name": "punctuation.definition.fence.meeplang"
+        },
+        "3": {
+          "name": "keyword.other.language.meeplang"
+        }
+      },
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.fence.meeplang"
+        }
+      },
+      "contentName": "meta.embedded.block.lua",
+      "patterns": [
+        {
+          "include": "source.lua"
+        }
+      ]
+    },
+    "lua-line": {
+      "comment": "lua'…': a script of one line.",
+      "begin": "\\b(lua)(')",
+      "end": "'(?!')",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.other.language.meeplang"
+        },
+        "2": {
+          "name": "punctuation.definition.string.begin.meeplang"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.end.meeplang"
+        }
+      },
+      "contentName": "meta.embedded.line.lua",
+      "patterns": [
+        {
+          "include": "source.lua"
+        }
+      ]
     }
   }
 }

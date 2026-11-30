@@ -45,7 +45,11 @@
       {
         "language": "meeplang",
         "scopeName": "source.meeplang",
-        "path": "./syntaxes/meeplang.tmLanguage.json"
+        "path": "./syntaxes/meeplang.tmLanguage.json",
+        "embeddedLanguages": {
+          "meta.embedded.block.lua": "lua",
+          "meta.embedded.line.lua": "lua"
+        }
       }
     ],
     "configuration": {

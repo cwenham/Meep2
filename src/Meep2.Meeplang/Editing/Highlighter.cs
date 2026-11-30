@@ -52,7 +52,7 @@ public static class Highlighter
         var lines = syntax.Source.Text.Split('\n').Select(l => l.TrimEnd('\r')).ToArray();
         var paint = new Painter(lines);
         var tokens = new List<Token>[lines.Length];
-        var scriptLines = ScriptLines(syntax);
+        var scriptLines = syntax.ScriptLines();
         for (var i = 0; i < lines.Length; i++)
         {
             // A script's own lines are left for the editor to colour as their language, not lexed as Meeplang.
@@ -101,21 +101,6 @@ public static class Highlighter
             walker.Module(module, []);
         return paint.Tokens();
     }
-
-    // The lines of this file that are scripts' own text: named scripts' and those written under a parameter, but not
-    // a one-line lua'…', which shares its line with Meeplang.
-    private static HashSet<int> ScriptLines(PipelineSyntax syntax)
-    {
-        var bodies = syntax.Scripts.Select(s => s.Body)
-            .Concat(syntax.Modules.Concat(syntax.Templates.SelectMany(t => t.Body)).SelectMany(InlineScripts)
-                .Where(s => s.Body.FirstCovered != s.Span.Line)
-                .Select(s => s.Body))
-            .Where(b => b.File is null);
-        return [.. bodies.SelectMany(b => Enumerable.Range(b.FirstCovered, b.LastCovered - b.FirstCovered + 1))];
-    }
-
-    private static IEnumerable<ScriptSyntax> InlineScripts(ModuleSyntax module) =>
-        module.Arguments.Select(a => a.Value).OfType<ScriptSyntax>().Concat(module.Children.SelectMany(InlineScripts));
 
     // The words of a line as the lexer finds them, coloured by what they are wherever they are: keywords, strings,
     // numbers, operators, modifiers, message types after is, members after a dot, and the comment.

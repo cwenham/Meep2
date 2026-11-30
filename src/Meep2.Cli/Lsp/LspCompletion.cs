@@ -16,6 +16,8 @@ internal sealed class LspCompletion(LspWorkspace workspace)
     // type after is, a setting under defaults, or a verb.
     public JsonNode Complete(JsonNode parameters)
     {
+        if (workspace.InScript(parameters))
+            return new JsonObject { ["isIncomplete"] = false, ["items"] = new JsonArray() }; // Lua's, not Meeplang's
         var (line, word) = LineBefore(parameters);
         var registry = workspace.RegistryFor(parameters);
         if (BookValue(line, registry) is { } quote)

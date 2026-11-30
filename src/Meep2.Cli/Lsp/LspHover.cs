@@ -10,7 +10,7 @@ internal sealed class LspHover(LspWorkspace workspace)
 {
     public JsonNode? Hover(JsonNode parameters)
     {
-        if (workspace.Of(parameters) is not { } document)
+        if (workspace.Of(parameters) is not { } document || workspace.InScript(parameters))
             return null;
         var lineNumber = parameters["position"]!["line"]!.GetValue<int>();
         var character = parameters["position"]!["character"]!.GetValue<int>();

@@ -139,6 +139,26 @@ public class LanguageServerTests
     }
 
     [Test]
+    public async Task It_leaves_scripts_own_text_alone()
+    {
+        const string Uri = "file:///tmp/scripted.meep";
+        var replies = await Converse(
+            Open(Uri, "script Shout lua\n    local Interval = 1\nInterval 1s\n    Run lua'return Interval'"),
+            At(1, "textDocument/completion", Uri, 1, 10),
+            At(2, "textDocument/hover", Uri, 1, 11),
+            At(3, "textDocument/hover", Uri, 2, 2),
+            At(4, "textDocument/completion", Uri, 3, 22),
+            At(5, "textDocument/completion", Uri, 2, 0));
+
+        JsonNode? Result(int id) => replies.Single(r => r["id"]?.GetValue<int>() == id)["result"];
+        await Assert.That(Result(1)!["items"]!.AsArray().Count).IsEqualTo(0);
+        await Assert.That(Result(2)).IsNull();
+        await Assert.That(Result(3)!["contents"]!["value"]!.GetValue<string>()).StartsWith("**Interval**");
+        await Assert.That(Result(4)!["items"]!.AsArray().Count).IsEqualTo(0);
+        await Assert.That(Result(5)!["items"]!.AsArray().Count).IsGreaterThan(0);
+    }
+
+    [Test]
     public async Task It_completes_and_describes_proof_and_says_Authorize_is_Authorise()
     {
         const string Uri = "file:///tmp/proven.meep";

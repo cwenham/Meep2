@@ -524,8 +524,18 @@ Built 30 November 2026 on `scripts-run`, from `scripts-holds`. The whole suite p
 
 **Q354.** Step 1 left `meep lsp` offering Meeplang's completions inside a script's lines, and the VS Code grammar not colouring them as Lua. Should I do those next: no Meeplang completions or hovers inside scripts, and the grammar embedding `source.lua` for indented and fenced bodies and `lua'…'`? I'd do it before another language, as it's what anyone writing scripts sees first.
 
-**Answer:**
+**Answer:** Yes, do it now.
 
 **Q355.** Q343 put JavaScript and WebAssembly next. Which first? I'd do JavaScript through Jint first: it's C#, so there's no native library, and its own limits on time, memory, recursion and statements fit the gates as they are. WebAssembly needs Wasmtime's native library and a way to compile scripts written inline, which is a bigger design.
 
-**Answer:**
+**Answer:** Then JavaScript will be next, but save this for the near future because there are other projects that depend on scripting and have a higher priority. We can exercise Lua to see how well it works for those before adding more.
+
+### After these answers
+
+Added 30 November 2026, on `scripts-editing`, from `scripts-run`.
+
+- **Q354 (do it now).**
+  - `meep lsp` gives no completions and no hovers in a script's own text: on a named script's or a parameter's script's lines, fences included, or between the quotes of `lua'…'`. `PipelineSyntax.IsInScript(line, column)` says where that is, and `ScriptLines()` which lines, which the colouring now uses too.
+  - The VS Code grammar embeds Lua (`source.lua`, VS Code's own) for a named script's lines, a parameter's (`name = lua:`), fenced lines (which may sit further left than the header), and `lua'…'`, and colours `script`, `library`, a script's and a library's names, and the language. A script's lines end at the first line that isn't indented deeper than its header. `package.json` maps the embedded scopes to `lua`, so comments and brackets work as Lua's inside them. The grammar test has 23 new checks, 77 in all.
+  - Found in passing: `vscode-textmate` drops a rule whose embedded grammar can't be found, so the grammar test gives it an empty stand-in for Lua. In VS Code, Lua's grammar is built in; with that extension turned off, scripts would be coloured as Meeplang.
+- **Q355 (JavaScript next, later).** Noted: JavaScript through Jint comes after Lua has been used in the projects that need scripting, not before.

@@ -94,6 +94,35 @@ public sealed class PipelineSyntax
         return copy;
     }
 
+    /// <summary>
+    /// The lines of this file that are scripts' own text: named scripts' bodies, and those written under a parameter,
+    /// fences included, but not a one-line <c>lua'…'</c>, which shares its line with Meeplang.
+    /// </summary>
+    public IReadOnlySet<int> ScriptLines()
+    {
+        var bodies = Scripts.Where(s => !s.IsModule).Select(s => s.Body)
+            .Concat(InlineScripts().Where(s => s.Body.FirstCovered != s.Span.Line).Select(s => s.Body))
+            .Where(b => b.File is null);
+        return bodies.SelectMany(b => Enumerable.Range(b.FirstCovered, b.LastCovered - b.FirstCovered + 1)).ToHashSet();
+    }
+
+    /// <summary>
+    /// Whether a place in this file, counting lines and columns from 1, is in a script's own text: on a script's
+    /// lines, or between the quotes of a one-line <c>lua'…'</c>. Tools that know Meeplang leave such places alone.
+    /// </summary>
+    public bool IsInScript(int line, int column) =>
+        ScriptLines().Contains(line)
+        || InlineScripts().Any(s => s.Body.FirstCovered == s.Span.Line && s.Span.File is null && s.Span.Line == line
+            && column > s.Span.Column + s.Language.Length && column < s.Span.Column + s.Span.Length);
+
+    // The scripts written as parameters' values in this file's modules and templates.
+    private IEnumerable<ScriptSyntax> InlineScripts() =>
+        Modules.Concat(Templates.SelectMany(t => t.Body)).SelectMany(InlineScriptsOf);
+
+    private static IEnumerable<ScriptSyntax> InlineScriptsOf(ModuleSyntax module) =>
+        module.Arguments.Select(a => a.Value).Append(module.Positional).OfType<ScriptSyntax>()
+            .Concat(module.Children.SelectMany(InlineScriptsOf));
+
     /// <summary>The source text a span covers.</summary>
     public string TextOf(SourceSpan span)
     {
