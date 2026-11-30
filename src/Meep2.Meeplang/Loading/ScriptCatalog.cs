@@ -78,12 +78,13 @@ internal sealed class ScriptCatalog
     private void Add(PipelineSyntax file, ScriptBlock block)
     {
         var (permissions, proofs) = Gates(block);
+        var holds = Holds(block);
         var source = new ScriptSource(block.FullName, block.Body.Text, FileOf(block.Body) ?? file.Source.Path, block.Body.FirstLine);
         if (!block.IsModule)
         {
             if (Taken(block.FullName, block.NameSpan))
                 return;
-            _named[block.FullName] = new Entry(TryCompile(source, null, block.Body), permissions, proofs);
+            _named[block.FullName] = new Entry(TryCompile(source, null, block.Body, holds), permissions, proofs);
             return;
         }
 
@@ -103,7 +104,7 @@ internal sealed class ScriptCatalog
         {
             var full = $"{block.FullName}.{function}";
             if (!Taken(full, block.NameSpan))
-                _named[full] = new Entry(TryCompile(source, function, block.Body), permissions, proofs);
+                _named[full] = new Entry(TryCompile(source, function, block.Body, holds with { Holder = full }), permissions, proofs);
         }
     }
 
@@ -115,11 +116,11 @@ internal sealed class ScriptCatalog
         return true;
     }
 
-    private EmbeddedScript? TryCompile(ScriptSource source, string? function, ScriptBody body)
+    private EmbeddedScript? TryCompile(ScriptSource source, string? function, ScriptBody body, Attenuation holds)
     {
         try
         {
-            return Compile(source, function, body);
+            return Compile(source, function, body, holds);
         }
         catch (BindException exception)
         {
@@ -128,11 +129,11 @@ internal sealed class ScriptCatalog
         }
     }
 
-    private EmbeddedScript Compile(ScriptSource source, string? function, ScriptBody body)
+    private EmbeddedScript Compile(ScriptSource source, string? function, ScriptBody body, Attenuation? holds = null)
     {
         try
         {
-            return LuaScript.Compile(source, _limits, function);
+            return LuaScript.Compile(source, _limits, function, holds);
         }
         catch (ScriptException exception)
         {
@@ -171,6 +172,33 @@ internal sealed class ScriptCatalog
             }
         }
         return ([.. permissions.Distinct()], [.. proofs.Distinct()]);
+    }
+
+    // Which of Meep's permissions a named script may use, from its holds="…": names separated by spaces, each with a
+    // scope if it has one, as #holds lists them (Q335). None unless it says.
+    private Attenuation Holds(ScriptBlock block)
+    {
+        List<PermissionName> holds = [];
+        foreach (var setting in block.Settings.Where(s => s.Name == "holds"))
+        {
+            if (setting.Value is not LiteralSyntax { Value: string text })
+            {
+                _diagnostics.Error("holds= takes Meep's permissions in quotes, as in holds=\"meep.files.read:~/notes/**\".", setting.NameSpan);
+                continue;
+            }
+            foreach (var word in text.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (!PermissionName.TryParse(word, out var permission))
+                    _diagnostics.Error($"{word} isn't a permission's name.", setting.Value.Span);
+                else if (MeepPermissions.WhyNotKnown(permission.Name) is { } unknown)
+                    _diagnostics.Error(unknown, setting.Value.Span);
+                else if (!MeepPermissions.IsMeeps(permission.Name))
+                    _diagnostics.Error($"{permission.Name} isn't one of Meep's own permissions, and holds= lists only those, as #holds does. Gate the script with @permission={permission.Name} instead.", setting.Value.Span);
+                else
+                    holds.Add(permission);
+            }
+        }
+        return new Attenuation(block.FullName, holds);
     }
 
     private static PermissionName RunPermission(string language) => PermissionName.Parse($"{MeepPermissions.ScriptsRun}:{language}");

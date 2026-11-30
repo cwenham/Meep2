@@ -24,6 +24,15 @@ public abstract class EmbeddedScript
     /// Runs it for a message and gives back what it returned: null, a bool, a number, text, a list, a dictionary with
     /// text keys, or a value from the message itself.
     /// </summary>
+    /// <param name="message">The message it's running for, whose permissions are what it may use.</param>
+    /// <param name="context">
+    /// The module's context, through which the script's own checks are made, such as reading a file; null for a run
+    /// outside a pipeline, which can only compute.
+    /// </param>
+    /// <exception cref="Security.PermissionDeniedException">
+    /// The script tried something its message, or its own <c>holds=</c>, doesn't allow, and didn't catch the refusal:
+    /// let it go, and the runtime makes a <see cref="Security.PermissionDenied"/> of it.
+    /// </exception>
     /// <exception cref="Exception">It raised an error, ran out of time or memory, or returned something that can't go in a message.</exception>
-    public abstract object? Run(Message? message);
+    public abstract object? Run(Message? message, ModuleContext? context);
 }

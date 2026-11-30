@@ -45,6 +45,9 @@ internal abstract class NodeContext<TNode>(TNode node) : ModuleContext, IPipelin
     internal override string? WhyNotHeld(string permission, Message? message, PermissionTarget? target) =>
         node.Pipeline.Gates.WhyNot(message ?? node.Pipeline.Credential, Named(permission), target, Proofs);
 
+    internal override bool AllowsWithin(PermissionName held, string name, PermissionTarget target) =>
+        Targets.Allows(held, name, Targets.Lazy(target));
+
     // Permissions as verbs name them, read once each: a verb checks the same few for every message.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, PermissionName> s_named = new(StringComparer.Ordinal);
 

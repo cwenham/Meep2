@@ -444,3 +444,38 @@ I'd keep it: it's sandboxed and limited like any run, and reporting mistakes whe
 **Q351.** Should a pipeline close the scripts its modules use when it stops, rather than leaving it to finalizers? I'd let the loader hand them to the pipeline to dispose of when it finishes, and to a live change to dispose of those it no longer uses, with `Run` in step 5.
 
 **Answer:** Okay, let's do that in step 5.
+
+## Step 4: what a script may do
+
+Built 30 November 2026 on `scripts-holds`, from `scripts-gates`. The whole suite passes, 1034 of 1034, 10 of them new (`ScriptHoldsTests`), and the build has no warnings.
+
+### What was built
+
+- **`holds=`** on a named script's line, or on a script file's `#include` line, lists Meep's own permissions it may use, separated by spaces, each with a scope if it has one, as `#holds` lists them: `holds="meep.files.read:~/notes/** meep.network.send:api.example.com"`. Anything that isn't one of Meep's is a load error. A script without it, every script written under a parameter among them, holds nothing (Q335).
+- **The `meep` library**, which a script sees beside `string` and `table`, and which, like them, can't be changed:
+  - `meep.read(path)`: the file's bytes, as a Lua string. `~` is the home folder and other relative paths are from Meep's working folder, as for Meep's verbs.
+  - `meep.demand(name)`: refuses the run unless its message holds the permission.
+  - `meep.holds(name)`: whether it does, as a boolean.
+- **Every check is both**: the message must hold the permission, as any check in a verb's code asks, and for Meep's own permissions, the script's `holds=` must allow it too. Scopes are matched as gates match them: a file by its real form, so a link out of the script's folder is refused, and nothing in Meep's own folder is reachable (Q321).
+- **`Attenuation`** in the SDK says what a part of a module may use of Meep's permissions: a script's `holds=`, and in future perhaps other parts. `ModuleContext.Demand`, `Holds` and `DemandFile` take one besides the message, and the runtime matches its scopes as it matches gates'.
+- **Refusals.** A check that refuses raises an error in the script. If the script doesn't catch it, `Run` throws the `PermissionDeniedException`, so the module's message becomes a `PermissionDenied`, counted as denied, not as the module failing, as a refusal in a verb's own code is. If the script catches it with `pcall`, nothing was done, and what happens next is the script's to decide.
+- **`EmbeddedScript.Run(message, context)`** takes the module's context, through which those checks are made; without one, as when a script file runs once at load to list its functions, a script can only compute.
+- `writing-verbs.md`: the scripts contract now has `Run(message, context)` and how refusals come out of it, and `Attenuation` beside `Demand`.
+
+### Decisions I made while building
+
+- **`meep.holds`, not `msg.holds`.** The design had `msg.holds("ReadNotes")`, but `msg` is the message's view, and a message may have a member called `holds`, as a JSON one might. Everything a script does or asks of Meep is under `meep`.
+- **A refusal the script doesn't catch is a refusal, not a failure.** That matches `Demand` in a verb, so the counts, traces and error policy treat a script's refusal as they treat a gate's. It's recognised by the error's text ending with the refusal's own message, so a script that catches one refusal and later fails for another reason fails as a script.
+- **`meep.read` is held to the memory the script has left.** Callbacks run with the allocator lenient (step 2), so a file read into Lua there would otherwise slip past the limit. A file larger than what's left is refused before it's read: "big.bin is 20 MB, more than the 15.9 MB the script's memory limit leaves."
+- **A missing file is an error**, not `nil`, so a mistaken path doesn't pass silently; a script can still `pcall` it.
+- **`holds=` narrows only Meep's own permissions.** For any other, `meep.demand` and `meep.holds` ask the message alone, as the design said: `holds=` can't list them.
+
+### New questions
+
+**Q352.** A script written under a parameter holds nothing, and there's nowhere to give it `holds=`, so it can only compute. Should a scripted verb's line take `holds=` for the scripts written on it, as in `Run holds="meep.files.read:~/notes/**"` with the script under it? I'd say yes, with `Run` in step 5: a short script that reads one file shouldn't have to be named to do it.
+
+**Answer:**
+
+**Q353.** What should `meep` offer next, after `read`? The design mentions `meep.fetch`. I'd add, each checked as `read` is: `meep.exists(path)` and `meep.list(folder)` (both under `meep.files.read`), and `meep.fetch(url)` (under `meep.network.send`, with the public and private scopes checked at connect time as Fetch does). Writing files I'd leave to `Save`, downstream, so what a pipeline writes stays visible in its graph. Which, if any, and when?
+
+**Answer:**

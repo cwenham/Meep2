@@ -73,7 +73,7 @@ public sealed class Calc(CalcParameters parameters) : AInflection<Message>
 {
     protected override ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
     {
-        var value = parameters.Script.Run(message);
+        var value = parameters.Script.Run(message, context);
         context.Emit(new TextMessage(Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture) ?? ""));
         return ValueTask.CompletedTask;
     }

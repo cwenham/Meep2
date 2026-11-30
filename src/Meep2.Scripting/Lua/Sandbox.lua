@@ -4,7 +4,7 @@
 -- What .NET passes in: functions that check the time limit and read the message's view. They never raise errors
 -- themselves (a Lua error from .NET would jump over .NET's frames), so the wrappers here raise them instead.
 
-local expired, vindex, vlen, vnext, vtostring, veq, newproxy = ...
+local expired, vindex, vlen, vnext, vtostring, veq, newproxy, mread, mdemand, mholds = ...
 
 local sethook, setupvalue, setmeta = debug.sethook, debug.setupvalue, debug.setmetatable
 local error, next, pairs, ipairs, type, rawget, setmetatable, select = error, next, pairs, ipairs, type, rawget, setmetatable, select
@@ -67,7 +67,25 @@ for _, name in ipairs({ "assert", "error", "getmetatable", "ipairs", "next", "pa
     "rawlen", "rawset", "select", "setmetatable", "tonumber", "tostring", "type", "xpcall" }) do
     base[name] = _G[name]
 end
-for name, library in pairs({ string = string, table = table, math = math, utf8 = utf8, coroutine = safe_coroutine }) do
+-- What a script does on the machine, each checked in .NET against its message and its holds= (scripts.md, gate 3).
+local meep = {
+    read = function(path)
+        local ok, value = mread(path)
+        if ok then return value end
+        error(value, 2)
+    end,
+    demand = function(name)
+        local ok, problem = mdemand(name)
+        if not ok then error(problem, 2) end
+    end,
+    holds = function(name)
+        local ok, value = mholds(name)
+        if ok then return value end
+        error(value, 2)
+    end,
+}
+
+for name, library in pairs({ string = string, table = table, math = math, utf8 = utf8, coroutine = safe_coroutine, meep = meep }) do
     local copy = {}
     for k, v in pairs(library) do copy[k] = v end
     local proxy = newproxy()

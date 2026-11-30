@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using Meep2.Scripting.Lua;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
+using Meep2.SDK.Security;
 
 namespace Meep2.Scripting;
 
@@ -21,11 +22,12 @@ public sealed class LuaScript : EmbeddedScript, IDisposable
     private readonly ConcurrentBag<LuaState> _idle = [];
     private bool _disposed;
 
-    private LuaScript(ScriptSource source, ScriptLimits limits, string? function)
+    private LuaScript(ScriptSource source, ScriptLimits limits, string? function, Attenuation? holds)
     {
         Source = source;
         Limits = limits;
         Function = function;
+        Holds = holds ?? new Attenuation(Name, []);
     }
 
     /// <inheritdoc/>
@@ -44,16 +46,22 @@ public sealed class LuaScript : EmbeddedScript, IDisposable
     public string? Function { get; }
 
     /// <summary>
+    /// Which of Meep's permissions it may use, from its <c>holds=</c> (Q335): what <c>meep.read</c> and the like check
+    /// besides the message's own. None unless it says.
+    /// </summary>
+    public Attenuation Holds { get; }
+
+    /// <summary>
     /// Compiles a script, whose text is run for each message, with <c>msg</c> the message. With
     /// <paramref name="function"/>, the text is a module's file, which returns a table of functions (Q346), and the
     /// function of that name is called with the message.
     /// </summary>
     /// <exception cref="ScriptException">The text isn't valid Lua.</exception>
-    public static LuaScript Compile(ScriptSource source, ScriptLimits limits, string? function = null)
+    public static LuaScript Compile(ScriptSource source, ScriptLimits limits, string? function = null, Attenuation? holds = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(limits);
-        var script = new LuaScript(source, limits, function);
+        var script = new LuaScript(source, limits, function, holds);
         script._idle.Add(new LuaState(source, limits, function));
         return script;
     }
@@ -73,17 +81,17 @@ public sealed class LuaScript : EmbeddedScript, IDisposable
     /// for one), text, a list, a dictionary with text keys, or a value from the message itself.
     /// </summary>
     /// <exception cref="ScriptException">It raised an error, ran out of time or memory, or returned something that can't go in a message.</exception>
-    public override object? Run(Message? message)
+    public override object? Run(Message? message, ModuleContext? context = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var state = _idle.TryTake(out var idle) ? idle : new LuaState(Source, Limits, Function);
         try
         {
-            var result = state.Run(message);
+            var result = state.Run(message, context, Holds);
             Return(state);
             return result;
         }
-        catch (ScriptException)
+        catch (Exception exception) when (exception is ScriptException or PermissionDeniedException)
         {
             Return(state); // the state is sound; only the run failed
             throw;

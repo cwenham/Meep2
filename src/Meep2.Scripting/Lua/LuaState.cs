@@ -5,7 +5,10 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using Meep2.SDK.Messages;
+using Meep2.SDK.Modules;
 using Meep2.SDK.Numbers;
+using Meep2.SDK.Security;
+using Meep2.Shared;
 using static Meep2.Scripting.Lua.LuaNative;
 
 namespace Meep2.Scripting.Lua;
@@ -44,6 +47,13 @@ internal sealed unsafe class LuaState : IDisposable
     private long _deadline;
     private bool _expired;
 
+    // What the run in progress is for: the message, the module's context for its checks, what the script holds, and
+    // a refusal one of its checks met, which, if the script doesn't catch it, is what the run throws.
+    private Message? _message;
+    private ModuleContext? _context;
+    private Attenuation? _holds;
+    private PermissionDeniedException? _denied;
+
     /// <summary>Makes a state and compiles the script in it.</summary>
     /// <exception cref="ScriptException">The script isn't valid Lua.</exception>
     public LuaState(ScriptSource source, ScriptLimits limits, string? function)
@@ -76,9 +86,11 @@ internal sealed unsafe class LuaState : IDisposable
 
     /// <summary>Runs the script for a message, or for none, and gives back what it returned.</summary>
     /// <exception cref="ScriptException">It raised an error, ran out of time or memory, or returned something Meep can't use.</exception>
-    public object? Run(Message? message)
+    /// <exception cref="PermissionDeniedException">One of the script's checks refused it, and it didn't catch the refusal.</exception>
+    public object? Run(Message? message, ModuleContext? context, Attenuation holds)
     {
         ObjectDisposedException.ThrowIf(_state == 0, this);
+        (_message, _context, _holds, _denied) = (message, context, holds, null);
         lua_settop(_state, 0);
         lua_rawgeti(_state, RegistryIndex, _run);
         lua_rawgeti(_state, RegistryIndex, _chunk);
@@ -100,6 +112,7 @@ internal sealed unsafe class LuaState : IDisposable
             lua_settop(_state, 0);
             _views.Clear();
             _reader.Clear();
+            (_message, _context, _holds, _denied) = (null, null, null, null);
         }
     }
 
@@ -160,7 +173,10 @@ internal sealed unsafe class LuaState : IDisposable
         PushCallback(&Text);
         PushCallback(&Equal);
         PushCallback(&NewProxy);
-        if (lua_pcallk(_state, 7, 3, 0, 0, 0) != Ok)
+        PushCallback(&Read);
+        PushCallback(&Demand);
+        PushCallback(&Holds);
+        if (lua_pcallk(_state, 10, 3, 0, 0, 0) != Ok)
             throw new InvalidOperationException("Meep's Lua sandbox didn't start: " + ToText(_state, -1));
         _viewMeta = luaL_ref(_state, RegistryIndex);
         _functions = luaL_ref(_state, RegistryIndex);
@@ -217,6 +233,8 @@ internal sealed unsafe class LuaState : IDisposable
         if (status == ErrorMemory)
             throw new ScriptException(ScriptFailure.Memory, $"{_source.Name} needed more than its memory limit of {Megabytes(_allowance.Limit)}.", _source);
         var message = lua_type(_state, -1) == TypeString ? ToText(_state, -1)! : "it raised an error that isn't text";
+        if (_denied is { } denied && message.EndsWith(denied.Message, StringComparison.Ordinal))
+            throw denied; // a refusal the script didn't catch is a refusal, not the script failing
         var (line, text) = Located(message);
         throw new ScriptException(ScriptFailure.Runtime, Describe(line, text), _source, line);
     }
@@ -493,6 +511,8 @@ internal sealed unsafe class LuaState : IDisposable
         }
         catch (Exception exception)
         {
+            if (exception is PermissionDeniedException denied)
+                self._denied = denied;
             lua_settop(state, 0);
             lua_pushboolean(state, 0);
             PushString(state, exception.Message);
@@ -580,6 +600,57 @@ internal sealed unsafe class LuaState : IDisposable
         var (a, b) = (self.ViewAt(L, 1), self.ViewAt(L, 2));
         lua_pushboolean(L, a is not null && (ReferenceEquals(a, b) || a.Equals(b)) ? 1 : 0);
         return 1;
+    });
+
+    // ---- The meep library: what a script does on the machine, each checked against its message and its holds= ----
+
+    private ModuleContext ContextFor(string what) =>
+        _context ?? throw new InvalidOperationException($"{what} can only be used while a module runs the script for a message.");
+
+    private Message MessageFor(string what) =>
+        _message ?? throw new InvalidOperationException($"{what} can only be used while a module runs the script for a message.");
+
+    private static string TextArgument(nint state, int index, string what) =>
+        lua_type(state, index) == TypeString ? ToText(state, index)! : throw new ArgumentException($"{what} needs text, as in {what}(\"…\").");
+
+    // meep.read(path): the file's bytes as a string, if the message may read it and the script's holds= allows it.
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int Read(nint state) => Callback(state, static (self, L) =>
+    {
+        var path = Path.GetFullPath(HomeFolder.Expand(TextArgument(L, 1, "meep.read")));
+        var context = self.ContextFor("meep.read");
+        context.DemandFile(MeepPermissions.FilesRead, self.MessageFor("meep.read"), path, self._holds);
+        var file = new FileInfo(path);
+        if (!file.Exists)
+            throw new FileNotFoundException($"There's no file {path}.");
+        // Read while the allocator is lenient, so it's held to what the script has left here.
+        var left = self._allowance.Limit - self._allowance.Used;
+        if (file.Length > left)
+            throw new InvalidOperationException($"{path} is {Megabytes(file.Length)}, more than the {Megabytes(Math.Max(left, 0))} the script's memory limit leaves.");
+        lua_pushboolean(L, 1);
+        PushBytes(L, File.ReadAllBytes(path));
+        return 2;
+    });
+
+    // meep.demand(name): refuses the run unless the message holds the permission, and for Meep's own, the script too.
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int Demand(nint state) => Callback(state, static (self, L) =>
+    {
+        var name = TextArgument(L, 1, "meep.demand");
+        self.ContextFor("meep.demand").Demand(name, self.MessageFor("meep.demand"), null, self._holds);
+        lua_pushboolean(L, 1);
+        return 1;
+    });
+
+    // meep.holds(name): whether the message holds the permission, and for Meep's own, the script too.
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int Holds(nint state) => Callback(state, static (self, L) =>
+    {
+        var name = TextArgument(L, 1, "meep.holds");
+        var holds = self.ContextFor("meep.holds").Holds(name, self.MessageFor("meep.holds"), null, self._holds);
+        lua_pushboolean(L, 1);
+        lua_pushboolean(L, holds ? 1 : 0);
+        return 2;
     });
 
     // Empty userdata, for the sandbox's libraries, which it gives a metatable.
