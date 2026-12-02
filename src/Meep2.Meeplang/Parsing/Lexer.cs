@@ -11,7 +11,7 @@ namespace Meep2.Meeplang.Parsing;
 /// </summary>
 internal sealed class Lexer
 {
-    private static readonly string[] s_twoCharacterSymbols = ["==", "!=", "<=", ">="];
+    private static readonly string[] s_twoCharacterSymbols = ["==", "!=", "<=", ">=", "?.", "??"];
     private const string SingleCharacterSymbols = "<>+-*/%()[].,=@:#";
 
     private readonly string _text;
@@ -19,21 +19,34 @@ internal sealed class Lexer
     private readonly int _firstColumn;
     private readonly Diagnostics _diagnostics;
     private readonly List<Token> _tokens = [];
+    private readonly bool _inHole;
     private int _position;
     private int? _comment;
 
-    private Lexer(string text, int line, int firstColumn, Diagnostics diagnostics)
+    private Lexer(string text, int line, int firstColumn, Diagnostics diagnostics, bool inHole = false)
     {
         _text = text;
         _line = line;
         _firstColumn = firstColumn;
         _diagnostics = diagnostics;
+        _inHole = inHole;
     }
 
     /// <summary>Lexes text that starts at <paramref name="firstColumn"/> of <paramref name="line"/>. Always ends with an End token.</summary>
     public static List<Token> Lex(string text, int line, int firstColumn, Diagnostics diagnostics)
     {
         var lexer = new Lexer(text, line, firstColumn, diagnostics);
+        lexer.Run();
+        return lexer._tokens;
+    }
+
+    /// <summary>
+    /// Lexes a template's <c>{…}</c> hole, as written inside its double-quoted string: there a <c>"</c> is written
+    /// <c>"</c>, so <c>"…"</c> is a string, and <c>"</c> in a <c>'…'</c> string is a <c>"</c>.
+    /// </summary>
+    public static List<Token> LexHole(string text, int line, int firstColumn, Diagnostics diagnostics)
+    {
+        var lexer = new Lexer(text, line, firstColumn, diagnostics, inHole: true);
         lexer.Run();
         return lexer._tokens;
     }
@@ -73,6 +86,10 @@ internal sealed class Lexer
             else if (c == '"')
             {
                 ReadString();
+            }
+            else if (_inHole && c == '\\' && Peek(1) == '"')
+            {
+                ReadEscapedString();
             }
             else if (c == '\'')
             {
@@ -258,6 +275,33 @@ internal sealed class Lexer
         _position = _text.Length;
     }
 
+    // \"…\" in a hole: a string whose quotes are escaped because the template's own string holds it. It ends at the
+    // next \" that isn't part of a \\.
+    private void ReadEscapedString()
+    {
+        var start = _position;
+        _position += 2;
+        var contentStart = _position;
+        while (_position < _text.Length)
+        {
+            if (_text[_position] == '\\' && Peek(1) == '\\')
+            {
+                _position += 2;
+                continue;
+            }
+            if (_text[_position] == '\\' && Peek(1) == '"')
+            {
+                // It starts at the opening quote, after its backslash, so its text starts a column on, as any string's does.
+                _tokens.Add(new Token(TokenKind.String, _text[contentStart.._position], _line, Column(start + 1), _position + 2 - start - 1, null, _diagnostics.SpanFile));
+                _position += 2;
+                return;
+            }
+            _position++;
+        }
+        _diagnostics.Error("This string isn't closed with a \\\".", Span(start));
+        _position = _text.Length;
+    }
+
     private void ReadRawString()
     {
         var start = _position;
@@ -266,6 +310,12 @@ internal sealed class Lexer
         while (_position < _text.Length)
         {
             var c = _text[_position];
+            if (_inHole && c == '\\' && Peek(1) == '"')
+            {
+                value.Append('"');
+                _position += 2;
+                continue;
+            }
             if (c == '\'')
             {
                 if (Peek(1) == '\'')

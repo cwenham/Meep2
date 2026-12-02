@@ -70,6 +70,8 @@ internal sealed class CompiledComputed<T>(ExpressionSyntax syntax, CompileScope 
 
     public bool? ForErrors { get; set; }
 
+    public bool IsFilter { get; set; }
+
     public override T Evaluate(Message message)
     {
         var compiled = For(message.GetType());

@@ -20,4 +20,10 @@ internal interface ICheckedComputed
     /// (<see cref="ForErrorsAttribute"/>).
     /// </summary>
     bool? ForErrors { get; set; }
+
+    /// <summary>
+    /// Whether it's a filter's condition (<see cref="FilterConditionAttribute"/>), so the module drops the messages it
+    /// doesn't fit rather than letting them skip it.
+    /// </summary>
+    bool IsFilter { get; set; }
 }

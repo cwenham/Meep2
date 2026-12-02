@@ -5,7 +5,7 @@ namespace Meep2.Meeplang.Parsing;
 
 /// <summary>
 /// Parses expressions by precedence, lowest first: <c>or</c>, <c>and</c>, <c>not</c>, comparisons and <c>is</c>,
-/// <c>+ -</c>, <c>* / %</c>, unary <c>-</c>, then <c>.member</c>, calls and <c>[index]</c>.
+/// <c>??</c>, <c>+ -</c>, <c>* / %</c>, unary <c>-</c>, then <c>.member</c>, <c>?.member</c>, calls and <c>[index]</c>.
 /// </summary>
 /// <remarks>
 /// An expression stops at anything that can't continue it, so on a module line it ends before <c>as</c>,
@@ -14,7 +14,7 @@ namespace Meep2.Meeplang.Parsing;
 internal sealed class ExpressionParser(List<Token> tokens, int position, Diagnostics diagnostics)
 {
     private const int NotPower = 3;
-    private const int UnaryMinusPower = 7;
+    private const int UnaryMinusPower = 8;
 
     private static readonly HashSet<string> s_reservedWords = ["and", "or", "not", "is", "as", "by"];
 
@@ -32,17 +32,17 @@ internal sealed class ExpressionParser(List<Token> tokens, int position, Diagnos
         while (true)
         {
             var token = Current;
-            if (token.Is("."))
+            if (token.Is(".") || token.Is("?."))
             {
                 position++;
                 if (Current.Kind != TokenKind.Identifier)
                 {
-                    diagnostics.Error($"Expected a member name after '.', not {Current}.", Current.Span);
+                    diagnostics.Error($"Expected a member name after '{token.Text}', not {Current}.", Current.Span);
                     return null;
                 }
                 var name = Current;
                 position++;
-                left = new MemberSyntax(left, name.Text, name.Span, SourceSpan.Between(left.Span, name.Span));
+                left = new MemberSyntax(left, name.Text, name.Span, SourceSpan.Between(left.Span, name.Span)) { NullConditional = token.Is("?.") };
                 continue;
             }
             if (token.Is("(") && left is MemberSyntax or NameSyntax)
@@ -233,8 +233,10 @@ internal sealed class ExpressionParser(List<Token> tokens, int position, Diagnos
         TokenKind.Symbol => token.Text switch
         {
             "==" or "!=" or "<" or "<=" or ">" or ">=" => (token.Text, 4),
-            "+" or "-" => (token.Text, 5),
-            "*" or "/" or "%" => (token.Text, 6),
+            // Above the comparisons, as in Swift, so a ?? 0 < 30 is (a ?? 0) < 30 (Q359).
+            "??" => (token.Text, 5),
+            "+" or "-" => (token.Text, 6),
+            "*" or "/" or "%" => (token.Text, 7),
             _ => (null, 0),
         },
         _ => (null, 0),

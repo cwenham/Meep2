@@ -73,6 +73,8 @@ internal sealed class TypeFlow(IReadOnlyList<LoadNode> ordered, Diagnostics diag
                     node.Outputs.Add(type); // goes past the module
                 continue;
             }
+            if (type != s_unknown && taking.All(c => c.Parameters.Computed.Any(computed => computed.Drops(type))))
+                continue; // a filter's condition doesn't fit it, so the filter drops it (Q362)
             if (type != s_unknown && !taking.Any(c => c.Parameters.Computed.All(computed => computed.Fits(type))))
             {
                 node.Outputs.Add(type); // its expressions don't fit, so it skips the module
@@ -86,6 +88,22 @@ internal sealed class TypeFlow(IReadOnlyList<LoadNode> ordered, Diagnostics diag
             }
         }
         return node.Outputs.Count != before;
+    }
+
+    // A filter drops the types its condition doesn't fit, which may be a surprise when they can reach it (Q362).
+    private void WarnOfDropped(LoadNode node, ICheckedComputed condition, List<Type> arriving)
+    {
+        var fits = arriving.FirstOrDefault(condition.AppliesTo);
+        foreach (var type in arriving.Where(t => !condition.AppliesTo(t)))
+        {
+            var why = condition.ProblemWith(type)?.Message ?? $"{condition.Text} doesn't fit it.";
+            var name = Friendly(type);
+            diagnostics.Warning(
+                $"{node.Syntax.Verb} drops every {name}, since {why} "
+                + $"To let them through, start with msg is {name} or …"
+                + (fits is null ? "." : $"; to drop them without this warning, msg is {Friendly(fits)} and …."),
+                node.Syntax.VerbSpan);
+        }
     }
 
     private static IEnumerable<Type> Declared(Candidate candidate)
@@ -195,7 +213,12 @@ internal sealed class TypeFlow(IReadOnlyList<LoadNode> ordered, Diagnostics diag
                     continue;
                 }
                 if (!checkedAgainst.Any(computed.AppliesTo) && computed.ProblemWith(checkedAgainst[0]) is { } problem)
+                {
                     diagnostics.Error(problem.Message, problem.Span);
+                    continue;
+                }
+                if (computed.IsFilter)
+                    WarnOfDropped(node, computed, checkedAgainst);
             }
         }
     }

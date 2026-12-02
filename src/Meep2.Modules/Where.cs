@@ -6,7 +6,10 @@ namespace Meep2.Modules;
 /// <summary>
 /// Passes on only the messages a condition is true for. In Meeplang: <c>Where msg.minutesAway &lt; 30</c>.
 /// </summary>
-/// <remarks>Messages whose type the condition doesn't fit skip Where and carry on, as with <c>@bypass</c>.</remarks>
+/// <remarks>
+/// Messages whose type the condition doesn't fit are dropped, as those it's false for are (Q362): a filter only lets
+/// through what passes it.
+/// </remarks>
 [Verb("Where")]
 [Role(VerbRole.Filter)]
 [EmitsInput]
@@ -17,7 +20,7 @@ public sealed class Where(WhereParameters parameters) : AInflection<Message>
     {
         try
         {
-            if (parameters.Condition.Evaluate(message))
+            if (parameters.Condition.AppliesTo(message.GetType()) && parameters.Condition.Evaluate(message))
                 context.Emit(message);
         }
         catch (EvaluationException exception)
@@ -31,7 +34,8 @@ public sealed class Where(WhereParameters parameters) : AInflection<Message>
 /// <summary>Parameters for <see cref="Where"/>.</summary>
 public sealed record WhereParameters
 {
-    /// <summary>The condition, worked out for each message.</summary>
+    /// <summary>The condition, worked out for each message. Messages it doesn't fit are dropped.</summary>
     [Positional]
+    [FilterCondition]
     public required Computed<bool> Condition { get; init; }
 }

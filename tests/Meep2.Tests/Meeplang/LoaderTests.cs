@@ -118,6 +118,38 @@ public class LoaderTests
     }
 
     [Test]
+    public async Task Where_drops_messages_its_condition_doesnt_fit()
+    {
+        // Q362: a Number has no Count, so Where drops it rather than letting it past, and says so at load.
+        var dropped = await TestRun.Start("""
+            + Interval 10ms count=2
+            + Numbers 2
+            Where msg.Count > 0
+                Sink
+            """);
+        var kept = await TestRun.Start("""
+            + Interval 10ms count=2
+            + Numbers 2
+            Where msg is Number or msg.Count > 1
+                Sink
+            """);
+        var quiet = await TestRun.Start("""
+            + Interval 10ms count=2
+            + Numbers 2
+            Where msg is Tick and msg.Count > 0
+                Sink
+            """);
+
+        await Assert.That(dropped.At("Sink").All(m => m is Tick)).IsTrue();
+        await Assert.That(dropped.At("Sink").Count).IsEqualTo(2);
+        await Assert.That(dropped.Diagnostics).Contains("Where drops every Number, since Number has no 'Count'.");
+        await Assert.That(kept.Diagnostics).IsEqualTo("");
+        await Assert.That(Wait.Join(kept.At("Sink").Select(m => m is Number n ? $"n{n.Value}" : $"t{((Tick)m).Count}").Order())).IsEqualTo("n1,n2,t2");
+        await Assert.That(quiet.Diagnostics).IsEqualTo("");
+        await Assert.That(quiet.At("Sink").All(m => m is Tick)).IsTrue();
+    }
+
+    [Test]
     public async Task A_type_test_narrows_the_rest_of_an_and()
     {
         // Q113: after msg is ErrorMessage, msg is an ErrorMessage, so the condition fits a Tick too and keeps it out,

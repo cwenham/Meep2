@@ -102,14 +102,9 @@ internal static class TemplateParser
         for (var i = start; i < content.Length; i++)
         {
             var c = content[i];
-            if (c is '"' or '\'')
+            if (SkipString(content, i, content.Length) is { } stringEnd)
             {
-                var quote = c;
-                for (i++; i < content.Length && content[i] != quote; i++)
-                {
-                    if (content[i] == '\\')
-                        i++;
-                }
+                i = stringEnd;
                 continue;
             }
             if (c is '(' or '[' or '{')
@@ -126,6 +121,52 @@ internal static class TemplateParser
         return -1;
     }
 
+    // If a string starts at i in a hole, the index of its last character: its closing quote, or the end if it isn't
+    // closed. A hole's strings are '…', or \"…\" since the template's own string holds the hole. A " on its own
+    // can't be there, as it would have ended the template's string, but it's skipped as a string the same way.
+    private static int? SkipString(string content, int i, int end)
+    {
+        var c = content[i];
+        if (c == '\\' && i + 1 < end && content[i + 1] == '"')
+        {
+            for (var j = i + 2; j < end; j++)
+            {
+                if (content[j] == '\\' && j + 1 < end && content[j + 1] == '\\')
+                    j++;
+                else if (content[j] == '\\' && j + 1 < end && content[j + 1] == '"')
+                    return j + 1;
+            }
+            return end - 1;
+        }
+        if (c is not ('"' or '\''))
+            return null;
+        var k = i + 1;
+        for (; k < end && content[k] != c; k++)
+        {
+            if (c == '"' && content[k] == '\\')
+                k++;
+        }
+        return Math.Min(k, end - 1);
+    }
+
+    // Whether the colon at i is part of a duration such as 00:00:05 or 1.00:00:00, which the lexer reads as one,
+    // rather than the start of the hole's format. It takes a number with at least two colons in it, not the end of a
+    // name, so {msg.Count + 1:00} still formats a number with 00.
+    private static bool IsInDuration(string content, int i, int start, int end)
+    {
+        if (i + 1 >= end || !char.IsAsciiDigit(content[i + 1]) || i == start || !char.IsAsciiDigit(content[i - 1]))
+            return false;
+        var first = i - 1;
+        while (first > start && (char.IsAsciiDigit(content[first - 1]) || content[first - 1] is '.' or ':'))
+            first--;
+        if (!char.IsAsciiDigit(content[first]) || (first > start && (char.IsAsciiLetter(content[first - 1]) || content[first - 1] == '_')))
+            return false;
+        var last = i + 1;
+        while (last + 1 < end && (char.IsAsciiDigit(content[last + 1]) || content[last + 1] is '.' or ':'))
+            last++;
+        return content.AsSpan(first, last - first + 1).Count(':') >= 2;
+    }
+
     private static HolePart? ParseHole(string content, int start, int end, int line, int contentColumn, Diagnostics diagnostics)
     {
         // The format follows the first colon that isn't inside brackets or a string.
@@ -135,21 +176,16 @@ internal static class TemplateParser
         for (var i = start; i < end; i++)
         {
             var c = content[i];
-            if (c is '"' or '\'')
+            if (SkipString(content, i, end) is { } stringEnd)
             {
-                var quote = c;
-                for (i++; i < end && content[i] != quote; i++)
-                {
-                    if (content[i] == '\\')
-                        i++;
-                }
+                i = stringEnd;
                 continue;
             }
             if (c is '(' or '[')
                 depth++;
             else if (c is ')' or ']')
                 depth--;
-            else if (c == ':' && depth == 0)
+            else if (c == ':' && depth == 0 && !IsInDuration(content, i, start, end))
             {
                 expressionEnd = i;
                 format = content[(i + 1)..end];
@@ -164,7 +200,7 @@ internal static class TemplateParser
             return null;
         }
 
-        var tokens = Lexer.Lex(expressionText, line, contentColumn + start, diagnostics);
+        var tokens = Lexer.LexHole(expressionText, line, contentColumn + start, diagnostics);
         var parser = new ExpressionParser(tokens, 0, diagnostics);
         var expression = parser.Parse();
         if (expression is null)

@@ -8,6 +8,7 @@ using System.Text.Json;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
 using Meep2.SDK.Numbers;
+using Meep2.Shared;
 
 namespace Meep2.Meeplang.Compilation;
 
@@ -22,6 +23,8 @@ public static class Dynamic
     private static readonly ConditionalWeakTable<Type, ConcurrentDictionary<string, Func<object, object?>?>> s_members = new();
 
     internal static readonly MethodInfo GetMemberMethod = Method(nameof(GetMember));
+    internal static readonly MethodInfo GetMemberIfAnyMethod = Method(nameof(GetMemberIfAny));
+    internal static readonly MethodInfo FamIfAnyMethod = Method(nameof(FamIfAny));
     internal static readonly MethodInfo IndexMethod = Method(nameof(Index));
     internal static readonly MethodInfo InvokeMethod = Method(nameof(Invoke));
     internal static readonly MethodInfo CompareMethod = Method(nameof(Compare));
@@ -56,6 +59,29 @@ public static class Dynamic
                 return getter is not null
                     ? Normalize(getter(other))
                     : throw new EvaluationException($"{other.GetType().Name} has no '{name}'.");
+        }
+    }
+
+    /// <summary>
+    /// Reads a member by name for <c>target?.name</c>: null if the target is null or doesn't have the member. Reading a
+    /// member of a JSON array, string or number is still an error.
+    /// </summary>
+    public static object? GetMemberIfAny(object? target, string name)
+    {
+        switch (Normalize(target))
+        {
+            case null:
+                return null;
+            case IHasDynamicMembers members:
+                return members.TryGetMember(name, out var value) ? Normalize(value) : null;
+            case JsonElement { ValueKind: JsonValueKind.Object } json:
+                return json.TryGetProperty(name, out var property) ? Normalize(property) : null;
+            case JsonElement json:
+                throw new EvaluationException($"Can't read '{name}' from a JSON {Describe(json)}.");
+            case var other:
+                var type = other.GetType();
+                var getter = s_members.GetValue(type, static _ => new(StringComparer.Ordinal)).GetOrAdd(name, static (member, owner) => FindGetter(owner, member), type);
+                return getter is not null ? Normalize(getter(other)) : null;
         }
     }
 
@@ -137,6 +163,10 @@ public static class Dynamic
             return op == "==" ? equal : !equal;
         }
 
+        // Nothing can't be ordered, so every ordering with it is false, as with NaN (Q361).
+        if (left is null || right is null)
+            return false;
+
         int order;
         if (Numbers.IsNumber(left) && Numbers.IsNumber(right))
         {
@@ -200,11 +230,15 @@ public static class Dynamic
         var other => throw new EvaluationException($"{Describe(other)} isn't true or false."),
     };
 
-    /// <summary>Turns a value into text for a template, with an optional .NET format such as <c>yyyy-MM-dd</c>.</summary>
+    /// <summary>
+    /// Turns a value into text for a template, with an optional .NET format such as <c>yyyy-MM-dd</c>. A duration
+    /// without a format is written as Meeplang writes one, such as <c>1h30m</c>.
+    /// </summary>
     public static string Format(object? value, string? format) => value switch
     {
         null => "",
         string text => text,
+        TimeSpan duration when format is null => DurationText.Write(duration),
         Message message => message.ToText(),
         JsonElement { ValueKind: JsonValueKind.String } json => json.GetString() ?? "",
         JsonElement { ValueKind: JsonValueKind.Null or JsonValueKind.Undefined } => "",
@@ -228,6 +262,9 @@ public static class Dynamic
     /// <summary>Finds the nearest ancestor emitted by the named module: <c>fam.Name</c>.</summary>
     public static Message Fam(Message message, string name) =>
         message.Fam[name] ?? throw new EvaluationException($"No message from {name} comes before this one.");
+
+    /// <summary>Finds the nearest ancestor emitted by the named module, or null if there's none: <c>fam?.Name</c>.</summary>
+    public static Message? FamIfAny(Message message, string name) => message.Fam[name];
 
     /// <summary>Turns JSON values into ordinary values: text, numbers, true or false, or null. Objects and arrays stay JSON.</summary>
     internal static object? Normalize(object? value)

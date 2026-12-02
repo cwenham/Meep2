@@ -120,6 +120,15 @@ public sealed class EmitsAttribute(Type messageType) : Attribute
 public sealed class ForErrorsAttribute : Attribute;
 
 /// <summary>
+/// Marks a filter's condition, such as <c>Where</c>'s. A message whose type the condition doesn't fit goes into the
+/// module and is dropped, as one the condition is false for, instead of skipping the module, so a filter only lets
+/// through what passes it (Q362). The module drops it by checking <see cref="Computed{T}.AppliesTo"/> before
+/// <see cref="Computed{T}.Evaluate"/>.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property)]
+public sealed class FilterConditionAttribute : Attribute;
+
+/// <summary>
 /// Declares that a module passes on messages it receives, as a filter does, so its output has the same types as
 /// its input.
 /// </summary>

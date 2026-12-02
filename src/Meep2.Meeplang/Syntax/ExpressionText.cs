@@ -34,7 +34,7 @@ public static class ExpressionText
                 break;
             case MemberSyntax member:
                 Write(text, member.Target, inner: true);
-                text.Append('.').Append(member.Member);
+                text.Append(member.NullConditional ? "?." : ".").Append(member.Member);
                 break;
             case CallSyntax call:
                 WriteCall(text, call);

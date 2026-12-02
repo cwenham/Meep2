@@ -196,7 +196,7 @@
           }
         },
         {
-          "match": "==|!=|<=|>=|<|>|\\+|-|\\*|/|%|=",
+          "match": "\\?\\?|==|!=|<=|>=|<|>|\\+|-|\\*|/|%|=",
           "name": "keyword.operator.meeplang"
         }
       ]
@@ -232,6 +232,10 @@
             }
           },
           "patterns": [
+            {
+              "name": "string.quoted.double.meeplang",
+              "match": "\\\\\"(?:\\\\\\\\|(?!\\\\\")[^}])*?\\\\\""
+            },
             {
               "include": "#expression"
             }
