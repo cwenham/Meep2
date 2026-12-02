@@ -153,6 +153,7 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
                 computed.ForErrors = property.IsDefined(typeof(ForErrorsAttribute))
                     ? true
                     : instance.GetType().GetProperties().Any(p => p.IsDefined(typeof(ForErrorsAttribute))) ? false : null;
+                computed.IsFilter = property.IsDefined(typeof(FilterConditionAttribute));
             }
             property.SetValue(instance, value);
         }

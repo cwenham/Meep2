@@ -103,7 +103,7 @@ Emits an item from a book in the library for each message it receives, as a `Boo
 ## Flow
 
 ### Where
-Passes on only the messages a condition is true for. Messages the condition doesn't fit skip it.
+Passes on only the messages a condition is true for. Messages the condition doesn't fit, such as a `Tick` for `msg.minutesAway < 30`, are dropped too, and the loader warns which types it will drop; errors it doesn't fit go past it. See [Types](expressions.md#types-checked-at-load-or-when-a-message-arrives) in the expressions reference.
 
 - Positional: `condition`
 - Example: `Where msg.minutesAway < 30`

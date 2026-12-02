@@ -58,6 +58,49 @@ public class ExpressionTests
     }
 
     [Test]
+    public async Task A_hole_takes_strings_in_escaped_double_quotes()
+    {
+        var departure = Json("""{ "route": { "name": "7" } }""");
+
+        var text = Compile<string>("""
+            "{msg.route.name == \"7\"} {\"No. {msg.route.name}\"} {'say \"hi\"'} {msg.route.name + \"a\\b\"}"
+            """).Evaluate(departure);
+
+        await Assert.That(text).IsEqualTo("""True No. 7 say "hi" 7a\b""");
+    }
+
+    [Test]
+    public async Task A_hole_after_an_escaped_string_reports_problems_where_they_are()
+    {
+        var syntax = MeeplangParser.ParseExpression("""
+            "{\"a\" + }"
+            """, out var diagnostics);
+
+        await Assert.That(syntax).IsNull();
+        await Assert.That(diagnostics[0].Span.Column).IsEqualTo(11); // the }
+    }
+
+    [Test]
+    public async Task A_duration_with_colons_in_a_hole_is_a_duration_not_a_format()
+    {
+        var message = new Number(7);
+
+        await Assert.That(Compile<string>("\"{00:00:05} {(00:00:05)} {1h + 00:30:00} {1.00:00:00}\"").Evaluate(message)).IsEqualTo("5s 5s 1h30m 1d");
+        await Assert.That(Compile<string>("\"{msg.Value:000} {msg.Value + 1:00}\"").Evaluate(message)).IsEqualTo("007 08");
+    }
+
+    [Test]
+    public async Task Durations_are_written_as_Meeplang_writes_them_unless_given_a_format()
+    {
+        var text = Compile<string>("""
+            "{90s} {1500ms} {-5s} {0s} {90s:hh\:mm\:ss}"
+            """).Evaluate(new Number(1));
+
+        await Assert.That(text).IsEqualTo("1m30s 1s500ms -5s 0s 00:01:30");
+        await Assert.That(Compile<string>("\"took \" + 2m").Evaluate(new Number(1))).IsEqualTo("took 2m");
+    }
+
+    [Test]
     public async Task Strings_take_escapes_for_control_characters()
     {
         var text = Compile<string>("""
@@ -143,6 +186,87 @@ public class ExpressionTests
         await Assert.That(() => expression.Evaluate(Json("""{ "route": "7" }""")))
             .Throws<EvaluationException>()
             .WithMessage("Couldn't work out msg.minutesAway < 30: There's no 'minutesAway' in this JsonMessage.");
+    }
+
+    [Test]
+    public async Task Null_conditional_members_read_null_where_json_has_none()
+    {
+        var departure = Json("""{ "route": { "name": "7" }, "minutesAway": 12 }""");
+        var bare = Json("""{ "route": null }""");
+
+        await Assert.That(Compile<string>("\"{msg?.minutesAway}|{msg.route?.name ?? 'unknown'}\"").Evaluate(departure)).IsEqualTo("12|7");
+        await Assert.That(Compile<string>("\"{msg?.minutesAway}|{msg.route?.name ?? 'unknown'}\"").Evaluate(bare)).IsEqualTo("|unknown");
+        await Assert.That(Compile<string>("msg?.missing?.deeper ?? 'none'").Evaluate(bare)).IsEqualTo("none");
+        await Assert.That(Compile<string>("\"[{msg.route?.ToString().Length}]\"").Evaluate(bare)).IsEqualTo("[]");
+    }
+
+    [Test]
+    public async Task Coalescing_binds_tighter_than_comparisons()
+    {
+        var bare = Json("{}");
+
+        await Assert.That(Compile<bool>("msg?.minutesAway ?? 0 < 30").Evaluate(bare)).IsTrue();
+        await Assert.That(Compile<bool>("msg?.minutesAway ?? 99 < 30").Evaluate(bare)).IsFalse();
+        await Assert.That(Compile<int>("msg?.a ?? msg?.b ?? 3").Evaluate(bare)).IsEqualTo(3);
+        await Assert.That(ExpressionText.Of(MeeplangParser.ParseExpression("msg?.a ?? 1 < 2", out _)!)).IsEqualTo("(msg?.a ?? 1) < 2");
+    }
+
+    [Test]
+    public async Task Ordering_against_null_is_false()
+    {
+        var bare = Json("{}");
+        var error = new ErrorMessage { Error = "boom" };
+
+        await Assert.That(Compile<bool>("msg?.minutesAway < 30").Evaluate(bare)).IsFalse();
+        await Assert.That(Compile<bool>("msg?.minutesAway >= 30").Evaluate(bare)).IsFalse();
+        await Assert.That(Compile<bool>("msg?.minutesAway == null").Evaluate(bare)).IsTrue();
+        await Assert.That(Compile<bool>("msg.Exception?.HResult > 3").Evaluate(error)).IsFalse();
+        await Assert.That(Compile<bool>("msg.Value < 'b'").Evaluate(new Word(null!))).IsFalse();
+        await Assert.That(Compile<bool>("msg.Value < 'b'").Evaluate(new Word("a"))).IsTrue();
+        await Assert.That(() => Compile<bool>("msg?.minutesAway < 'x'").Evaluate(Json("""{ "minutesAway": 3 }""")))
+            .Throws<EvaluationException>();
+    }
+
+    [Test]
+    public async Task Null_conditional_reads_on_typed_values_skip_what_follows_a_null()
+    {
+        var error = new ErrorMessage { Error = "boom" };
+        var withException = error with { Exception = new InvalidOperationException("inner") };
+
+        await Assert.That(Compile<int>("msg.Exception?.HResult ?? 0").Evaluate(error)).IsEqualTo(0);
+        await Assert.That(Compile<string>("msg.Exception?.Message.ToUpperInvariant() ?? 'none'").Evaluate(error)).IsEqualTo("none");
+        await Assert.That(Compile<string>("msg.Exception?.Message.ToUpperInvariant() ?? 'none'").Evaluate(withException)).IsEqualTo("INNER");
+        await Assert.That(Compile<string>("msg.Error?.Replace('boom', 'bang')").Evaluate(error)).IsEqualTo("bang");
+    }
+
+    [Test]
+    public async Task A_null_conditional_member_a_type_cant_have_is_still_a_mistake()
+    {
+        var expression = Compile<bool>("msg?.Valeu < 30");
+
+        await Assert.That(expression.ProblemWith(typeof(Number))!.Message).IsEqualTo("Number has no 'Valeu'. Did you mean 'Value'?");
+    }
+
+    [Test]
+    public async Task A_settled_type_test_cuts_off_the_side_never_reached()
+    {
+        var keepWords = Compile<bool>("msg is Word or msg.Value > 1");
+        var dropWords = Compile<bool>("msg is Number and msg.Value > 1");
+
+        await Assert.That(keepWords.AppliesTo(typeof(Word))).IsTrue();
+        await Assert.That(keepWords.Evaluate(new Word("hi"))).IsTrue();
+        await Assert.That(keepWords.Evaluate(new Number(2))).IsTrue();
+        await Assert.That(keepWords.Evaluate(new Number(1))).IsFalse();
+        await Assert.That(dropWords.AppliesTo(typeof(Word))).IsTrue();
+        await Assert.That(dropWords.Evaluate(new Word("hi"))).IsFalse();
+    }
+
+    [Test]
+    public async Task Fam_with_a_question_mark_is_null_without_the_ancestor()
+    {
+        var scope = Scope(fam: name => name == "Source" ? new FamTarget(typeof(Number)) : null);
+
+        await Assert.That(Compile<int>("fam?.Source?.Value ?? 0", scope).Evaluate(new Number(5))).IsEqualTo(0);
     }
 
     [Test]

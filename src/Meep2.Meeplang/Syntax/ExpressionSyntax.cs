@@ -25,9 +25,16 @@ public sealed record HolePart(ExpressionSyntax Expression, string? Format) : Tem
 /// <summary>A name: <c>msg</c>, <c>fam</c>, or a constant.</summary>
 public sealed record NameSyntax(string Name, SourceSpan Span) : ExpressionSyntax(Span);
 
-/// <summary>A member: <c>target.Member</c>.</summary>
+/// <summary>A member: <c>target.Member</c>, or <c>target?.Member</c>.</summary>
 /// <param name="MemberSpan">Where the member's name is.</param>
-public sealed record MemberSyntax(ExpressionSyntax Target, string Member, SourceSpan MemberSpan, SourceSpan Span) : ExpressionSyntax(Span);
+public sealed record MemberSyntax(ExpressionSyntax Target, string Member, SourceSpan MemberSpan, SourceSpan Span) : ExpressionSyntax(Span)
+{
+    /// <summary>
+    /// Written with <c>?.</c>: null when the target is null or, on a value whose members are only known when it
+    /// arrives, such as JSON, when the member isn't there (Q359). A call through it is null when the target is.
+    /// </summary>
+    public bool NullConditional { get; init; }
+}
 
 /// <summary>A call: <c>target.Method(arguments)</c>.</summary>
 public sealed record CallSyntax(ExpressionSyntax Callee, IReadOnlyList<ExpressionSyntax> Arguments, SourceSpan Span) : ExpressionSyntax(Span);
@@ -38,7 +45,7 @@ public sealed record IndexSyntax(ExpressionSyntax Target, ExpressionSyntax Index
 /// <summary>A unary operator: <c>-x</c> or <c>not x</c>.</summary>
 public sealed record UnarySyntax(string Operator, ExpressionSyntax Operand, SourceSpan Span) : ExpressionSyntax(Span);
 
-/// <summary>A binary operator, such as <c>a &lt; b</c> or <c>a and b</c>.</summary>
+/// <summary>A binary operator, such as <c>a &lt; b</c>, <c>a and b</c> or <c>a ?? b</c>.</summary>
 public sealed record BinarySyntax(string Operator, ExpressionSyntax Left, ExpressionSyntax Right, SourceSpan Span) : ExpressionSyntax(Span);
 
 /// <summary>A type test: <c>msg is ErrorMessage</c> or <c>msg is not ErrorMessage</c>.</summary>

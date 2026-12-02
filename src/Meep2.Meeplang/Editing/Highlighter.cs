@@ -38,7 +38,7 @@ public static class Highlighter
     private const int Declaration = 1, Readonly = 2, DefaultLibrary = 4;
 
     private static readonly HashSet<string> s_keywords = ["defaults", "const", "template", "script", "library", "as", "is", "not", "and", "or", "by", "true", "false", "null"];
-    private static readonly HashSet<string> s_operators = ["==", "!=", "<=", ">=", "<", ">", "+", "-", "*", "/", "%", "="];
+    private static readonly HashSet<string> s_operators = ["==", "!=", "<=", ">=", "<", ">", "+", "-", "*", "/", "%", "=", "??"];
 
     /// <summary>The tokens to colour in a parsed file's own text, in order, none overlapping.</summary>
     /// <param name="syntax">The file, parsed, even if it has errors.</param>

@@ -10,16 +10,13 @@ namespace Meep2.Meeplang.Compilation;
 internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, ParameterExpression message, bool bigNumbers = false)
 {
     private static readonly MethodInfo s_objectEquals = typeof(object).GetMethod(nameof(Equals), BindingFlags.Public | BindingFlags.Static, [typeof(object), typeof(object)])!;
-    private static readonly MethodInfo s_compareOrdinal = typeof(string).GetMethod(nameof(string.CompareOrdinal), [typeof(string), typeof(string)])!;
 
     public Expression Bind(ExpressionSyntax syntax) => syntax switch
     {
         LiteralSyntax literal => Expression.Constant(literal.Value, literal.Value?.GetType() ?? typeof(object)),
         TemplateSyntax template => Template(template),
         NameSyntax name => Name(name),
-        MemberSyntax member => Member(member),
-        CallSyntax call => Call(call),
-        IndexSyntax index => Index(index),
+        MemberSyntax or CallSyntax or IndexSyntax => Postfix(syntax, static value => value),
         UnarySyntax unary => Unary(unary),
         BinarySyntax binary => Binary(binary),
         IsSyntax test => Is(test),
@@ -110,18 +107,47 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
             name.Span);
     }
 
-    private Expression Member(MemberSyntax member)
+    // A chain of members, calls and indexes, bound from the inside out, each step handing its value to the rest of the
+    // chain (then). After a ?., the rest of the chain is only worked out when the value before it isn't null, as in C#:
+    // in msg.Exception?.Message.Length, a message without an exception makes the whole chain null, not an error.
+    private Expression Postfix(ExpressionSyntax syntax, Func<Expression, Expression> then)
     {
-        if (member.Target is NameSyntax { Name: "fam" } fam)
+        switch (syntax)
         {
-            if (messageType is null)
-                throw new BindException("fam is only there when a message arrives, so it can't be used here.", fam.Span);
-            var target = scope.Fam(member.Member)
-                ?? throw new BindException($"There's no module called {member.Member} for fam to find." + Suggestions.For(member.Member, scope.ModuleNames), member.MemberSpan);
-            var found = Expression.Call(Dynamic.FamMethod, message, Expression.Constant(member.Member));
-            return target.Type is { } type ? Expression.Convert(found, type) : Expression.Convert(found, typeof(object));
+            case MemberSyntax { Target: NameSyntax { Name: "fam" } } fam:
+                // fam?.Name is null when no message from Name comes before this one; fam.Name fails.
+                return fam.NullConditional ? IfNotNull(Fam(fam), then) : then(Fam(fam));
+            case MemberSyntax { NullConditional: true } member:
+                return Postfix(member.Target, target => ConditionalMemberOf(target, member.Member, member.MemberSpan, then));
+            case MemberSyntax member:
+                return Postfix(member.Target, target => then(MemberOf(target, member.Member, member.MemberSpan)));
+            case CallSyntax { Callee: MemberSyntax method } call when method.Target is not NameSyntax { Name: "fam" }:
+                // target?.Method(…) is null when the target is, and its arguments aren't worked out then.
+                return Postfix(method.Target, target =>
+                {
+                    var arguments = call.Arguments.Select(Bind).ToArray();
+                    return method.NullConditional
+                        ? IfNotNull(target, value => then(CallOn(value, method, arguments)))
+                        : then(CallOn(target, method, arguments));
+                });
+            case CallSyntax call:
+                throw NotCallable(call);
+            case IndexSyntax index:
+                return Postfix(index.Target, target => then(IndexOf(target, index)));
+            default:
+                return then(Bind(syntax));
         }
-        return MemberOf(Bind(member.Target), member.Member, member.MemberSpan);
+    }
+
+    private Expression Fam(MemberSyntax member)
+    {
+        var fam = (NameSyntax)member.Target;
+        if (messageType is null)
+            throw new BindException("fam is only there when a message arrives, so it can't be used here.", fam.Span);
+        var target = scope.Fam(member.Member)
+            ?? throw new BindException($"There's no module called {member.Member} for fam to find." + Suggestions.For(member.Member, scope.ModuleNames), member.MemberSpan);
+        var found = Expression.Call(member.NullConditional ? Dynamic.FamIfAnyMethod : Dynamic.FamMethod, message, Expression.Constant(member.Member));
+        return target.Type is { } type ? Expression.Convert(found, type) : Expression.Convert(found, typeof(object));
     }
 
     private static Expression MemberOf(Expression target, string name, SourceSpan span)
@@ -129,37 +155,84 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
         var type = target.Type;
         if (type == typeof(object))
             return Expression.Call(Dynamic.GetMemberMethod, target, Expression.Constant(name));
-        if (FindProperty(type, name) is { } property)
-            return Expression.Property(target, property);
-        if (type.GetField(name, BindingFlags.Public | BindingFlags.Instance) is { } field)
-            return Expression.Field(target, field);
-        if (typeof(IHasDynamicMembers).IsAssignableFrom(type) || type == typeof(JsonElement))
+        if (TypedMember(target, name) is { } typed)
+            return typed;
+        if (HasDynamicMembers(type))
             return Expression.Call(Dynamic.GetMemberMethod, Box(target), Expression.Constant(name));
         throw new BindException($"{FriendlyName(type)} has no '{name}'." + Suggestions.For(name, MemberNames(type)), span);
     }
 
-    private Expression Call(CallSyntax call)
+    // target?.name, then the rest of the chain: null when the target is null, or when a member only known on arrival
+    // isn't there (or is null). A member a typed value can't have is still an error, so a typo is caught at load (Q360).
+    private static Expression ConditionalMemberOf(Expression target, string name, SourceSpan span, Func<Expression, Expression> then)
     {
-        if (call.Callee is MemberSyntax method && method.Target is not NameSyntax { Name: "fam" })
-        {
-            var target = Bind(method.Target);
-            var arguments = call.Arguments.Select(Bind).ToArray();
-            if (target.Type == typeof(object) || target.Type == typeof(JsonElement))
-            {
-                return Expression.Call(
-                    Dynamic.InvokeMethod,
-                    Box(target),
-                    Expression.Constant(method.Member),
-                    Expression.NewArrayInit(typeof(object), arguments.Select(Box)));
-            }
-            return TypedCall(target, method.Member, arguments, method.MemberSpan);
-        }
-        if (call.Callee is NameSyntax { Name: "secret" } secret)
-            throw new BindException("secret() isn't supported yet. It arrives with the secret store.", secret.Span);
-        if (call.Callee is NameSyntax function)
-            throw new BindException($"There's no function called {function.Name}.", function.Span);
-        throw new BindException("Only methods can be called, as in msg.Error.Contains(\"timeout\").", call.Span);
+        var type = target.Type;
+        if (type == typeof(object))
+            return IfNotNull(Expression.Call(Dynamic.GetMemberIfAnyMethod, target, Expression.Constant(name)), then);
+        var underlying = Nullable.GetUnderlyingType(type) ?? type;
+        if (FindProperty(underlying, name) is not null || underlying.GetField(name, BindingFlags.Public | BindingFlags.Instance) is not null)
+            return IfNotNull(target, value => then(TypedMember(value, name)!));
+        if (HasDynamicMembers(type))
+            return IfNotNull(Expression.Call(Dynamic.GetMemberIfAnyMethod, Box(target), Expression.Constant(name)), then);
+        throw new BindException($"{FriendlyName(underlying)} has no '{name}'." + Suggestions.For(name, MemberNames(underlying)), span);
     }
+
+    private static Expression? TypedMember(Expression target, string name)
+    {
+        if (FindProperty(target.Type, name) is { } property)
+            return Expression.Property(target, property);
+        if (target.Type.GetField(name, BindingFlags.Public | BindingFlags.Instance) is { } field)
+            return Expression.Field(target, field);
+        return null;
+    }
+
+    private static bool HasDynamicMembers(Type type) => typeof(IHasDynamicMembers).IsAssignableFrom(type) || type == typeof(JsonElement);
+
+    // Works out the target once and gives null if it's null, without working out what follows; otherwise what access
+    // makes of it (its value, for a nullable value type). A value type that can't be null is just accessed.
+    private static Expression IfNotNull(Expression target, Func<Expression, Expression> access)
+    {
+        var type = target.Type;
+        var underlying = Nullable.GetUnderlyingType(type);
+        if (type.IsValueType && underlying is null)
+            return access(target);
+        var held = Expression.Variable(type, "target");
+        var isNull = underlying is not null
+            ? (Expression)Expression.Not(Expression.Property(held, nameof(Nullable<int>.HasValue)))
+            : Expression.ReferenceEqual(held, Expression.Constant(null, type));
+        var value = access(underlying is not null ? Expression.Property(held, nameof(Nullable<int>.Value)) : held);
+        var resultType = value.Type.IsValueType && Nullable.GetUnderlyingType(value.Type) is null
+            ? typeof(Nullable<>).MakeGenericType(value.Type)
+            : value.Type;
+        return Expression.Block(
+            resultType,
+            [held],
+            Expression.Assign(held, target),
+            Expression.Condition(
+                isNull,
+                Expression.Constant(null, resultType),
+                value.Type == resultType ? value : Expression.Convert(value, resultType)));
+    }
+
+    private static Expression CallOn(Expression target, MemberSyntax method, Expression[] arguments)
+    {
+        if (target.Type == typeof(object) || target.Type == typeof(JsonElement))
+        {
+            return Expression.Call(
+                Dynamic.InvokeMethod,
+                Box(target),
+                Expression.Constant(method.Member),
+                Expression.NewArrayInit(typeof(object), arguments.Select(Box)));
+        }
+        return TypedCall(target, method.Member, arguments, method.MemberSpan);
+    }
+
+    private static BindException NotCallable(CallSyntax call) => call.Callee switch
+    {
+        NameSyntax { Name: "secret" } secret => new BindException("secret() isn't supported yet. It arrives with the secret store.", secret.Span),
+        NameSyntax function => new BindException($"There's no function called {function.Name}.", function.Span),
+        _ => new BindException("Only methods can be called, as in msg.Error.Contains(\"timeout\").", call.Span),
+    };
 
     private static Expression TypedCall(Expression target, string name, Expression[] arguments, SourceSpan span)
     {
@@ -200,9 +273,8 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
             span);
     }
 
-    private Expression Index(IndexSyntax index)
+    private Expression IndexOf(Expression target, IndexSyntax index)
     {
-        var target = Bind(index.Target);
         var position = Bind(index.Index);
         var type = target.Type;
         if (type.IsArray)
@@ -223,8 +295,8 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
         var operand = Bind(unary.Operand);
         if (unary.Operator == "not")
             return Expression.Not(ToBool(operand, unary.Operand.Span));
-        if (operand.Type == typeof(object))
-            return Expression.Call(Dynamic.NegateMethod, operand);
+        if (operand.Type == typeof(object) || IsNullableValue(operand.Type))
+            return Expression.Call(Dynamic.NegateMethod, Box(operand));
         switch (Numbers.KindOf(operand.Type))
         {
             case NumberKind.Exact:
@@ -246,6 +318,17 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
 
     private Expression Binary(BinarySyntax binary)
     {
+        // When the left's type tests settle an and or an or for this message type, the right is never worked out, so
+        // it needn't fit: msg is Number or msg.Count > 1 lets every Number through, though a Number has no Count.
+        if (binary.Operator is "and" or "or" && Settled(binary.Left) is { } known && known == (binary.Operator == "or"))
+        {
+            // The right is still checked against the type the left narrows it to, if it does, so a mistake in it is
+            // reported whatever types arrive.
+            if (Narrowed(binary) is var narrowed && narrowed != this)
+                narrowed.Bind(binary.Right);
+            return Expression.Constant(known);
+        }
+
         var left = Bind(binary.Left);
         var right = binary.Operator is "and" or "or" ? Narrowed(binary).Bind(binary.Right) : Bind(binary.Right);
         return binary.Operator switch
@@ -253,6 +336,7 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
             "and" => Expression.AndAlso(ToBool(left, binary.Left.Span), ToBool(right, binary.Right.Span)),
             "or" => Expression.OrElse(ToBool(left, binary.Left.Span), ToBool(right, binary.Right.Span)),
             "+" or "-" or "*" or "/" or "%" => Arithmetic(binary.Operator, left, right, binary.Span),
+            "??" => Coalesce(left, right),
             _ => Comparison(binary.Operator, left, right, binary.Span),
         };
     }
@@ -263,6 +347,9 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
             return Expression.Call(Dynamic.ArithmeticMethod, Expression.Constant(op), Box(left), Box(right));
         if (op == "+" && (left.Type == typeof(string) || right.Type == typeof(string)))
             return Expression.Call(Dynamic.ConcatMethod, Expression.NewArrayInit(typeof(string), Format(left, null), Format(right, null)));
+        // A number that may be null, as from ?., is worked out when it arrives, so null says what went wrong.
+        if (IsNullableValue(left.Type) || IsNullableValue(right.Type))
+            return Expression.Call(Dynamic.ArithmeticMethod, Expression.Constant(op), Box(left), Box(right));
 
         var leftKind = Numbers.KindOf(left.Type);
         var rightKind = Numbers.KindOf(right.Type);
@@ -334,6 +421,14 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
 
         var leftKind = Numbers.KindOf(left.Type);
         var rightKind = Numbers.KindOf(right.Type);
+        if ((leftKind == NumberKind.None) != (rightKind == NumberKind.None) && (left.Type == typeof(string) || right.Type == typeof(string)))
+            throw new BindException($"Can't compare {Describe(left.Type)} with {Describe(right.Type)}.", span);
+
+        // Values that may be null, and text in order, are compared when they arrive, where ordering anything against
+        // null is false (Q361).
+        if (IsNullableValue(left.Type) || IsNullableValue(right.Type) || (!equality && (left.Type == typeof(string) || right.Type == typeof(string))))
+            return Expression.Call(Dynamic.CompareMethod, Expression.Constant(op), Box(left), Box(right));
+
         if (leftKind != NumberKind.None && rightKind != NumberKind.None)
         {
             if (leftKind == NumberKind.Approximate || rightKind == NumberKind.Approximate)
@@ -348,14 +443,6 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
             }
             return Expression.MakeBinary(kind, ToDecimal(left), ToDecimal(right));
         }
-        if (left.Type == typeof(string) && right.Type == typeof(string) && !equality)
-        {
-            var order = Expression.Call(s_compareOrdinal, left, right);
-            return Expression.MakeBinary(kind, order, Expression.Constant(0));
-        }
-        if ((leftKind == NumberKind.None) != (rightKind == NumberKind.None) && (left.Type == typeof(string) || right.Type == typeof(string)))
-            throw new BindException($"Can't compare {Describe(left.Type)} with {Describe(right.Type)}.", span);
-
         try
         {
             return Expression.MakeBinary(kind, left, right);
@@ -374,6 +461,27 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
             throw new BindException($"Can't compare {Describe(left.Type)} with {Describe(right.Type)} using {op}.", span);
         }
     }
+
+    // a ?? b: a, or b when a is null. b is only worked out when it's needed. Where the two can't share a type without
+    // a conversion that might fail, such as text and a number, the result is whichever comes, as an object.
+    private static Expression Coalesce(Expression left, Expression right)
+    {
+        if (left.Type.IsValueType && !IsNullableValue(left.Type))
+            return left; // never null
+        if (left.Type != typeof(object) && right.Type != typeof(object))
+        {
+            // For a nullable value, a default of its own type makes a value that can't be null: int? ?? 0 is an int.
+            var target = Nullable.GetUnderlyingType(left.Type);
+            if (target is not null && (right.Type == target || IsWidening(right.Type, target) || right is ConstantExpression)
+                && TryConvertImplicitly(right, target, out var converted))
+                return Expression.Coalesce(left, converted);
+            if (right.Type == left.Type || left.Type.IsAssignableFrom(right.Type))
+                return Expression.Coalesce(left, right.Type == left.Type ? right : Expression.Convert(right, left.Type));
+        }
+        return Expression.Coalesce(Box(left), Box(right));
+    }
+
+    private static bool IsNullableValue(Type type) => Nullable.GetUnderlyingType(type) is not null;
 
     // The binder for the right of an and or an or. Once the left has tested msg's type, the right only runs for
     // messages of that type, so it's compiled for that type: msg is Tick and msg.Count > 2 fits any message (Q113).
@@ -396,6 +504,31 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
         UnarySyntax { Operator: "not" } not => TestedType(not.Operand, !whenTrue),
         _ => null,
     };
+
+    // Whether a condition is true or false for every message of this type, from its tests of msg's type alone, or
+    // null if that can't be told. A test is settled true when the type is the one tested or made from it, and false
+    // only for a sealed type that isn't, since a type made from an unsealed one might be the one tested.
+    private bool? Settled(ExpressionSyntax condition)
+    {
+        if (messageType is null)
+            return null;
+        switch (condition)
+        {
+            case IsSyntax { Operand: NameSyntax { Name: "msg" } } test when scope.MessageType(test.TypeName) is { } tested:
+                bool? result = tested.IsAssignableFrom(messageType) ? true : messageType.IsSealed ? false : null;
+                return result is { } value ? value != test.Negated : null;
+            case UnarySyntax { Operator: "not" } not:
+                return !Settled(not.Operand);
+            case BinarySyntax { Operator: "and" } both:
+                var (a, b) = (Settled(both.Left), Settled(both.Right));
+                return a == false || b == false ? false : a == true && b == true ? true : null;
+            case BinarySyntax { Operator: "or" } either:
+                var (c, d) = (Settled(either.Left), Settled(either.Right));
+                return c == true || d == true ? true : c == false && d == false ? false : null;
+            default:
+                return null;
+        }
+    }
 
     private static Type? Narrower(Type? a, Type? b) =>
         a is null ? b : b is null ? a : a.IsAssignableFrom(b) ? b : a;
