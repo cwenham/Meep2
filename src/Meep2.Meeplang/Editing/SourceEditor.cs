@@ -458,7 +458,8 @@ public static class SourceEditor
             lines = lines.Concat(syntax.Plugins.Select(p => p.Span.Line));
         else if (syntax.Constants.Count > 0)
             return syntax.Constants.Max(c => c.NameSpan.Line) + 1;
-        return lines.Any() ? lines.Max() + 1 : TopOf(syntax, text);
+        var last = lines.DefaultIfEmpty().Max();
+        return last > 0 ? last + 1 : TopOf(syntax, text);
     }
 
     private static int FirstSyntaxLine(PipelineSyntax syntax) =>

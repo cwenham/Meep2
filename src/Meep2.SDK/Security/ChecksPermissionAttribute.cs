@@ -1,3 +1,5 @@
+using System.Reflection;
+
 namespace Meep2.SDK.Security;
 
 /// <summary>
@@ -23,7 +25,7 @@ public sealed class ChecksPermissionAttribute(string permission, string on) : At
     {
         ArgumentNullException.ThrowIfNull(moduleType);
         var checks = new List<string>();
-        foreach (ChecksPermissionAttribute attribute in moduleType.GetCustomAttributes(typeof(ChecksPermissionAttribute), inherit: false))
+        foreach (var attribute in moduleType.GetCustomAttributes<ChecksPermissionAttribute>(inherit: false))
         {
             if (!PermissionName.TryParse(attribute.Permission, out var name))
                 throw new FormatException($"{moduleType.Name} checks \"{attribute.Permission}\", which isn't a permission's name.");

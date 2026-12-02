@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Sockets;
 using Meep2.SDK.Security;
 
 namespace Meep2.Modules;

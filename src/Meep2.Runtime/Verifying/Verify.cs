@@ -8,6 +8,25 @@ using Meep2.Security;
 namespace Meep2.Runtime;
 
 /// <summary>
+/// What Verify's inflections share: each works out one <see cref="VerifiedMessage"/> for a message, and this emits it.
+/// </summary>
+public abstract class VerifyInflection(VerifyParameters parameters) : AInflection<Message>
+{
+    /// <summary>What to verify, and how.</summary>
+    protected VerifyParameters Parameters { get; } = parameters;
+
+    /// <summary>Reads the subject and makes the result, saying whether it passed and why not. A failure is a result, not an error.</summary>
+    protected abstract VerifiedMessage Verify(Message message, ModuleContext context);
+
+    /// <inheritdoc/>
+    protected sealed override ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
+    {
+        context.Emit(Verify(message, context));
+        return ValueTask.CompletedTask;
+    }
+}
+
+/// <summary>
 /// Verify's credential inflection: checks an SSH certificate against the trust store (its authority, signature, dates,
 /// revocation and the grants that apply to it) and that whoever presented it holds its key, and emits a
 /// <see cref="VerifiedMessage"/> saying whether it passed and the permissions it established. In Meeplang:
@@ -28,22 +47,16 @@ namespace Meep2.Runtime;
 [Verb("Verify", Inflection = "Credential")]
 [Emits(typeof(VerifiedMessage))]
 [ChosenForEachMessage]
-public sealed class VerifyCredential(VerifyParameters parameters) : AInflection<Message>, IChosenByParameters<VerifyParameters>
+public sealed class VerifyCredential(VerifyParameters parameters) : VerifyInflection(parameters), IChosenByParameters<VerifyParameters>
 {
     /// <summary>Takes anything that isn't a certificate or a permission.</summary>
     public static string? WhyNot(VerifyParameters parameters, Message message) =>
         VerifySubject.KindOf(parameters, message) == VerificationKind.Credential ? null : "takes credentials";
 
     /// <inheritdoc/>
-    protected override ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
+    protected override VerifiedMessage Verify(Message message, ModuleContext context)
     {
-        context.Emit(Verify(message, context));
-        return ValueTask.CompletedTask;
-    }
-
-    private VerifiedMessage Verify(Message message, ModuleContext context)
-    {
-        var read = VerifySubject.Read<Credential>(parameters, message);
+        var read = VerifySubject.Read<Credential>(Parameters, message);
         if (read.Subject is not { } credential)
             return Verification.Unchecked(message, VerificationKind.Credential, VerificationFailureCode.Malformed, read.Problem!);
         if (Trust.Of(context) is not { } store)
@@ -53,19 +66,19 @@ public sealed class VerifyCredential(VerifyParameters parameters) : AInflection<
         CredentialCheck.Check(verification, credential, message);
         if (Proven.ConnectionOf(message, credential) is { } connection)
         {
-            ConnectionCheck.Check(verification, credential, connection, parameters);
+            ConnectionCheck.Check(verification, credential, connection, Parameters);
         }
         else if (Ancestry.Of(message).OfType<IHttpRequest>().FirstOrDefault() is { } request && RequestSignature.IsSigned(request))
         {
-            RequestSignature.Check(verification, credential, request, parameters);
+            RequestSignature.Check(verification, credential, request, Parameters);
         }
-        else if (parameters.Bearer && credential.PermitsBearer)
+        else if (Parameters.Bearer && credential.PermitsBearer)
         {
             verification.Proof = Proof.Bearer;
         }
         else
         {
-            verification.Fail(VerificationFailureCode.NoProofOfPossession, parameters.Bearer
+            verification.Fail(VerificationFailureCode.NoProofOfPossession, Parameters.Bearer
                 ? $"Nothing proves whoever presented {credential.KeyId}'s credential holds its key, and its issuer hasn't allowed it to be used without proof ({Credential.PermitBearerExtension})."
                 : $"Nothing proves whoever presented {credential.KeyId}'s credential holds its key: there's no signature over the request, no answer to a connection's challenge, and this Verify doesn't take bearer credentials (bearer=true).");
         }
@@ -85,32 +98,26 @@ public sealed class VerifyCredential(VerifyParameters parameters) : AInflection<
 [Verb("Verify", Inflection = "Certificate")]
 [Emits(typeof(VerifiedMessage))]
 [ChosenForEachMessage]
-public sealed class VerifyCertificate(VerifyParameters parameters) : AInflection<Message>, IChosenByParameters<VerifyParameters>
+public sealed class VerifyCertificate(VerifyParameters parameters) : VerifyInflection(parameters), IChosenByParameters<VerifyParameters>
 {
     /// <summary>Takes certificates, and PEM or base64 DER that <c>from=</c> or the message's text gives.</summary>
     public static string? WhyNot(VerifyParameters parameters, Message message) =>
         VerifySubject.KindOf(parameters, message) == VerificationKind.Certificate ? null : "takes certificates";
 
     /// <inheritdoc/>
-    protected override ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
+    protected override VerifiedMessage Verify(Message message, ModuleContext context)
     {
-        context.Emit(Verify(message, context));
-        return ValueTask.CompletedTask;
-    }
-
-    private VerifiedMessage Verify(Message message, ModuleContext context)
-    {
-        var read = VerifySubject.Read<Certificate>(parameters, message);
+        var read = VerifySubject.Read<Certificate>(Parameters, message);
         if (read.Subject is not { } certificate)
             return Verification.Unchecked(message, VerificationKind.Certificate, VerificationFailureCode.Malformed, read.Problem!);
         if (Trust.Of(context) is not { } store)
             return Verification.Unchecked(certificate, VerificationKind.Certificate, VerificationFailureCode.UntrustedRoot, Trust.NoStore);
 
         var verification = new Verification(certificate, VerificationKind.Certificate, store, DateTime.UtcNow) { HostNames = HostNames.Of(context) };
-        CertificateCheck.Check(verification, certificate, parameters.Usage);
+        CertificateCheck.Check(verification, certificate, Parameters.Usage);
         if (certificate.ProvenByTls)
             verification.Proof = Proof.Tls;
-        else if (parameters.Bearer)
+        else if (Parameters.Bearer)
             verification.Proof = Proof.Bearer;
         else
             verification.Fail(VerificationFailureCode.NoProofOfPossession, $"Nothing proves whoever presented {certificate.Subject} holds its key: it didn't come from a TLS handshake, and this Verify doesn't take certificates without one (bearer=true).");
@@ -131,22 +138,16 @@ public sealed class VerifyCertificate(VerifyParameters parameters) : AInflection
 [Verb("Verify", Inflection = "Permission")]
 [Emits(typeof(VerifiedMessage))]
 [ChosenForEachMessage]
-public sealed class VerifyPermission(VerifyParameters parameters) : AInflection<Message>, IChosenByParameters<VerifyParameters>
+public sealed class VerifyPermission(VerifyParameters parameters) : VerifyInflection(parameters), IChosenByParameters<VerifyParameters>
 {
     /// <summary>Takes permissions, and a permission's name or <c>#permission</c> line that <c>from=</c> or the message's text gives.</summary>
     public static string? WhyNot(VerifyParameters parameters, Message message) =>
         VerifySubject.KindOf(parameters, message) == VerificationKind.Permission ? null : "takes permissions";
 
     /// <inheritdoc/>
-    protected override ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
+    protected override VerifiedMessage Verify(Message message, ModuleContext context)
     {
-        context.Emit(Verify(message, context));
-        return ValueTask.CompletedTask;
-    }
-
-    private VerifiedMessage Verify(Message message, ModuleContext context)
-    {
-        var read = VerifySubject.Read<Permission>(parameters, message);
+        var read = VerifySubject.Read<Permission>(Parameters, message);
         if (read.Subject is not { } permission)
             return Verification.Unchecked(message, VerificationKind.Permission, VerificationFailureCode.Malformed, read.Problem!);
         if (Trust.Of(context) is not { } store)
@@ -162,8 +163,8 @@ public sealed class VerifyPermission(VerifyParameters parameters) : AInflection<
         var verification = new Verification(permission, VerificationKind.Permission, store, now);
         foreach (var failure in store.Permissions.Check(permission))
             verification.Fail(failure.Code, failure.Reason);
-        var met = parameters.Against == PermissionAgainst.Credentials
-            || (parameters.Against == PermissionAgainst.Auto && PermissionLines.HasCredentials(message));
+        var met = Parameters.Against == PermissionAgainst.Credentials
+            || (Parameters.Against == PermissionAgainst.Auto && PermissionLines.HasCredentials(message));
         if (met && store.Permissions.Find(permission.Name.Name) is not null
             && new PermissionLines(store, now).WhyNotMet(message, permission) is { } missing)
             verification.Fail(VerificationFailureCode.MissingRequirement, missing);

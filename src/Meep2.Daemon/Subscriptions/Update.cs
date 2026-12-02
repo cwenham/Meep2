@@ -99,7 +99,12 @@ internal sealed class Update
 
     private static void WriteSummary(UpdateWriter writer, PipelineSummary summary)
     {
-        writer.StartMap(6 + (summary.Ended is null ? 0 : 1) + (summary.Reason is null ? 0 : 1) + (summary.GraphVersion is null ? 0 : 1) + (summary.Warnings.Count == 0 ? 0 : 1));
+        var properties = 6
+            + (summary.Ended is null ? 0 : 1)
+            + (summary.Reason is null ? 0 : 1)
+            + (summary.GraphVersion is null ? 0 : 1)
+            + (summary.Warnings.Count == 0 ? 0 : 1);
+        writer.StartMap(properties);
         writer.Property("path", summary.Path);
         writer.Property("state", summary.State);
         writer.Property("started", DaemonClock.Microseconds(summary.Started));

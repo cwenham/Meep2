@@ -309,7 +309,7 @@ internal sealed unsafe class LuaState : IDisposable
                 lua_pushnumber(state, Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture));
                 return;
             case decimal number:
-                if (number == decimal.Truncate(number) && number >= long.MinValue && number <= long.MaxValue)
+                if (number == decimal.Truncate(number) && number is >= long.MinValue and <= long.MaxValue)
                     lua_pushinteger(state, (long)number);
                 else
                     lua_pushnumber(state, (double)number);

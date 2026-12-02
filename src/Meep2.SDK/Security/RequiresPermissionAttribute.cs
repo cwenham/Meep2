@@ -1,3 +1,4 @@
+using System.Reflection;
 using Meep2.SDK.Modules;
 
 namespace Meep2.SDK.Security;
@@ -35,11 +36,11 @@ public sealed class RequiresPermissionAttribute(string permission) : Attribute
     public static IReadOnlyList<PermissionName> Of(Type moduleType)
     {
         ArgumentNullException.ThrowIfNull(moduleType);
-        var attributes = moduleType.GetCustomAttributes(typeof(RequiresPermissionAttribute), inherit: false);
-        if (attributes.Length == 0)
+        var attributes = moduleType.GetCustomAttributes<RequiresPermissionAttribute>(inherit: false).ToList();
+        if (attributes.Count == 0)
             return [];
-        var names = new List<PermissionName>(attributes.Length);
-        foreach (RequiresPermissionAttribute attribute in attributes)
+        var names = new List<PermissionName>(attributes.Count);
+        foreach (var attribute in attributes)
         {
             if (!PermissionName.TryParse(attribute.Permission, out var name))
                 throw new FormatException($"{moduleType.Name} requires \"{attribute.Permission}\", which isn't a permission's name.");

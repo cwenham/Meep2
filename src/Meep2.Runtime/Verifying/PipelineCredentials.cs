@@ -1,4 +1,3 @@
-using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
 using Meep2.SDK.Security;
 using Meep2.Security;

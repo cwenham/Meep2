@@ -88,8 +88,9 @@ public sealed class RevokeCertificate : AInflection<Certificate>
 /// <summary>Where Revoke's inflections write.</summary>
 file static class RevokeWork
 {
-    // Checks what to revoke came from a covered part of any signed request, writes the revocation, unless it's there already, reads the store again so gates notice at once, and emits the
-    // message; or emits an error saying why it couldn't.
+    // Checks what to revoke came from a covered part of any signed request, writes the revocation, unless it's there
+    // already, reads the store again so gates notice at once, and emits the message; or emits an error saying why it
+    // couldn't.
     public static void Record(ModuleContext context, Message message, ReadOnlySpan<byte> blob, Revoking revoking)
     {
         // What to revoke must come from parts of a signed request its signature covers.

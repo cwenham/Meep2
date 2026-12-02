@@ -212,7 +212,7 @@ internal static class StructuredFields
                         throw new FormatException($"it has a bad escape at {_at}");
                     c = text[_at++];
                 }
-                else if (c < 0x20 || c > 0x7e)
+                else if (c is < ' ' or > '~')
                 {
                     throw new FormatException($"a quoted string has a character it can't at {_at}");
                 }

@@ -516,7 +516,7 @@ internal sealed class InflectionNode : Node
                 {
                     await slot.Module!.Handle(message, _context, cancellationToken).ConfigureAwait(false);
                     Counters.Handled();
-                    if (message is ErrorMessage error && TookCareOf(error) && !ReferenceEquals(error.AnsweredBy, slot.Spec.Info) && !ReferenceEquals(error.LeftAloneBy, slot.Spec.Info))
+                    if (message is ErrorMessage error && TookCareOf() && !ReferenceEquals(error.AnsweredBy, slot.Spec.Info) && !ReferenceEquals(error.LeftAloneBy, slot.Spec.Info))
                         error.MarkHandled();
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -610,7 +610,7 @@ internal sealed class InflectionNode : Node
     // A module handles an error it takes in unless it passes that same error on to modules after it. A passthrough
     // module always passes its messages on, and an error only goes on if there's a module after this one, so the
     // last module in a branch handles any error it takes.
-    private bool TookCareOf(ErrorMessage error) =>
+    private bool TookCareOf() =>
         !((IsPassthrough || _context.PassedOn) && Downstream.Length > 0);
 
     // After an inflection throws, replace it with a fresh one so the next message doesn't meet damaged state.
