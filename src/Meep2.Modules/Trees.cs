@@ -28,9 +28,9 @@ internal static class Trees
             return;
         var path = PathOf(name, file, context);
         if (file is not null)
-            context.DemandFile(MeepPermissions.FilesRead, message, path);
+            context.DemandFile(MeepPermissions.FilesRead, message, path, writtenInFull: true);
         if (saves)
-            context.DemandFile(MeepPermissions.FilesWrite, message, path);
+            context.DemandFile(MeepPermissions.FilesWrite, message, path, writtenInFull: true);
     }
 
     /// <summary>

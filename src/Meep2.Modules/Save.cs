@@ -24,9 +24,12 @@ public sealed class Save(SaveParameters parameters) : APassthrough<Message>
     protected override async ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
     {
         string path;
+        bool writtenInFull;
         try
         {
-            path = Paths.Resolve(parameters.Path.Pieces(message), parameters.Root, parameters.AnyPath);
+            var pieces = parameters.Path.Pieces(message);
+            writtenInFull = pieces.WrittenInFull();
+            path = Paths.Resolve(pieces, parameters.Root, parameters.AnyPath);
         }
         catch (EvaluationException exception)
         {
@@ -39,7 +42,7 @@ public sealed class Save(SaveParameters parameters) : APassthrough<Message>
             return;
         }
 
-        context.DemandFile(MeepPermissions.FilesWrite, message, path);
+        context.DemandFile(MeepPermissions.FilesWrite, message, path, writtenInFull: writtenInFull);
         try
         {
             if (Path.GetDirectoryName(path) is { Length: > 0 } folder)

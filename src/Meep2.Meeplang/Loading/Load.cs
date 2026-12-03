@@ -112,6 +112,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
                 node.Parent?.Syntax)
             {
                 Permissions = [.. node.Options.Permissions.Union(node.Candidates.SelectMany(c => c.Registration.RequiredPermissions))],
+                Trust = node.Options.TrustFor(node.Untrusted),
             })]);
     }
 
@@ -168,6 +169,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
                 {
                     Parameters = source.Parameters.Value,
                     Reconfigure = source.Registration.Reconfigure,
+                    Untrusted = source.Untrusted,
                 },
                 node.Syntax.Name,
                 node.Options,
@@ -178,6 +180,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
             {
                 Parameters = c.Parameters.Value,
                 Reconfigure = c.Registration.Reconfigure,
+                Untrusted = c.Untrusted,
             })
             .ToList();
         return builder.AddVerb(node.Registration.Verb, inflections, node.Syntax.Name, node.Options);

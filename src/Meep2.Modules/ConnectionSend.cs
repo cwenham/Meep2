@@ -33,8 +33,8 @@ public abstract class ConnectionSend<TParameters> : APassthrough<Message>, IAsyn
     {
         if (parameters.Credential is not { } credential || parameters.Identity is not { } identity)
             return "";
-        context.DemandFile(MeepPermissions.FilesRead, message, Meep2.Shared.HomeFolder.Expand(credential));
-        context.DemandFile(MeepPermissions.FilesRead, message, Meep2.Shared.HomeFolder.Expand(identity));
+        context.DemandFile(MeepPermissions.FilesRead, message, Meep2.Shared.HomeFolder.Expand(credential), writtenInFull: true);
+        context.DemandFile(MeepPermissions.FilesRead, message, Meep2.Shared.HomeFolder.Expand(identity), writtenInFull: true);
         return $" proving with {credential}";
     }
 
@@ -49,11 +49,11 @@ public abstract class ConnectionSend<TParameters> : APassthrough<Message>, IAsyn
             context.LeftAlone(error);
             return;
         }
-        string url;
+        MessageAddress address;
         string? text;
         try
         {
-            url = Parameters.Url.Evaluate(message);
+            address = MessageAddress.For(Parameters.Url, message);
             text = Parameters.Text?.Evaluate(message);
         }
         catch (EvaluationException exception)
@@ -61,7 +61,7 @@ public abstract class ConnectionSend<TParameters> : APassthrough<Message>, IAsyn
             context.EmitError(exception.Message, exception);
             return;
         }
-        if (ClientFor(url, message, context) is not { } client)
+        if (ClientFor(address, message, context) is not { } client)
             return;
         await Connections.SendAsync(client, message, text, End, Parameters, context, cancellationToken).ConfigureAwait(false);
     }
@@ -71,7 +71,7 @@ public abstract class ConnectionSend<TParameters> : APassthrough<Message>, IAsyn
     /// saying why, if the address isn't one this inflection takes. It checks that <paramref name="message"/> may send
     /// there (<c>meep.network.send</c>), throwing <see cref="SDK.Security.PermissionDeniedException"/> if not.
     /// </summary>
-    private protected abstract SharedClient? ClientFor(string url, Message message, ModuleContext context);
+    private protected abstract SharedClient? ClientFor(MessageAddress address, Message message, ModuleContext context);
 
     /// <summary>What ends each message written, or null for the connection's own way.</summary>
     private protected virtual string? End => null;

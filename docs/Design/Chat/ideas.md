@@ -1,0 +1,200 @@
+# Ideas for pipelines, verbs and inflections
+
+Written 3 December 2026, on the branch `lineage-holds` from `main` at 6391902, from a conversation about what Meep's way of working makes possible. Each idea leans on something Meep has that other pipeline tools don't: message families (`fam`), expiry, gates and the trust store, write-back to Git, and declared roles. Lines marked `// new` use verbs, inflections or parameters that don't exist yet. Nothing here is designed in detail; each idea gets its own design page, with numbered questions, when it's built.
+
+The order is roughly how much each idea leans on what makes Meep different. Idea 2 is being built first: see [lineage-holds.md](lineage-holds.md). You picked out ideas 8 and 9 as favourites.
+
+## 1. Ask: a person in the loop
+
+`Ask` puts a question to a person (a notification on a phone or the Mac, a key lit on a Keybow, Synesthesia, a chat app) or to a program, and emits the answer as a descendant of the question. If the person answers with their own credential, their answer is a verification below the question, so what their credential holds counts on that line, and an ordinary gate checks it. `@expires` gives every question an end.
+
+```
+Listen "http://0.0.0.0:8080/print/" signature=required      // a friend asks to use the 3D printer
+    Verify from=msg.Headers["Meep-Credential"]
+        Ask.Keybow key=3 text="{msg.Subject} wants the printer" @expires=10m   // new
+            Where msg.Answer == "yes"
+                Send "tcp://printer.local:8899" text=fam.Listen.Text
+```
+
+It's also Q300's "request, then approve", with a physical button.
+
+### Your notes on Ask and Hear
+
+From `Ask and Hear.md`, 3 December 2026:
+
+- **Ask and Hear** put questions to an entity and receive its response asynchronously.
+- **Hear** emits an `AnswerMessage` that links to the original Ask's message. It can be a source, or receive messages assumed to contain answers.
+- **The question carries the verb's name and a random ID** in Base32 with Crockford's alphabet, so a person can read it and type it back reliably. The answer must return it so Hear can match it up.
+- **Questions expire**, after an hour by default. Ask lets go of the message, and Hear emits an `ExpiredQuestionMessage` for those IDs.
+- **The question's text** comes from a template or an expression.
+- **Ways to ask and answer:**
+  - a connected UI such as Synesthesia, over TLS only, so passwords and other secrets can be given (for example, a prompt to start `ssh-agent`, or the passphrase for the key Q304 wants);
+  - an API;
+  - a URL to GET, POST or PUT, with a callback URL a `Listen` provides;
+  - a model through the common APIs;
+  - a local model over IPC or a Unix socket;
+  - `meep answer [name] [ID] [answer]` over the daemon's Unix socket, where passwords can be given.
+- **The question can be printed** to `meep`'s standard output, a Unix socket of its own, or a log file whose name comes from an expression on the message. Parameters on Ask choose which.
+
+### Waiting for the answer: holding, not blocking
+
+You asked whether Ask should be asynchronous or block. I'd make it hold the question without blocking anything, and emit the answer under itself:
+
+- **Nothing blocks a thread.** Ask keeps the question as `Zip` keeps a message waiting for its partner, and handles the next message straight away. That's what your notes mean by Ask's hold on the message.
+- **The answer comes out under the Ask.** The common case then reads top to bottom like a blocking call, `fam.Listen` and the other ancestors work under it, and a person reading the pipeline sees cause and effect in one staircase. A Hear on its own line, as a source, splits one conversation across two places, and its answers lose the question's family unless Ask keeps the question anyway.
+- **Hear delivers answers that arrive another way.** For example, a signed request to a Listen, or a link someone taps on their phone. Hear passes each answer to the named Ask, as `Send "Room"` hands a message to a named Listen, and the Ask emits it:
+
+```
+Listen "http://0.0.0.0:8080/print/" signature=required
+    Verify from=msg.Headers["Meep-Credential"]
+        Ask "Let {msg.Subject} use the printer?" by=msg.Subject open=20 @expires=10m as Printer   // new
+            Where msg.Answer == "yes"
+                Send "tcp://printer.local:8899" text=fam.Listen.Text
+
+// Answers that come by another way.
+Listen "https://0.0.0.0:8443/answers/" signature=required
+    Verify from=msg.Headers["Meep-Credential"]
+        Hear Printer id=msg.Query['id'] answer=msg.Text                                         // new
+```
+
+- **The answer's shape matters for permissions.** It should be: the answer, then the answerer's verification, then the question. That's one line, with the answerer's verification below everything the question came from. If the answer instead joined two lines, the question's and the answerer's, a gate would need the permission on both. Then an answer could never vouch for a question built from untrusted text, which is what idea 2 needs it to do.
+- **When holding isn't wanted** (`hold=false`), Hear emits the `AnswerMessage` itself, as in your notes. Examples are a question that may wait for days, or one that should survive a restart. The answer is matched to the question by ID rather than by family.
+
+### Many messages, many questions
+
+Your worry is a busy pipeline asking hundreds of questions before anyone answers. Some ways to keep that in hand:
+
+- **`open=`** limits how many questions are open at once. Beyond it, messages wait in Ask's buffer, so the pipeline slows rather than flooding someone with questions. This works like `Zip`'s `limit=`.
+- **`by=`** merges questions with the same key: five requests from Bob are one question, and one answer settles all five.
+- **`Batch` before `Ask`** asks once about many: "Approve these 12 invoices?"
+- **Expiry** gives every question an end, so open questions can't pile up.
+
+### Things to settle when Ask is designed
+
+- **Who answered.** `meep answer` over the Unix socket is the daemon's own user, proven by the socket. A callback URL needs a signed request. An answer from a model is untrusted text, so it should hold nothing by default (idea 2).
+- **Secrets in answers.** Passwords given in answers need a message type that taps, telemetry, logs and write-back never show or save.
+- **The ID's length.** Eight characters of Crockford Base32 give 40 bits. That's plenty for questions that expire within hours, and still short enough to read aloud.
+- **What happens to held questions when the pipeline stops or reloads.**
+
+## 2. Tracking untrusted input by its lineage
+
+Built as `@trust` on the `lineage-holds` branch: see [lineage-holds.md](lineage-holds.md). Below is the idea as first written.
+
+At the moment, a pipeline's own credential vouches for every line in it, so text from the internet holds the same `meep.files.write` as a timer's tick. `@holds` on any module, as `#holds` works for the whole pipeline, narrows what everything descending from that module holds. A verification below it vouches again for what its own credential holds. So untrusted text can't grant itself permissions: a model can draft replies to your mail, but only your answer puts `meep.network.send` back on that line.
+
+```
+Listen "imap://me@example.com/INBOX" @holds=none            // new inflection
+    Prompt "Draft a short reply to: {msg.Text}"              // new
+        Ask.Notification "Send to {fam.Listen.From}?"        // new (idea 1)
+            Send "smtp://smtp.example.com" to=fam.Listen.From  // new inflection
+```
+
+Gates already walk the family, so this defends against prompt injection with very little new machinery.
+
+## 3. Expect: noticing what didn't happen
+
+Meep reacts to messages that arrive, but has nothing for a message that never comes. `Expect` emits a `Missing` message when a key goes quiet, or when a second message doesn't follow the first in time.
+
+```
+Listen "mqtt://strawberry.local/garden/+/moisture"     // new inflection
+    Expect by=msg.Topic every=15m                       // new
+        WriteLine "{msg.Key} has gone quiet since {msg.LastSeen:HH:mm}"
+
++ Listen "https://0.0.0.0:8443/orders/" as Orders
++ Listen "https://0.0.0.0:8443/shipments/"
+Expect by=msg.OrderId after=Orders within=48h
+    Send "https://hooks.example.com/ops" text="Order {msg.Key} hasn't shipped"
+```
+
+`Zip by= within=` with an `@errors` tap already does the second case halfway. `Expect` would make "it didn't happen" a normal result rather than an error. It also covers heartbeats, dead man's switches, unpaid invoices, and "you haven't called your mum this week". It may be the most useful building block Meep is missing.
+
+## 4. The fridge: expiry as the data itself
+
+Expiry was designed for deadlines, but it also models anything perishable. `Hold` keeps the latest live message for each key, answers questions about what it holds, and emits a `Lapsed` message when one expires.
+
+```
+Listen "http://0.0.0.0:8080/fridge/"                  // a barcode scanner on the fridge door
+    Fetch "https://world.openfoodfacts.org/api/v2/product/{msg.Query['code']}.json"
+        Hold by=msg.product.code @expires=fam.Listen.Query['best-before']   // new verb; @expires read from the message
+            Where msg is Lapsed
+                Say "The {msg.product.product_name} went off today"         // new
+```
+
+The same verb works as a cache that cleans itself up. For example, a "now board" for a `Listen` to answer from, where bus departures vanish as each bus leaves. Two things it would need: `@expires` taking a time from the message, not only a duration, and `Interval` taking a time of day (see "Things noticed along the way").
+
+## 5. A pipeline that proposes edits to itself
+
+Write-back already turns live changes into commits on `pending`. A `Propose` verb would let a pipeline write such a commit itself, with a reason, for you to merge or drop:
+
+```
+Tap Workers @metrics                           // new: tap a module's counts, not its messages
+    Where msg.Queued > 1000
+        Propose Workers copies=fam.Workers.Copies * 2 reason="Queue over 1000"   // new
+```
+
+The `pending` branch's log becomes a diary of what the pipeline wanted to change. Classify could use it too, proposing a higher `min-training` when your corrections keep disagreeing with it.
+
+## 6. Replay and shadow runs
+
+Messages are immutable, sorted by time and carry their families, so a recording loses nothing.
+
+- **`Record`** (an outlet) and **`Replay`** (a source) would let you run yesterday's traffic through the `pending` version of a pipeline before merging it.
+- **Outlets already declare their role,** so the runtime could stub every outlet in a replay. Each would emit what it *would* have sent, and nothing leaves the machine. `meep run --dry` would come almost free.
+- **A `Compare` verb** could pair the outputs of `main` and `pending` by the message they came from, and emit only the differences.
+
+## 7. Hardware outlets
+
+New pieces:
+
+- `Plot.AxiDraw` and `Plot.SVG`
+- `Print` for a thermal receipt printer (ESC/POS)
+- `Listen "hid://keybow"`
+- `Listen "gpio://17"` on strawberry
+
+A morning paper:
+
+```
+Interval 1d at=06:30                                   // new parameter
+    + Fetch "https://api.open-meteo.com/v1/forecast?latitude=51.5&longitude=-0.1&daily=temperature_2m_max"
+    + Fetch "caldav://calendar.example.com/me/" range=today      // new inflection
+    + Fetch "https://feeds.example.com/news.rss"
+    Batch 3 within=1m
+        Render "morning.txt.template"                  // new
+            Print "tcp://receipt-printer.local:9100"   // new
+```
+
+Or a diary drawn on the AxiDraw at midnight: a small glyph made from the day's commits, steps and weather.
+
+## 8. A MUD where magic is the permission system
+
+- **Rooms** are WebSocket `Listen`s. Players answer the connection challenge with their credential.
+- **Spells** are named Lua scripts with `@permission=Fireball`.
+- **Learning a spell:** a wizard teaches you with `Authorise permission="Fireball" valid=1d`, so you forget it tomorrow.
+- **A curse** is `Revoke`.
+- **Items** are messages. A torch with `@expires=30m` burns out. An item's `fam` is its history, and an `Explain` verb would turn a family into prose: "forged by Ann, stolen by Bob, dropped in the well".
+
+Every part of the trust store gets a meaning in the game, so it would also make a good tutorial for the trust store.
+
+## 9. Messages in bottles, and provenance across machines
+
+`Send "meep://studio.local/Bottles"` and `Listen "meep://…"` would carry a message's family and verifications to another daemon, signed.
+
+- **The fantastical version:** a bottle drifts between friends' daemons, `Distribute`d to a random peer, with `@expires=7d`. Whoever finds it reads its route from `fam`.
+- **The practical version:** a reading verified on the Pi stays verified on the Mac, so a gate there can check a permission granted on the Pi. That's where Q276 and Q324 are heading anyway.
+
+## 10. Smaller ones
+
+- **Teaching by doing.** A `Watch` source (file system events) runs `Learn` whenever you move a file into a folder under `~/Documents/Filed`. New downloads go through `Classify`, then `Ask` whether to move them.
+- **`Changed by=…`** passes a message only when its value differs from the last one for that key. The watchdog example would then report only when a site goes up or down.
+- **`Race 3`** sends a message to several copies of a branch and keeps the first answer, for slow mirrors or providers.
+- **`Throttle`** and **`Debounce`**.
+- **`Extract` inflections chosen by the query's syntax,** as `Fetch` is chosen by the address's scheme: `$.` for JSONPath, `/` for XPath, `re'…'` for a regular expression, `css'…'` for HTML.
+- **More inflections:** `Fetch.Git` (a file at a commit), `Fetch.SQL`, `Save.SQLite` (as the original Meep did), and `Send.Notification`.
+- **More library books:** tarot, the I Ching, and moon phases, for the fantastical side of `Enumerate`.
+
+## Things noticed along the way
+
+- **Waiting for something that never arrives** is the most useful missing building block (idea 3). Most business and home pipelines need it.
+- **`Interval` can't say "07:00 on weekdays".** Nearly every personal pipeline above wants a time of day or a calendar rule.
+- **Dry runs come almost free,** since outlets declare their role (idea 6).
+- **An experiment with parts on hand:** an ESP32 publishing MQTT to strawberry, `Expect` watching for it to go quiet, and a Keybow key as `Ask`'s yes/no button. That would test three of these ideas on real hardware.

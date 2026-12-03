@@ -19,6 +19,12 @@ internal sealed class LoadNode(ModuleSyntax syntax, IReadOnlyList<ModuleRegistra
 
     public NodeOptions Options { get; set; } = NodeOptions.Default;
 
+    /// <summary>
+    /// Whether what it makes may be made from text from outside the pipeline (<see cref="Candidate.Untrusted"/>), going by
+    /// the inflections its parameters leave, or else all of its verb's.
+    /// </summary>
+    public bool Untrusted => Candidates.Count > 0 ? Candidates.Any(c => c.Untrusted) : Registrations.Any(r => r.Untrusted);
+
     /// <summary>The module this one is indented under, whose error policy it inherits.</summary>
     public LoadNode? Parent { get; set; }
 

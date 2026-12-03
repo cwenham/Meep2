@@ -55,6 +55,7 @@ namespace Meep2.Modules;
 [ChecksPermission(MeepPermissions.NetworkListen, "its host and port")]
 [ChecksPermission(MeepPermissions.FilesRead, "its certificate and key")]
 [Role(VerbRole.Inlet)]
+[Untrusted]
 [Emits(typeof(WebSocketText))]
 [Emits(typeof(WebSocketBinary))]
 [Emits(typeof(WebSocketConnected), When = nameof(WebSocketListenParameters.Connections))]

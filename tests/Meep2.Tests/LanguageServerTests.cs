@@ -178,6 +178,24 @@ public class LanguageServerTests
     }
 
     [Test]
+    public async Task It_completes_and_describes_trust_on_a_module_apart_from_the_holds_directive()
+    {
+        const string Uri = "file:///tmp/narrowed.meep";
+        var replies = await Converse(
+            Open(Uri, "#holds meep.files.read\nInterval 1s @trust=none @"),
+            At(1, "textDocument/completion", Uri, 1, 26),
+            At(2, "textDocument/hover", Uri, 1, 14),
+            At(3, "textDocument/hover", Uri, 0, 2));
+
+        var labels = replies.Single(r => r["id"]?.GetValue<int>() == 1)["result"]!["items"]!.AsArray().Select(i => i!["label"]!.GetValue<string>());
+        await Assert.That(labels).Contains("@trust");
+        var modifier = replies.Single(r => r["id"]?.GetValue<int>() == 2)["result"]!["contents"]!["value"]!.GetValue<string>();
+        await Assert.That(modifier).StartsWith("**@trust** (modifier):");
+        var directive = replies.Single(r => r["id"]?.GetValue<int>() == 3)["result"]!["contents"]!["value"]!.GetValue<string>();
+        await Assert.That(directive).StartsWith("**#holds** (directive):");
+    }
+
+    [Test]
     public async Task It_warns_about_a_permission_the_trust_store_doesnt_define()
     {
         using var home = new TemporaryFolder();

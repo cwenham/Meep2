@@ -119,7 +119,7 @@ internal static class Targets
     /// so a module holding an unscoped permission makes no system call to check one.
     /// </summary>
     public static PermissionTarget Lazy(PermissionTarget target) =>
-        target.Kind == PermissionTargetKind.File ? new LazyFile(target.Text) : target;
+        target.Kind == PermissionTargetKind.File ? new LazyFile(target.Text) { WrittenInFull = target.WrittenInFull } : target;
 
     /// <summary>Whether holding <paramref name="held"/> allows <paramref name="name"/> on <paramref name="target"/>.</summary>
     public static bool Allows(PermissionName held, string name, PermissionTarget target) =>

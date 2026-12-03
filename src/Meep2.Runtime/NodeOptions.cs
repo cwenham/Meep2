@@ -63,4 +63,33 @@ public sealed record NodeOptions
     /// <c>request</c>, <c>connection</c> or <c>tls</c> for one kind, which can be written more than once.
     /// </summary>
     public IReadOnlyList<Proof> Proofs { get; init; } = [];
+
+    /// <summary>
+    /// What the messages this module makes, and everything made from them, are trusted with of what was verified before
+    /// them: only these permissions, each perhaps with a narrower scope, or none if it's empty. Null leaves them trusted
+    /// with what they would be. Trusted with a permission, a message may choose a target for it, such as the file a
+    /// <c>{msg…}</c> hole names, or the address a script fetches, and pass a gate on it; a target the pipeline wrote in
+    /// full needs only that the pipeline holds it, so the message can trigger it without being trusted (Q372). A
+    /// verification made after them, such as a <c>Verify</c> below the module, isn't narrowed, so a credential can vouch
+    /// for them again, up to what it holds itself. It narrows every permission, Meep's own and those people define. The
+    /// module's own work isn't narrowed, only what it emits. Meeplang's <c>@trust</c> (lineage-holds.md). Null for an
+    /// inflection that brings in text from outside (<see cref="SDK.Modules.UntrustedAttribute"/>) narrows them to
+    /// nothing, unless <see cref="TrustAll"/> is set.
+    /// </summary>
+    public IReadOnlyList<PermissionName>? Trust { get; init; }
+
+    /// <summary>
+    /// Whether the messages an inflection that brings in text from outside makes are trusted with everything verified
+    /// before them, rather than nothing, as they would be by default (Q368). Meeplang's <c>@trust=all</c>. It can't be
+    /// set with <see cref="Trust"/>.
+    /// </summary>
+    public bool TrustAll { get; init; }
+
+    /// <summary>
+    /// What the messages an inflection makes are trusted with of what was verified before them: <see cref="Trust"/> if
+    /// it's set, nothing for one that brings in text from outside, unless <see cref="TrustAll"/> is set, and otherwise
+    /// null, for everything.
+    /// </summary>
+    /// <param name="untrusted">Whether the inflection brings in text from outside (<see cref="SDK.Modules.UntrustedAttribute"/>).</param>
+    public IReadOnlyList<PermissionName>? TrustFor(bool untrusted) => TrustAll ? null : Trust ?? (untrusted ? [] : null);
 }

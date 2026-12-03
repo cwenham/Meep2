@@ -36,6 +36,7 @@ namespace Meep2.Modules;
 [Verb("Listen", Inflection = "TCP")]
 [ChecksPermission(MeepPermissions.NetworkListen, "its host and port")]
 [Role(VerbRole.Inlet)]
+[Untrusted]
 [Emits(typeof(TcpMessage))]
 [Emits(typeof(TcpConnected), When = nameof(TcpListenParameters.Connections))]
 [Emits(typeof(TcpDisconnected), When = nameof(TcpListenParameters.Connections))]

@@ -42,6 +42,7 @@ namespace Meep2.Modules;
 [ChecksPermission(MeepPermissions.NetworkListen, "its host and port")]
 [ChecksPermission(MeepPermissions.FilesRead, "its certificate and key")]
 [Role(VerbRole.Inlet)]
+[Untrusted]
 [Emits(typeof(HttpRequest))]
 public sealed class HttpListen(HttpListenParameters parameters) : ASource, IChosenByParameters<HttpListenParameters>, IReconfigurable<HttpListenParameters>
 {

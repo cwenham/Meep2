@@ -19,7 +19,9 @@ namespace Meep2.Modules;
 /// A script reads the message as <c>msg</c>. It can't change the message, or write anything: what it makes goes in what
 /// it returns, for the modules after it. What it may read or fetch is what its message holds and its <c>holds=</c>
 /// allows (scripts.md). <c>holds=</c>, <c>timeout=</c> and <c>memory=</c> on Run's line are for the script it runs;
-/// <c>holds=</c> only for one written there, since a named script has its own.
+/// <c>holds=</c> only for one written there, since a named script has its own. A script whose <c>holds=</c> lists
+/// <c>meep.network.send</c> may return a page it fetched, so the loader counts it as bringing in text from outside: what
+/// Run makes is trusted with nothing verified before it unless Run's line says <c>@trust</c> (lineage-holds.md, Q373).
 /// </para>
 /// <para>
 /// Every message needs <c>meep.scripts.run</c> for the script's language, and the pipeline must hold it for Run to

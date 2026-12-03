@@ -11,4 +11,10 @@ public sealed record SourceSetup(Func<ASource> Create)
 
     /// <summary>Offers a running instance new parameters, returning whether it took them. Null if it can't take any.</summary>
     public Func<AModule, object?, object?, bool>? Reconfigure { get; init; }
+
+    /// <summary>
+    /// Whether it brings in text from outside the pipeline (<see cref="UntrustedAttribute"/>), so what it makes is
+    /// trusted with nothing verified before it unless <see cref="NodeOptions.Trust"/> or <see cref="NodeOptions.TrustAll"/> says otherwise.
+    /// </summary>
+    public bool Untrusted { get; init; }
 }

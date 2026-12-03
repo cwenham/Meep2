@@ -169,9 +169,23 @@ Nobody vouches for the pipeline, so it can compute but not touch the machine. Th
 
 The pipeline starts with less: its `#holds` line doesn't list the permission, or lists it with a scope that doesn't reach this path. Add it to `#holds`, or widen the scope. A scope is matched against the path's real form, with links followed, so a link inside an allowed folder that leads outside it is refused; so is a link whose target doesn't exist yet, since writing through it would create the target outside. The scope's own fixed start is read the same way, so `/tmp/**` on a Mac is `/private/tmp/**`, and a scope written in another case than the disk has matches on a Mac's disk, which ignores case. A folder that doesn't exist yet is matched as written, case and all.
 
+### "… holds meep.files.write, but Fetch #2 brings in text from outside, so what's made from its messages can't choose … unless its @trust lists it"
+
+What `Listen`, `Fetch` from the web, `Send`'s replies, and a `Run` whose script may fetch make is text from outside, so it can't choose what Meep touches with the pipeline's permissions: a file named through a `{msg…}` hole, an address worked out from the message, or anything a script reads or fetches. It can still trigger what the pipeline names in full, such as `Save "~/requests.log"`, so first see whether the target needs to come from the message at all. If it does, list on the text's line what it may choose, as narrowly as you can, as in `Listen "http://127.0.0.1:8080/inbox/" @trust="meep.files.write:~/inbox/**"`. `@trust=all` trusts it with everything. Or verify a credential below the module, as the next entry says.
+
+The same refusal with "doesn't hold ReadNotes" in place of "can't choose" comes from a gate: a gate asks who vouches for the message, and text from outside doesn't vouch for itself. Verify a credential below the module, or list the permission in `@trust`.
+
+### "… holds meep.files.write, but Listen #1 has @trust=none, so what's made from its messages can't choose …"
+
+The message descends from a module with `@trust`, which keeps what's made from its messages from choosing targets with, or passing gates on, what was verified before them, the pipeline's own credential included. That's the point of `@trust`: text from outside can't steer your permissions. If the module below should act on it anyway, either list what it may choose, as in `@trust="meep.files.write:~/inbox/**"`, or verify a credential below the module, as with `Verify from=msg.Headers["Meep-Credential"]`, whose own permissions aren't narrowed. When the reason names a credential rather than the pipeline's, such as "alice's credential holds ReadNotes, but …", the credential was verified above the `@trust`, before the text came in, so it doesn't vouch for it; verify it again below.
+
+### A pipeline won't load: "@trust narrows what the messages a module makes are trusted with, but … only passes on the messages it receives"
+
+`@trust` narrows what the messages a module makes are trusted with, and modules such as `Where`, `Tap`, `WriteLine` and `Save` make none: what they pass on keeps the module that made it. Move `@trust` to the module the text comes in by, such as the `Listen` or `Fetch` above.
+
 ### "… doesn't hold meep.network.send for localhost:8080"
 
-A network scope is matched against the host as the address writes it, not what it resolves to, so `meep.network.send:127.0.0.1` doesn't cover `http://localhost/`, and the other way round. A scope without a port, such as `meep.network.send:*.example.com`, allows any port. Each redirect Fetch or Send follows must be allowed too, so a redirect to another host can be refused even when the first address was fine. A Listen on port 0, which takes any free port, is matched as `host:0`.
+A network scope is matched against the host as the address writes it, not what it resolves to, so `meep.network.send:127.0.0.1` doesn't cover `http://localhost/`, and the other way round. A scope without a port, such as `meep.network.send:*.example.com`, allows any port. Each redirect Fetch or Send follows to another host or port must be allowed too, so it can be refused even when the first address was fine; under text from outside, it's checked as the message's own choice would be, since what came back chose it. An upgrade from `http://` to `https://` on the same host counts as the same address. A Listen on port 0, which takes any free port, is matched as `host:0`.
 
 ### "… is in Meep's own folder, …, which no meep.files permission reaches"
 

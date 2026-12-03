@@ -70,6 +70,7 @@ public static class VerbCatalogue
             Reconfigurable = registration.Reconfigure is not null,
             Requires = [.. registration.RequiredPermissions.Select(p => p.ToString())],
             Checks = registration.CheckedPermissions,
+            Untrusted = registration.Untrusted,
             Description = docs.Summary(type, "T:" + type.FullName),
             Class = type.FullName,
             Source = SourceLocator.Find(type),

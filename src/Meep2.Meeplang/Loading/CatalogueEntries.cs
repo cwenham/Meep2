@@ -41,6 +41,12 @@ public sealed record VerbEntry(
     /// </summary>
     public IReadOnlyList<string> Checks { get; init; } = [];
 
+    /// <summary>
+    /// Whether it brings in text from outside the pipeline (<c>[Untrusted]</c>), so what it makes is trusted with nothing
+    /// verified before it unless the line's <c>@trust</c> says otherwise (lineage-holds.md, Q368).
+    /// </summary>
+    public bool Untrusted { get; init; }
+
     /// <summary>What it does, from its class's documentation, if that was shipped beside it.</summary>
     public string? Description { get; init; }
 

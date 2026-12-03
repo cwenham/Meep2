@@ -65,7 +65,7 @@ public sealed class PipelineBuilder
         options ??= NodeOptions.Default;
         if (options.BufferSize is not null || options.Bypass || options.Errors != ErrorDelivery.Include || options.AcceptExpired || options.HandlesType is not null)
             throw new ArgumentException("A source doesn't receive messages, so only Expires and ErrorPolicy apply to it.", nameof(options));
-        var info = NewInfo(verb, name, inflection);
+        var info = NewInfo(verb, name, inflection, TrustOf(options, setup.Untrusted));
         _specs.Add(new NodeSpec(info, [new InflectionSpec(info, setup.Create, WhyNot: null) { Parameters = setup.Parameters, Reconfigure = setup.Reconfigure }], options, IsSource: true));
         return info;
     }
@@ -76,8 +76,9 @@ public sealed class PipelineBuilder
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(verb);
         ArgumentNullException.ThrowIfNull(create);
-        var info = NewInfo(verb, name, inflection);
-        _specs.Add(new NodeSpec(info, [new InflectionSpec(info, create, WhyNot: null)], options ?? NodeOptions.Default, IsSource: false));
+        options ??= NodeOptions.Default;
+        var info = NewInfo(verb, name, inflection, TrustOf(options, untrusted: false));
+        _specs.Add(new NodeSpec(info, [new InflectionSpec(info, create, WhyNot: null)], options, IsSource: false));
         return info;
     }
 
@@ -95,19 +96,22 @@ public sealed class PipelineBuilder
         if (inflections.Select(i => i.Name).Distinct(StringComparer.Ordinal).Count() != inflections.Count)
             throw new ArgumentException($"{verb}'s inflections need different names.", nameof(inflections));
 
+        options ??= NodeOptions.Default;
         if (inflections.Count == 1)
         {
             var only = inflections[0];
-            var single = NewInfo(verb, name, only.Name);
-            _specs.Add(new NodeSpec(single, [Spec(single, only)], options ?? NodeOptions.Default, IsSource: false));
+            var single = NewInfo(verb, name, only.Name, TrustOf(options, only.Untrusted));
+            _specs.Add(new NodeSpec(single, [Spec(single, only)], options, IsSource: false));
             return single;
         }
 
-        var info = NewInfo(verb, name, inflection: null);
+        // Each inflection records itself as the emitter of what it makes, so each carries the module's @trust, or the
+        // narrowing it has by default if it brings in text from outside.
+        var info = NewInfo(verb, name, inflection: null, TrustOf(options, inflections.All(i => i.Untrusted)));
         var specs = inflections
-            .Select(i => Spec(new ModuleInfo(info.Number, verb, name, i.Name), i))
+            .Select(i => Spec(new ModuleInfo(info.Number, verb, name, i.Name, TrustOf(options, i.Untrusted)), i))
             .ToArray();
-        _specs.Add(new NodeSpec(info, specs, options ?? NodeOptions.Default, IsSource: false));
+        _specs.Add(new NodeSpec(info, specs, options, IsSource: false));
         return info;
     }
 
@@ -155,7 +159,11 @@ public sealed class PipelineBuilder
     private static InflectionSpec Spec(ModuleInfo info, VerbInflection inflection) =>
         new(info, inflection.Create, inflection.WhyNot) { Parameters = inflection.Parameters, Reconfigure = inflection.Reconfigure };
 
-    private ModuleInfo NewInfo(string verb, string? name, string? inflection)
+    // What an inflection's messages are trusted with of what was verified before them, and whether that's its default (Q368).
+    private static ModuleTrust? TrustOf(NodeOptions options, bool untrusted) =>
+        options.TrustFor(untrusted) is { } trust ? new ModuleTrust(trust, ByDefault: options.Trust is null) : null;
+
+    private ModuleInfo NewInfo(string verb, string? name, string? inflection, ModuleTrust? trust)
     {
         if (name is not null)
         {
@@ -163,7 +171,7 @@ public sealed class PipelineBuilder
             if (_specs.Exists(spec => spec.Info.Name == name))
                 throw new ArgumentException($"This pipeline already has a module called {name}.", nameof(name));
         }
-        return new ModuleInfo(_specs.Count + 1, verb, name, inflection);
+        return new ModuleInfo(_specs.Count + 1, verb, name, inflection, trust);
     }
 
     private NodeSpec Find(ModuleInfo module, string parameter) =>

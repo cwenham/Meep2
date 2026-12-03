@@ -23,6 +23,7 @@ public sealed class ModuleRegistration
         Emits = [.. emits.Select(a => a.MessageType)];
         _emitsWhen = [.. emits.Select(a => (a.MessageType, a.When is null ? null : SwitchFor(moduleType, parametersType, a)))];
         EmitsInput = moduleType.IsDefined(typeof(EmitsInputAttribute), inherit: false);
+        Untrusted = moduleType.IsDefined(typeof(UntrustedAttribute), inherit: false);
         WhyNot = FindWhyNot(moduleType, parametersType);
         ChosenForEachMessage = WhyNot is not null && moduleType.IsDefined(typeof(ChosenForEachMessageAttribute), inherit: false);
         MostAtOnce = FindMostAtOnce(moduleType, parametersType);
@@ -116,6 +117,18 @@ public sealed class ModuleRegistration
 
     /// <summary>Whether it passes on the messages it receives.</summary>
     public bool EmitsInput { get; }
+
+    /// <summary>
+    /// Whether it brings in text from outside the pipeline (<see cref="UntrustedAttribute"/>), so what it makes is
+    /// trusted with nothing verified before it unless its line's <c>@trust</c> says otherwise (Q368).
+    /// </summary>
+    public bool Untrusted { get; }
+
+    /// <summary>
+    /// Whether it only passes on the messages it receives, as they are, making none of its own: a passthrough, or a
+    /// module that emits its input and declares nothing else. Then <c>@trust</c> has nothing to narrow (Q366).
+    /// </summary>
+    public bool OnlyPassesOn => !IsSource && (IsPassthrough || EmitsInput) && Emits.Count == 0;
 
     private readonly List<(Type Type, PropertyInfo? When)> _emitsWhen;
 

@@ -67,6 +67,14 @@ public sealed record GraphModule(
     public IReadOnlyList<string>? Permissions { get; init; }
 
     /// <summary>
+    /// What the messages it makes, and everything made from them, are trusted with of what was verified before them
+    /// (<c>@trust</c>), so a drawing can mark where text from outside comes in: empty for <c>@trust=none</c>, and for a
+    /// verb that brings in text from outside, such as Listen, whose line doesn't say otherwise; null if it doesn't
+    /// narrow anything. Where its inflections differ, as a Fetch that may fetch a file or a web page, the narrowest.
+    /// </summary>
+    public IReadOnlyList<string>? Trust { get; init; }
+
+    /// <summary>
     /// The template uses that made it, if a template did: the use of the template it's written in first, then the
     /// use that one is in, out to a line of the pipeline's own.
     /// </summary>
