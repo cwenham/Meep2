@@ -132,6 +132,7 @@ public static class VerbCatalogue
             _ when type == typeof(DateTime) || type == typeof(DateTimeOffset) => "time",
             _ when type == typeof(Book) => "book",
             _ when type == typeof(ModuleReference) => "module",
+            _ when type == typeof(ModuleOrCondition) => "module or condition",
             _ when type == typeof(object) => "any",
             _ when type == typeof(ReadOnlyMemory<byte>) || type == typeof(byte[]) => "bytes",
             _ when type.IsPrimitive || type == typeof(decimal) || type.Name == "BigDecimal" => "number",

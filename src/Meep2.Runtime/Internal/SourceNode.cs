@@ -248,7 +248,7 @@ internal sealed class SourceNode : Node
         _module = null;
         try
         {
-            await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+            await Task.Delay(delay, Pipeline.Options.Time, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {

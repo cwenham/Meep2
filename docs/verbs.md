@@ -1,6 +1,6 @@
 # Verbs and inflections
 
-The verbs Meeplang has so far, as of 30 November 2026, from the `[Verb]` attributes in `src/Meep2.Modules`, and the security verbs `Verify`, `Parse`, `Authorise` and `Revoke`, which the runtime provides itself (`src/Meep2.Runtime/Verifying`), since only the runtime may make a verification, and the others work with the trust store beside it. A verb with more than one inflection has a class for each. The runtime picks one by the message's type or by the parameters (usually the address's scheme), and `Verb.Inflection` names one directly, as in `Fetch.HTTP`.
+The verbs Meeplang has so far, as of 3 December 2026, from the `[Verb]` attributes in `src/Meep2.Modules`, and the security verbs `Verify`, `Parse`, `Authorise` and `Revoke`, which the runtime provides itself (`src/Meep2.Runtime/Verifying`), since only the runtime may make a verification, and the others work with the trust store beside it. A verb with more than one inflection has a class for each. The runtime picks one by the message's type or by the parameters (usually the address's scheme), and `Verb.Inflection` names one directly, as in `Fetch.HTTP`.
 
 Parameters are written in kebab case (`max-size`, `save-every`). The positional parameter, written straight after the verb without a name, is shown in the Positional column.
 
@@ -18,6 +18,7 @@ Parameters are written in kebab case (`max-size`, `save-every`). The positional 
 | Tap | — | Emits its input | tap (declared) |
 | Batch | — | Inflection | step |
 | Zip | — | Inflection | step |
+| Expect | — | Inflection | step |
 | Distribute | — | Routes its input | router |
 | Learn | — | Emits its input | step |
 | Classify | — | Inflection | step |
@@ -31,7 +32,7 @@ Parameters are written in kebab case (`max-size`, `save-every`). The positional 
 | Save | — | Passthrough | outlet (declared) |
 | Send | Reply, Broadcast, HTTP, TCP, WebSocket | Passthrough | outlet (declared) |
 
-22 verbs, 36 inflections in all, counting `Authorise` and `Authorize` once.
+23 verbs, 37 inflections in all, counting `Authorise` and `Authorize` once.
 
 Verbs that touch the machine need Meep's own permissions, which every pipeline you run holds unless it starts with less: see [Meep's own permissions](#meeps-own-permissions).
 
@@ -126,6 +127,31 @@ Pairs a message from its first input with one from its second, as a `Zipped` mes
 
 - Parameters: `by`, `limit`, `within`
 - Example: `Zip by msg.OrderId`
+
+### Expect
+Notices a message that didn't come, and emits a `Missing` message. "It didn't happen" is a normal result, not an error, so it goes down the branch like any other message. It has two forms:
+
+- **A key that goes quiet:** `every=` says how often a message for each key should come. `Expect by msg.Topic every=15m` emits a `Missing` for a topic 15 minutes after its last message, if no other has come.
+- **A follow-up:** `after=` says which messages start the clock, and `within=` how long their follow-up has. Every other message with the same key is a follow-up. `Expect by msg.Body.OrderId after=Orders within=48h` emits a `Missing` for an order that nothing with its `OrderId` followed within 48 hours. A second message from `after` with a key that's already waiting doesn't start its clock again.
+
+```
++ Listen "https://0.0.0.0:8443/orders/" as Orders
++ Listen "https://0.0.0.0:8443/shipments/"
+Expect by msg.Body.OrderId after=Orders within=48h
+    Send "https://hooks.example.com/ops" text="Order {msg.Key} hasn't shipped to {fam.Orders.Body.Customer}"
+```
+
+- Parameters: `by`, `every`, `after`, `within`, `keys`, `again`, `forget`, `until`, `limit`
+- Emits: `Missing` (`Key`, `LastSeen`, `Due`, `Times`) when a key is missing, and `Late` (`Key`, `LastSeen`, `MissingSince`, `Times`) when a message comes for a key it reported missing: a heartbeat that's back, or a shipment after its time. Write `Where msg is Missing` under it to leave out `Late`. Times are in UTC.
+- Nothing else it receives goes on, apart from errors, which pass through. It doesn't keep messages in flight: a heartbeat sent over HTTP gets its reply at once.
+- `after=` takes a module's name, or a condition, as in `after=msg.Body.Type == "order"`. A name picks out the messages that module emitted, and messages descended from them, so a module in between, such as an `Extract`, doesn't matter. A filter such as `Where` passes on the message it was given, so a filter's name picks out nothing: use a condition instead.
+- Without `by`, every message has the same key, and it's expected from the start, so `Expect every=1h` emits a `Missing` if nothing at all came for an hour, whether or not anything ever came. With `by`, `keys="bed-1, bed-2"` (separated by commas) names keys to expect from the start; only with `every`.
+- `again=1h` repeats the `Missing` every hour while a key stays missing, with `Times` counting up. Without it, there's one `Missing` for each silence.
+- A follow-up's key is forgotten when its follow-up comes. A quiet key is watched for as long as Expect runs, unless `forget=7d` forgets it seven days after its last message (after any `Missing` it was due). A key from `keys` is never forgotten. `until=msg.Status == "gone"` stops watching the key of a message the condition is true for; that message emits nothing.
+- `limit=` is how many keys it watches at once: the pipeline's `key-limit` under `defaults`, 10,000 unless it's set. Past it, a message with a new key becomes an error ("Expect is already watching 10,000 keys, its limit, so it isn't watching …"), and keys already watched keep their clocks.
+- A `Missing` descends from the last message seen for its key (for a follow-up, the one that started the clock), so `fam` reaches back through it, and it holds only what that message held: `@trust` carries through. But it doesn't inherit that message's leases, which closed long ago, or its deadline. A key from `keys` that was never seen has a `Missing` that descends from the pipeline's own credential. A message whose `by` is null or empty is ignored.
+- When the pipeline finishes, nothing is reported missing. Nothing is saved, so a restarted pipeline learns its keys again; use `keys`, or no `by`, for what must be noticed even then. Changing `every`, `within`, `again`, `forget`, `until`, `limit` or `keys` while the pipeline runs keeps the keys it's watching, and times them again from when each was last seen; changing `by` or `after` starts afresh.
+- Example: `Expect by msg.Query['device'] every=15m again=1h`
 
 ### Distribute
 Spreads messages across copies of the branch below it; messages with the same key take the same copy.

@@ -351,6 +351,7 @@ public class GraphTests
             ["Classify"] = VerbRole.Step,
             ["Distribute"] = VerbRole.Router,
             ["Enumerate"] = VerbRole.Step,
+            ["Expect"] = VerbRole.Step,
             ["Extract"] = VerbRole.Step,
             ["Fetch"] = VerbRole.Step,
             ["Forget"] = VerbRole.Step,

@@ -17,7 +17,7 @@ public sealed class Interval(IntervalParameters parameters) : ASource, IReconfig
     /// <inheritdoc/>
     protected override async Task RunAsync(ModuleContext context, CancellationToken cancellationToken)
     {
-        using var timer = new PeriodicTimer(_parameters.Period);
+        using var timer = new PeriodicTimer(_parameters.Period, context.Time);
         _timer = timer;
         for (long count = 1; ; count++)
         {

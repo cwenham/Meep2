@@ -24,6 +24,10 @@ internal abstract class NodeContext<TNode>(TNode node) : ModuleContext, IPipelin
 
     public override string PipelineName => node.Pipeline.Name;
 
+    public override TimeProvider Time => node.Pipeline.Options.Time;
+
+    public override int KeyLimit => node.Pipeline.Options.KeyLimit;
+
     public override System.Collections.Concurrent.ConcurrentDictionary<string, object> Shared => node.Pipeline.Shared;
 
     public override void CountBytes(long received, long sent) => node.Counters.CountBytes(received, sent);

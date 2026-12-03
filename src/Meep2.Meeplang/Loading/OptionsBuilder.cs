@@ -15,7 +15,7 @@ namespace Meep2.Meeplang.Loading;
 /// <param name="diagnostics">Where mistakes are reported.</param>
 internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnostics)
 {
-    private static readonly string[] s_defaults = ["buffer", "expires", "on-error", "keep-finished", "script-timeout", "script-memory"];
+    private static readonly string[] s_defaults = ["buffer", "expires", "on-error", "keep-finished", "script-timeout", "script-memory", "key-limit"];
     private static readonly string[] s_modifiers = ["buffer", "bypass", "errors", "no-errors", "expires", "accept-expired", "on-error", "permission", "proof", "trust"];
 
     /// <summary>The pipeline's constants, included files' first, so the pipeline's own can't be redeclared by them unnoticed.</summary>
@@ -194,6 +194,14 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
                 return Lifetime(setting.Value, "keep-finished = 24h", allowZero: true) is { } keep
                     ? options with { KeepFinished = keep == Timeout.InfiniteTimeSpan ? TimeSpan.Zero : keep }
                     : options;
+            case "key-limit":
+                if (TryConstant(setting.Value, diagnostics, out var keys))
+                {
+                    if (PositiveWholeNumber(keys) is { } most)
+                        return options with { KeyLimit = most };
+                    diagnostics.Error("key-limit needs a whole number of keys, at least 1.", setting.Value.Span);
+                }
+                return options;
             case "script-timeout":
                 return ScriptTimeout(setting.Value, diagnostics) is { } timeout
                     ? options with { ScriptLimits = options.ScriptLimits with { Timeout = timeout } }

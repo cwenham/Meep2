@@ -209,6 +209,7 @@ Mark properties the verb can't do without as `required`. The loader reports a mi
 | Any type implementing `IParsable<T>` | `"text"` | Parsed when the pipeline loads, as `JsonPath` is. |
 | `Computed<T>` | any expression | Worked out for each message. See below. |
 | `ModuleReference` | a module's name, as in `Tap Schedule` | The loader connects the named module to this one. |
+| `ModuleOrCondition` | a module's name, or a condition, as in Expect's `after=Orders` or `after=msg.Kind == "order"` | A bare name is a module's, checked when the pipeline loads but not connected; anything else is a condition. `Matches(message)` says whether a message came from the module (or descends from one that did), or the condition is true for it. |
 | `Book` | a book's name, as in `"Countries"` | Looked up in the library when the pipeline loads. |
 
 Make the type nullable (`int?`, `TimeSpan?`, `Computed<string>?`) for an optional parameter with no default.
@@ -252,7 +253,7 @@ public required TimeSpan Period
 
 Write the message for the person writing the pipeline. The loader strips .NET's ` (Parameter 'name')` suffix.
 
-Checks that need several parameters together belong in `IChosenByParameters` (below), as `Batch` uses it to insist on a size or a time.
+Checks that need several parameters together belong in `ICheckedParameters`, on the parameters record: the loader calls its `WhyNot()` once every parameter is set, and reports what it returns after the verb's name, as Expect says "Expect takes every= for a key that goes quiet, or after= and within= for a follow-up, not both". `IChosenByParameters` (below) is for choosing between inflections, and only checks when the pipeline loads if no parameter reads the message.
 
 ### The `by` keyword
 
@@ -441,9 +442,12 @@ An inflection whose choice depends on the message itself, not only on its parame
 |---|---|
 | `Emit(message, lease)` | Emits a message carrying a live resource, such as a request waiting for its reply. See [Leases](#leases). |
 | `EmitTracked(message)` | Emits and returns a task that completes with a `MessageOutcome` once the message and everything made from it has left the pipeline. For sources that acknowledge or commit what they read. Don't await it inside `HandleAsync` if messages can loop back to the same module. |
+| `EmitLater(message)` | Emits a message made from messages that have already finished, as Expect's `Missing` is made from the last message seen for a key. It descends from them, so its family and what it's trusted with are theirs, but it doesn't inherit their leases or deadlines. It works while handling a message or flushing. |
 | `Keep(message)` / `LetGo(message)` | Keeps a message in flight, leases and all, after `HandleAsync` returns, as `Batch` and `Zip` do while they wait for the messages that go with it. |
 | `FlushAfter(delay)` | Asks for `FlushAsync` to be called after a while, between messages. A later request replaces an earlier one. |
 | `Finishing` | During `FlushAsync`, true when this is the last chance to emit what the module keeps. |
+| `Time` | The pipeline's clock, a `TimeProvider`. Read the time, and make timers and delays, with it rather than with `DateTime.UtcNow` or `Stopwatch`, so tests can run the module under a fake clock. `FlushAfter` follows it. |
+| `KeyLimit` | How many keys a module that remembers something for each key may hold: `key-limit` under `defaults`, 10,000 unless it's set. |
 | `BufferSize` | How many messages the module's buffer holds, for a module that needs a limit on what it keeps. |
 | `Input` | Which line fed the message, counting from 1, for a module with several inputs (`Zip`). |
 | `Outlet` | Emits at any time from any thread, for a module that handles messages but also receives things of its own accord, such as on a connection it opened. Take it while handling a message. |
@@ -481,6 +485,8 @@ protected override ValueTask FlushAsync(ModuleContext context, CancellationToken
 ```
 
 The runtime also calls `FlushAsync` when nothing else is left for the pipeline to do. Anything still kept after that is let go as the pipeline halts.
+
+A module whose clock should start with the pipeline, before any message comes, overrides `StartAsync` and asks for its first flush there, as Expect does for keys it expects from the start. The runtime calls it once for each instance, between messages, as it starts: when the pipeline starts, or when the instance replaces another. It can't emit, since nothing is being handled.
 
 ### Leases
 

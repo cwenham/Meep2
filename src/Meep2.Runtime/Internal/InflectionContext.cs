@@ -168,6 +168,15 @@ internal sealed class InflectionContext(InflectionNode node) : NodeContext<Infle
         LetGo(message); // a message it kept, passed on as it is
     }
 
+    public override void EmitLater(Message message)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        if (message.IsStamped)
+            throw new ArgumentException("Only a new message can be emitted later, not one that has been emitted before.", nameof(message));
+        Node.Pipeline.EmitLater(Node, Module, message, defaultParent: Current());
+        LetGoOfParents(message);
+    }
+
     public override void Emit(Message message, Lease lease)
     {
         ArgumentNullException.ThrowIfNull(message);

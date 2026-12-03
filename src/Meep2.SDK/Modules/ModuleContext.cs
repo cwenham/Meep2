@@ -30,6 +30,20 @@ public abstract class ModuleContext
     public virtual string PipelineName => "Pipeline";
 
     /// <summary>
+    /// The pipeline's clock. Read the time from it, and make timers and delays with it, rather than from
+    /// <see cref="DateTime.UtcNow"/> or <see cref="System.Diagnostics.Stopwatch"/>, so a test can run the module under a
+    /// fake clock it moves on by hand. <see cref="FlushAfter"/> follows it too.
+    /// </summary>
+    public virtual TimeProvider Time => TimeProvider.System;
+
+    /// <summary>
+    /// How many keys a module that remembers something for each key may hold, as set by <c>key-limit</c> under
+    /// <c>defaults</c>, 10,000 unless it's set. A module can take a parameter of its own that overrides it, as Expect's
+    /// <c>limit</c> does.
+    /// </summary>
+    public virtual int KeyLimit => 10_000;
+
+    /// <summary>
     /// Sends a message to every module downstream. A module that handles messages can only emit while it's
     /// handling one; a new message becomes a child of the message being handled.
     /// </summary>
@@ -52,6 +66,18 @@ public abstract class ModuleContext
     /// it would be waiting for itself.
     /// </remarks>
     public abstract Task<MessageOutcome> EmitTracked(Message message);
+
+    /// <summary>
+    /// Emits a message made from messages that have already finished, such as Expect's <c>Missing</c>, made from the
+    /// last message seen for a key long after it went by. It descends from its <see cref="Message.Parents"/> as any
+    /// message does, so <c>fam</c>, <c>@trust</c> and the credentials on its lines are theirs; but it doesn't inherit
+    /// their leases, which closed when they finished, or their deadlines, which would make it expire before it's sent.
+    /// Its own <c>@expires</c>, or none, applies instead. A module that handles messages can call it while handling one
+    /// or while flushing; a new message with no parents descends from the message being handled, or while flushing,
+    /// from the pipeline's own credential.
+    /// </summary>
+    public virtual void EmitLater(Message message) =>
+        throw new NotSupportedException("Only a module that handles messages can emit a message made from ones that have finished.");
 
     /// <summary>
     /// Emits an error in place of the message being handled. Modules use this for failures they expect, such as a
