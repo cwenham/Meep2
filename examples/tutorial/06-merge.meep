@@ -1,0 +1,4 @@
+// Two sources feed one WriteLine. Each + line feeds the next line without a +.
++ Interval 300ms count=3 payload="kitchen"
++ Interval 500ms count=2 payload="garden"
+WriteLine "{msg.Payload} sensor, reading {msg.Count}"

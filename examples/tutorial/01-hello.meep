@@ -1,0 +1,3 @@
+// Says hello three times, a second apart, then stops.
+Interval 1s count=3
+    WriteLine "Hello, number {msg.Count}"

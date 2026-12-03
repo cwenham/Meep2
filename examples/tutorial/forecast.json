@@ -1,0 +1,9 @@
+{
+  "town": "Millbrook",
+  "days": [
+    { "day": "Monday",    "high": 14, "low": 6, "rain": 10 },
+    { "day": "Tuesday",   "high": 12, "low": 7, "rain": 80 },
+    { "day": "Wednesday", "high": 9,  "low": 3, "rain": 65 },
+    { "day": "Thursday",  "high": 15, "low": 8, "rain": 5 }
+  ]
+}

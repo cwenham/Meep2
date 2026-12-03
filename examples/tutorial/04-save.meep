@@ -1,0 +1,9 @@
+// Saves the rainy days to umbrella-days.txt, one per line, and says what it saved.
+const Rainy = 50
+
+Read "forecast.json" as Forecast
+    Extract "$.days[*]" as Day
+        Where msg.rain >= Rainy
+            Save "umbrella-days.txt" @no-errors
+            WriteLine "Saved {msg.day}"
+    WriteLine "Couldn't read the forecast: {msg.Error}" @errors

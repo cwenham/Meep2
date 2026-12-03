@@ -1,0 +1,13 @@
+// Lua scripts for the jobs a single expression can't do.
+script Feel lua
+    local average = (msg.high + msg.low) / 2
+    if average < 8 then return "cold" end
+    if average < 11 then return "cool" end
+    return "mild"
+
+Read "forecast.json"
+    Extract "$.days[*]" as Day
+        Run lua'return math.floor(msg.high * 9 / 5 + 32)'
+            WriteLine "{fam.Day.day}: high of {msg}°F"
+        Run Feel
+            WriteLine "{fam.Day.day} will feel {msg}"
