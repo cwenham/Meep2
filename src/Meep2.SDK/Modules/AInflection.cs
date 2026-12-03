@@ -26,6 +26,14 @@ public abstract class AInflection : AModule
     /// is due. Messages it emits here have no parent unless it gives them some.
     /// </summary>
     protected internal virtual ValueTask FlushAsync(ModuleContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
+
+    /// <summary>
+    /// Called once for each instance, between messages, as the pipeline starts it: when the pipeline starts, or when the
+    /// instance replaces another while the pipeline runs. A module whose clock starts with the pipeline, as Expect's
+    /// does for keys it expects from the start, asks for its first flush here (<see cref="ModuleContext.FlushAfter"/>).
+    /// It can't emit: nothing is being handled.
+    /// </summary>
+    protected internal virtual ValueTask StartAsync(ModuleContext context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 }
 
 /// <summary>

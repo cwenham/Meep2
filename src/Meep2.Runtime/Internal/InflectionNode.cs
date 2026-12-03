@@ -32,7 +32,7 @@ internal sealed class InflectionNode : Node
     // Work to do between two messages: changes to the module, and flushes of what it keeps.
     private readonly ConcurrentQueue<Job> _jobs = new();
     private int _jobCount;
-    private Timer? _flushTimer;
+    private ITimer? _flushTimer;
     private readonly Queue<long> _failures = new();
 
     // Reasons inflections gave for refusing the message being routed. Only the loop uses it, and it's only turned
@@ -151,7 +151,35 @@ internal sealed class InflectionNode : Node
     public int KeptCount => _context.KeptCount;
 
     /// <summary>Starts the loop that handles messages.</summary>
-    public Task Start() => Loop = Task.Run(RunLoopAsync);
+    public Task Start()
+    {
+        Loop = Task.Run(RunLoopAsync);
+        _ = RunBetweenMessagesAsync(StartInstancesAsync);
+        return Loop;
+    }
+
+    // Starts each instance not yet started (AInflection.StartAsync), between messages.
+    private async ValueTask StartInstancesAsync()
+    {
+        foreach (var slot in _slots)
+            await StartInstanceAsync(slot).ConfigureAwait(false);
+    }
+
+    private async ValueTask StartInstanceAsync(Slot slot)
+    {
+        if (slot.Module is not { } module || slot.Broken || ReferenceEquals(slot.Started, module))
+            return;
+        slot.Started = module;
+        try
+        {
+            await module.StartAsync(_context, Pipeline.StoppingToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !Pipeline.StoppingToken.IsCancellationRequested)
+        {
+            Counters.Failed();
+            Pipeline.ReportFault(slot.Spec.Info, $"{Describe(slot.Spec.Info)} couldn't start", exception);
+        }
+    }
 
     /// <summary>The loop that handles messages, once started. It ends once the buffer is completed and empty.</summary>
     public Task Loop { get; private set; } = Task.CompletedTask;
@@ -190,12 +218,12 @@ internal sealed class InflectionNode : Node
     /// <summary>Flushes the module after a while, as it asked (<see cref="ModuleContext.FlushAfter"/>). A later request replaces an earlier one.</summary>
     public void FlushAfter(TimeSpan delay)
     {
-        var timer = new Timer(_ =>
+        var timer = Pipeline.Options.Time.CreateTimer(_ =>
         {
             // A pipeline that has halted has nothing left to flush into.
             if (Pipeline.TryHold())
                 _ = FlushAsync(finishing: false).ContinueWith(_ => Pipeline.ReleaseHold(), TaskScheduler.Default);
-        }, null, Timeout.Infinite, Timeout.Infinite);
+        }, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         Interlocked.Exchange(ref _flushTimer, timer)?.Dispose();
         timer.Change(delay < TimeSpan.Zero ? TimeSpan.Zero : delay, Timeout.InfiniteTimeSpan);
     }
@@ -289,6 +317,7 @@ internal sealed class InflectionNode : Node
                     {
                         slot.Module = Create(slot);
                         await DisposeInstanceAsync(module, $"{Describe(old.Info)} couldn't be disposed after its parameters changed").ConfigureAwait(false);
+                        await StartInstanceAsync(slot).ConfigureAwait(false);
                     }
                     catch (Exception exception)
                     {
@@ -307,6 +336,7 @@ internal sealed class InflectionNode : Node
                     {
                         slot.Module = Create(slot);
                         slot.Broken = false;
+                        await StartInstanceAsync(slot).ConfigureAwait(false);
                     }
                     catch (Exception exception)
                     {
@@ -621,6 +651,7 @@ internal sealed class InflectionNode : Node
         {
             slot.Module = Create(slot);
             Counters.Restarted();
+            await StartInstanceAsync(slot).ConfigureAwait(false);
         }
         catch (Exception exception)
         {
@@ -664,6 +695,9 @@ internal sealed class InflectionNode : Node
         public Proof[] DefaultProofs { get; set; } = [];
 
         public bool Broken { get; set; }
+
+        // The instance whose StartAsync has been called, so each is started once.
+        public AInflection? Started { get; set; }
     }
 
     private sealed record Route(Type Type, Slot[] Slots, Gate? Gate);

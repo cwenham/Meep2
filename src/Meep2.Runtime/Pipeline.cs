@@ -767,6 +767,13 @@ public sealed class Pipeline : IAsyncDisposable
     internal void Emit(Node from, ModuleInfo emitter, Message message, Message? defaultParent) =>
         StampAndDeliver(from, emitter, message, defaultParent, scope: null);
 
+    /// <summary>
+    /// Emits a message made from messages that have finished (<see cref="ModuleContext.EmitLater"/>): it descends from
+    /// them, but inherits neither their tracking (leases, outcomes) nor their deadlines.
+    /// </summary>
+    internal void EmitLater(Node from, ModuleInfo emitter, Message message, Message? defaultParent) =>
+        StampAndDeliver(from, emitter, message, defaultParent, scope: null, Inheritance.LineageOnly);
+
     /// <summary>Emits a new message carrying a lease, which stays open while the message or its descendants are in flight.</summary>
     /// <param name="holdUntilDone">
     /// Where a module that handles messages keeps the leases it made, so it holds them until it has finished handling
@@ -813,10 +820,10 @@ public sealed class Pipeline : IAsyncDisposable
     // Stamps, counts, traces and taps a message, then sends it downstream. A scope given here (a lease's, or a tracked
     // emit's outcome) is added to what the message inherits from its parents. Scopes made for a new error are released
     // once delivery is done.
-    private void StampAndDeliver(Node from, ModuleInfo emitter, Message message, Message? defaultParent, TrackingScope? scope)
+    private void StampAndDeliver(Node from, ModuleInfo emitter, Message message, Message? defaultParent, TrackingScope? scope, Inheritance inheritance = Inheritance.All)
     {
         List<TrackingScope>? created = null;
-        Stamper.Stamp(message, emitter, from, defaultParent, this, ref created);
+        Stamper.Stamp(message, new Stamping(emitter, from, defaultParent, this, inheritance), ref created);
         if (scope is not null)
             message.Tracking = message.Tracking.Append(scope);
         from.Counters.Emitted();

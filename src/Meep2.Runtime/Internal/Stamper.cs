@@ -10,25 +10,15 @@ namespace Meep2.Runtime.Internal;
 internal static class Stamper
 {
     /// <param name="message">The message being emitted.</param>
-    /// <param name="emitter">The module, or the inflection of it, that emitted the message.</param>
-    /// <param name="from">The module's place in the pipeline, for its <c>@expires</c>.</param>
-    /// <param name="defaultParent">
-    /// The parent for a new message that doesn't name its own: the message being handled, or null for the pipeline's
-    /// own credential.
-    /// </param>
-    /// <param name="pipeline">The pipeline, for its default expiry and for tracking errors.</param>
+    /// <param name="stamping">Who emitted it, and what it inherits from its parents.</param>
     /// <param name="created">Collects tracking scopes made for new errors. The caller releases them after delivery.</param>
-    public static void Stamp(
-        Message message,
-        ModuleInfo emitter,
-        Node from,
-        Message? defaultParent,
-        Pipeline pipeline,
-        ref List<TrackingScope>? created)
+    public static void Stamp(Message message, Stamping stamping, ref List<TrackingScope>? created)
     {
         // A message that's been emitted before is passed on as it is.
         if (message.IsStamped)
             return;
+
+        var (emitter, from, defaultParent, pipeline, inheritance) = stamping;
 
         // A new message with no parent of its own descends from the one being handled, or, from a source or from
         // outside the pipeline, such as a connection's reply, from the pipeline's own credential (Q252).
@@ -40,7 +30,11 @@ internal static class Stamper
         foreach (var parent in message.Parents)
         {
             // A parent the module made but didn't emit, such as an intermediate copy, is stamped first.
-            Stamp(parent, emitter, from, defaultParent, pipeline, ref created);
+            Stamp(parent, stamping, ref created);
+
+            // A message made later from ones that have finished takes only their lineage (EmitLater).
+            if (inheritance == Inheritance.LineageOnly)
+                continue;
             expires = Deadline.Earliest(expires, parent.ExpiresTimestamp);
             tracking = tracking.Union(parent.Tracking);
         }
@@ -76,3 +70,24 @@ internal static class Stamper
         message.EmittedBy = Pipeline.Injector;
     }
 }
+
+/// <summary>What a new message inherits from its parents as it's stamped.</summary>
+internal enum Inheritance
+{
+    /// <summary>Their lineage, tracking (leases and outcomes) and deadlines: an ordinary emit.</summary>
+    All,
+
+    /// <summary>Their lineage only, for a message made later from messages that have finished (<see cref="Meep2.SDK.Modules.ModuleContext.EmitLater"/>).</summary>
+    LineageOnly,
+}
+
+/// <summary>Who is emitting a new message, and what it inherits.</summary>
+/// <param name="Emitter">The module, or the inflection of it, that emitted the message.</param>
+/// <param name="From">The module's place in the pipeline, for its <c>@expires</c>.</param>
+/// <param name="DefaultParent">
+/// The parent for a new message that doesn't name its own: the message being handled, or null for the pipeline's own
+/// credential.
+/// </param>
+/// <param name="Pipeline">The pipeline, for its default expiry and for tracking errors.</param>
+/// <param name="Inheritance">What the message inherits from its parents.</param>
+internal readonly record struct Stamping(ModuleInfo Emitter, Node From, Message? DefaultParent, Pipeline Pipeline, Inheritance Inheritance);

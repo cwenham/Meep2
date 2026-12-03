@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Globalization;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
@@ -31,9 +30,8 @@ public sealed class Zip(ZipParameters parameters) : AInflection<Message>
     // has a time to give up, in order of that time. Each of these skips a message that has gone.
     private readonly Dictionary<string, Queue<Waiting>>[] _waiting = [new(StringComparer.Ordinal), new(StringComparer.Ordinal)];
     private readonly Queue<Waiting> _arrived = new();
-    private readonly PriorityQueue<Waiting, long> _due = new();
+    private readonly DueQueue<Waiting> _due = new();
     private int _count;
-    private long _flushAt = long.MaxValue;
 
     /// <inheritdoc/>
     protected override ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
@@ -64,12 +62,7 @@ public sealed class Zip(ZipParameters parameters) : AInflection<Message>
         }
 
         context.Keep(message);
-        var waiting = Wait(message, input, key);
-        if (waiting.Due != long.MaxValue)
-        {
-            _due.Enqueue(waiting, waiting.Due);
-            FlushBy(waiting.Due, context);
-        }
+        _due.Add(Wait(message, input, key, context), context);
         var limit = parameters.Limit ?? context.BufferSize;
         while (_count > limit && Oldest() is { } oldest)
             GiveUp(oldest, context, $" before {limit} messages were waiting, Zip's limit");
@@ -84,42 +77,26 @@ public sealed class Zip(ZipParameters parameters) : AInflection<Message>
             while (Oldest() is { } oldest)
                 GiveUp(oldest, context, "");
             _due.Clear();
-            _flushAt = long.MaxValue;
             return ValueTask.CompletedTask;
         }
 
         // A flush Zip asked for: messages whose time has come give up.
-        _flushAt = long.MaxValue;
-        var now = Stopwatch.GetTimestamp();
-        while (_due.TryPeek(out var next, out var due))
-        {
-            if (next.Gone)
-            {
-                _due.Dequeue();
-                continue;
-            }
-            if (due > now)
-            {
-                FlushBy(due, context);
-                break;
-            }
-            _due.Dequeue();
+        while (_due.TakeDue(context) is { } next)
             GiveUp(next, context, next.Expires ? " before it expired" : $" within {DurationText.Write(parameters.Within!.Value)}");
-        }
         Compact();
         return ValueTask.CompletedTask;
     }
 
-    private Waiting Wait(Message message, int input, string key)
+    private Waiting Wait(Message message, int input, string key, ModuleContext context)
     {
         var due = long.MaxValue;
         var expires = false;
-        var now = Stopwatch.GetTimestamp();
+        var now = DueQueue<Waiting>.Now(context);
         if (parameters.Within is { } within)
-            due = now + Ticks(within);
-        if (message.Expires is { } deadline && now + Ticks(deadline.Remaining) < due)
+            due = DueQueue<Waiting>.After(context, now, within);
+        if (message.Expires is { } deadline && DueQueue<Waiting>.After(context, now, deadline.Remaining) < due)
         {
-            due = now + Ticks(deadline.Remaining);
+            due = DueQueue<Waiting>.After(context, now, deadline.Remaining);
             expires = true;
         }
         var waiting = new Waiting(message, input, key, due, expires);
@@ -184,15 +161,6 @@ public sealed class Zip(ZipParameters parameters) : AInflection<Message>
         _count--;
     }
 
-    // Asks for a flush by a time, unless one is already due sooner.
-    private void FlushBy(long due, ModuleContext context)
-    {
-        if (due >= _flushAt)
-            return;
-        _flushAt = due;
-        context.FlushAfter(Stopwatch.GetElapsedTime(Stopwatch.GetTimestamp(), due));
-    }
-
     // Messages that paired away from the front of the queues stay in them until they reach it; rebuilds the queues
     // when they're mostly gone, so they can't grow while few messages wait.
     private void Compact()
@@ -204,27 +172,17 @@ public sealed class Zip(ZipParameters parameters) : AInflection<Message>
             foreach (var waiting in live)
                 _arrived.Enqueue(waiting);
         }
-        if (_due.Count > 2 * _count + 64)
-        {
-            var live = _due.UnorderedItems.Where(i => !i.Element.Gone).ToList();
-            _due.Clear();
-            _due.EnqueueRange(live);
-        }
+        _due.Compact(_count);
     }
 
-    private static long Ticks(TimeSpan time) => (long)(time.TotalSeconds * Stopwatch.Frequency);
-
-    private sealed class Waiting(Message message, int input, string key, long due, bool expires)
+    private sealed class Waiting(Message message, int input, string key, long due, bool expires) : Scheduled(due)
     {
         public Message Message { get; } = message;
         public int Input { get; } = input;
         public string Key { get; } = key;
-        public long Due { get; } = due;
 
         // Whether the message's own deadline comes before within.
         public bool Expires { get; } = expires;
-
-        public bool Gone { get; set; }
     }
 }
 

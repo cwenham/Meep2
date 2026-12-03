@@ -124,6 +124,22 @@ public sealed record PipelineOptions
     /// client's key is revoked. Null for a pipeline the daemon's user, or Meep itself, started.
     /// </summary>
     public PipelineStarter? Starter { get; init; }
+
+    /// <summary>
+    /// The clock the pipeline's modules read and set their timers by (<see cref="ModuleContext.Time"/>): the system's,
+    /// unless a test gives a fake one to move on by hand (expect.md, Q388). Message deadlines still follow the system's.
+    /// </summary>
+    public TimeProvider Time { get; init; } = TimeProvider.System;
+
+    /// <summary>
+    /// How many keys a module that remembers something for each key may hold, as Expect does, unless the module says
+    /// otherwise (<see cref="ModuleContext.KeyLimit"/>). Meeplang's <c>key-limit</c> default (expect.md, Q384).
+    /// </summary>
+    public int KeyLimit
+    {
+        get;
+        init => field = value > 0 ? value : throw new ArgumentOutOfRangeException(nameof(KeyLimit), value, "It must be at least 1.");
+    } = 10_000;
 }
 
 /// <summary>A daemon client that started a pipeline: its credential, and Meep's permissions it holds.</summary>

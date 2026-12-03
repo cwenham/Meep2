@@ -166,17 +166,17 @@ public sealed class TestRun
     /// Loads the text and starts running it, for pipelines that don't halt on their own, such as ones that listen.
     /// Dispose the result to stop the pipeline and wait for it to finish.
     /// </summary>
-    public static Running Begin(string text, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null, IReadOnlyList<string>? meepNames = null)
+    public static Running Begin(string text, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null, IReadOnlyList<string>? meepNames = null, TimeProvider? time = null)
     {
-        var testRun = Load(text, trust, credential, meepFolder, meepNames);
+        var testRun = Load(text, trust, credential, meepFolder, meepNames, time);
         var pipeline = testRun.Result.Pipeline ?? throw new InvalidOperationException($"The pipeline didn't load:\n{testRun.Diagnostics}");
         return new Running(testRun, pipeline, pipeline.RunAsync());
     }
 
-    private static TestRun Load(string text, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null, IReadOnlyList<string>? meepNames = null)
+    private static TestRun Load(string text, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null, IReadOnlyList<string>? meepNames = null, TimeProvider? time = null)
     {
         var testRun = new TestRun(new LoadResult(null, []), new(), new(), new(), new SharedText());
-        var options = testRun.Options with { Trust = trust, MeepNames = meepNames ?? [] };
+        var options = testRun.Options with { Trust = trust, MeepNames = meepNames ?? [], Time = time ?? TimeProvider.System };
         if (credential is not null)
             options = options with { Credential = credential };
         if (meepFolder is not null)
@@ -188,10 +188,10 @@ public sealed class TestRun
     /// <summary>
     /// Loads the text as a pipeline that can be changed while it runs, and starts it. Dispose the result to stop it.
     /// </summary>
-    public static Live BeginLive(string text)
+    public static Live BeginLive(string text, TimeProvider? time = null)
     {
         var testRun = new TestRun(new LoadResult(null, []), new(), new(), new(), new SharedText());
-        var (live, diagnostics) = Meep2.Meeplang.Editing.LivePipeline.Load(Script.Parse(text), testRun.Registry(), testRun.Options);
+        var (live, diagnostics) = Meep2.Meeplang.Editing.LivePipeline.Load(Script.Parse(text), testRun.Registry(), testRun.Options with { Time = time ?? TimeProvider.System });
         if (live is null)
             throw new InvalidOperationException($"The pipeline didn't load:\n{string.Join("\n", diagnostics)}");
         return new Live(testRun, live, live.Pipeline.RunAsync());

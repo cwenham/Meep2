@@ -265,3 +265,29 @@ The Listen has `challenge=required`, and the client didn't answer, or answered w
 
 The answer wasn't made for this challenge, this address and, under TLS, this server's certificate. An answer can't be reused on another connection, and if the client saw a different certificate from the one the Listen has, something in the middle presented it.
 
+
+## Expect
+
+### A pipeline won't load: "Expect takes every= for a key that goes quiet, or after= and within= for a follow-up, not both"
+
+Expect has two forms. `every=` watches for a key that goes quiet; `after=` with `within=` watches for a message that should be followed by another. Give one or the other. "needs within= with after=" and "needs after= with within=" mean half of the follow-up form is missing. "takes keys= only with every=" means `keys=` was given to a follow-up, which has nothing to follow until its first message comes, and "takes keys= only with by" means it was given without `by`, when every message already has the one key, expected from the start. See [Expect](verbs.md#expect).
+
+### A pipeline won't load: "There's no module called … for after"
+
+A bare name in `after=` is a module's, found by its `as` name, or by its verb if it has none. Check the spelling, or give the module a name with `as`. Anything that isn't a bare name, such as `after=msg.Kind == "order"`, is a condition.
+
+### `after=` names a module, but no `Missing` ever comes
+
+A name picks out the messages that module emitted, and those descended from them. A filter such as `Where` passes on the message it was given, unchanged, so messages that went through `Where … as Orders` were still emitted by the module before it, and `after=Orders` never matches them. Use a condition instead: `after=msg.Body.Type == "order"`.
+
+### "Expect is already watching 10,000 keys, its limit, so it isn't watching …"
+
+Expect remembers the last message for each key it watches, so it has a limit. Raise it for this Expect with `limit=`, or for the whole pipeline with `key-limit` under `defaults`. If keys come and go, `forget=` drops a quiet key a while after its last message, and `until=` drops one when a message says it's done with.
+
+### `meep run` ends without a `Missing`
+
+Expect reports a key missing only when its time comes while the pipeline runs. When a pipeline's sources finish, as with a `Read` or an `Interval` with a `count`, it ends, and nothing is reported. Under the daemon, or with a source that keeps running, such as a `Listen`, the clocks keep going.
+
+### A device that was down when the pipeline started is never reported
+
+Expect learns keys from the messages it sees, and saves nothing, so after a restart it can't miss a key until it has seen it again. Name the keys that must always be watched with `keys="bed-1, bed-2"`, or watch for anything at all with no `by`: both start their clocks when the pipeline starts.

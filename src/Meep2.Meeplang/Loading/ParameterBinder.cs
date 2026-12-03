@@ -122,6 +122,9 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
                 module.VerbSpan);
         }
 
+        if (!result.Failed && instance is ICheckedParameters checkedParameters && checkedParameters.WhyNot() is { } why)
+            Error(result, $"{module.Verb} {why}.", module.VerbSpan);
+
         result.Value = instance;
         return result;
     }
@@ -195,6 +198,18 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
                 throw new BindException($"Expected the name of a module for {name}.", syntax.Span);
             result.References.Add((module.Name, module.Span));
             return new ModuleReference(module.Name);
+        }
+
+        if (type == typeof(ModuleOrCondition))
+        {
+            // A bare name that isn't msg, fam or a constant is a module's; anything else is a condition.
+            if (syntax is NameSyntax { Name: not ("msg" or "fam") } named && !scope.Constants.ContainsKey(named.Name))
+            {
+                if (!scope.ModuleNames.Contains(named.Name))
+                    throw new BindException($"There's no module called {named.Name} for {name}." + Suggestions.For(named.Name, scope.ModuleNames), named.Span);
+                return ModuleOrCondition.Named(named.Name);
+            }
+            return ModuleOrCondition.When((Computed<bool>)Convert(syntax, typeof(Computed<bool>), name, result)!);
         }
 
         if (type == typeof(Book))
