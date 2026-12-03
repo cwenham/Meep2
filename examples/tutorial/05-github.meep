@@ -1,0 +1,9 @@
+// Asks GitHub how many stars a repository has, once a minute. Needs a network connection.
+const Repo = "dotnet/runtime"
+
+Interval 1m as Clock
+    Fetch "https://api.github.com/repos/{Repo}" as GitHub
+        timeout = 10s
+        Extract "$.stargazers_count"
+            WriteLine "{fam.Clock.Created.ToLocalTime():HH:mm} {Repo} has {msg} stars" @no-errors
+        WriteLine "GitHub didn't answer: {msg.Error}" @errors

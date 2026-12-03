@@ -1,0 +1,8 @@
+// Reads forecast.json and goes through it a day at a time. Run it from this folder.
+Read "forecast.json"
+    Extract "$.town"
+        WriteLine "Forecast for {msg}"
+    Extract "$.days[*]"
+        WriteLine "{msg.day}: high of {msg.high}°, {msg.rain}% chance of rain"
+        Where msg.rain >= 50
+            WriteLine "  Take an umbrella on {msg.day}."

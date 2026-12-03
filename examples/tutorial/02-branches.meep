@@ -1,0 +1,6 @@
+// One source, two branches. The two WriteLines side by side each get every tick;
+// the one indented under Where gets only the ticks Where lets through.
+Interval 500ms count=6
+    WriteLine "Tick {msg.Count}"
+    Where msg.Count % 2 == 0
+        WriteLine "  {msg.Count} is even"

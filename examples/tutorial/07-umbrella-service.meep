@@ -1,0 +1,16 @@
+// A tiny web service. While it runs, try:
+//   curl "http://127.0.0.1:8085/umbrella/?day=Tuesday"
+// Run it from this folder, and press Ctrl+C to stop it.
+Listen "http://127.0.0.1:8085/umbrella/" as Request
+    default-status = 404
+    default-reply = "I don't have a forecast for that day.\n"
+    Where not msg.Query.ContainsKey('day')
+        Send status=400 text="Ask for a day, as in /umbrella/?day=Tuesday\n"
+    Where msg.Query.ContainsKey('day')
+        Fetch "forecast.json"
+            Extract "$.days[*]"
+                Where msg.day == fam.Request.Query['day']
+                    Where msg.rain >= 50
+                        Send text="Yes: {msg.rain}% chance of rain on {msg.day}.\n"
+                    Where msg.rain < 50
+                        Send text="No, only {msg.rain}% chance of rain on {msg.day}.\n"
