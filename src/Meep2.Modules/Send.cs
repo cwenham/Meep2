@@ -277,6 +277,7 @@ public sealed record SendBroadcastParameters
 /// <para>Errors are left alone, so they carry on to whatever handles them.</para>
 /// </remarks>
 [Verb("Send", Inflection = "WebSocket")]
+[Untrusted]
 [ChecksPermission(MeepPermissions.NetworkSend, "the host and port it sends to")]
 [Role(VerbRole.Outlet)]
 [Emits(typeof(WebSocketText))]
@@ -296,14 +297,15 @@ public sealed class SendWebSocket(SendWebSocketParameters parameters) : Connecti
     private static bool IsWebSocket(string address, out Uri? uri) =>
         Uri.TryCreate(address, UriKind.Absolute, out uri) && (uri.Scheme == Uri.UriSchemeWs || uri.Scheme == Uri.UriSchemeWss);
 
-    private protected override SharedClient? ClientFor(string url, Message message, ModuleContext context)
+    private protected override SharedClient? ClientFor(MessageAddress address, Message message, ModuleContext context)
     {
+        var url = address.Text;
         if (!IsWebSocket(url, out var uri))
         {
             context.EmitError($"Send.WebSocket needs a ws:// or wss:// address, not {url}");
             return null;
         }
-        var reach = context.DemandEndpoint(MeepPermissions.NetworkSend, message, uri!.IdnHost, uri.Port);
+        var reach = context.DemandEndpoint(MeepPermissions.NetworkSend, message, uri!.IdnHost, uri.Port, writtenInFull: address.HostWrittenInFull);
 
         // A Meep host gets a connection from this Send alone, so its origin is exact (Q216); anywhere else, one connection
         // to the address is shared (Q156). A Send that learns the host is Meep, or that it no longer is, moves.
@@ -352,6 +354,7 @@ public sealed record SendWebSocketParameters : SendConnectionParameters
 /// <para>Errors are left alone, so they carry on to whatever handles them.</para>
 /// </remarks>
 [Verb("Send", Inflection = "TCP")]
+[Untrusted]
 [ChecksPermission(MeepPermissions.NetworkSend, "the host and port it sends to")]
 [Role(VerbRole.Outlet)]
 [Emits(typeof(TcpMessage))]
@@ -373,14 +376,15 @@ public sealed class SendTcp(SendTcpParameters parameters) : ConnectionSend<SendT
 
     private protected override string? End => Parameters.End;
 
-    private protected override SharedClient? ClientFor(string url, Message message, ModuleContext context)
+    private protected override SharedClient? ClientFor(MessageAddress address, Message message, ModuleContext context)
     {
+        var url = address.Text;
         if (!Endpoints.TryTcp(url, out var host, out var port))
         {
             context.EmitError($"Send.TCP needs a tcp:// address with a port, not {url}");
             return null;
         }
-        var reach = context.DemandEndpoint(MeepPermissions.NetworkSend, message, host, port);
+        var reach = context.DemandEndpoint(MeepPermissions.NetworkSend, message, host, port, writtenInFull: address.HostWrittenInFull);
         return Joined.Join(TcpServerClient.Key(host, port, reach) + Proves(Parameters, message, context), context, Parameters.Connections, () => new TcpServerClient(url, host, port, Parameters, reach));
     }
 }
@@ -422,6 +426,7 @@ public sealed record SendTcpParameters : SendConnectionParameters
 /// </para>
 /// </remarks>
 [Verb("Send", Inflection = "HTTP")]
+[Untrusted]
 [ChecksPermission(MeepPermissions.NetworkSend, "the host and port it sends to, and each redirect's")]
 [Role(VerbRole.Outlet)]
 [Emits(typeof(HttpResponse))]
@@ -448,8 +453,8 @@ public sealed class SendHttp(SendHttpParameters parameters) : APassthrough<Messa
         }
         if (Outgoing(message, context) is not { } request)
             return;
-        var (url, uri, text, contentType) = request;
-        var reach = context.DemandEndpoint(MeepPermissions.NetworkSend, message, uri.IdnHost, uri.Port);
+        var (url, uri, text, contentType, hostWrittenInFull) = request;
+        var checkedAddress = CheckedAddress.Check(uri, hostWrittenInFull, message, context);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(parameters.Timeout);
@@ -460,7 +465,7 @@ public sealed class SendHttp(SendHttpParameters parameters) : APassthrough<Messa
         {
             using var content = await ContentAsync(message, text, contentType, context, tally, timeout.Token).ConfigureAwait(false);
             // A body is counted as it's sent, each time a redirect sends it again; a stream as it's read.
-            var reached = await HttpFetch.SendAsync(HttpMethod.Post, uri, content, HttpCompletionOption.ResponseContentRead, context, message, reach, timeout.Token, sending: sent => context.CountBytes(0, sent)).ConfigureAwait(false);
+            var reached = await HttpFetch.SendAsync(HttpMethod.Post, checkedAddress, content, HttpCompletionOption.ResponseContentRead, context, message, timeout.Token, sending: sent => context.CountBytes(0, sent)).ConfigureAwait(false);
             using var response = answer = reached.Response;
             tally = reached.Counted(endpoint, tally, context);
             tally.Count(sent: 1, received: 1, bytesSent: content is StreamContent ? 0 : content.Headers.ContentLength ?? 0);
@@ -496,12 +501,12 @@ public sealed class SendHttp(SendHttpParameters parameters) : APassthrough<Messa
     // the address isn't on the web.
     private Request? Outgoing(Message message, ModuleContext context)
     {
-        string url;
+        MessageAddress address;
         string? text;
         string? contentType;
         try
         {
-            url = parameters.Url.Evaluate(message);
+            address = MessageAddress.For(parameters.Url, message);
             text = parameters.Text?.Evaluate(message);
             contentType = parameters.ContentType?.Evaluate(message);
         }
@@ -510,14 +515,15 @@ public sealed class SendHttp(SendHttpParameters parameters) : APassthrough<Messa
             context.EmitError(exception.Message, exception);
             return null;
         }
-        if (Addresses.IsWeb(url, out var uri))
-            return new Request(url, uri!, text, contentType);
-        context.EmitError($"Send.HTTP needs an http or https address, not {url}");
+        if (Addresses.IsWeb(address.Text, out var uri))
+            return new Request(address.Text, uri!, text, contentType, address.HostWrittenInFull);
+        context.EmitError($"Send.HTTP needs an http or https address, not {address.Text}");
         return null;
     }
 
-    // What one message sends: where to, and the text and its type, if they're given.
-    private sealed record Request(string Url, Uri Uri, string? Text, string? ContentType);
+    // What one message sends: where to, the text and its type, if they're given, and whether the pipeline wrote the
+    // host and port in full (Q372).
+    private sealed record Request(string Url, Uri Uri, string? Text, string? ContentType, bool HostWrittenInFull);
 
     private static async Task<HttpContent> ContentAsync(Message message, string? text, string? contentType, ModuleContext context, Tally tally, CancellationToken cancellationToken)
     {

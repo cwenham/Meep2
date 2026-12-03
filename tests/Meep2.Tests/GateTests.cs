@@ -17,8 +17,6 @@ namespace Meep2.Tests;
 /// <summary>@permission gates, verbs that require permissions, checks in code, and Listen's signature=required (permissions phase 4).</summary>
 public class GateTests
 {
-    private const string Definitions = "#permission ReadNotes\n#permission WriteNotes\n#permission Other\n";
-
     private static PermissionName Name(string text) => PermissionName.Parse(text);
 
     private static ModuleInfo Module(TestRun run, string name) =>
@@ -726,42 +724,5 @@ public class GateTests
         await Assert.That(run.Diagnostics).IsEmpty();
         await Assert.That(run.At("Shouted").Single().ToText()).IsEqualTo("VERIFIED");
         await Assert.That(Denials(run, "Refused").Single().Needed).IsEquivalentTo([Name("ReadNotes")]);
-    }
-
-    private sealed class GateLab : IDisposable
-    {
-        private GateLab(VerifyLab lab, Credential credential, string file)
-        {
-            Lab = lab;
-            Credential = credential;
-            File = file;
-        }
-
-        public VerifyLab Lab { get; }
-
-        public Credential Credential { get; }
-
-        /// <summary>The credential's file, for Read.</summary>
-        public string File { get; }
-
-        public TrustStore Store() => Lab.Store();
-
-        public static async Task<GateLab> CreateAsync(params string[] permissions)
-        {
-            var lab = await VerifyLab.CreateAsync();
-            lab.Define(Definitions);
-            var options = new List<string> { "-z", "7", "-O", "extension:permit-bearer@meep" };
-            foreach (var permission in permissions)
-            {
-                var colon = permission.IndexOf(':', StringComparison.Ordinal);
-                options.AddRange(["-O", colon < 0 ? $"extension:{permission}@meep" : $"extension:{permission[..colon]}@meep={permission[(colon + 1)..]}"]);
-            }
-            var credential = await lab.IssueAsync([.. options]);
-            var file = Path.Combine(lab.Home, "alice.credential");
-            System.IO.File.WriteAllText(file, credential.ToText() + " alice@laptop\n");
-            return new GateLab(lab, credential, file);
-        }
-
-        public void Dispose() => Lab.Dispose();
     }
 }

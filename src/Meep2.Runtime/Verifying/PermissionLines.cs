@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Meep2.SDK.Messages;
+using Meep2.SDK.Modules;
 using Meep2.SDK.Security;
 using Meep2.Security;
 
@@ -28,6 +29,13 @@ namespace Meep2.Runtime.Verifying;
 /// starts from, joins at and verifies at (<see cref="GateAnswers"/>), so another gate needing the same requirement,
 /// for the same message or one made from it, stops there rather than walking on.
 /// </para>
+/// <para>
+/// A message made by a module with <c>@trust</c> (<see cref="ModuleInfo.Trust"/>) narrows every verification above it
+/// on its line: past it, they hold only what that <c>@trust</c> lists (lineage-holds.md), for a gate or a target a
+/// message chose, but not for a target the pipeline wrote in full (<see cref="Requirement.Narrowed"/>, Q372). A verification below it isn't
+/// narrowed, so a credential verified after untrusted text can vouch for it again. Since a narrowing only takes away, a
+/// walk under one trusts a no kept on a message but not a yes, and keeps a yes but not a no.
+/// </para>
 /// </remarks>
 internal sealed class PermissionLines(TrustStore? store, DateTime? now = null)
 {
@@ -39,9 +47,10 @@ internal sealed class PermissionLines(TrustStore? store, DateTime? now = null)
     private const int MostJoins = 1_000;
     private int _steps;
 
-    // Each joining message's answer, for a requirement that isn't kept on messages, so a family that joins again isn't
-    // walked twice.
-    private Dictionary<Message, LineAnswer>? _joins;
+    // Each joining message's answer, under the narrowing the walk reached it with, so a family that joins again isn't
+    // walked twice: for a requirement that isn't kept on messages, and for any under a narrowing, whose answers can't
+    // be kept on messages.
+    private Dictionary<JoinKey, LineAnswer>? _joins;
 
     // The credentials that met the requirement, one for each line, while Holders is asking.
     private List<Credential>? _holders;
@@ -67,7 +76,7 @@ internal sealed class PermissionLines(TrustStore? store, DateTime? now = null)
         _joins = null;
         _steps = 0;
         var answer = Line(message, requirement, 0);
-        Finish(message, requirement, answer);
+        Finish(message, requirement, null, answer);
         return answer.WhyNot;
     }
 
@@ -99,8 +108,10 @@ internal sealed class PermissionLines(TrustStore? store, DateTime? now = null)
     // One line, from a message up its single parents until an answer: one kept on a message, a verification that holds
     // the permission, a message with no parents, or a join, whose parents' lines are each walked in turn (the only
     // recursion, so a long family costs no stack). If the line fails, a verification on the way that doesn't hold the
-    // permission gives the reason, the nearest to the message first, as it says best what's wrong.
-    private LineAnswer Line(Message message, Requirement requirement, int joins)
+    // permission gives the reason, the nearest to the message first, as it says best what's wrong. Each message made by
+    // a module with @trust narrows the verifications above it: the narrowing a message is reached with is the ones
+    // below it.
+    private LineAnswer Line(Message message, Requirement requirement, int joins, Narrowing? narrowing = null)
     {
         string? nearest = null;
         var current = message;
@@ -109,7 +120,7 @@ internal sealed class PermissionLines(TrustStore? store, DateTime? now = null)
         {
             if (++_steps > MostSteps)
                 return new LineAnswer("This message's family is too large to check.", 0);
-            if (Known(current, requirement) is { } known)
+            if (Known(current, requirement, narrowing) is { } known)
             {
                 answer = known;
                 break;
@@ -117,21 +128,23 @@ internal sealed class PermissionLines(TrustStore? store, DateTime? now = null)
             string? here = null;
             if (current is VerifiedMessage { IsGenuine: true } verified && verified.IsStamped && Counts(verified, requirement))
             {
-                here = WhyNotHeld(verified, requirement.Permission.Name, requirement.Target, requirement.Permission.Authorities, requirement.Permission.Requires, [])
+                here = WhyNotHeld(verified, requirement.Permission.Name, requirement.Target, requirement.Permission.Authorities, requirement.Permission.Requires, [], narrowing)
                     ?? WhyNotProven(verified, requirement.Proofs);
                 if (here is null)
                 {
                     if (verified.Subject is Credential holder)
                         _holders?.Add(holder);
-                    answer = Finish(current, requirement, new LineAnswer(null, verified.ExpiresTimestamp));
+                    answer = Finish(current, requirement, narrowing, new LineAnswer(null, verified.ExpiresTimestamp));
                     break;
                 }
                 nearest ??= here;
             }
+            var above = requirement.Narrowed ? Narrowing.Past(current, narrowing) : null;
             var parents = current.Parents;
             if (parents.Count == 1)
             {
                 current = parents[0];
+                narrowing = above;
                 continue;
             }
             if (parents.Count == 0)
@@ -145,7 +158,7 @@ internal sealed class PermissionLines(TrustStore? store, DateTime? now = null)
             long until = 0;
             foreach (var parent in parents)
             {
-                var line = Line(parent, requirement, joins + 1);
+                var line = Line(parent, requirement, joins + 1, above);
                 if (line.WhyNot is { } not)
                 {
                     why = here ?? not;
@@ -153,7 +166,7 @@ internal sealed class PermissionLines(TrustStore? store, DateTime? now = null)
                 }
                 until = Earliest(until, line.Until);
             }
-            answer = Finish(current, requirement, new LineAnswer(why, why is null ? until : 0));
+            answer = Finish(current, requirement, narrowing, new LineAnswer(why, why is null ? until : 0));
             break;
         }
         return answer.WhyNot is not null && nearest is not null ? new LineAnswer(nearest, 0) : answer;
@@ -167,22 +180,27 @@ internal sealed class PermissionLines(TrustStore? store, DateTime? now = null)
         _ => false,
     };
 
-    // A message's answer, kept on it, or for a requirement that isn't kept, from this walk.
-    private LineAnswer? Known(Message message, Requirement requirement)
+    // A message's answer, as the walk reached it: kept on it, or found earlier in this walk. Under a narrowing, only this
+    // walk's answer for the same narrowing will do, or a no kept on the message, which no narrowing can turn into a
+    // yes; a yes kept on it may rest on what the narrowing takes away.
+    private LineAnswer? Known(Message message, Requirement requirement, Narrowing? narrowing)
     {
-        if (requirement.Kept)
-            return GateAnswers.Find(message, requirement);
-        return _joins is not null && _joins.TryGetValue(message, out var answer) ? answer : null;
+        if (_joins is not null && _joins.TryGetValue(new JoinKey(message, narrowing), out var walked))
+            return walked;
+        if (!requirement.Kept)
+            return null;
+        var kept = GateAnswers.Find(message, requirement);
+        return narrowing is null || kept is { WhyNot: not null } ? kept : null;
     }
 
-    // Keeps an answer on a message: the one the walk started from, a join, or a verification. For a requirement that
-    // isn't kept on messages, only joins are remembered, for this walk.
-    private LineAnswer Finish(Message message, Requirement requirement, LineAnswer answer)
+    // Keeps an answer: on the message, for a requirement that's kept on messages, and for a join, in this walk. Under a
+    // narrowing, only a yes is kept on the message, since it holds without the narrowing too; a no may not.
+    private LineAnswer Finish(Message message, Requirement requirement, Narrowing? narrowing, LineAnswer answer)
     {
-        if (requirement.Kept)
+        if (requirement.Kept && (narrowing is null || answer.WhyNot is null))
             GateAnswers.Add(message, requirement, answer);
-        else if (message.Parents.Count > 1)
-            (_joins ??= new(ReferenceEqualityComparer.Instance))[message] = answer;
+        if (message.Parents.Count > 1 && (!requirement.Kept || narrowing is not null))
+            (_joins ??= [])[new JoinKey(message, narrowing)] = answer;
         return answer;
     }
 
@@ -191,7 +209,8 @@ internal sealed class PermissionLines(TrustStore? store, DateTime? now = null)
 
     // Why a verification doesn't hold a permission (on target, if there is one), conferred by one of these authorities
     // (any, if none), with these requirements, or null if it does.
-    private string? WhyNotHeld(VerifiedMessage verified, PermissionName name, PermissionTarget? target, IReadOnlyList<string> authorities, IReadOnlyList<PermissionName> requires, HashSet<string> visiting)
+    // Past a narrowing (@trust), it holds only what each, from the verification down, lets the messages below hold.
+    private string? WhyNotHeld(VerifiedMessage verified, PermissionName name, PermissionTarget? target, IReadOnlyList<string> authorities, IReadOnlyList<PermissionName> requires, HashSet<string> visiting, Narrowing? narrowing)
     {
         string who;
         List<Conferred> held;
@@ -226,11 +245,16 @@ internal sealed class PermissionLines(TrustStore? store, DateTime? now = null)
             return "A verification that says it's of a credential isn't of one.";
         }
 
-        var matching = target is null
-            ? held.Where(h => h.Permission.Covers(name)).ToList()
-            : held.Where(h => Targets.Allows(h.Permission, name.Name, target)).ToList();
+        var matching = Matching(held, name, target);
         if (matching.Count == 0)
             return target is null ? $"{who} doesn't hold {name}." : $"{who} doesn't hold {name.Name} for {target}.";
+        for (var step = narrowing; step is not null; step = step.Below)
+        {
+            held = Narrowed(held, step.Trusted);
+            matching = Matching(held, name, target);
+            if (matching.Count == 0)
+                return $"{who} holds {name.Name}, but {step.Why}, so what's made from its messages {(target is null ? $"doesn't hold {name}" : $"can't choose {target} for {name.Name}")}{(step.ByDefault ? " unless its @trust lists it" : "")}.";
+        }
         if (authorities.Count > 0 && !matching.Any(h => h.Authority is { } by && authorities.Contains(by, StringComparer.Ordinal)))
         {
             if (pipeline is not null)
@@ -246,7 +270,7 @@ internal sealed class PermissionLines(TrustStore? store, DateTime? now = null)
         foreach (var required in requires)
         {
             var definition = store?.Permissions.Find(required.Name) ?? MeepPermissions.Definition(required.Name);
-            var why = WhyNotHeld(verified, required, null, definition?.Authorities ?? [], definition?.Requires ?? [], visiting);
+            var why = WhyNotHeld(verified, required, null, definition?.Authorities ?? [], definition?.Requires ?? [], visiting, narrowing);
             if (why is not null)
                 return $"{name} requires {required}: {why}";
         }
@@ -280,7 +304,77 @@ internal sealed class PermissionLines(TrustStore? store, DateTime? now = null)
         return held;
     }
 
+    // The permissions held that allow name, on target if there is one.
+    private static List<Conferred> Matching(List<Conferred> held, PermissionName name, PermissionTarget? target) => target is null
+        ? held.Where(h => h.Permission.Covers(name)).ToList()
+        : held.Where(h => Targets.Allows(h.Permission, name.Name, target)).ToList();
+
+    // What's held within a narrowing's list, each by the authority that conferred it, with the narrower scope where
+    // both name one, as #holds narrows a pipeline's credential (PipelineCredentials.Within).
+    private static List<Conferred> Narrowed(List<Conferred> held, IReadOnlyList<PermissionName> limit)
+    {
+        var kept = new List<Conferred>();
+        foreach (var conferred in held)
+        {
+            if (limit.Any(l => l.Covers(conferred.Permission)))
+            {
+                kept.Add(conferred);
+                continue;
+            }
+            foreach (var narrower in limit)
+            {
+                if (conferred.Permission.Covers(narrower))
+                    kept.Add(conferred with { Permission = narrower });
+            }
+        }
+        return kept;
+    }
+
     private sealed record Conferred(PermissionName Permission, string? Authority);
+
+    // A message reached under a narrowing, as a walk remembers joins.
+    private readonly record struct JoinKey(Message Message, Narrowing? Narrowing)
+    {
+        public bool Equals(JoinKey other) => ReferenceEquals(Message, other.Message) && Equals(Narrowing, other.Narrowing);
+
+        public override int GetHashCode() => HashCode.Combine(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(Message), Narrowing);
+    }
+}
+
+/// <summary>
+/// The narrowings (<c>@trust</c>) a walk up a line has passed: the highest first, nearest the verifications above it,
+/// then each below it. Two are equal if they list the same narrowings in the same order, so a walk that reaches a join
+/// again by another way, past the same modules, reuses its answer.
+/// </summary>
+/// <param name="By">The module whose messages it narrows.</param>
+/// <param name="Trusted">What they're trusted with of what was verified above them.</param>
+/// <param name="Below">The narrowings below it, or null.</param>
+internal sealed record Narrowing(ModuleInfo By, IReadOnlyList<PermissionName> Trusted, Narrowing? Below)
+{
+    /// <summary>The narrowings above <paramref name="message"/>: <paramref name="below"/>, and its own module's, if it has one.</summary>
+    public static Narrowing? Past(Message message, Narrowing? below) =>
+        message.EmittedBy is { Trust: { } trust } by ? new Narrowing(by, trust.Permissions, below) : below;
+
+    /// <summary>Whether it's the narrowing a module that brings in text from outside has without <c>@trust</c> (Q368).</summary>
+    public bool ByDefault => By.Trust is { ByDefault: true };
+
+    /// <summary>Why the module narrows, for a refusal: its <c>@trust</c>, or that it brings in text from outside.</summary>
+    public string Why => ByDefault ? $"{By} brings in text from outside" : $"{By} has @trust={Written(Trusted)}";
+
+    /// <summary>A list of permissions as <c>@trust</c> takes it: <c>none</c>, a name, or names in quotes.</summary>
+    public static string Written(IReadOnlyList<PermissionName> trusted) => trusted.Count switch
+    {
+        0 => "none",
+        1 => trusted[0].Scope is null ? trusted[0].ToString() : $"\"{trusted[0]}\"",
+        _ => $"\"{string.Join(' ', trusted)}\"",
+    };
+
+    /// <inheritdoc/>
+    public bool Equals(Narrowing? other) =>
+        other is not null && ReferenceEquals(By, other.By) && ReferenceEquals(Trusted, other.Trusted) && Equals(Below, other.Below);
+
+    /// <inheritdoc/>
+    public override int GetHashCode() => HashCode.Combine(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(By), Below);
 }
 
 /// <summary>
@@ -325,6 +419,26 @@ internal sealed class Requirement
     /// asked for many messages; false for one made for a single check.
     /// </summary>
     public bool Kept { get; init; }
+
+    /// <summary>
+    /// Whether a module's <c>@trust</c> narrows the verifications above the messages it makes, for this requirement:
+    /// true for a gate, and for a check on a target a message chose; false for a target the pipeline wrote in full, and
+    /// for <c>meep.scripts.run</c> (lineage-holds.md, Q372).
+    /// </summary>
+    public bool Narrowed { get; init; } = true;
+
+    /// <summary>This requirement, narrowed by <c>@trust</c> or not.</summary>
+    public Requirement Narrowing(bool narrowed) => narrowed == Narrowed ? this : new Requirement(this) { Narrowed = narrowed };
+
+    private Requirement(Requirement other)
+    {
+        Permission = other.Permission;
+        Target = other.Target;
+        Name = other.Name;
+        Problem = other.Problem;
+        Proofs = other.Proofs;
+        Kept = other.Kept;
+    }
 }
 
 /// <summary>A line's answer: why it doesn't carry a permission, or null if it does, and until when a yes holds.</summary>

@@ -172,12 +172,18 @@ public abstract class ModuleContext
     /// <param name="within">
     /// What the part of the module doing this may use, such as a script's <c>holds=</c>, which must allow it too; or null.
     /// </param>
+    /// <param name="writtenInFull">
+    /// Whether the pipeline wrote the path in full, so no message chose it, as <see cref="ComputedText.WrittenInFull"/>
+    /// says of the parameter it came from. Then a module's <c>@trust</c> above the message doesn't narrow the check, as it
+    /// would for a path the message chose (lineage-holds.md, Q372). False unless set, so a check that doesn't say is
+    /// narrowed.
+    /// </param>
     /// <exception cref="PermissionDeniedException">The message, or the pipeline, doesn't hold it for this file.</exception>
     /// <exception cref="FormatException"><paramref name="permission"/> isn't a permission's name.</exception>
-    public void DemandFile(string permission, Message? message, string path, Attenuation? within = null)
+    public void DemandFile(string permission, Message? message, string path, Attenuation? within = null, bool writtenInFull = false)
     {
         ArgumentNullException.ThrowIfNull(path);
-        var file = PermissionTarget.File(Path.GetFullPath(path));
+        var file = PermissionTarget.File(Path.GetFullPath(path)) with { WrittenInFull = writtenInFull };
         if ((WhyNotWithin(within, permission, file) ?? WhyNotHeld(permission, message, file)) is { } why)
             throw new PermissionDeniedException(PermissionName.Parse(permission), why);
     }
@@ -201,14 +207,19 @@ public abstract class ModuleContext
     /// What the part of the module doing this may use, such as a script's <c>holds=</c>, which must allow it too; or null.
     /// The connection may then reach only addresses both allow.
     /// </param>
+    /// <param name="writtenInFull">
+    /// Whether the pipeline wrote the host and port in full, so no message chose them, as
+    /// <see cref="ComputedText.HostWrittenInFull"/> says of the address. Then a module's <c>@trust</c> above the message
+    /// doesn't narrow the check (lineage-holds.md, Q372). False unless set, so a check that doesn't say is narrowed.
+    /// </param>
     /// <returns>The addresses the connection may reach: <see cref="NetworkReach.Any"/>, unless only a keyword scope allowed it.</returns>
     /// <exception cref="PermissionDeniedException">The message, or the pipeline, doesn't hold it for this endpoint.</exception>
     /// <exception cref="FormatException"><paramref name="permission"/> isn't a permission's name.</exception>
-    public NetworkReach DemandEndpoint(string permission, Message? message, string host, int port, Attenuation? within = null)
+    public NetworkReach DemandEndpoint(string permission, Message? message, string host, int port, Attenuation? within = null, bool writtenInFull = false)
     {
         ArgumentNullException.ThrowIfNull(host);
-        var endpoint = PermissionTarget.Endpoint(host, port);
-        var held = Reach(host, port, target => WhyNotHeld(permission, message, target));
+        var endpoint = PermissionTarget.Endpoint(host, port) with { WrittenInFull = writtenInFull };
+        var held = Reach(host, port, target => WhyNotHeld(permission, message, target with { WrittenInFull = writtenInFull }));
         var allowed = within is null ? NetworkReach.Any : Reach(host, port, target => WhyNotWithin(within, permission, target));
         var reach = held & allowed;
         if (reach != NetworkReach.None)

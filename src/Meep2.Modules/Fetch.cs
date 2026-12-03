@@ -18,6 +18,7 @@ namespace Meep2.Modules;
 /// over the size limit becomes an <see cref="ErrorMessage"/>. The body is read into memory.
 /// </remarks>
 [Verb("Fetch", Inflection = "HTTP")]
+[Untrusted]
 [ChecksPermission(MeepPermissions.NetworkSend, "the host and port it fetches from, and each redirect's")]
 [Emits(typeof(HttpResponse))]
 public sealed class HttpFetch(FetchParameters parameters) : AInflection<Message>, IChosenByParameters<FetchParameters>, ISendsTo
@@ -53,9 +54,10 @@ public sealed class HttpFetch(FetchParameters parameters) : AInflection<Message>
     /// <inheritdoc/>
     protected override async ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
     {
-        if (!TryAddress(message, context, out var url, out var uri))
+        if (AddressFor(message, context, out var uri) is not { } address)
             return;
-        var reach = context.DemandEndpoint(MeepPermissions.NetworkSend, message, uri!.IdnHost, uri.Port);
+        var url = address.Text;
+        var checkedAddress = CheckedAddress.Check(uri!, address.HostWrittenInFull, message, context);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(parameters.Timeout);
@@ -65,7 +67,7 @@ public sealed class HttpFetch(FetchParameters parameters) : AInflection<Message>
         var tally = endpoint is null ? Tally.None : context.Destination(endpoint);
         try
         {
-            var reached = await SendAsync(HttpMethod.Get, uri!, null, HttpCompletionOption.ResponseHeadersRead, context, message, reach, timeout.Token).ConfigureAwait(false);
+            var reached = await SendAsync(HttpMethod.Get, checkedAddress, null, HttpCompletionOption.ResponseHeadersRead, context, message, timeout.Token).ConfigureAwait(false);
             response = answer = reached.Response;
             tally = reached.Counted(endpoint, tally, context);
             tally.Count(sent: 1, received: 1);
@@ -109,24 +111,24 @@ public sealed class HttpFetch(FetchParameters parameters) : AInflection<Message>
         }
     }
 
-    // The address worked out for a message, if it's one on the web. False, having emitted why, if it isn't.
-    private bool TryAddress(Message message, ModuleContext context, out string url, out Uri? uri)
+    // The address worked out for a message, if it's one on the web. Null, having emitted why, if it isn't.
+    private MessageAddress? AddressFor(Message message, ModuleContext context, out Uri? uri)
     {
         uri = null;
+        MessageAddress address;
         try
         {
-            url = parameters.Url.Evaluate(message);
+            address = MessageAddress.For(parameters.Url, message);
         }
         catch (EvaluationException exception)
         {
-            url = "";
             context.EmitError(exception.Message, exception);
-            return false;
+            return null;
         }
-        if (Addresses.IsWeb(url, out uri))
-            return true;
-        context.EmitError($"Fetch.HTTP needs an http or https address, not {url}");
-        return false;
+        if (Addresses.IsWeb(address.Text, out uri))
+            return address;
+        context.EmitError($"Fetch.HTTP needs an http or https address, not {address.Text}");
+        return null;
     }
 
     /// <summary>The most redirects followed for one request, as <see cref="HttpClientHandler"/> follows by default.</summary>
@@ -137,20 +139,20 @@ public sealed class HttpFetch(FetchParameters parameters) : AInflection<Message>
     /// <see cref="HttpClient"/> would (Q217): to http or https, never from https to http, a POST becoming a GET after
     /// 301, 302 or 300, and anything but a HEAD after 303, and the body sent again after 307 or 308, unless it was
     /// streamed. A redirect to another host or port asks it whether it's Meep, and never gives it the origin. Each
-    /// redirect must lead somewhere <paramref name="message"/> may send to (<c>meep.network.send</c>), as the first
-    /// address must, which the caller checks before preparing a body.
+    /// redirect must lead somewhere <paramref name="message"/> may send to (<c>meep.network.send</c>,
+    /// <see cref="CheckedAddress.Redirected"/>), as the first address must, which the caller checks before preparing a body.
     /// </summary>
     /// <param name="method">GET or POST.</param>
-    /// <param name="uri">Where to.</param>
+    /// <param name="address">Where to, checked.</param>
     /// <param name="content">The body, or null; the caller disposes it.</param>
     /// <param name="completion">Whether to wait for the whole response, or only its headers.</param>
     /// <param name="context">The module sending it, for where it comes from.</param>
     /// <param name="message">The message it's sent for, whose credentials each redirect is checked against.</param>
-    /// <param name="reach">The addresses the first address may be at, as checking it said.</param>
     /// <param name="cancellationToken">Gives up.</param>
     /// <param name="sending">Told the bytes of a body each time one is sent, for counting.</param>
-    internal static async Task<Reached> SendAsync(HttpMethod method, Uri uri, HttpContent? content, HttpCompletionOption completion, ModuleContext context, Message message, NetworkReach reach, CancellationToken cancellationToken, Action<long>? sending = null)
+    internal static async Task<Reached> SendAsync(HttpMethod method, CheckedAddress address, HttpContent? content, HttpCompletionOption completion, ModuleContext context, Message message, CancellationToken cancellationToken, Action<long>? sending = null)
     {
+        var uri = address.Address;
         var first = Peers.EndpointOf(uri);
         var endpoint = first;
         for (var hop = 0; ; hop++)
@@ -158,7 +160,7 @@ public sealed class HttpFetch(FetchParameters parameters) : AInflection<Message>
             // Not disposed: that would dispose the body, which a 307 or 308 sends again. The caller disposes it.
             var request = new HttpRequestMessage(method, uri) { Content = content };
             var marked = MeepHosts.Mark(request.Headers, endpoint, uri, context, ask: endpoint != first);
-            var response = await ClientFor(reach).SendAsync(request, completion, cancellationToken).ConfigureAwait(false);
+            var response = await ClientFor(address.Reach).SendAsync(request, completion, cancellationToken).ConfigureAwait(false);
             if (content is not null && content is not StreamContent)
                 sending?.Invoke(content.Headers.ContentLength ?? 0);
             var id = MeepHosts.Answered(endpoint, response.Headers, marked);
@@ -171,7 +173,7 @@ public sealed class HttpFetch(FetchParameters parameters) : AInflection<Message>
                 content = null;
             }
             response.Dispose();
-            reach = context.DemandEndpoint(MeepPermissions.NetworkSend, message, next.IdnHost, next.Port);
+            address = address.Redirected(next, message, context);
             uri = next;
             endpoint = Peers.EndpointOf(next);
         }
@@ -389,7 +391,7 @@ public sealed class FileFetch(FetchParameters parameters) : AInflection<Message>
             context.EmitError(exception.Message, exception);
             return;
         }
-        var address = string.Concat(pieces.Select(piece => piece.Text));
+        var address = pieces.Joined();
         if (Addresses.FilePath(address) is null)
         {
             context.EmitError($"Fetch.File needs a file path or a file:// address, not {address}");
@@ -406,7 +408,7 @@ public sealed class FileFetch(FetchParameters parameters) : AInflection<Message>
             context.EmitError($"Fetch refused a path: {exception.Message}", exception);
             return;
         }
-        context.DemandFile(MeepPermissions.FilesRead, message, path);
+        context.DemandFile(MeepPermissions.FilesRead, message, path, writtenInFull: pieces.WrittenInFull());
         try
         {
             // Checked before opening, since opening a named pipe waits for a writer, and again once it's open, in case

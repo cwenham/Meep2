@@ -88,6 +88,22 @@ public sealed class RoleAttribute(VerbRole role) : Attribute
 }
 
 /// <summary>
+/// Declares that an inflection brings in text from outside the pipeline, written by people its author doesn't vouch
+/// for, as a web request, a fetched page or a server's reply are. What it makes, and everything made from that, is
+/// trusted with nothing of what was verified before it, the pipeline's own permissions included: it can trigger what
+/// the pipeline wrote in full, such as a <c>Save</c> to a file named in full, but can't choose a file, a host or a
+/// script's call, or pass a gate, unless the line's <c>@trust</c> lists what to trust it with, or is <c>@trust=all</c>
+/// (lineage-holds.md, Q368 and Q372). A credential verified below it, as by <c>Verify</c>, counts in full, so a person
+/// can vouch for the text again.
+/// </summary>
+/// <remarks>
+/// Put it on each inflection that brings text in, not on the verb: Fetch.HTTP has it and Fetch.File doesn't. It
+/// narrows what the inflection makes, errors included, and not the messages it passes on as they are.
+/// </remarks>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class UntrustedAttribute : Attribute;
+
+/// <summary>
 /// Marks the parameter written straight after the verb, without a name: the URL in <c>Fetch "https://…"</c>.
 /// A parameters record can have at most one.
 /// </summary>

@@ -16,7 +16,7 @@ namespace Meep2.Meeplang.Loading;
 internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnostics)
 {
     private static readonly string[] s_defaults = ["buffer", "expires", "on-error", "keep-finished", "script-timeout", "script-memory"];
-    private static readonly string[] s_modifiers = ["buffer", "bypass", "errors", "no-errors", "expires", "accept-expired", "on-error", "permission", "proof"];
+    private static readonly string[] s_modifiers = ["buffer", "bypass", "errors", "no-errors", "expires", "accept-expired", "on-error", "permission", "proof", "trust"];
 
     /// <summary>The pipeline's constants, included files' first, so the pipeline's own can't be redeclared by them unnoticed.</summary>
     public Dictionary<string, ConstantValue> Constants()
@@ -102,6 +102,18 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
             && node.Syntax.Modifiers.FirstOrDefault(m => m.Name == "proof") is { } proof)
         {
             diagnostics.Error($"@proof says how a gate's credentials must be proven, but {node.Syntax.Verb} isn't a gate: give it @permission too.", proof.Span);
+        }
+        if (options.Trust is not null && OnlyPassesOn(node)
+            && node.Syntax.Modifiers.FirstOrDefault(m => m.Name == "trust") is { } trust)
+        {
+            diagnostics.Error($"@trust narrows what the messages a module makes are trusted with, but {node.Syntax.Verb} only passes on the messages it receives, as they are, so it would narrow nothing. Put it on the module the text comes in by, such as the Listen or Fetch above.", trust.Span);
+        }
+        if (options.TrustAll && node.Syntax.Modifiers.LastOrDefault(m => m.Name == "trust") is { } all)
+        {
+            if (options.Trust is not null)
+                diagnostics.Error("@trust=all trusts what comes in with everything verified before, so it can't be written with other @trust too.", all.Span);
+            else if (!node.Untrusted)
+                diagnostics.Error($"@trust=all trusts what a verb that brings in text from outside makes, such as Listen's or Fetch.HTTP's, with what was verified before it, but {node.Syntax.Verb}'s messages are trusted with it already, so it would do nothing.", all.Span);
         }
         return WithHandlesType(options, node);
     }
@@ -230,6 +242,12 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
                 return Proofs(modifier) is { } proofs
                     ? options with { Proofs = [.. options.Proofs.Union(proofs)] }
                     : options;
+            case "trust":
+                if (WritesAll(modifier))
+                    return options with { TrustAll = true };
+                return Trust(modifier) is { } trusted
+                    ? options with { Trust = [.. (options.Trust ?? []).Union(trusted)] }
+                    : options;
             default:
                 diagnostics.Error($"There's no modifier called @{modifier.Name}." + Suggestions.For(modifier.Name, s_modifiers), modifier.Span);
                 return options;
@@ -256,6 +274,82 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
         diagnostics.Error(value is string other ? $"{other} isn't a permission's name. " + Needs : Needs, modifier.Value.Span);
         return null;
     }
+
+    /// <summary>What @trust takes, for its errors.</summary>
+    public const string TrustNeeds = "@trust needs the permissions the messages this module makes are trusted with, to choose a target or pass a gate, of what was verified before them: none, a permission's name, as in @trust=meep.files.read, names in quotes separated by spaces, each with a scope if it has one, as in @trust=\"meep.files.write:~/inbox/** ReadNotes\", or all.";
+
+    // @trust=all, written as a name or in quotes: what an inflection that brings in text from outside makes is trusted
+    // with everything (Q368).
+    private bool WritesAll(ModifierSyntax modifier) =>
+        modifier.Value is NameSyntax { Name: "all" } || (modifier.Value is not null && syntax.TextOf(modifier.Value.Span).Trim() == "\"all\"");
+
+    // @trust's permissions (lineage-holds.md, Q363): none, a name as written, or names in quotes or a constant,
+    // separated by spaces, each perhaps scoped; or null, having reported why.
+    private IReadOnlyList<PermissionName>? Trust(ModifierSyntax modifier)
+    {
+        if (modifier.Value is null)
+        {
+            diagnostics.Error(TrustNeeds, modifier.Span);
+            return null;
+        }
+        if (modifier.Value is NameSyntax { Name: "none" })
+            return [];
+        var written = syntax.TextOf(modifier.Value.Span);
+        string text;
+        if (PermissionName.TryParse(written, out _))
+        {
+            text = written;
+        }
+        else
+        {
+            if (!TryConstant(modifier.Value, diagnostics, out var value))
+                return null;
+            if (value is not string constant)
+            {
+                diagnostics.Error(TrustNeeds, modifier.Value.Span);
+                return null;
+            }
+            text = constant;
+        }
+        var words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (words is ["none"])
+            return [];
+        if (words.Length == 0)
+        {
+            diagnostics.Error(TrustNeeds, modifier.Value.Span);
+            return null;
+        }
+        var trusted = new List<PermissionName>();
+        foreach (var word in words)
+        {
+            if (word is "none" or "all")
+            {
+                diagnostics.Error($"@trust={word} can't list permissions too: write {word} on its own.", modifier.Value.Span);
+                return null;
+            }
+            if (!PermissionName.TryParse(word, out var permission))
+            {
+                diagnostics.Error($"{word} isn't a permission's name. " + TrustNeeds, modifier.Value.Span);
+                return null;
+            }
+            if (MeepPermissions.WhyNotKnown(permission.Name) is { } unknown)
+            {
+                diagnostics.Error(unknown, modifier.Value.Span);
+                return null;
+            }
+            if (!trusted.Contains(permission))
+                trusted.Add(permission);
+        }
+        return trusted;
+    }
+
+    // Whether every inflection the module could use only passes on what it receives, as it is, making nothing of its
+    // own, so @trust would narrow nothing (Q366): a passthrough or a module that emits its input, declaring nothing else.
+    private static bool OnlyPassesOn(LoadNode node) => Registrations(node).All(r => r.OnlyPassesOn);
+
+    // The inflections the module could use: those its parameters leave, once worked out, or else all of its verb's.
+    private static IEnumerable<ModuleRegistration> Registrations(LoadNode node) =>
+        node.Candidates.Count > 0 ? node.Candidates.Select(c => c.Registration) : node.Registrations;
 
     // @proof's kinds of proof (Q299): signed for any proof of possession, or request, connection or tls for one kind;
     // or null, having reported why.

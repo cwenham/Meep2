@@ -30,10 +30,13 @@ internal sealed class Gatekeeper(Func<PipelineOptions> options)
 
     /// <summary>
     /// What <paramref name="name"/> needs, as a gate asks it: the same object for every gate and message until the store
-    /// or the pipeline's options change, so answers can be kept on messages.
+    /// or the pipeline's options change, so answers can be kept on messages. It's narrowed by <c>@trust</c> unless
+    /// <paramref name="narrowed"/> is false, or it's <c>meep.scripts.run</c>: your script runs, and what it does with
+    /// the text is narrowed instead (lineage-holds.md, Q372).
     /// </summary>
-    public Requirement Resolve(PermissionName name, TrustStore? store, ProofSet proofs = default)
+    public Requirement Resolve(PermissionName name, TrustStore? store, ProofSet proofs = default, bool narrowed = true)
     {
+        narrowed = narrowed && name.Name != MeepPermissions.ScriptsRun;
         var generation = Volatile.Read(ref _generation);
         var unreadable = store is null && options().Trust?.CantBeRead == true;
         var resolved = _resolved;
@@ -42,22 +45,26 @@ internal sealed class Gatekeeper(Func<PipelineOptions> options)
             resolved = new Resolved(store, generation, Directives(options().Permissions), unreadable);
             _resolved = resolved;
         }
-        return resolved.ByName.GetOrAdd((name, proofs), static (key, r) => Make(key.Name, key.Proofs, r.Store, r.Directives, r.Unreadable), resolved);
+        return resolved.ByName.GetOrAdd((name, proofs, narrowed), static (key, r) => Make(key.Name, key.Proofs, r.Store, r.Directives, r.Unreadable).Narrowing(key.Narrowed), resolved);
     }
 
     /// <summary>
     /// What <paramref name="name"/> needs on <paramref name="target"/>, for one check in code
-    /// (<see cref="SDK.Modules.ModuleContext.Demand"/>). Its answers aren't kept, since each target is different.
+    /// (<see cref="SDK.Modules.ModuleContext.Demand"/>). Its answers aren't kept, since each target is different. A
+    /// target the pipeline wrote in full isn't narrowed by <c>@trust</c> (Q372).
     /// </summary>
     public Requirement Resolve(PermissionName name, PermissionTarget? target, TrustStore? store, ProofSet proofs = default)
     {
-        var basis = Resolve(name, store, proofs);
+        var basis = Resolve(name, store, proofs, Narrows(target));
         if (target is null || basis.Problem is not null)
             return basis;
         if (basis.Permission.Name.Scope is { } scope && !Targets.Matches(scope, target))
             return new Requirement(name, $"{target} is outside {basis.Permission.Name}, where {name.Name} counts in this pipeline.");
-        return new Requirement(basis.Permission, target) { Name = name, Proofs = proofs };
+        return new Requirement(basis.Permission, target) { Name = name, Proofs = proofs, Narrowed = basis.Narrowed };
     }
+
+    // Whether @trust narrows a check on a target: unless the pipeline wrote it in full, so no message chose it (Q372).
+    private static bool Narrows(PermissionTarget? target) => target is not { WrittenInFull: true };
 
     /// <summary>
     /// Why <paramref name="message"/> doesn't hold <paramref name="name"/> on <paramref name="target"/>, or null if it
@@ -72,7 +79,7 @@ internal sealed class Gatekeeper(Func<PipelineOptions> options)
         if (target is LazyFile file && options().MeepFolder is { } meepFolder && MeepsOwn(file, meepFolder) is { } own)
             return own;
         var store = Store;
-        var basis = Resolve(name, store, proofs);
+        var basis = Resolve(name, store, proofs, Narrows(target));
         if (basis.Problem is { } problem)
             return problem;
         if (target is not null && basis.Permission.Name.Scope is { } scope && !Targets.Matches(scope, target))
@@ -195,7 +202,7 @@ internal sealed class Gatekeeper(Func<PipelineOptions> options)
 
         public Dictionary<string, Permission> Directives => directives;
 
-        public ConcurrentDictionary<(PermissionName Name, ProofSet Proofs), Requirement> ByName { get; } = new();
+        public ConcurrentDictionary<(PermissionName Name, ProofSet Proofs, bool Narrowed), Requirement> ByName { get; } = new();
     }
 }
 

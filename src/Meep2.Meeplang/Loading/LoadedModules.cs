@@ -43,4 +43,12 @@ internal sealed record LoadedModule(
     /// (<see cref="ModuleRegistration.RequiredPermissions"/>). Empty for a module that isn't gated.
     /// </summary>
     public IReadOnlyList<SDK.Security.PermissionName> Permissions { get; init; } = [];
+
+    /// <summary>
+    /// What the messages it makes are trusted with of what was verified before them (<c>@trust</c>), or null if it
+    /// doesn't narrow it; empty for <c>@trust=none</c>, and for a verb that brings in text from outside, such as Listen, whose line
+    /// doesn't say otherwise (Q368). Where its inflections differ, as a Fetch that may fetch a file or a web page, the
+    /// narrowest.
+    /// </summary>
+    public IReadOnlyList<SDK.Security.PermissionName>? Trust { get; init; }
 }

@@ -51,6 +51,12 @@ internal record PermissionTarget(PermissionTargetKind Kind, string Text)
     /// <summary>Anything else, matched as written.</summary>
     public static PermissionTarget Of(string text) => new(PermissionTargetKind.Text, text);
 
+    /// <summary>
+    /// Whether the pipeline wrote the target in full, so no message chose it. A check on such a target isn't narrowed
+    /// by <c>@trust</c>: the message triggers what the pipeline names, but doesn't choose it (lineage-holds.md, Q372).
+    /// </summary>
+    public bool WrittenInFull { get; init; }
+
     /// <summary>The target as written.</summary>
     public sealed override string ToString() => Text;
 }

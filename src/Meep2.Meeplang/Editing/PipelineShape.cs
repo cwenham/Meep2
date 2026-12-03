@@ -33,6 +33,7 @@ public sealed record PipelineShape(PipelineSyntax Syntax, PipelineSyntax Expande
             Under = KeyOf(Under(loaded.Expanded.Modules, m.Syntax)),
             CopyOf = KeyOf(m.Syntax.CopyOf),
             Permissions = m.Permissions,
+            Trust = m.Trust,
         }).ToList();
 
         var links = new List<LinkShape>();
@@ -94,6 +95,14 @@ public sealed record ModuleShape(string Key, ModuleInfo Info, ModuleSyntax Synta
     /// <c>@permission</c> modifiers, then what its verb requires. Empty if it isn't gated.
     /// </summary>
     public IReadOnlyList<SDK.Security.PermissionName> Permissions { get; init; } = [];
+
+    /// <summary>
+    /// What the messages it makes are trusted with of what was verified before them (<c>@trust</c>), or null if it
+    /// doesn't narrow it; empty for <c>@trust=none</c>, and for a verb that brings in text from outside, such as Listen, whose line
+    /// doesn't say otherwise (Q368). Where its inflections differ, as a Fetch that may fetch a file or a web page, the
+    /// narrowest.
+    /// </summary>
+    public IReadOnlyList<SDK.Security.PermissionName>? Trust { get; init; }
 }
 
 /// <summary>A link: everything one module emits goes to another.</summary>

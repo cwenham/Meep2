@@ -20,4 +20,10 @@ public sealed record VerbInflection(string Name, Func<AInflection> Create, Func<
     /// took them (<see cref="IReconfigurable{TParameters}"/>). Null if it can't take new parameters.
     /// </summary>
     public Func<AModule, object?, object?, bool>? Reconfigure { get; init; }
+
+    /// <summary>
+    /// Whether it brings in text from outside the pipeline (<see cref="UntrustedAttribute"/>), so what it makes is
+    /// trusted with nothing verified before it unless <see cref="NodeOptions.Trust"/> or <see cref="NodeOptions.TrustAll"/> says otherwise.
+    /// </summary>
+    public bool Untrusted { get; init; }
 }

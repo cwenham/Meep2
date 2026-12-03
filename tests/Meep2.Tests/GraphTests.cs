@@ -124,6 +124,51 @@ public class GraphTests
     }
 
     [Test]
+    public async Task A_module_with_trust_says_what_its_messages_are_trusted_with_so_a_drawing_can_mark_where_text_comes_in()
+    {
+        using var folder = new TemporaryFolder();
+        var file = folder.Write("narrowed.meep", """
+            Interval 10ms count=1 @trust=none
+                Fetch "https://example.com/" @trust="meep.files.write:~/inbox/** ReadNotes"
+                    WriteLine "{msg}"
+            """);
+
+        var graph = await GraphOf(file);
+
+        await Assert.That(graph.Modules[0].Trust!).IsEmpty();
+        await Assert.That(graph.Modules[1].Trust!).IsEquivalentTo(["meep.files.write:~/inbox/**", "ReadNotes"]);
+        await Assert.That(graph.Modules[2].Trust).IsNull();
+    }
+
+    [Test]
+    public async Task A_verb_that_brings_in_text_from_outside_is_trusted_with_nothing_unless_its_line_says_so()
+    {
+        using var folder = new TemporaryFolder();
+        var file = folder.Write("outside.meep", """
+            Listen "http://127.0.0.1:1/a/"
+                Send text="hi"
+            Listen "http://127.0.0.1:1/b/" @trust=all
+                Send text="hi"
+            Listen "http://127.0.0.1:1/c/" @trust=meep.files.read
+                Send text="hi"
+            Interval 10ms count=1
+                Fetch "{msg}"
+                Fetch "/tmp/meep-trust-test.txt"
+            """);
+
+        var graph = await GraphOf(file);
+        GraphModule Module(string verb, int nth) => graph.Modules.Where(m => m.Verb == verb).ElementAt(nth);
+
+        await Assert.That(Module("Listen", 0).Trust!).IsEmpty();
+        await Assert.That(Module("Listen", 1).Trust).IsNull();
+        await Assert.That(Module("Listen", 2).Trust!).IsEquivalentTo(["meep.files.read"]);
+        await Assert.That(Module("Send", 0).Trust).IsNull();
+        // A Fetch that may fetch a web page or read a file shows the narrower; one that can only read a file, none.
+        await Assert.That(Module("Fetch", 0).Trust!).IsEmpty();
+        await Assert.That(Module("Fetch", 1).Trust).IsNull();
+    }
+
+    [Test]
     public async Task A_module_from_a_template_in_an_included_file_says_where_it_came_from()
     {
         using var folder = new TemporaryFolder();

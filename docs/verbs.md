@@ -142,6 +142,7 @@ Runs a script for each message, sandboxed, and emits what it returns: the messag
 - Positional: `script`: a script on one line (`lua'…'`), one under it (`script = lua:`, its lines indented or between ```` ``` ```` lines), or a named one (`Fahrenheit`, `Conversions.Fahrenheit`).
 - Parameters for the script, on Run's line: `holds` (Meep's permissions a script written there may use, as `#holds` lists them; a named script has its own), `timeout` (default the pipeline's `script-timeout`, 1 s) and `memory` (bytes, default the pipeline's `script-memory`, 16 MB).
 - Needs: `meep.scripts.run` for the script's language, for each message and for the pipeline, to start; and any `@permission` and `@proof` a named script has.
+- A script whose `holds=` lists `meep.network.send` may return a page it fetched, so it brings in text from outside: what Run makes from it is trusted with nothing verified before it unless Run's line says `@trust` (see "Text from outside" under Permissions).
 - Example:
   ```
   Run lua'return msg.size / 1024'
@@ -301,6 +302,7 @@ Listen "http://0.0.0.0:8082/revoke/" signature=required
 ```
 
 - Anyone who can reach these ports can try, but only a signed request from a credential the store trusts gets past `Verify`, and only one holding the right permission gets past each gate. A refusal, or anything else that goes wrong, is answered with 403 and the reason. `Authorise` and `Revoke` also need the administrator's credential proven, not only presented, and take the credential and grant from the body, which the signature covers.
+- A request is text from outside, so it's trusted with none of the pipeline's own permissions (see [Text from outside](#meeps-own-permissions)). It can't choose which file the `Fetch` reads, but the pipeline names that file in full, so the request only triggers the read, once `ReadNotes` lets it through.
 - Each `Send` answers what reaches it: the note's text, the grant (as `meep-grant-v02 …`), or "Revoked.". Errors from `Parse` pass `Authorise` and `Revoke` by, since those take only typed messages, and reach the `Send`.
 - The administrator can grant `ReadNotes` because their own credential holds it. To let them grant anything, give them `AuthoriseAny` instead.
 - A grant lasts 90 days here. Revoking it takes effect at the next gate, even for a request already under way.
@@ -327,6 +329,7 @@ Listen "http://0.0.0.0:8080/notes/" signature=required
 - On a source, `@permission` means the pipeline's own credential must hold the permission for the source to start. It holds only Meep's own permissions, so a source gated on any other stops its pipeline starting: gate the module under it instead.
 - A credential revoked after it was verified is refused at the next gate, which looks again whenever the trust store has changed since.
 - A gate's answer is kept on the message, so later gates needing the same permission, for it or the messages made from it, don't walk its family again.
+- A line that passes a module with `@trust` passes a gate only on what that `@trust` lists, of what was verified above that module: see [Text from outside](#meeps-own-permissions).
 
 A pipeline can narrow a definition for its own gates and `Verify`s with a `#permission` line at the top, before its modules, written as in `permissions.meep`: a narrower scope, only some of the authorities, or more requirements. It can't widen one; a gate that needs a permission a pipeline widens refuses every message, saying how.
 
@@ -369,6 +372,41 @@ The owner's and a signer's hold every `meep.files.*`, `meep.network.*` and `meep
 ```
 #holds meep.files.read "meep.files.write:~/notes/**" meep.network.send:api.example.com:443
 ```
+
+**Text from outside: `@trust`.** `#holds` narrows what the whole pipeline holds. `@trust` narrows what the messages one module makes, and everything made from them, are trusted with of what was verified before them, so text you don't vouch for, such as a request from the network, a web page or a model's reply, can't steer your permissions.
+
+Text from outside is dangerous when it chooses what Meep touches: a file, a host, a script's call. When it only triggers what you wrote, it can't do much harm. So a message that isn't trusted with a permission:
+
+- **can't choose a target for it:** a file named through a `{msg…}` hole, an address worked out from the message, or anything a script reaches with `meep.read` or `meep.fetch`, since a script's arguments can come from the text;
+- **can't pass a gate on it,** since a gate asks who vouches for the message;
+- **can trigger a target the pipeline names in full,** such as `Save "~/requests.log"` or `Fetch "https://api.example.com/data"`. The pipeline's own credential, as `#holds` narrows it, vouches for those, as it would without `@trust`. An address counts as named in full when its host and port are, so `Fetch "https://api.example.com/search?q={msg.Query['q']}"` is one: the request chooses what to ask, not where;
+- **can run a script.** `meep.scripts.run` isn't narrowed, but what the script does, and what it returns, are.
+
+Verbs that bring in text from outside do it without being asked: what each `Listen` makes, what `Fetch` gets from the web, and the replies `Send` gets over HTTP, WebSockets and TCP are trusted with nothing verified before them, the pipeline's own permissions included. `@trust` on their line lists what to trust them with, and `@trust=all` trusts them with everything. On any other module, `@trust` narrows what it makes in the same way, for text that comes in by some other road, such as a file someone else writes. It takes `none`, `all`, a permission's name, or names in quotes separated by spaces, each with a scope if it has one; written more than once, the lists add up.
+
+```
+Listen "http://0.0.0.0:8080/notes/" signature=required
+    Fetch "https://{msg.Query['host']}/feed"       // refused: the request chose the host
+    Save "~/requests.log"                          // saved: the request triggers it, but didn't choose the file
+    Verify from=msg.Headers["Meep-Credential"]
+        Fetch "~/notes/{msg.Query['name']}.txt"    // only for a credential that holds meep.files.read on ~/notes
+            Send error-status=403 error-reply="{msg.Error}"
+
+Listen "http://127.0.0.1:8081/inbox/" @trust="meep.files.write:~/inbox/**"
+    Save "~/inbox/{msg.Query['name']}.txt"         // the request may choose a file in ~/inbox, and nowhere else
+        Send text="Saved."
+```
+
+- **What brings in text from outside:** each `Listen`, `Fetch.HTTP`, the replies of `Send.HTTP`, `Send.WebSocket` and `Send.TCP`, and a `Run` whose script may fetch: its `holds=`, or a named script's, lists `meep.network.send`. Not `Read` or `Fetch.File`, whose files are on your machine, nor a script that can't fetch, whose results are made from its message: write `@trust=none` on a `Read` of a folder others write to. Their errors are narrowed too, since an error can quote what came in. `meep lsp` says which verbs do it when you hover over one, and a plugin's verb declares it with `[Untrusted]`.
+- **Answering needs no permission,** so a `Listen` whose requests are only answered, by `Send` under it, needs no `@trust`, and neither does one whose requests go through `Verify` to a credential that holds what's needed.
+- **A redirect** to the same host and port needs nothing more, and an upgrade from `http://` to `https://` on the same host, from port 80 to 443, is the same target, checked for its new port as the first address was. One anywhere else was chosen by what came back, so it's checked as the message's own choice would be.
+- **It narrows every permission,** Meep's own and those people define. A credential verified above the module, before the text came in, doesn't vouch for what's made from the text.
+- **A verification below it isn't narrowed.** A credential verified after the text, by `Verify` under the module, holds what it holds, so a person can vouch for the text again, up to what their own credential holds. Issue one with Meep's permissions as with any other, as in `meep trust issue alice.pub --permission "meep.files.read:~/notes/**"`.
+- **A message joined from several lines,** by `Batch` or `Zip`, is trusted with a permission only if every line is, so one narrowed line is enough to keep it from the joined message.
+- **The module's own work isn't narrowed,** only what it makes: the `Listen` above still binds, and a `Fetch` with `@trust` still fetches with what its input holds. To limit what a module does, narrow the module above it, or gate it.
+- **Each message keeps the narrowing in force when it was made,** so a live change to `@trust` applies to messages made after it.
+- **It's an error on a module that only passes on what it receives,** such as `Where`, `Tap`, `WriteLine` or `Save`, since those messages keep the module that made them. Put it on the module the text comes in by. A verb that makes messages of its own as well, such as `Run`, takes it. `@trust=all` is an error on a verb that doesn't bring in text from outside, since it would do nothing there.
+- **A refusal says where the permission was dropped,** as in "This pipeline's own credential, the owner's (alice), holds meep.network.send, but Listen #1 brings in text from outside, so what's made from its messages can't choose example.com:443 for meep.network.send unless its @trust lists it." At a gate it says "doesn't hold ReadNotes" instead, and for a `@trust` the line wrote, "but Listen #1 has @trust=none". The graph lists each module's `trust`, so a drawing can mark where text from outside comes in, and `meep lsp` describes `@trust` when you hover over it.
 
 **Scopes.** A file scope is matched against the path's real form: whole, with symbolic links and `..` followed, and in the case it has on disk, so `~/Notes/a.md` matches `~/notes/**` on a Mac's disk, and a link inside `~/notes` that leads elsewhere doesn't. The scope's fixed start, up to its first wildcard, is read the same way, so `/tmp/**` on a Mac means `/private/tmp/**`. A network scope is a host and port, as in `*.example.com:443`; without a port, as in `meep.network.send:*.example.com`, any port. The host is matched as the address writes it, in lower case and its ASCII form, not the addresses it resolves to, so `localhost` and `127.0.0.1` are different. Listening on every network is written `0.0.0.0` or `[::]`, and `*:8080` matches any host on that port.
 

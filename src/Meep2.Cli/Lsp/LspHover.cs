@@ -21,6 +21,8 @@ internal sealed class LspHover(LspWorkspace workspace)
             return Markdown(Proof);
         if (word is "holds" && at > 0 && document.Text.Split('\n')[lineNumber][at - 1] == '#')
             return Markdown(Holds);
+        if (word is "trust" && at > 0 && document.Text.Split('\n')[lineNumber][at - 1] == '@')
+            return Markdown(ModuleTrust);
         if (word is null || !workspace.RegistryFor(parameters).TryGetVerb(word, out var inflections))
             return null;
         var markdown = new StringBuilder($"**{word}** ({inflections[0].Role.ToString().ToLowerInvariant()})");
@@ -35,6 +37,8 @@ internal sealed class LspHover(LspWorkspace workspace)
                 markdown.Append($"\n\nAlways needs {string.Join(" and ", inflection.Requires.Select(p => $"`{p}`"))}, which a pipeline can't remove.");
             if (inflection.Checks.Count > 0)
                 markdown.Append($"\n\nChecks {string.Join("; ", inflection.Checks)}.");
+            if (inflection.Untrusted)
+                markdown.Append("\n\nBrings in text from outside: what it makes can trigger what the pipeline names in full, but can't choose a file, a host or a script's call, or pass a gate, unless `@trust` lists what to trust it with.");
             foreach (var parameter in inflection.Parameters)
                 AppendParameter(markdown, parameter);
         }
@@ -58,6 +62,18 @@ internal sealed class LspHover(LspWorkspace workspace)
         "`meep.files.*`, `meep.network.*` and `meep.scripts.run` permission if it's yours or signed by a key you trust, and " +
         "none if nobody vouches for it; `#holds` keeps only what it lists, with scopes as narrow as you like. Every message " +
         "its sources emit holds what the pipeline does.";
+
+    private const string ModuleTrust =
+        "**@trust** (modifier): what the messages this module makes, and everything made from them, are trusted with of " +
+        "what was verified before them, for text from outside that shouldn't steer your permissions: `@trust=none`, a " +
+        "permission's name, or names in quotes separated by spaces, each with a scope if it has one, as in " +
+        "`@trust=\"meep.files.write:~/inbox/** ReadNotes\"`. Trusted with a permission, a message may choose a target for " +
+        "it, such as the file a `{msg…}` hole names or the address a script fetches, and pass a gate on it. A target the " +
+        "pipeline names in full, such as `Save \"~/requests.log\"`, needs only that the pipeline holds it, so text from outside " +
+        "can trigger it. A credential verified below it, as by `Verify`, isn't narrowed, so it can vouch for them again, " +
+        "up to what it holds itself. Verbs that bring in text from outside, such as `Listen`, `Fetch` from the web and the " +
+        "replies `Send` gets, are trusted with nothing by default: `@trust` lists what to trust them with, and " +
+        "`@trust=all` trusts them with everything.";
 
     // What @permission does, and the gate on this line: its @permission names and what its verb always needs.
     private static string Gate(string line, ModuleRegistry registry)
