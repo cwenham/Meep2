@@ -10,6 +10,7 @@ using Meep2.Plugins;
 using Meep2.Runtime;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
+using Meep2.SDK.Security;
 
 namespace Meep2.Benchmarks;
 
@@ -69,7 +70,7 @@ internal static class FamCost
     private static async Task<Keeper> RunFanOutAsync(string file, Keep keep)
     {
         var keeper = new Keeper(keep);
-        var builder = new PipelineBuilder("fam", new PipelineOptions { BufferSize = Records * 2 });
+        var builder = new PipelineBuilder("fam", new PipelineOptions { BufferSize = Records * 2, Credential = PipelineCredential.Owner("a benchmark built it") });
         var tick = builder.AddSource(() => new OneTick(), name: "Tick");
         var fetch = builder.Add(() => new FileFetch(new FetchParameters { Url = Computed<string>.Constant(file), MaxSize = FileBytes * 2 }), name: "Fetch");
         var split = builder.Add(() => new Split(), name: "Split");
@@ -77,7 +78,7 @@ internal static class FamCost
         await using (var pipeline = builder.Build())
             await pipeline.RunAsync();
         if (keeper.Seen != Records)
-            throw new InvalidOperationException($"Only {keeper.Seen} of {Records} records arrived.");
+            throw new InvalidOperationException($"Only {keeper.Seen} of {Records} records arrived{keeper.Stray switch { ErrorMessage error => $": Fetch failed: {error.Error.TrimEnd('.')}", { } other => $", and a {other.GetType().Name}", null => "" }}.");
         return keeper;
     }
 
@@ -267,9 +268,14 @@ internal static class FamCost
 
         public int Seen { get; private set; }
 
+        /// <summary>The first message that wasn't a record, such as Fetch's error, to say why records didn't come.</summary>
+        public Message? Stray { get; private set; }
+
         protected override ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
         {
             Seen++;
+            if (message is not Record)
+                Stray ??= message;
             switch (keep)
             {
                 case Keep.All:
