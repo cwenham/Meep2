@@ -14,6 +14,8 @@ internal sealed class LspHover(LspWorkspace workspace)
             return null;
         var lineNumber = parameters["position"]!["line"]!.GetValue<int>();
         var character = parameters["position"]!["character"]!.GetValue<int>();
+        if (Templates(document, lineNumber, character, workspace.RegistryFor(parameters)) is { } templates)
+            return Markdown(templates);
         var word = WordAt(document.Text, lineNumber, character, out var at);
         if (word is "permission" && at > 0 && document.Text.Split('\n')[lineNumber][at - 1] == '@')
             return Markdown(Gate(document.Text.Split('\n')[lineNumber], workspace.RegistryFor(parameters)));
@@ -43,6 +45,23 @@ internal sealed class LspHover(LspWorkspace workspace)
                 AppendParameter(markdown, parameter);
         }
         return Markdown(markdown.ToString());
+    }
+
+    // On a template's name with holes, as Render "mail/{msg.Kind}.html.liquid", the templates it can reach (Q405).
+    private static string? Templates(LspDocument document, int lineNumber, int character, ModuleRegistry registry)
+    {
+        var lines = document.Text.Split('\n');
+        if (lineNumber >= lines.Length || LspCompletion.TemplateName(lines[lineNumber].TrimEnd('\r'), registry) is not { } name)
+            return null;
+        if (character < name.Start || character > name.Start + name.Text.Length || !name.Text.Contains('{', StringComparison.Ordinal))
+            return null;
+        var parts = LspCompletion.PartsOf(name.Text);
+        var folder = Path.GetDirectoryName(Path.GetFullPath(document.Path)) ?? ".";
+        var reachable = TemplateNames.Reachable(parts, TemplateNames.Under(folder));
+        var written = TemplateNames.Written(parts);
+        return reachable.Count == 0
+            ? $"`{written}` matches no template under {folder}."
+            : $"`{written}` can render:\n\n{string.Join("\n", reachable.Select(t => $"- `{t}`"))}";
     }
 
     private static JsonObject Markdown(string text) =>

@@ -10,6 +10,7 @@
     <EmbeddedResource Include="Lua\Sandbox.lua" LogicalName="Meep2.Scripting.Lua.Sandbox.lua" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="Fluid.Core" />
     <PackageReference Include="KeraLua" />
   </ItemGroup>
   <ItemGroup>

@@ -82,7 +82,13 @@ internal sealed class FileRun(CommandContext context, string file, bool watch, s
         if (watch && _watcher is null && built.Live is { } live)
         {
             var path = Path.GetFullPath(file);
-            _watcher = new PipelineWatcher(path, built.Pipeline.Name, token => Reloading.ReloadAsync(live, path, _registry, context.Plugins, token), Log, () => live.Syntax.Included.Select(i => i.Source.Path));
+            _watcher = new PipelineWatcher(
+                path,
+                built.Pipeline.Name,
+                token => Reloading.ReloadAsync(live, path, _registry, context.Plugins, token),
+                Log,
+                () => [.. live.Syntax.Included.Select(i => i.Source.Path), .. live.Templates.Files],
+                () => live.Templates.Folders);
             Log($"Watching {path} for changes.");
         }
     }

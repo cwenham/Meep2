@@ -8,6 +8,7 @@
     <!-- For Ed25519, the key type most SSH keys use, which .NET doesn't have (Q101). -->
     <PackageVersion Include="BouncyCastle.Cryptography" Version="2.7.0" />
     <!-- Lua 5.4 for embedded scripts, with its native library for each platform (scripts.md). MIT, as Lua is. -->
+    <PackageVersion Include="Fluid.Core" Version="3.0.1" />
     <PackageVersion Include="KeraLua" Version="1.4.11" />
     <PackageVersion Include="LibGit2Sharp" Version="0.32.0" />
     <PackageVersion Include="NuGet.Protocol" Version="7.9.0" />

@@ -19,6 +19,16 @@ Found while testing the examples for `docs/tutorial.md`, 3 December 2026. The tu
 - **A format doesn't apply to a number from JSON.** `{msg:N0}` on the `JsonMessage` from `Extract "$.stargazers_count"` gives `18480`, not `18,480`: JSON values are written as their value and the format is ignored. Apply the format to JSON numbers, dates and the like, as to .NET values.
 - **A missing file is reported three times.** `Read` of a file that isn't there throws, so the source is restarted (`restart after 100ms up to 3 times`) and the same "Could not find file" error comes three times before "Gave up on Read". Count a missing or unreadable file as one failure that ends the source, and keep restarts for failures that may pass.
 
+## Templates
+
+From building `Render` (`docs/Design/Chat/render.md`), 4 December 2026.
+
+- **Pin templates (Q407).** Template files are covered only by ownership: for a pipeline you vouch for, each must be yours alone, as an `#include`d file must. They aren't pinned, since you'll want to tweak them often without pinning again. Revisit once templates are in use: `meep pin` could hash each template a `Render` line can reach into the pipeline's pin, and parse each as it does, refusing one changed since.
+- **Templates for a pipeline from a URL or Git (Q408).** The answer was to fetch them from the same place, at load. Not built yet: such a pipeline can only use templates written on its lines. Git can list the folder at the pipeline's commit, so names with holes would work there; a URL can't be listed, so it could only name templates in full, and each would need a signature or a pin, as an include from a URL does. The URL fetch would have to happen before binding, as `FetchedIncludes` does for includes.
+- **Named templates.** `script Header liquid` is refused for now. Named templates, in the pipeline or a library, would let partials be shared without files.
+- **The language server and template files.** It completes template names, reports a missing or broken template from the loader, and lists what a name with holes can reach on hover. It doesn't yet notice a template file changing on disk (`workspace/didChangeWatchedFiles`), so its diagnostics catch up only when the pipeline is edited, and it doesn't complete `msg` and `fam` members inside a `.liquid` file.
+- **Handlebars and Mustache (Q391).** Through Handlebars.Net, when someone asks, with only its built-in helpers.
+
 ## Pipeline state
 
 - **Expect's memory, and saving it (Q379, Q384, Q387 in `expect.md`).** Expect remembers the last message for each key it watches, so a `Missing` can descend from it, and that message holds its ancestors in memory too: for an HTTP request, its body and everything it came from. With 10,000 keys (the default `key-limit`) of large requests, that adds up, and it isn't counted anywhere. Nothing is saved either, so a restart forgets every learned key. Come back to both when we work out how to manage and share pipeline state: perhaps keeping a message's lineage without its content, counting what a module holds, and saving keys with a lineage that's marked as lost in a restart. Raised 3 December 2026.

@@ -20,6 +20,8 @@ internal sealed class LspCompletion(LspWorkspace workspace)
             return new JsonObject { ["isIncomplete"] = false, ["items"] = new JsonArray() }; // Lua's, not Meeplang's
         var (line, word) = LineBefore(parameters);
         var registry = workspace.RegistryFor(parameters);
+        if (TemplateName(line, registry) is { } template && template.Start + template.Text.Length == line.Length && workspace.Of(parameters) is { } document)
+            return CompleteTemplates(parameters, template.Start, document.Path);
         if (BookValue(line, registry) is { } quote)
             return CompleteBooks(parameters, quote, registry);
         IEnumerable<(string Label, int Kind, string? Detail)> items;
@@ -56,6 +58,67 @@ internal sealed class LspCompletion(LspWorkspace workspace)
             .Any(p => p.IsDefined(typeof(PositionalAttribute), false) && p.PropertyType == typeof(Book)) == true) == true;
         return takesBook ? match.Groups["name"].Index : null;
     }
+
+    /// <summary>
+    /// The template's name being written on a line, where its verb takes a template, as <c>Render "mail/</c>: where the
+    /// name starts and what's written of it, to the end of the line or its closing quote. Null on any other line.
+    /// </summary>
+    public static (int Start, string Text)? TemplateName(string line, ModuleRegistry registry)
+    {
+        var match = s_templateValue.Match(line);
+        if (!match.Success || !registry.TryGetVerb(match.Groups["verb"].Value, out var inflections))
+            return null;
+        var takesTemplate = inflections.Any(r => r.ParametersType?.GetProperties()
+            .Any(p => p.IsDefined(typeof(PositionalAttribute), false) && p.PropertyType == typeof(Template)) == true);
+        return takesTemplate ? (match.Groups["name"].Index, match.Groups["name"].Value) : null;
+    }
+
+    /// <summary>A template's name as written, in parts: text, and a hole for each <c>{…}</c>.</summary>
+    public static IReadOnlyList<Meep2.Meeplang.Syntax.TemplatePart> PartsOf(string written)
+    {
+        List<Meep2.Meeplang.Syntax.TemplatePart> parts = [];
+        var at = 0;
+        foreach (System.Text.RegularExpressions.Match hole in s_hole.Matches(written))
+        {
+            if (hole.Index > at)
+                parts.Add(new Meep2.Meeplang.Syntax.TextPart(written[at..hole.Index]));
+            parts.Add(new Meep2.Meeplang.Syntax.HolePart(new Meep2.Meeplang.Syntax.LiteralSyntax(null, default), null));
+            at = hole.Index + hole.Length;
+        }
+        if (at < written.Length)
+            parts.Add(new Meep2.Meeplang.Syntax.TextPart(written[at..]));
+        return parts;
+    }
+
+    // The template files under the pipeline's folder, each replacing what's been typed of the name so far.
+    private static JsonObject CompleteTemplates(JsonNode parameters, int start, string path)
+    {
+        var line = parameters["position"]!["line"]!.GetValue<int>();
+        var character = parameters["position"]!["character"]!.GetValue<int>();
+        var range = new JsonObject
+        {
+            ["start"] = new JsonObject { ["line"] = line, ["character"] = start },
+            ["end"] = new JsonObject { ["line"] = line, ["character"] = character },
+        };
+        var list = new JsonArray();
+        foreach (var name in TemplateNames.Under(Path.GetDirectoryName(Path.GetFullPath(path)) ?? "."))
+        {
+            list.Add(new JsonObject
+            {
+                ["label"] = name,
+                ["kind"] = 17,
+                ["detail"] = Meep2.Scripting.Templates.TemplateEscaping.MediaTypeOf(name),
+                ["textEdit"] = new JsonObject { ["range"] = range.DeepClone(), ["newText"] = name },
+            });
+        }
+        return new JsonObject { ["isIncomplete"] = false, ["items"] = list };
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex s_templateValue =
+        new(@"^\s*(?:\+\s*)?(?<verb>[A-Za-z_][\w.]*)\s+""(?<name>[^""]*)", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    private static readonly System.Text.RegularExpressions.Regex s_hole =
+        new(@"\{[^{}]*\}", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     private static readonly System.Text.RegularExpressions.Regex s_bookValue =
         new(@"^\s*(?<verb>[A-Za-z_][\w.]*)\s+""(?<name>[^""]*)$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);

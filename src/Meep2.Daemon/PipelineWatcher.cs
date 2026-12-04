@@ -14,6 +14,8 @@ public sealed class PipelineWatcher : IDisposable
     private readonly Timer _settle;
     private readonly Func<CancellationToken, Task<LiveChange>> _reload;
     private readonly Func<IEnumerable<string>> _files;
+    private readonly Func<IEnumerable<string>> _templateFolders;
+    private readonly Dictionary<string, FileSystemWatcher> _templateWatchers = new(StringComparer.Ordinal);
     private readonly Action<string> _log;
     private readonly string _name;
     private HashSet<string> _watched = new(StringComparer.Ordinal);
@@ -24,8 +26,14 @@ public sealed class PipelineWatcher : IDisposable
     /// <param name="name">The pipeline's name, for what's logged.</param>
     /// <param name="reload">Reloads the pipeline from its file.</param>
     /// <param name="log">Told what each reload did, or why it couldn't.</param>
-    /// <param name="includes">The files the pipeline includes now, asked again after each reload, since they can change.</param>
-    public PipelineWatcher(string path, string name, Func<CancellationToken, Task<LiveChange>> reload, Action<string> log, Func<IEnumerable<string>>? includes = null)
+    /// <param name="includes">
+    /// The files the pipeline includes or renders now, asked again after each reload, since they can change.
+    /// </param>
+    /// <param name="templateFolders">
+    /// Folders where a template file added, removed or renamed changes what the pipeline can render (render.md, Q405),
+    /// watched with their subfolders, asked again after each reload.
+    /// </param>
+    public PipelineWatcher(string path, string name, Func<CancellationToken, Task<LiveChange>> reload, Action<string> log, Func<IEnumerable<string>>? includes = null, Func<IEnumerable<string>>? templateFolders = null)
     {
         ArgumentNullException.ThrowIfNull(path);
         _reload = reload;
@@ -33,6 +41,7 @@ public sealed class PipelineWatcher : IDisposable
         _name = name;
         var main = Path.GetFullPath(path);
         _files = () => includes is null ? [main] : [main, .. includes().Select(Path.GetFullPath)];
+        _templateFolders = templateFolders ?? (() => []);
         _settle = new Timer(_ => _ = ReloadAsync(), null, Timeout.Infinite, Timeout.Infinite);
         Refresh();
     }
@@ -57,9 +66,10 @@ public sealed class PipelineWatcher : IDisposable
             return;
         lock (_lock)
         {
-            foreach (var watcher in _folders.Values)
+            foreach (var watcher in _folders.Values.Concat(_templateWatchers.Values))
                 watcher.Dispose();
             _folders.Clear();
+            _templateWatchers.Clear();
         }
         _settle.Dispose();
     }
@@ -105,6 +115,41 @@ public sealed class PipelineWatcher : IDisposable
                 watcher.EnableRaisingEvents = true;
                 _folders[folder] = watcher;
             }
+
+            // Folders where a new template could be chosen: any template file added, removed or renamed there counts.
+            var templateFolders = _templateFolders().Select(Path.GetFullPath).ToHashSet(StringComparer.Ordinal);
+            foreach (var gone in _templateWatchers.Keys.Where(folder => !templateFolders.Contains(folder)).ToList())
+            {
+                _templateWatchers[gone].Dispose();
+                _templateWatchers.Remove(gone);
+            }
+            foreach (var folder in templateFolders)
+            {
+                if (_templateWatchers.ContainsKey(folder) || !Directory.Exists(folder))
+                    continue;
+                var watcher = new FileSystemWatcher(folder, "*" + Meep2.Scripting.Templates.LiquidLibrary.Extension)
+                {
+                    IncludeSubdirectories = true,
+                    NotifyFilter = NotifyFilters.FileName,
+                };
+                watcher.Created += Settling;
+                watcher.Deleted += Settling;
+                watcher.Renamed += (sender, e) => Settling(sender, e);
+                watcher.EnableRaisingEvents = true;
+                _templateWatchers[folder] = watcher;
+            }
+        }
+    }
+
+    private void Settling(object sender, FileSystemEventArgs e)
+    {
+        try
+        {
+            _settle.Change(Settle, Timeout.InfiniteTimeSpan);
+        }
+        catch (ObjectDisposedException)
+        {
+            // Stopped watching meanwhile.
         }
     }
 

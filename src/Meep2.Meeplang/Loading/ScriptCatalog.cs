@@ -49,8 +49,9 @@ internal sealed class ScriptCatalog
     private readonly ScriptLimits _limits;
     private readonly ScriptLimits _ceiling;
 
-    public ScriptCatalog(PipelineSyntax syntax, Diagnostics diagnostics, ScriptLimits limits, ScriptLimits ceiling)
+    public ScriptCatalog(PipelineSyntax syntax, Diagnostics diagnostics, ScriptLimits limits, ScriptLimits ceiling, TemplateCatalog? templates = null)
     {
+        Templates = templates ?? new TemplateCatalog(syntax, new Dictionary<string, ConstantValue>(), ownersAlone: false);
         _syntax = syntax;
         _diagnostics = diagnostics;
         _limits = limits;
@@ -61,6 +62,17 @@ internal sealed class ScriptCatalog
                 Add(file, block);
         }
     }
+
+    /// <summary>The templates the pipeline renders, which are written as scripts are but in a template language.</summary>
+    public TemplateCatalog Templates { get; }
+
+    /// <summary>
+    /// The template a parameter's value means, with the module's <c>timeout=</c>, or the pipeline's limit if it
+    /// doesn't say.
+    /// </summary>
+    /// <exception cref="BindException">The value isn't a template, or names one that can't be used.</exception>
+    public Template ResolveTemplate(ExpressionSyntax value, Func<ExpressionSyntax, Computed<string>> name, string label, ScriptSettings? settings) =>
+        Templates.Resolve(value, name, label, settings?.Limits ?? _limits);
 
     /// <summary>Every name a script can be used by, for suggestions and tools.</summary>
     public IEnumerable<string> Names => _named.Keys;
@@ -116,6 +128,8 @@ internal sealed class ScriptCatalog
         var limits = settings?.Limits ?? _limits;
         if (value is ScriptSyntax inline)
         {
+            if (ScriptLanguages.IsTemplate(inline.Language))
+                throw new BindException($"{inline.Language} is a template language: Render takes templates, and {parameter} takes a script, in {string.Join(", ", ScriptLanguages.All)}.", inline.Span);
             var called = $"{label}'s {parameter}";
             var source = new ScriptSource(called, inline.Body.Text, FileOf(inline.Body), inline.Body.FirstLine);
             var holds = new Attenuation(called, settings?.Holds ?? []);

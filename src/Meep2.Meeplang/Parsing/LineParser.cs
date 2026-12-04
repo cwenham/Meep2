@@ -857,6 +857,11 @@ internal sealed class LineParser(SourceFile source, bool isInclude = false)
             _diagnostics.Error("Write a script as: script Name lua, with its lines indented under it.", language.Kind == TokenKind.End ? name.Span : language.Span);
             return;
         }
+        if (ScriptLanguages.IsTemplate(language.Text))
+        {
+            _diagnostics.Error($"A template can't be named yet. Put it in a file, as {name.Text}.txt.{language.Text}, and name the file on Render's line, or write it there as {language.Text}'…'.", language.Span);
+            return;
+        }
         if (ScriptLanguages.WhyNotKnown(language.Text) is { } unknown)
         {
             _diagnostics.Error(unknown, language.Span);
@@ -914,7 +919,7 @@ internal sealed class LineParser(SourceFile source, bool isInclude = false)
             _diagnostics.Error($"Put the script's lines under {name.Text} = {language.Text}:, indented. For a script of one line, write {language.Text}'…'.", tokens[4].Span);
             return;
         }
-        if (ScriptLanguages.WhyNotKnown(language.Text) is { } unknown)
+        if (ScriptLanguages.WhyNotKnownInline(language.Text) is { } unknown)
         {
             _diagnostics.Error(unknown, language.Span);
             return;

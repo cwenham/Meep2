@@ -1,6 +1,6 @@
 # Verbs and inflections
 
-The verbs Meeplang has so far, as of 3 December 2026, from the `[Verb]` attributes in `src/Meep2.Modules`, and the security verbs `Verify`, `Parse`, `Authorise` and `Revoke`, which the runtime provides itself (`src/Meep2.Runtime/Verifying`), since only the runtime may make a verification, and the others work with the trust store beside it. A verb with more than one inflection has a class for each. The runtime picks one by the message's type or by the parameters (usually the address's scheme), and `Verb.Inflection` names one directly, as in `Fetch.HTTP`.
+The verbs Meeplang has so far, as of 4 December 2026, from the `[Verb]` attributes in `src/Meep2.Modules`, and the security verbs `Verify`, `Parse`, `Authorise` and `Revoke`, which the runtime provides itself (`src/Meep2.Runtime/Verifying`), since only the runtime may make a verification, and the others work with the trust store beside it. A verb with more than one inflection has a class for each. The runtime picks one by the message's type or by the parameters (usually the address's scheme), and `Verb.Inflection` names one directly, as in `Fetch.HTTP`.
 
 Parameters are written in kebab case (`max-size`, `save-every`). The positional parameter, written straight after the verb without a name, is shown in the Positional column.
 
@@ -23,6 +23,7 @@ Parameters are written in kebab case (`max-size`, `save-every`). The positional 
 | Learn | — | Emits its input | step |
 | Classify | — | Inflection | step |
 | Run | — | Inflection, and emits its input | step |
+| Render | — | Inflection | step |
 | Forget | — | Emits its input | step |
 | Verify | Credential, Certificate, Permission | Inflection | step |
 | Parse | Text | Inflection | step |
@@ -32,7 +33,7 @@ Parameters are written in kebab case (`max-size`, `save-every`). The positional 
 | Save | — | Passthrough | outlet (declared) |
 | Send | Reply, Broadcast, HTTP, TCP, WebSocket | Passthrough | outlet (declared) |
 
-23 verbs, 37 inflections in all, counting `Authorise` and `Authorize` once.
+24 verbs, 38 inflections in all, counting `Authorise` and `Authorize` once.
 
 Verbs that touch the machine need Meep's own permissions, which every pipeline you run holds unless it starts with less: see [Meep's own permissions](#meeps-own-permissions).
 
@@ -203,6 +204,27 @@ library Conversions
 ```
 
 Under `defaults`, `script-timeout` (a duration) and `script-memory` (bytes) set the pipeline's limits, at most what whoever runs it allows: the daemon's settings take `script-timeout-limit` and `script-memory-limit`, 10 s and 256 MB unless they say.
+
+### Render
+Renders a template for each message and emits the text it makes as a `Rendered` message, which carries its media type (`ContentType`), so `Send` and `Save` can use the text as it is.
+
+- Positional: `template`: a Liquid template file's name in quotes (`"morning.md.liquid"`), with holes if each message chooses (`"mail/{msg.Kind}.html.liquid"`); a template on one line (`liquid'Hello, {{ msg.Name }}'`, or `meep'Hello, {msg.Name}'` for Meeplang's holes); or one under it (`template = liquid:`, its lines indented).
+- Parameters: `type` (the media type to make, instead of the one the file's name gives), `escape` (`auto`, the default, or `none`), `max-size` (characters, default 1 MiB), and `timeout` (default the pipeline's `script-timeout`).
+- Needs: nothing. A template only reads the message.
+- Example:
+  ```
+  Render "morning.md.liquid"
+  Render "mail/{msg.Body.Kind}.html.liquid"
+  Render liquid'{{ msg.day }}: high of {{ msg.high }}°' type="text/markdown"
+  ```
+
+A template file's name is relative to the pipeline's file. Whatever wrote it, the name can't be absolute, start with `~`, or climb out of the folder with `..`, and it must end in `.liquid`, written on the line, so a message can only choose a template, never another file. Every file a name can reach is read and parsed when the pipeline loads, with the partials each renders, so a mistake in any of them is a load error, and nothing is read while the pipeline runs. A name with holes reaches the files its pattern matches when the pipeline loads: `mail/{msg.Kind}.html.liquid` reaches `mail/*.html.liquid`, where each hole stands for part of one file or folder name. A message naming one outside that set makes an error. With `meep run --watch`, a changed, added or removed template reloads the pipeline. A pipeline you vouch for as its owner can use only template files that nobody else can change, as with `#include`d files. A pipeline from a URL or Git can only use templates written on its lines, for now.
+
+The media type comes from the extension before `.liquid`: `.txt` is `text/plain`, `.md` `text/markdown`, `.html` `text/html`, `.svg` `image/svg+xml`, `.json` `application/json`, `.xml` `application/xml`, `.csv` `text/csv`; anything else, and a template written on the line, is `text/plain`.
+
+A template reads the message as `msg`, its ancestors as `fam`, and the pipeline's constants by name, spelt as in Meeplang (`msg.Items`, `fam.Weather.daily`). It reads what a Lua script can: properties, JSON members, dictionary entries and list items, counting from 0 as Liquid does, and never calls a method. A member the message doesn't have renders as nothing, so `{% if msg.Note %}` copes with what's optional. After a `Batch`, `fam` finds each message by the `as` name of the module it came from, wherever it came in the batch. Partials are named relative to the pipeline's folder, in full, and get `.liquid` if they don't end with it: `{% render "parts/header" %}` is `parts/header.liquid`.
+
+Values written into the output are escaped for its media type: HTML and XML (SVG included) escape `&`, `<`, `>` and quotes; JSON escapes quotes, backslashes and line breaks; Markdown puts a backslash before its marks (`` \ ` * _ { } [ ] ( ) # + - ! | < > ~ = ``), so a headline with `**` in it prints its stars; and every type drops control characters except tabs and line breaks. The template's own text is never escaped. Liquid's `raw` filter lets one value through as it is; `escape=none` lets them all through. Use either only when you know what the messages hold: a value from outside, such as a headline from a feed, could then put its own markup into a page, or commands into what goes to a printer or a terminal.
 
 ## Classification
 

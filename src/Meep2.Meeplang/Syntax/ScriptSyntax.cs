@@ -9,11 +9,32 @@ public static class ScriptLanguages
     /// <summary>Every language Meep runs scripts in.</summary>
     public static IReadOnlyList<string> All { get; } = [Lua];
 
+    /// <summary>Liquid, a template language (render.md).</summary>
+    public const string Liquid = "liquid";
+
+    /// <summary>Meeplang's own holes, as a template written on a line: <c>meep'Hello, {msg.Name}'</c> (Q392).</summary>
+    public const string Meep = "meep";
+
+    /// <summary>The template languages, which <c>Render</c> takes, written as scripts are.</summary>
+    public static IReadOnlyList<string> Templates { get; } = [Liquid, Meep];
+
+    /// <summary>Whether <paramref name="language"/> is a template language rather than a script's.</summary>
+    public static bool IsTemplate(string language) => Templates.Contains(language, StringComparer.Ordinal);
+
     /// <summary>Why <paramref name="language"/> isn't a language Meep runs scripts in, or null if it is.</summary>
     public static string? WhyNotKnown(string language) =>
         All.Contains(language, StringComparer.Ordinal)
             ? null
             : $"Meep doesn't run scripts in {language}. It runs them in {string.Join(", ", All)}.";
+
+    /// <summary>
+    /// Why <paramref name="language"/> isn't a language for a script or a template written under or on a module's
+    /// line, or null if it is.
+    /// </summary>
+    public static string? WhyNotKnownInline(string language) =>
+        All.Contains(language, StringComparer.Ordinal) || IsTemplate(language)
+            ? null
+            : $"Meep doesn't know {language}. It runs scripts in {string.Join(", ", All)}, and renders templates in {string.Join(", ", Templates)}.";
 
     /// <summary>The language a file of its own is written in, by its extension, or null if it isn't a script's file.</summary>
     public static string? OfFile(string path) =>
