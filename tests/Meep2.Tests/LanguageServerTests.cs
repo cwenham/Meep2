@@ -196,6 +196,39 @@ public class LanguageServerTests
     }
 
     [Test]
+    public async Task It_completes_template_names_and_says_which_a_name_with_holes_can_render()
+    {
+        using var folder = new TemporaryFolder();
+        Directory.CreateDirectory(Path.Combine(folder.Path, "mail"));
+        Directory.CreateDirectory(Path.Combine(folder.Path, ".hidden"));
+        File.WriteAllText(Path.Combine(folder.Path, "mail", "order.html.liquid"), "order");
+        File.WriteAllText(Path.Combine(folder.Path, "mail", "refund.html.liquid"), "refund");
+        File.WriteAllText(Path.Combine(folder.Path, "morning.md.liquid"), "morning");
+        File.WriteAllText(Path.Combine(folder.Path, ".hidden", "secret.liquid"), "secret");
+        var path = Path.Combine(folder.Path, "shop.meep");
+        const string Text = "Interval 1s\n    Render \"mail/{msg.Payload}.html.liquid\"\n    Render \"missing.liquid\"";
+        File.WriteAllText(path, Text);
+        var uri = new Uri(path).AbsoluteUri;
+        var typing = new Uri(Path.Combine(folder.Path, "typing.meep")).AbsoluteUri;
+
+        var replies = await Converse(
+            Open(uri, Text),
+            Open(typing, "Interval 1s\n    Render \"ma"),
+            At(1, "textDocument/completion", typing, 1, 15),
+            At(2, "textDocument/hover", uri, 1, 16));
+
+        var items = replies.Single(r => r["id"]?.GetValue<int>() == 1)["result"]!["items"]!.AsArray();
+        await Assert.That(items.Select(i => i!["label"]!.GetValue<string>())).IsEquivalentTo(["mail/order.html.liquid", "mail/refund.html.liquid", "morning.md.liquid"]);
+        await Assert.That(items[0]!["detail"]!.GetValue<string>()).IsEqualTo("text/html");
+        var hover = replies.Single(r => r["id"]?.GetValue<int>() == 2)["result"]!["contents"]!["value"]!.GetValue<string>();
+        await Assert.That(hover).Contains("`mail/*.html.liquid` can render:");
+        await Assert.That(hover).Contains("- `mail/refund.html.liquid`");
+        var problems = replies.Where(r => r["method"]?.GetValue<string>() == "textDocument/publishDiagnostics")
+            .SelectMany(r => r["params"]!["diagnostics"]!.AsArray()).Select(d => d!["message"]!.GetValue<string>());
+        await Assert.That(problems).Contains(p => p.Contains("There's no template missing.liquid", StringComparison.Ordinal));
+    }
+
+    [Test]
     public async Task It_warns_about_a_permission_the_trust_store_doesnt_define()
     {
         using var home = new TemporaryFolder();

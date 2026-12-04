@@ -16,7 +16,11 @@ internal sealed record LoadedModules(
     PipelineSyntax Expanded,
     IReadOnlyDictionary<ModuleSyntax, ModuleInfo> Infos,
     IReadOnlyDictionary<ModuleSyntax, IReadOnlyList<Type>> Types,
-    IReadOnlyList<LoadedModule> Modules);
+    IReadOnlyList<LoadedModule> Modules)
+{
+    /// <summary>The template files it loaded, for watching them and noticing when one changes.</summary>
+    public TemplateFiles Templates { get; init; } = TemplateFiles.None;
+}
 
 /// <summary>What the loader worked out about one module, for describing the pipeline as a graph.</summary>
 /// <param name="Syntax">Its line, as built: a copy if a template or Distribute made it.</param>
@@ -51,4 +55,18 @@ internal sealed record LoadedModule(
     /// narrowest.
     /// </summary>
     public IReadOnlyList<SDK.Security.PermissionName>? Trust { get; init; }
+}
+
+/// <summary>
+/// The template files a pipeline loaded (render.md), and the folders where a name with holes could find one added
+/// later, for reloading the pipeline when one changes; with a fingerprint of their text, so a module whose template
+/// changed gets it, though its line didn't change.
+/// </summary>
+/// <param name="Files">The full path of each template file, partials included.</param>
+/// <param name="Folders">Folders where a new template file would change what a name with holes reaches.</param>
+/// <param name="Fingerprint">A hash of every template's name and text.</param>
+public sealed record TemplateFiles(IReadOnlyList<string> Files, IReadOnlyList<string> Folders, string Fingerprint)
+{
+    /// <summary>For a pipeline that uses no template files.</summary>
+    public static TemplateFiles None { get; } = new([], [], "");
 }

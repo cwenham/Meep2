@@ -14,7 +14,7 @@ namespace Meep2.Tests.Support;
 /// <summary>Parses Meeplang text for tests.</summary>
 public static class Script
 {
-    public static PipelineSyntax Parse(string text) => MeeplangParser.Parse(new SourceFile("test.meep", text));
+    public static PipelineSyntax Parse(string text, string path = "test.meep") => MeeplangParser.Parse(new SourceFile(path, text));
 
     public static string Diagnostics(PipelineSyntax syntax) => string.Join("\n", syntax.Diagnostics);
 }
@@ -151,9 +151,9 @@ public sealed class TestRun
     /// Loads the text and, if it loads, runs it until it halts, with this trust store for Verify if one's given, and this
     /// credential of its own if one's given (the owner's otherwise).
     /// </summary>
-    public static async Task<TestRun> Start(string text, bool run = true, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null)
+    public static async Task<TestRun> Start(string text, bool run = true, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null, string? path = null)
     {
-        var testRun = Load(text, trust, credential, meepFolder);
+        var testRun = Load(text, trust, credential, meepFolder, path: path);
         if (run && testRun.Result.Pipeline is { } pipeline)
         {
             await using (pipeline)
@@ -173,7 +173,7 @@ public sealed class TestRun
         return new Running(testRun, pipeline, pipeline.RunAsync());
     }
 
-    private static TestRun Load(string text, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null, IReadOnlyList<string>? meepNames = null, TimeProvider? time = null)
+    private static TestRun Load(string text, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null, IReadOnlyList<string>? meepNames = null, TimeProvider? time = null, string? path = null)
     {
         var testRun = new TestRun(new LoadResult(null, []), new(), new(), new(), new SharedText());
         var options = testRun.Options with { Trust = trust, MeepNames = meepNames ?? [], Time = time ?? TimeProvider.System };
@@ -181,17 +181,18 @@ public sealed class TestRun
             options = options with { Credential = credential };
         if (meepFolder is not null)
             options = options with { MeepFolder = meepFolder };
-        var result = new PipelineLoader(testRun.Registry()).Load(Script.Parse(text), options);
+        var result = new PipelineLoader(testRun.Registry()).Load(path is null ? Script.Parse(text) : Script.Parse(text, path), options);
         return new TestRun(result, testRun.Received, testRun.Unhandled, testRun.Notices, testRun.Output);
     }
 
     /// <summary>
     /// Loads the text as a pipeline that can be changed while it runs, and starts it. Dispose the result to stop it.
     /// </summary>
-    public static Live BeginLive(string text, TimeProvider? time = null)
+    public static Live BeginLive(string text, TimeProvider? time = null, string? path = null)
     {
         var testRun = new TestRun(new LoadResult(null, []), new(), new(), new(), new SharedText());
-        var (live, diagnostics) = Meep2.Meeplang.Editing.LivePipeline.Load(Script.Parse(text), testRun.Registry(), testRun.Options with { Time = time ?? TimeProvider.System });
+        var syntax = path is null ? Script.Parse(text) : Script.Parse(text, path);
+        var (live, diagnostics) = Meep2.Meeplang.Editing.LivePipeline.Load(syntax, testRun.Registry(), testRun.Options with { Time = time ?? TimeProvider.System });
         if (live is null)
             throw new InvalidOperationException($"The pipeline didn't load:\n{string.Join("\n", diagnostics)}");
         return new Live(testRun, live, live.Pipeline.RunAsync());

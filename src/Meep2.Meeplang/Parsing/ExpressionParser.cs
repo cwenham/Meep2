@@ -105,7 +105,7 @@ internal sealed class ExpressionParser(List<Token> tokens, int position, Diagnos
     // lua'…': a script of one line, the language's name written right against the quote.
     private ScriptSyntax? ParseOneLineScript(Token language, Token raw)
     {
-        if (ScriptLanguages.WhyNotKnown(language.Text) is { } unknown)
+        if (ScriptLanguages.WhyNotKnownInline(language.Text) is { } unknown)
         {
             diagnostics.Error(unknown, language.Span);
             return null;

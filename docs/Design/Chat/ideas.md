@@ -165,6 +165,8 @@ Interval 1d at=06:30                                   // new parameter
 
 Or a diary drawn on the AxiDraw at midnight: a small glyph made from the day's commits, steps and weather.
 
+`Render`'s design questions are Q391–Q408 in [render.md](render.md).
+
 ## 8. A MUD where magic is the permission system
 
 - **Rooms** are WebSocket `Listen`s. Players answer the connection challenge with their credential.

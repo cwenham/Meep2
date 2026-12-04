@@ -44,7 +44,8 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         CheckNames();
 
         var scope = Scope(constants);
-        var scripts = _scripts = new ScriptCatalog(syntax, diagnostics, options.ScriptLimits, options.ScriptCeiling);
+        var templates = new TemplateCatalog(syntax, constants, ownersAlone: options.Credential.Vouch == Meep2.SDK.Security.PipelineVouch.Owner);
+        var scripts = _scripts = new ScriptCatalog(syntax, diagnostics, options.ScriptLimits, options.ScriptCeiling, templates);
         foreach (var node in _ordered)
         {
             _verbs.Bind(node, scope, scripts);
@@ -113,7 +114,10 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
             {
                 Permissions = [.. node.Options.Permissions.Union(node.Candidates.SelectMany(c => c.Registration.RequiredPermissions))],
                 Trust = node.Options.TrustFor(node.Untrusted),
-            })]);
+            })])
+        {
+            Templates = _scripts?.Templates.Loaded ?? TemplateFiles.None,
+        };
     }
 
     // What expressions in the modules' parameters can name: the constants, fam's modules, the message types, and

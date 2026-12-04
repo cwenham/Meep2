@@ -237,7 +237,7 @@ public class ScriptParsingTests
         await Assert.That(positional.Body.Text).IsEqualTo("return msg.size / 1024");
         await Assert.That(positional.Body.At(1, 1)).IsEqualTo(new SourceSpan(1, 9, 0));
         await Assert.That(((ScriptSyntax)run.Arguments.Single().Value).Body.Text).IsEqualTo("msg.size > 1024");
-        await Assert.That(Script.Diagnostics(Script.Parse("Run py'1'"))).Contains("Meep doesn't run scripts in py.");
+        await Assert.That(Script.Diagnostics(Script.Parse("Run py'1'"))).Contains("Meep doesn't know py. It runs scripts in lua, and renders templates in liquid, meep.");
     }
 
     [Test]

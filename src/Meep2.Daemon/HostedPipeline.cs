@@ -402,7 +402,13 @@ public sealed class HostedPipeline
     /// <summary>Reloads the pipeline whenever its file changes, once the changes settle, telling <paramref name="log"/> what happened.</summary>
     internal void Watch(Action<string> log)
     {
-        var watcher = new PipelineWatcher(Path, Name, token => ReloadAsync(force: false, token), log, () => Live?.Syntax.Included.Select(i => i.Source.Path) ?? []);
+        var watcher = new PipelineWatcher(
+            Path,
+            Name,
+            token => ReloadAsync(force: false, token),
+            log,
+            () => Live is { } live ? [.. live.Syntax.Included.Select(i => i.Source.Path), .. live.Templates.Files] : [],
+            () => Live?.Templates.Folders ?? []);
         lock (_lock)
         {
             if (!_ending)

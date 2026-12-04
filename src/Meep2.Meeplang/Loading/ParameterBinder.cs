@@ -72,10 +72,14 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
         var arguments = module.Arguments;
         _scriptSettings = null;
         _label = module.Name ?? module.Verb;
-        if (properties.Any(p => p.PropertyType == typeof(EmbeddedScript)))
+        // A verb that takes a template takes timeout= for it (render.md, Q402).
+        var settingNames = properties.Any(p => p.PropertyType == typeof(EmbeddedScript)) ? ScriptCatalog.SettingNames
+            : properties.Any(p => p.PropertyType == typeof(Template)) ? ["timeout"]
+            : null;
+        if (settingNames is not null)
         {
             var settings = arguments
-                .Where(a => ScriptCatalog.SettingNames.Contains(Normalize(a.Name)) && !properties.Any(p => Normalize(p.Name) == Normalize(a.Name)))
+                .Where(a => settingNames.Contains(Normalize(a.Name)) && !properties.Any(p => Normalize(p.Name) == Normalize(a.Name)))
                 .ToList();
             arguments = [.. arguments.Except(settings)];
             _scriptSettings = scripts.Settings(settings, _label);
@@ -214,6 +218,9 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
 
         if (type == typeof(Book))
             return FindBook(syntax, name);
+
+        if (type == typeof(Template))
+            return scripts.ResolveTemplate(syntax, text => (Computed<string>)Convert(text, typeof(Computed<string>), name, result)!, _label, _scriptSettings);
 
         if (type == typeof(EmbeddedScript))
         {
