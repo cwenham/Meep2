@@ -23,9 +23,9 @@ namespace Meep2.SDK.Security;
 /// with the credential's key, and the address against the names this machine answers to.
 /// </para>
 /// </remarks>
-public sealed record ConnectionProof : Message
+public sealed record ConnectionProof : Message, IRecordable<ConnectionProof>
 {
-    private ConnectionProof(string nonce, string address, string? binding, Credential credential, byte[] signature, bool encrypted)
+    private ConnectionProof(string nonce, string address, string? binding, Credential credential, byte[] signature, bool encrypted, bool genuine = true)
     {
         Nonce = nonce;
         Address = address;
@@ -33,7 +33,7 @@ public sealed record ConnectionProof : Message
         Credential = credential;
         Signature = signature;
         Encrypted = encrypted;
-        IsGenuine = true;
+        IsGenuine = genuine;
     }
 
     // A copy is a new message no Listen made, so it isn't genuine.
@@ -77,6 +77,33 @@ public sealed record ConnectionProof : Message
 
     /// <summary>Whether <c>Verify</c> has checked the signature yet.</summary>
     internal bool SignatureChecked { get; set; }
+
+    /// <summary>Recorded as the challenge, the answer and its signature, and whether a Listen here made it (Q429).</summary>
+    static void IRecordable<ConnectionProof>.Write(ConnectionProof message, RecordWriter writer)
+    {
+        writer.Write("Nonce", message.Nonce);
+        writer.Write("Address", message.Address);
+        writer.Write("Binding", message.Binding);
+        writer.Write("Credential", message.Credential);
+        writer.Write("Signature", message.Signature);
+        writer.Write("Encrypted", message.Encrypted);
+        writer.Write("Genuine", message.IsGenuine);
+    }
+
+    /// <summary>
+    /// Read as a proof no Listen here made, so it isn't genuine, unless the recording vouches that its challenge was
+    /// issued, as a signed one from a daemon trusted here does, and says a Listen made it (Q436). A proof that wasn't
+    /// genuine when it was recorded never is, so replaying a file into a pipeline that records and signs can't make one.
+    /// <c>Verify</c> checks its signature again as usual.
+    /// </summary>
+    static ConnectionProof IRecordable<ConnectionProof>.Read(RecordReader reader) => new(
+        reader.Need<string>("Nonce"),
+        reader.Need<string>("Address"),
+        reader.Read<string>("Binding"),
+        reader.Need<Credential>("Credential"),
+        reader.Read<ReadOnlyMemory<byte>>("Signature").ToArray(),
+        reader.Read<bool>("Encrypted"),
+        genuine: reader.VouchedFor && reader.Read<bool>("Genuine"));
 
     /// <summary>Makes a proof from a client's answer to a challenge the runtime issued, using up the challenge.</summary>
     /// <exception cref="FormatException">The answer can't be read, or the challenge isn't one the runtime issued and has outstanding.</exception>

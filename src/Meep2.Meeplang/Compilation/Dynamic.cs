@@ -305,6 +305,13 @@ public static class Dynamic
             converted = span;
             return true;
         }
+        // A time written as text, as in from="2026-12-04 09:00": UTC unless it says otherwise.
+        if (target == typeof(DateTime) && value is string when
+            && DateTime.TryParse(when, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var time))
+        {
+            converted = time;
+            return true;
+        }
         return false;
     }
 

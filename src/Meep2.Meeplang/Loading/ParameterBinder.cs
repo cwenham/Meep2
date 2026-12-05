@@ -236,6 +236,13 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
             throw new BindException($"{name} needs one of: {string.Join(", ", Enum.GetNames(type).Select(n => n.ToLowerInvariant()))}.", syntax.Span);
         }
 
+        // A type of its own that reads itself from text takes a bare word as that text, as Replay's speed=max does.
+        if (syntax is NameSyntax { Name: not ("msg" or "fam") } word && !scope.Constants.ContainsKey(word.Name)
+            && !IsStandard(type) && FindParse(type) is not null)
+        {
+            return ConvertConstant(new ConstantValue(word.Name, typeof(string)), type, syntax.Span);
+        }
+
         if (ExpressionCompiler.UsesMessage(syntax))
             throw new BindException($"{name} has to be the same for every message, so it can't use msg or fam.", syntax.Span);
         return ConvertConstant(ExpressionCompiler.Evaluate(syntax, scope), type, syntax.Span);
@@ -273,7 +280,9 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
         if (Dynamic.TryConvert(value, target, out var converted))
             return converted;
 
-        // Types of their own that read themselves from text, such as JsonPath.
+        // Types of their own that read themselves from text, such as JsonPath, and from numbers, as ReplaySpeed does.
+        if (Numbers.IsNumber(value) && !IsStandard(target) && FindParse(target) is not null)
+            value = System.Convert.ToString(value, CultureInfo.InvariantCulture)!;
         if (value is string text && !IsStandard(target) && FindParse(target) is { } parse)
         {
             try

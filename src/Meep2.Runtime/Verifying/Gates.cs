@@ -22,6 +22,12 @@ internal sealed class Gatekeeper(Func<PipelineOptions> options)
     /// </summary>
     public TrustStore? Store => options().Trust?.Existing;
 
+    /// <summary>
+    /// The moment grants' dates are checked at: on <see cref="PipelineOptions.VerifyTime"/> if it's set, as in a replay
+    /// of a signed recording (Q436), or null for now on the system's clock.
+    /// </summary>
+    public DateTime? VerifyNow => options().VerifyTime?.GetUtcNow().UtcDateTime;
+
     /// <summary>Goes up each time the pipeline's options change.</summary>
     public int Generation => Volatile.Read(ref _generation);
 
@@ -236,7 +242,7 @@ internal sealed class Gate(Gatekeeper keeper, PermissionName[] needed, ProofSet 
             else if (GateAnswers.Find(message, requirement) is { } known)
                 why = known.WhyNot;
             else
-                why = (lines ??= new PermissionLines(store)).WhyNotMet(message, requirement);
+                why = (lines ??= new PermissionLines(store, keeper.VerifyNow)).WhyNotMet(message, requirement);
             if (why is null)
                 continue;
             (missing ??= []).Add(requirement.Name);

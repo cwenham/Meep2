@@ -45,6 +45,8 @@ public sealed class Pipeline : IAsyncDisposable
     private volatile Layout _layout = new([], []);
     private readonly SemaphoreSlim _changing = new(1, 1);
     private readonly InFlightCounter _inFlight = new();
+    private long _busy;
+    private TaskCompletionSource? _quiet;
     private long _kept;
     private int _flushedAtEnd;
     private readonly CancellationTokenSource _stopSources = new();
@@ -413,7 +415,8 @@ public sealed class Pipeline : IAsyncDisposable
             if (message.Parents.Count > 0)
                 throw new ArgumentException("A message sent in with a sender can't have parents of its own.", nameof(message));
             message.SetParents(new Parents(sender));
-            message.ExpiresTimestamp = Deadline.Earliest(message.ExpiresTimestamp, sender.ExpiresTimestamp);
+            message.ExpiresTimestamp = Deadline.Earliest(message.ExpiresOn(Options.Time), sender.ExpiresOn(Options.Time));
+            message.ExpiresClock = Options.Time;
         }
         List<TrackingScope>? created = null;
         Stamper.StampInjected(message, this, ref created);
@@ -1000,6 +1003,7 @@ public sealed class Pipeline : IAsyncDisposable
     internal void AddRef(Message message)
     {
         _inFlight.Add();
+        Busy();
         message.Tracking.AddRef();
     }
 
@@ -1007,7 +1011,43 @@ public sealed class Pipeline : IAsyncDisposable
     internal void Release(Message message, MessageOutcome outcome)
     {
         message.Tracking.Release(outcome);
+        NotBusy();
         ReleaseHold();
+    }
+
+    /// <summary>Counts work the pipeline is doing now: a message in a buffer or handler, or a module's flush.</summary>
+    internal void Busy() => Interlocked.Increment(ref _busy);
+
+    /// <summary>Counts that work done, and wakes whoever waits for the pipeline to be quiet when none is left.</summary>
+    internal void NotBusy()
+    {
+        if (Interlocked.Decrement(ref _busy) == 0)
+            Volatile.Read(ref _quiet)?.TrySetResult();
+    }
+
+    /// <summary>
+    /// Completes once no message is in a buffer or handler and no module is flushing: for a replay, which moves the
+    /// pipeline's clock on only once what happened before has been dealt with (Q433). Messages a module keeps, as a
+    /// batch does, don't count. Work a timer starts is seen once it reaches the pipeline, so it waits a moment and
+    /// looks again before it says the pipeline is quiet.
+    /// </summary>
+    public async Task WhenQuietAsync(CancellationToken cancellationToken = default)
+    {
+        var calm = 0;
+        while (calm < 2)
+        {
+            if (Volatile.Read(ref _busy) <= 0)
+            {
+                calm++;
+                await Task.Delay(1, cancellationToken).ConfigureAwait(false);
+                continue;
+            }
+            calm = 0;
+            var quiet = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Volatile.Write(ref _quiet, quiet);
+            if (Volatile.Read(ref _busy) > 0)
+                await quiet.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
     }
 
     /// <summary>

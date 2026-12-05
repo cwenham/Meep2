@@ -37,6 +37,20 @@ public abstract class ModuleContext
     public virtual TimeProvider Time => TimeProvider.System;
 
     /// <summary>
+    /// The Meeplang the pipeline was loaded from, or null if it was built another way: what <c>Record</c> writes in a
+    /// recording's header, so <c>meep run --replay</c> can match its modules (Q435).
+    /// </summary>
+    public virtual string? PipelineText => null;
+
+    /// <summary>
+    /// The names the pipeline reads with <c>fam.X</c> in its modules' parameters. A <c>fam</c> read inside a script or a
+    /// template isn't among them.
+    /// </summary>
+    public virtual IReadOnlySet<string> FamNames => s_noNames;
+
+    private static readonly IReadOnlySet<string> s_noNames = new HashSet<string>();
+
+    /// <summary>
     /// How many keys a module that remembers something for each key may hold, as set by <c>key-limit</c> under
     /// <c>defaults</c>, 10,000 unless it's set. A module can take a parameter of its own that overrides it, as Expect's
     /// <c>limit</c> does.
@@ -86,6 +100,27 @@ public abstract class ModuleContext
     public void EmitError(string error, Exception? exception = null) =>
         Emit(new ErrorMessage { Error = error, Exception = exception });
 
+    /// <summary>Whether this is a dry run, and which modules it stubs (<c>meep run --dry</c>, Q437).</summary>
+    public virtual DryRun Dry => DryRun.Off;
+
+    /// <summary>
+    /// In a dry run, says what the module would have done with <paramref name="message"/> instead of doing it: tells
+    /// whoever runs the pipeline, as <c>meep run</c> writes it out, and, if <paramref name="emit"/>, emits a
+    /// <see cref="WouldHave"/> in place of what the module would have emitted.
+    /// </summary>
+    /// <param name="message">The message it would have acted on.</param>
+    /// <param name="target">What it would have acted on, such as a file or an address, or null if it can't say.</param>
+    /// <param name="emit">
+    /// Whether to emit it: true for a module whose own messages it stands for; false for a passthrough, whose
+    /// messages carry on as they would have.
+    /// </param>
+    public virtual void WouldHave(Message message, string? target, bool emit = true)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        if (emit)
+            Emit(new WouldHave(Module.ToString(), target, message));
+    }
+
     /// <summary>
     /// Which of the module's inputs the message being handled came in on, counting from 1 in the order the lines
     /// feeding the module are written (round 3, section 2). A module fed by one line always sees 1; a message sent in
@@ -123,6 +158,26 @@ public abstract class ModuleContext
     /// asked for with <see cref="FlushAfter"/>, and while handling a message.
     /// </summary>
     public virtual bool Finishing => false;
+
+    /// <summary>
+    /// For a source that can emit faster than the modules under it take messages, as <c>Replay speed=max</c> can:
+    /// waits until each of those modules has room in its buffer, so emitting doesn't drop the oldest. Completes at
+    /// once when they have room, and for a module that isn't a source.
+    /// </summary>
+    public virtual ValueTask WaitForRoomAsync(CancellationToken cancellationToken) => ValueTask.CompletedTask;
+
+    /// <summary>
+    /// Signs recordings with this machine's authority key, for <c>Record sign=true</c> (Q436).
+    /// </summary>
+    /// <exception cref="InvalidOperationException">There's no key to sign with, or it can't be read; the message says why.</exception>
+    public virtual IRecordingSigner RecordingSigner() =>
+        throw new InvalidOperationException("This pipeline has no trust store, so there's no authority key to sign recordings with.");
+
+    /// <summary>
+    /// The name of the authority this machine trusts to sign recordings, whose key is <paramref name="signingKey"/>
+    /// (in OpenSSH's form, as a recording's header has it), or null if it trusts none with that key (Q436).
+    /// </summary>
+    public virtual string? RecordingAuthority(string signingKey) => null;
 
     /// <summary>
     /// How many messages the module's buffer holds, as set by <c>buffer</c> under <c>defaults</c>. A module that keeps messages can take

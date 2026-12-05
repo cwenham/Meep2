@@ -6,6 +6,8 @@
   <ItemGroup>
     <!-- The runtime stamps and tracks messages through internal members. -->
     <InternalsVisibleTo Include="Meep2.Runtime" />
+    <!-- The message codec restores what it reads: IDs, emitters, parents and expiry (record-replay.md). -->
+    <InternalsVisibleTo Include="Meep2.Codec" />
     <InternalsVisibleTo Include="Meep2.Tests" />
     <InternalsVisibleTo Include="Meep2.Benchmarks" />
   </ItemGroup>

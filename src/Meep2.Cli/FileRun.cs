@@ -4,6 +4,8 @@ using Meep2.Meeplang.Loading;
 using Meep2.Modules;
 using Meep2.Plugins;
 using Meep2.Runtime;
+using Meep2.SDK.Messages;
+using Meep2.SDK.Modules;
 using Meep2.SDK.Security;
 using Meep2.Security;
 
@@ -23,7 +25,14 @@ internal sealed class FileRun(CommandContext context, string file, bool watch, s
     private readonly ModuleRegistry _registry = new ModuleRegistry().AddAssembly(CoreModules.Assembly).AddAssembly(RuntimeModules.Assembly);
     private PipelineWatcher? _watcher;
     private TrustStoreSource? _trust;
+    private ReplayRun? _replay;
     private int _exitCode;
+
+    /// <summary>The recording to run the pipeline on, with <c>--replay</c>, or null to run it live.</summary>
+    public string? Replay { get; init; }
+
+    /// <summary>Whether it's a dry run, with <c>--dry</c>: what the stubbed modules would have done is written out.</summary>
+    public DryRun Dry { get; init; }
 
     /// <summary>Runs the pipeline until it ends or Ctrl+C. Returns 0, or 1 if it didn't load, 2 for a bad address, 3 if it stopped on an error.</summary>
     public async Task<int> RunAsync()
@@ -46,10 +55,22 @@ internal sealed class FileRun(CommandContext context, string file, bool watch, s
             Log($"Only a file on this machine can be watched, and {file} isn't one.");
             return 2;
         }
+        if (Replay is not null)
+        {
+            if (!address.IsFile)
+            {
+                Log($"Only a file on this machine can be replayed into, and {file} isn't one.");
+                return 2;
+            }
+            if ((_replay = ReplayRun.Prepare(file, Replay, Log)) is null)
+                return 1;
+        }
         try
         {
             await using var pipeline = Bootstrap(address).Build();
             await pipeline.RunAsync(context.Cancellation).ConfigureAwait(false);
+            if (_replay?.Replaying is { } replaying)
+                await replaying.ConfigureAwait(false);
             return _exitCode;
         }
         finally
@@ -79,6 +100,7 @@ internal sealed class FileRun(CommandContext context, string file, bool watch, s
     private void Running(BuiltPipeline built)
     {
         Detaching.Running();
+        _replay?.Start(built.Pipeline, context.Cancellation);
         if (watch && _watcher is null && built.Live is { } live)
         {
             var path = Path.GetFullPath(file);
@@ -95,7 +117,22 @@ internal sealed class FileRun(CommandContext context, string file, bool watch, s
 
     // The pipeline's own options: its errors and notices go to standard error. The trust store is only read and
     // watched once a Verify asks for it.
-    private PipelineOptions HostedOptions(PipelineAddress address) => new()
+    private PipelineOptions HostedOptions(PipelineAddress address)
+    {
+        var options = LiveOptions(address);
+        if (Dry != DryRun.Off)
+            options = options with { Dry = Dry, WouldHave = WriteWouldHave };
+        return _replay?.Apply(options) ?? options;
+    }
+
+    // A dry run's output: what each stubbed module would have done, one a line.
+    private void WriteWouldHave(WouldHave would)
+    {
+        lock (context.Output)
+            context.Output.WriteLine(would.ToString());
+    }
+
+    private PipelineOptions LiveOptions(PipelineAddress address) => new()
     {
         HostId = hostId,
         MeepFolder = context.Plugins.Home,

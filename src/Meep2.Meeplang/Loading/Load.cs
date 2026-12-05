@@ -2,7 +2,9 @@ using Meep2.Scripting;
 using Meep2.Meeplang.Compilation;
 using Meep2.Meeplang.Parsing;
 using Meep2.Meeplang.Syntax;
+using System.Reflection;
 using Meep2.Runtime;
+using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
 
 namespace Meep2.Meeplang.Loading;
@@ -25,6 +27,9 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
 
     // The pipeline's modules once templates are copied in.
     private IReadOnlyList<ModuleSyntax> _modules = syntax.Modules;
+
+    // The names fam.X reads in the modules' parameters, for Record (Q428).
+    private readonly HashSet<string> _famNames = new(StringComparer.Ordinal);
 
     /// <summary>The pipeline's settings, with its defaults block applied, once it has loaded.</summary>
     public PipelineOptions Options { get; private set; } = PipelineOptions.Default;
@@ -67,7 +72,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         if (diagnostics.HasErrors)
             return false;
         wiring.CheckBuffers(options.BufferSize);
-        Options = options;
+        Options = options with { Text = syntax.Source.Text, FamNames = _famNames.ToHashSet(StringComparer.Ordinal) };
         return true;
     }
 
@@ -89,10 +94,24 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
     {
         var builder = new PipelineBuilder(Path.GetFileNameWithoutExtension(syntax.Source.Path) is { Length: > 0 } name ? name : "Pipeline", options);
         var infos = new Dictionary<LoadNode, ModuleInfo>();
-        foreach (var node in _ordered)
-            infos[node] = Add(builder, node);
+        var stoodIn = new HashSet<LoadNode>();
         foreach (var node in _ordered)
         {
+            if (StandInFor(node, infos.Count + 1, options) is { } standIn)
+            {
+                infos[node] = AddStandIn(builder, node, standIn);
+                stoodIn.Add(node);
+            }
+            else
+            {
+                infos[node] = Add(builder, node, options.Dry);
+            }
+        }
+        foreach (var node in _ordered)
+        {
+            // A stand-in takes nothing in: what reached the module it stands in for came from the recording.
+            if (stoodIn.Contains(node))
+                continue;
             foreach (var upstream in node.Upstream)
                 builder.Connect(infos[upstream], infos[node]);
         }
@@ -161,8 +180,9 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         }
     }
 
-    // A module in the builder: a source with its setup, or a verb with each inflection it could be.
-    private static ModuleInfo Add(PipelineBuilder builder, LoadNode node)
+    // A module in the builder: a source with its setup, or a verb with each inflection it could be, each stubbed if
+    // this dry run stubs it (Q437).
+    private static ModuleInfo Add(PipelineBuilder builder, LoadNode node, DryRun dry)
     {
         if (node.Registration.IsSource)
         {
@@ -180,7 +200,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
                 source.Registration.Inflection);
         }
         var inflections = node.Candidates
-            .Select(c => new VerbInflection(c.Registration.Inflection, () => (AInflection)c.Registration.Create(c.Parameters.Value), c.WhyNot)
+            .Select(c => new VerbInflection(c.Registration.Inflection, Creator(c, dry), c.WhyNot)
             {
                 Parameters = c.Parameters.Value,
                 Reconfigure = c.Registration.Reconfigure,
@@ -188,6 +208,74 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
             })
             .ToList();
         return builder.AddVerb(node.Registration.Verb, inflections, node.Syntax.Name, node.Options);
+    }
+
+    // Makes the inflection, or in a dry run that stubs it, a stub that says what it would have done (Q437): every
+    // outlet, and what declares [StubbedWhenDry], from the dry run it names.
+    private static Func<AInflection> Creator(Candidate candidate, DryRun dry)
+    {
+        var registration = candidate.Registration;
+        var parameters = candidate.Parameters.Value;
+        var from = registration.ModuleType.GetCustomAttribute<StubbedWhenDryAttribute>(inherit: false)?.From
+            ?? (registration.Role == VerbRole.Outlet ? DryRun.Outlets : DryRun.Off);
+        if (dry == DryRun.Off || from == DryRun.Off || dry < from)
+            return () => (AInflection)registration.Create(parameters);
+        var target = TargetOf(parameters);
+        return () => DryRunStubs.For(registration.ModuleType, target);
+    }
+
+    // What a stubbed module would have acted on, for a message: its main parameter, worked out for the message, such
+    // as Save's file or Send's address.
+    private static Func<Message, string?> TargetOf(object? parameters)
+    {
+        var positional = parameters?.GetType().GetProperties().FirstOrDefault(p => p.IsDefined(typeof(PositionalAttribute)));
+        var value = positional?.GetValue(parameters);
+        return value switch
+        {
+            null => static _ => null,
+            Computed<string> computed => computed.Evaluate,
+            _ => _ => value.ToString(),
+        };
+    }
+
+    // The source to run in place of a module, in a replay (Q435): the one given for its number, or, for an inlet none
+    // stands in for, one that emits nothing, since a replay's input comes from the recording alone.
+    private StandInSource? StandInFor(LoadNode node, int number, PipelineOptions options)
+    {
+        if (options.StandIns is not { } standIns)
+            return null;
+        if (standIns.TryGetValue(number, out var standIn))
+            return standIn;
+        if (node.Registration.Role != VerbRole.Inlet)
+            return null;
+        diagnostics.Warning($"{node.Label} doesn't run in a replay, since nothing was recorded from it: its messages come from the recording alone.", node.Syntax.VerbSpan);
+        return new StandInSource(static () => new LeftOut());
+    }
+
+    // A stand-in, under the module's verb and name, so the pipeline reads as written. What it replays is untrusted
+    // input, as a Listen's is, unless a signed recording from a daemon trusted here vouches for it as the module's own (Q436).
+    private static ModuleInfo AddStandIn(PipelineBuilder builder, LoadNode node, StandInSource standIn)
+    {
+        var options = node.Options with
+        {
+            BufferSize = null,
+            Bypass = false,
+            Errors = ErrorDelivery.Include,
+            AcceptExpired = false,
+            HandlesType = null,
+        };
+        return builder.AddSource(
+            node.Registration.Verb,
+            new SourceSetup(standIn.Create) { Untrusted = !standIn.Vouched || node.Untrusted },
+            node.Syntax.Name,
+            options,
+            node.Registration.IsSource ? node.Registration.Inflection : null);
+    }
+
+    // What stands in for an inlet nothing was recorded from: it emits nothing.
+    private sealed class LeftOut : ASource
+    {
+        protected override Task RunAsync(ModuleContext context, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
     // Distribute N copies the branch indented under it N times, side by side, before anything else sees it (Q53).
@@ -248,6 +336,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         }
         if (matches.Count == 0)
             return null;
+        _famNames.Add(name);
         var emitted = matches.SelectMany(registrations => registrations).SelectMany(r => r.Emits).Distinct().ToList();
         return new FamTarget(emitted.Count == 1 ? emitted[0] : null);
     }

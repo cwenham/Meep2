@@ -35,6 +35,7 @@ This reference is written from the parser and compiler in `src/Meep2.Meeplang` (
 |---|---|
 | `42`, `3.75`, `-1` | Numbers, exact decimals |
 | `250ms`, `5s`, `1h30m`, `00:00:05` | Durations |
+| `512KB`, `1MB`, `1.5GB` | Sizes, as whole numbers of bytes |
 | `"Tick {msg.Count}"` | Text, with `{…}` holes filled in |
 | `'C:\temp\{raw}'` | Raw text: no escapes, no holes |
 | `true`, `false`, `null` | Yes, no, nothing |
@@ -74,6 +75,8 @@ A number followed by a unit, straight after it with no space:
 Units can be combined, largest first by convention: `1h30m`, `2m15s`. Each part can have a fraction: `1.5s`. A .NET `TimeSpan` in `[d.]hh:mm:ss[.fff]` form also works: `00:00:05`, `1.00:00:00`. `-5s` is a negative duration.
 
 A number with a unit Meeplang doesn't know (`5sec`, `3w`) is an error that names the units it does know.
+
+A number with a size's unit is a whole number of bytes: `B`, `KB`, `MB`, `GB` and `TB`, each 1,024 times the one before, so `1MB` is 1,048,576. `KiB`, `MiB`, `GiB` and `TiB` mean the same. A size is a plain number, so it works wherever a number of bytes does: `Record "…" max=1GB`, or `Fetch "…" max-size=64MB`.
 
 In a template's hole, `00:00:05` and `1.00:00:00` are read as durations too, not as a number and a [format](#holes-and-formats). It takes two colons: `{msg.Count + 1:00}` is a number formatted with `00`, so write a one-colon duration such as `1:30` as `1h30m` or `01:30:00`.
 

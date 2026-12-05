@@ -168,6 +168,10 @@ internal sealed class Lexer
             return;
         }
 
+        // Sizes, such as 1MB or 512KB, are numbers of bytes.
+        if (_position < _text.Length && char.IsAsciiLetter(_text[_position]) && ReadSize(start))
+            return;
+
         // Durations with units, such as 5s, 250ms or 1h30m.
         if (_position < _text.Length && char.IsAsciiLetter(_text[_position]))
         {
@@ -186,6 +190,40 @@ internal sealed class Lexer
             _diagnostics.Error($"This number has more than {BigDecimal.MaxDigits:N0} digits, which is more than Meeplang works with.", Span(start));
             Add(TokenKind.Number, number, start, 0m);
         }
+    }
+
+    // A size, such as 1MB, as a whole number of bytes, if the letters after the number are a size's unit. KB, MB, GB
+    // and TB count in 1024s, as KiB, MiB, GiB and TiB do: sizes here are limits on files and bodies, where the two
+    // are close enough that one meaning is easier than two.
+    private bool ReadSize(int start)
+    {
+        var unitStart = _position;
+        var end = _position;
+        while (end < _text.Length && char.IsAsciiLetter(_text[end]))
+            end++;
+        long? multiplier = _text[unitStart..end] switch
+        {
+            "B" => 1,
+            "KB" or "KiB" => 1L << 10,
+            "MB" or "MiB" => 1L << 20,
+            "GB" or "GiB" => 1L << 30,
+            "TB" or "TiB" => 1L << 40,
+            _ => null,
+        };
+        if (multiplier is null)
+            return false;
+        _position = end;
+        var amount = decimal.Parse(_text.AsSpan(start, unitStart - start), CultureInfo.InvariantCulture);
+        try
+        {
+            Add(TokenKind.Number, _text[start.._position], start, decimal.Floor(amount * multiplier.Value));
+        }
+        catch (OverflowException)
+        {
+            _diagnostics.Error("This size is more than Meeplang works with.", Span(start));
+            Add(TokenKind.Number, _text[start.._position], start, 0m);
+        }
+        return true;
     }
 
     private void ReadDurationUnits(int start)
@@ -210,7 +248,7 @@ internal sealed class Lexer
             };
             if (part is null)
             {
-                DurationError($"'{unit}' isn't a unit Meeplang knows. Use ms, s, m, h or d, as in 250ms or 1h30m.", new SourceSpan(_line, Column(unitStart), unit.Length, _diagnostics.SpanFile), start);
+                DurationError($"'{unit}' isn't a unit Meeplang knows. Use ms, s, m, h or d, as in 250ms or 1h30m, or B, KB, MB, GB or TB for a size, as in 1MB.", new SourceSpan(_line, Column(unitStart), unit.Length, _diagnostics.SpanFile), start);
                 return;
             }
             total += part.Value;

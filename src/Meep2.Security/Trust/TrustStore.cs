@@ -23,6 +23,9 @@ public sealed class TrustStore
     /// <summary>The namespace an authority's key must be trusted for to sign grants: <see cref="Grant.Namespace"/>.</summary>
     public const string GrantNamespace = Grant.Namespace;
 
+    /// <summary>The namespace recordings are signed in: an authority trusted for it vouches for recordings it signed (Q436).</summary>
+    public const string RecordingNamespace = IRecordingSigner.Namespace;
+
     private static readonly string[] s_rootExtensions = [".pem", ".crt", ".cer", ".der"];
 
     private readonly Dictionary<string, List<Grant>> _grantsByKey;
@@ -120,6 +123,16 @@ public sealed class TrustStore
     {
         ArgumentNullException.ThrowIfNull(grant);
         return Trusted(grant.AuthorityKey.Span, GrantNamespace);
+    }
+
+    /// <summary>
+    /// The trusted authority whose key is <paramref name="key"/>, if it may sign recordings, or null: a recording it
+    /// signed vouches for what can't be checked again, such as which challenges were issued (Q436).
+    /// </summary>
+    public PublicKey? RecordingAuthority(PublicKey key)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return Trusted(key.Blob, RecordingNamespace);
     }
 
     /// <summary>

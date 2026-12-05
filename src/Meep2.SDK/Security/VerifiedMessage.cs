@@ -20,7 +20,7 @@ namespace Meep2.SDK.Security;
 /// boundary is the process.
 /// </para>
 /// </remarks>
-public sealed record VerifiedMessage : Message
+public sealed record VerifiedMessage : Message, IRecordable<VerifiedMessage>
 {
     /// <summary>Made by the runtime's <c>Verify</c>, and by tests.</summary>
     internal VerifiedMessage(Message subject)
@@ -28,6 +28,13 @@ public sealed record VerifiedMessage : Message
         ArgumentNullException.ThrowIfNull(subject);
         Subject = subject;
         IsGenuine = true;
+    }
+
+    // A verification read from a recording, which no Verify here emitted.
+    private VerifiedMessage(Message subject, bool genuine)
+    {
+        Subject = subject;
+        IsGenuine = genuine;
     }
 
     // A copy is a new message no Verify emitted, so it isn't genuine.
@@ -100,6 +107,39 @@ public sealed record VerifiedMessage : Message
     /// emitted by a <c>Verify</c>.
     /// </summary>
     public bool IsGenuine { get; }
+
+    /// <summary>Recorded with what it verified, and everything it found (Q429).</summary>
+    static void IRecordable<VerifiedMessage>.Write(VerifiedMessage message, RecordWriter writer)
+    {
+        writer.Write("Subject", message.Subject);
+        writer.Write("Kind", message.Kind);
+        writer.Write("Failures", message.Failures);
+        writer.Write("Permissions", message.Permissions);
+        writer.Write("Grants", message.Grants);
+        writer.Write("Notes", message.Notes);
+        writer.Write("CheckedAt", message.CheckedAt);
+        writer.Write("TrustStoreVersion", message.TrustStoreVersion);
+        writer.Write("RevocationVersion", message.RevocationVersion);
+        writer.Write("Proof", message.Proof);
+    }
+
+    /// <summary>
+    /// Read as a verification no <c>Verify</c> here emitted, so gates don't count it. A replay checks what it verified
+    /// again here instead (Q416, Q436).
+    /// </summary>
+    static VerifiedMessage IRecordable<VerifiedMessage>.Read(RecordReader reader) =>
+        new(reader.Need<Message>("Subject"), genuine: false)
+        {
+            Kind = reader.Read<VerificationKind>("Kind"),
+            Failures = reader.Read<IReadOnlyList<VerificationFailure>>("Failures") ?? [],
+            Permissions = reader.Read<IReadOnlyList<PermissionName>>("Permissions") ?? [],
+            Grants = reader.Read<IReadOnlyList<Grant>>("Grants") ?? [],
+            Notes = reader.Read<IReadOnlyList<string>>("Notes") ?? [],
+            CheckedAt = reader.Read<DateTime>("CheckedAt"),
+            TrustStoreVersion = reader.Read<long>("TrustStoreVersion"),
+            RevocationVersion = reader.Read<long>("RevocationVersion"),
+            Proof = reader.Read<Proof>("Proof"),
+        };
 
     /// <inheritdoc/>
     public override string ToText() => Success

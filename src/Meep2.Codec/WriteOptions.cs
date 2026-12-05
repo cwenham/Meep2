@@ -1,0 +1,60 @@
+using Meep2.SDK.Modules;
+
+namespace Meep2.Codec;
+
+/// <summary>How much of a message's family is written with content (Q428, matching state.md's Q415).</summary>
+public enum FamilyRule
+{
+    /// <summary>
+    /// Ancestors as stubs, except those the pipeline names in a <c>fam.X</c>, which keep their content: what a
+    /// pipeline can read, and nothing else. The default.
+    /// </summary>
+    Named,
+
+    /// <summary>Every ancestor with its content.</summary>
+    Full,
+
+    /// <summary>Every ancestor as a stub, whatever the pipeline reads.</summary>
+    Stubs,
+}
+
+/// <summary>What a <see cref="SegmentWriter"/> writes of each message, and how.</summary>
+public sealed record WriteOptions
+{
+    /// <summary>The headers left out of a recording unless <c>redact=none</c> (Q431).</summary>
+    public static IReadOnlySet<string> SecretHeaders { get; } =
+        new HashSet<string>(["Authorization", "Proxy-Authorization", "Cookie", "Set-Cookie"], StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The defaults: 1 MB bodies, secret headers left out, ancestors named by <c>fam</c> with content.</summary>
+    public static WriteOptions Default { get; } = new();
+
+    /// <summary>
+    /// The longest text or bytes written whole, in bytes (<c>bodies=</c>, Q430): a longer one is cut there, with its
+    /// whole length and a SHA-256 hash. 1 MB unless set.
+    /// </summary>
+    public long Bodies { get; init; } = 1024 * 1024;
+
+    /// <summary>
+    /// The keys whose values are written as <c>[left out]</c> in any dictionary a message holds with text for keys, such
+    /// as its headers, matched without regard to case (<c>redact=</c>, Q431). <see cref="SecretHeaders"/> unless set.
+    /// </summary>
+    public IReadOnlySet<string> Redact { get; init; } = SecretHeaders;
+
+    /// <summary>How much of each message's family has its content written.</summary>
+    public FamilyRule Family { get; init; } = FamilyRule.Named;
+
+    /// <summary>The names the pipeline reads with <c>fam.X</c>, whose ancestors keep their content under <see cref="FamilyRule.Named"/>.</summary>
+    public IReadOnlySet<string> FamNames { get; init; } = new HashSet<string>();
+
+    /// <summary>The clock the messages' expiry is measured on: the pipeline's.</summary>
+    public TimeProvider Clock { get; init; } = TimeProvider.System;
+
+    /// <summary>The most bytes a segment holds before it closes: 4 MB unless set.</summary>
+    public int SegmentBytes { get; init; } = 4 * 1024 * 1024;
+
+    /// <summary>Whether <paramref name="module"/>'s messages keep their content as ancestors.</summary>
+    internal bool NamedByFam(ModuleInfo module) =>
+        module.Name is { } name
+            ? FamNames.Contains(name)
+            : FamNames.Contains(module.Verb) || (module.Inflection is { } inflection && FamNames.Contains(inflection));
+}

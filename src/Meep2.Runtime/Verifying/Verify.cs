@@ -62,7 +62,7 @@ public sealed class VerifyCredential(VerifyParameters parameters) : VerifyInflec
         if (Trust.Of(context) is not { } store)
             return Verification.Unchecked(credential, VerificationKind.Credential, VerificationFailureCode.UnknownAuthority, Trust.NoStore);
 
-        var verification = new Verification(credential, VerificationKind.Credential, store, DateTime.UtcNow) { HostNames = HostNames.Of(context) };
+        var verification = new Verification(credential, VerificationKind.Credential, store, VerifyTime.Now(context)) { HostNames = HostNames.Of(context) };
         CredentialCheck.Check(verification, credential, message);
         if (Proven.ConnectionOf(message, credential) is { } connection)
         {
@@ -113,7 +113,7 @@ public sealed class VerifyCertificate(VerifyParameters parameters) : VerifyInfle
         if (Trust.Of(context) is not { } store)
             return Verification.Unchecked(certificate, VerificationKind.Certificate, VerificationFailureCode.UntrustedRoot, Trust.NoStore);
 
-        var verification = new Verification(certificate, VerificationKind.Certificate, store, DateTime.UtcNow) { HostNames = HostNames.Of(context) };
+        var verification = new Verification(certificate, VerificationKind.Certificate, store, VerifyTime.Now(context)) { HostNames = HostNames.Of(context) };
         CertificateCheck.Check(verification, certificate, Parameters.Usage);
         if (certificate.ProvenByTls)
             verification.Proof = Proof.Tls;
@@ -159,7 +159,7 @@ public sealed class VerifyPermission(VerifyParameters parameters) : VerifyInflec
         if (!read.IsMessage && store.Permissions.Find(permission.Name.Name) is { } definition)
             permission = Gatekeeper.Narrowed(definition, Directives.Of(context)).NarrowedBy(permission);
 
-        var now = DateTime.UtcNow;
+        var now = VerifyTime.Now(context);
         var verification = new Verification(permission, VerificationKind.Permission, store, now);
         foreach (var failure in store.Permissions.Check(permission))
             verification.Fail(failure.Code, failure.Reason);
@@ -179,6 +179,14 @@ internal static class Directives
 {
     /// <summary>The directives, or none.</summary>
     public static IReadOnlyList<Permission> Of(ModuleContext context) => (context as IPipelineContext)?.Options.Permissions ?? [];
+}
+
+/// <summary>The moment Verify checks dates at.</summary>
+internal static class VerifyTime
+{
+    /// <summary>Now on the pipeline's <see cref="PipelineOptions.VerifyTime"/>, which is the system's unless a replay set it (Q436).</summary>
+    public static DateTime Now(ModuleContext context) =>
+        ((context as IPipelineContext)?.Options.VerifyTime ?? TimeProvider.System).GetUtcNow().UtcDateTime;
 }
 
 /// <summary>Where Verify finds its pipeline's trust store.</summary>
