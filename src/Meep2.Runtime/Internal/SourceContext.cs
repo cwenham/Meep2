@@ -56,6 +56,16 @@ internal sealed class SourceContext(SourceNode node) : NodeContext<SourceNode>(n
         Node.Pipeline.EmitLeased(Node, Node.Info, message, lease, defaultParent: null);
     }
 
+    public override async ValueTask WaitForRoomAsync(CancellationToken cancellationToken)
+    {
+        // Waits on the real clock: a pipeline on a clock of its own, as a replay's, doesn't move it while it waits.
+        while (Node.Downstream.Any(Full))
+            await Task.Delay(TimeSpan.FromMilliseconds(1), TimeProvider.System, cancellationToken).ConfigureAwait(false);
+
+        // Room for a quarter of the buffer, so a burst from the source fits before it looks again.
+        static bool Full(InflectionNode node) => node.Queued >= node.Capacity - Math.Max(1, node.Capacity / 4);
+    }
+
     public override Task<MessageOutcome> EmitTracked(Message message)
     {
         ArgumentNullException.ThrowIfNull(message);

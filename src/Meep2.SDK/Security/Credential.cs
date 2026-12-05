@@ -21,7 +21,7 @@ namespace Meep2.SDK.Security;
 /// <code>ssh-keygen -s ca -I alice -n alice -V +52w -O extension:ReadNotes@meep -O extension:meep.files.write@meep=~/notes/** alice.pub</code>
 /// </para>
 /// </remarks>
-public sealed record Credential : Message
+public sealed record Credential : Message, IRecordable<Credential>
 {
     /// <summary>The suffix that marks an extension as one of Meep's.</summary>
     public const string ExtensionSuffix = "@meep";
@@ -190,6 +190,12 @@ public sealed record Credential : Message
             throw new FormatException($"This credential can't be read: {exception.Message}.", exception);
         }
     }
+
+    /// <summary>Recorded as the bytes it was parsed from, so a replay reads the same credential (Q429).</summary>
+    static void IRecordable<Credential>.Write(Credential message, RecordWriter writer) => writer.Write("Blob", message.Blob);
+
+    /// <summary>Read from the bytes it was parsed from.</summary>
+    static Credential IRecordable<Credential>.Read(RecordReader reader) => FromBlob(reader.Need<ReadOnlyMemory<byte>>("Blob").Span);
 
     /// <summary>The credential as a <c>-cert.pub</c> file has it, without a comment: <c>type base64</c>.</summary>
     public override string ToText() => $"{CertificateType} {Convert.ToBase64String(Blob.Span)}";

@@ -79,7 +79,8 @@ internal sealed class Verification(Message subject, VerificationKind kind, Trust
         TrustStoreVersion = store.Version,
         RevocationVersion = store.RevocationVersion,
         Proof = Failed ? Proof.None : Proof,
-        Expires = !Failed && _until is { } until ? Deadline.At(until) : null,
+        // As long from now as the verification has left at its own time, which is the recording's in a replay (Q436).
+        Expires = !Failed && _until is { } until ? Deadline.After(until - now) : null,
     };
 
     /// <summary>

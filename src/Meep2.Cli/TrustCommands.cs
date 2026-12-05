@@ -64,10 +64,10 @@ internal static class TrustCommands
         if (!OperatingSystem.IsWindows())
             File.SetUnixFileMode(folder.AuthorityPublicKey, PrivateFolders.File); // ssh-keygen makes it 644
         var key = PublicKey.Parse(name, await File.ReadAllTextAsync(folder.AuthorityPublicKey, cancellationToken).ConfigureAwait(false));
-        folder.AddAuthority(name, key, [TrustStore.CredentialNamespace, TrustStore.GrantNamespace]);
+        folder.AddAuthority(name, key, [TrustStore.CredentialNamespace, TrustStore.GrantNamespace, TrustStore.RecordingNamespace]);
         await output.WriteLineAsync($"""
             Set up the trust store in {folder.Path}.
-            This machine's authority is {name}, with the key {key.Fingerprint}. It issues credentials and signs grants.
+            This machine's authority is {name}, with the key {key.Fingerprint}. It issues credentials, and signs grants and recordings.
             Define permissions in {folder.Permissions}, and issue yourself a credential with:
               meep trust issue ~/.ssh/id_ed25519.pub --permission <name>
             """).ConfigureAwait(false);

@@ -12,7 +12,7 @@ namespace Meep2.Tests;
 public class TrustCommandTests
 {
     [Test]
-    public async Task Init_makes_this_machines_authority_and_trusts_it_for_credentials_and_grants_once()
+    public async Task Init_makes_this_machines_authority_and_trusts_it_for_credentials_grants_and_recordings_once()
     {
         Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
         using var home = new TemporaryFolder();
@@ -29,7 +29,7 @@ public class TrustCommandTests
         await Assert.That(store.IsSetUp).IsTrue();
         await Assert.That(store.OwnAuthority!.Type).IsEqualTo("ssh-ed25519");
         await Assert.That(store.Authority("studio")!.SameKeyAs(store.OwnAuthority)).IsTrue();
-        await Assert.That(store.Authority("studio")!.Namespaces).IsEquivalentTo([TrustStore.CredentialNamespace, TrustStore.GrantNamespace]);
+        await Assert.That(store.Authority("studio")!.Namespaces).IsEquivalentTo([TrustStore.CredentialNamespace, TrustStore.GrantNamespace, TrustStore.RecordingNamespace]);
         await Assert.That(File.ReadAllText(folder.AuthorityKey)).StartsWith("-----BEGIN OPENSSH PRIVATE KEY-----");
         if (!OperatingSystem.IsWindows())
         {

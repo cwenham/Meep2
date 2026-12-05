@@ -1,40 +1,76 @@
-using System.Diagnostics;
 using System.Globalization;
 
 namespace Meep2.SDK.Messages;
 
 /// <summary>
-/// A moment measured on the monotonic clock, so it isn't thrown off when the system clock changes.
+/// A moment measured on a monotonic clock, so it isn't thrown off when the system clock changes: the system's, or a
+/// pipeline's own (<see cref="Modules.ModuleContext.Time"/>), such as the recording's clock in a replay (Q388).
 /// </summary>
 public readonly struct Deadline : IEquatable<Deadline>, IComparable<Deadline>
 {
-    internal Deadline(long timestamp) => Timestamp = Math.Max(timestamp, 1);
+    private readonly TimeProvider? _clock;
 
-    /// <summary>A <see cref="Stopwatch"/> timestamp, never 0, so 0 can mean "no deadline".</summary>
+    internal Deadline(long timestamp, TimeProvider? clock = null)
+    {
+        Timestamp = Math.Max(timestamp, 1);
+        _clock = clock is null || ReferenceEquals(clock, TimeProvider.System) ? null : clock;
+    }
+
+    /// <summary>A timestamp on <see cref="Clock"/>, never 0, so 0 can mean "no deadline".</summary>
     internal long Timestamp { get; }
 
-    /// <summary>The deadline <paramref name="delay"/> from now.</summary>
-    public static Deadline After(TimeSpan delay) => new(Add(Stopwatch.GetTimestamp(), delay));
+    /// <summary>The clock the deadline is on.</summary>
+    internal TimeProvider Clock => _clock ?? TimeProvider.System;
+
+    /// <summary>The deadline <paramref name="delay"/> from now, on the system's clock.</summary>
+    public static Deadline After(TimeSpan delay) => After(delay, TimeProvider.System);
+
+    /// <summary>The deadline <paramref name="delay"/> from now on <paramref name="clock"/>, such as a pipeline's.</summary>
+    public static Deadline After(TimeSpan delay, TimeProvider clock)
+    {
+        ArgumentNullException.ThrowIfNull(clock);
+        return new(Add(clock.GetTimestamp(), delay, clock.TimestampFrequency), clock);
+    }
 
     /// <summary>The deadline at a time on the system clock.</summary>
-    public static Deadline At(DateTime time) => After(time.ToUniversalTime() - DateTime.UtcNow);
+    public static Deadline At(DateTime time) => At(time, TimeProvider.System);
+
+    /// <summary>The deadline at a time on <paramref name="clock"/>, such as a pipeline's.</summary>
+    public static Deadline At(DateTime time, TimeProvider clock)
+    {
+        ArgumentNullException.ThrowIfNull(clock);
+        return After(time.ToUniversalTime() - clock.GetUtcNow().UtcDateTime, clock);
+    }
 
     /// <summary>Whether the deadline has passed.</summary>
-    public bool HasPassed => Stopwatch.GetTimestamp() >= Timestamp;
+    public bool HasPassed => Clock.GetTimestamp() >= Timestamp;
 
     /// <summary>Time left before the deadline, or zero if it has passed.</summary>
     public TimeSpan Remaining
     {
         get
         {
-            var remaining = Stopwatch.GetElapsedTime(Stopwatch.GetTimestamp(), Timestamp);
+            var clock = Clock;
+            var remaining = clock.GetElapsedTime(clock.GetTimestamp(), Timestamp);
             return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
         }
     }
 
-    /// <summary>The deadline as a time on the system clock, for display.</summary>
-    public DateTime ToUniversalTime() =>
-        DateTime.UtcNow + Stopwatch.GetElapsedTime(Stopwatch.GetTimestamp(), Timestamp);
+    /// <summary>The deadline as a time on its clock, for display.</summary>
+    public DateTime ToUniversalTime()
+    {
+        var clock = Clock;
+        return clock.GetUtcNow().UtcDateTime + clock.GetElapsedTime(clock.GetTimestamp(), Timestamp);
+    }
+
+    /// <summary>
+    /// The same moment as a timestamp on <paramref name="clock"/>: as long from now there as it is from now on its own
+    /// clock. A deadline made on the system's clock for a message in a pipeline on another keeps its time left.
+    /// </summary>
+    internal long TimestampOn(TimeProvider clock) =>
+        ReferenceEquals(clock, Clock)
+            ? Timestamp
+            : Add(clock.GetTimestamp(), Clock.GetElapsedTime(Clock.GetTimestamp(), Timestamp), clock.TimestampFrequency);
 
     /// <summary>The earlier of two deadlines, where null means none.</summary>
     public static Deadline? Earliest(Deadline? first, Deadline? second) =>
@@ -78,9 +114,9 @@ public readonly struct Deadline : IEquatable<Deadline>, IComparable<Deadline>
     public static bool operator >=(Deadline left, Deadline right) => left.Timestamp >= right.Timestamp;
 
     // Adds a delay to a timestamp, stopping at the limits instead of overflowing.
-    private static long Add(long timestamp, TimeSpan delay)
+    private static long Add(long timestamp, TimeSpan delay, long frequency)
     {
-        var ticks = (Int128)delay.Ticks * Stopwatch.Frequency / TimeSpan.TicksPerSecond;
+        var ticks = (Int128)delay.Ticks * frequency / TimeSpan.TicksPerSecond;
         var sum = timestamp + ticks;
         return sum > long.MaxValue ? long.MaxValue : sum < 1 ? 1 : (long)sum;
     }

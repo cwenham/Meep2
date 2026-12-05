@@ -12,8 +12,8 @@ namespace Meep2.Security;
 /// <remarks>
 /// <list type="bullet">
 /// <item><c>authority.key</c> and <c>authority.key.pub</c>: this machine's own Ed25519 authority key, made by
-/// <c>meep trust init</c>, which issues credentials and signs grants.</item>
-/// <item><c>authorities</c>: keys trusted to issue credentials and sign grants, in <c>allowed_signers</c> form with
+/// <c>meep trust init</c>, which issues credentials, and signs grants and recordings.</item>
+/// <item><c>authorities</c>: keys trusted to issue credentials, sign grants or sign recordings, in <c>allowed_signers</c> form with
 /// namespaces.</item>
 /// <item><c>roots/</c>: trusted X.509 root and CA certificates, one to a file.</item>
 /// <item><c>revoked</c>: Meep's own list of revoked credentials, keys, grants and certificates.</item>
@@ -207,6 +207,20 @@ public sealed class TrustFolder
     public Grant SignGrant(GrantTerms terms)
     {
         ArgumentNullException.ThrowIfNull(terms);
+        using var key = LoadAuthorityKey("sign grants");
+        return Grant.Signed(terms, key.Sign(terms.ToSignedData(), Grant.Namespace).ToBinary());
+    }
+
+    /// <summary>
+    /// A signer for recordings, with this machine's authority key, in the <c>meep-recording</c> namespace, for
+    /// <c>Record sign=true</c> (Q436). Throws <see cref="TrustStoreException"/> if there's no authority key, or it
+    /// can't be read or used.
+    /// </summary>
+    public IRecordingSigner RecordingSigner() => new AuthorityRecordingSigner(LoadAuthorityKey("sign recordings"));
+
+    // This machine's authority key, read for what it's to do, which a failure names.
+    private SshKeyPair LoadAuthorityKey(string purpose)
+    {
         string text;
         try
         {
@@ -214,23 +228,28 @@ public sealed class TrustFolder
         }
         catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
         {
-            throw new TrustStoreException($"This machine has no authority key to sign grants with ({AuthorityKey}). Make one with meep trust init.", exception);
+            throw new TrustStoreException($"This machine has no authority key to {purpose} with ({AuthorityKey}). Make one with meep trust init.", exception);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             throw new TrustStoreException($"Can't read {AuthorityKey}: {exception.Message}", exception);
         }
-        SshKeyPair key;
         try
         {
-            key = SshKeyPair.FromOpenSsh("this machine", text);
+            return SshKeyPair.FromOpenSsh("this machine", text);
         }
         catch (FormatException exception)
         {
-            throw new TrustStoreException($"{AuthorityKey} can't sign grants: {exception.Message}", exception);
+            throw new TrustStoreException($"{AuthorityKey} can't {purpose}: {exception.Message}", exception);
         }
-        using (key)
-            return Grant.Signed(terms, key.Sign(terms.ToSignedData(), Grant.Namespace).ToBinary());
+    }
+
+    // Signs each segment as ssh-keygen -Y sign -n meep-recording would, and keeps the key for the recording's life.
+    private sealed class AuthorityRecordingSigner(SshKeyPair key) : IRecordingSigner
+    {
+        public string PublicKey { get; } = key.Public.Text;
+
+        public byte[] Sign(ReadOnlySpan<byte> data) => key.Sign(data.ToArray(), IRecordingSigner.Namespace).ToBinary();
     }
 
     /// <summary>

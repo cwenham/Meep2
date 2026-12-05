@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The message codec (record-replay.md, state.md): messages and their families written as CBOR, in segments that are
+    Zstandard frames, and read back. Record and Replay use it first; meep:// between daemons and the state store will
+    use it next. System.Formats.Cbor comes with the ASP.NET Core shared framework, as for the daemon's subscriptions.
+  -->
+  <PropertyGroup>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Meep2.SDK\Meep2.SDK.csproj" />
+    <ProjectReference Include="..\Meep2.Security\Meep2.Security.csproj" />
+    <ProjectReference Include="..\Meep2.Shared\Meep2.Shared.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Meep2.Tests" />
+    <InternalsVisibleTo Include="Meep2.Benchmarks" />
+  </ItemGroup>
+</Project>

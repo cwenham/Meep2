@@ -23,6 +23,9 @@ public abstract record Message
 {
     private Parents _parents;
     private long _expires; // a Deadline timestamp, or 0 for never
+    private Guid _id;
+    private DateTime _created;
+    private bool _createdGiven; // whether Created was set, rather than read from the system's clock
 
     /// <summary>Runtime state, such as whether an error has been handled.</summary>
     internal int RuntimeFlags;
@@ -37,25 +40,43 @@ public abstract record Message
     /// <summary>Creates a message with a new <see cref="Id"/> and no parents.</summary>
     protected Message()
     {
-        Created = DateTime.UtcNow;
-        Id = NewId(Created);
+        _created = DateTime.UtcNow;
+        _id = NewId(_created);
     }
 
     /// <summary>Used by <c>with</c>. The copy is a new message whose parent is <paramref name="original"/>.</summary>
     protected Message(Message original)
     {
         ArgumentNullException.ThrowIfNull(original);
-        Created = DateTime.UtcNow;
-        Id = NewId(Created);
+        _created = DateTime.UtcNow;
+        _id = NewId(_created);
         _parents = new Parents(original);
         _expires = original._expires;
+        ExpiresClock = original.ExpiresClock;
     }
 
     /// <summary>Identifies this message. Ids sort by creation time (UUID version 7).</summary>
-    public Guid Id { get; init; }
+    public Guid Id
+    {
+        get => _id;
+        init => _id = value;
+    }
 
     /// <summary>When the message was made, in UTC.</summary>
-    public DateTime Created { get; init; }
+    /// <remarks>
+    /// Read from the system's clock as the message is made. A pipeline running on a clock of its own, as a replay does
+    /// (record-replay.md, Q433), stamps it again from that clock when the message is emitted, with a new <see cref="Id"/> to
+    /// match, unless the module set it.
+    /// </remarks>
+    public DateTime Created
+    {
+        get => _created;
+        init
+        {
+            _created = value;
+            _createdGiven = true;
+        }
+    }
 
     /// <summary>When the message expires, or null if it never does.</summary>
     /// <remarks>
@@ -64,8 +85,12 @@ public abstract record Message
     /// </remarks>
     public Deadline? Expires
     {
-        get => _expires == 0 ? null : new Deadline(_expires);
-        init => _expires = value?.Timestamp ?? 0;
+        get => _expires == 0 ? null : new Deadline(_expires, ExpiresClock);
+        init
+        {
+            _expires = value?.Timestamp ?? 0;
+            ExpiresClock = value?.Clock;
+        }
     }
 
     /// <summary>
@@ -96,6 +121,19 @@ public abstract record Message
         set => _expires = value;
     }
 
+    /// <summary>
+    /// The clock <see cref="ExpiresTimestamp"/> is on: the pipeline's that stamped it (Q388), or the system's when null.
+    /// </summary>
+    internal TimeProvider? ExpiresClock
+    {
+        get;
+        set => field = value is null || ReferenceEquals(value, TimeProvider.System) ? null : value;
+    }
+
+    /// <summary>When the message expires as a timestamp on <paramref name="clock"/>, or 0 if it never does.</summary>
+    internal long ExpiresOn(TimeProvider clock) =>
+        _expires == 0 ? 0 : ReferenceEquals(clock, ExpiresClock ?? TimeProvider.System) ? _expires : new Deadline(_expires, ExpiresClock).TimestampOn(clock);
+
     /// <summary>The runtime's tracking scopes that this message counts towards, if any.</summary>
     internal TrackingScopes Tracking { get; set; }
 
@@ -106,6 +144,27 @@ public abstract record Message
     public IEnumerable<Lease> Leases => Lease.In(Tracking);
 
     internal void SetParents(Parents parents) => _parents = parents;
+
+    /// <summary>Whether <see cref="Created"/> was set by whoever made the message, rather than read from the system's clock.</summary>
+    internal bool CreatedGiven => _createdGiven;
+
+    /// <summary>
+    /// Stamps the message as made at <paramref name="createdUtc"/> on the pipeline's clock, with a new ID to match, for a
+    /// pipeline that doesn't run on the system's clock. Only the runtime calls it, as it emits a message it hasn't stamped.
+    /// </summary>
+    internal void Restamp(DateTime createdUtc)
+    {
+        _created = createdUtc;
+        _id = NewId(createdUtc);
+    }
+
+    /// <summary>Gives a message read back from a recording the ID and time it was recorded with (Q434).</summary>
+    internal void Restore(Guid id, DateTime createdUtc)
+    {
+        _id = id;
+        _created = createdUtc;
+        _createdGiven = true;
+    }
 
     /// <summary>
     /// Makes a UUID version 7 (RFC 9562): 48 bits of Unix milliseconds, then 74 random bits.

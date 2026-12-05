@@ -20,7 +20,7 @@ namespace Meep2.SDK.Security;
 /// <c>with</c> loses it, so it can't be moved to another message.
 /// </para>
 /// </remarks>
-public sealed record Certificate : Message
+public sealed record Certificate : Message, IRecordable<Certificate>
 {
     private Certificate(byte[] der, IReadOnlyList<ReadOnlyMemory<byte>> intermediates)
     {
@@ -117,6 +117,27 @@ public sealed record Certificate : Message
 
     /// <summary>Loads the certificate for .NET's X.509 classes. The caller disposes of it.</summary>
     public X509Certificate2 ToX509() => X509CertificateLoader.LoadCertificate(Der.Span);
+
+    /// <summary>
+    /// Recorded as its DER and its intermediates', and whether TLS proved it (Q429). Only the handshake that received it
+    /// can say that, so a replay believes it only from a signed recording made by a daemon trusted here (Q436).
+    /// </summary>
+    static void IRecordable<Certificate>.Write(Certificate message, RecordWriter writer)
+    {
+        writer.Write("Der", message.Der);
+        writer.Write("Intermediates", message.Intermediates);
+        writer.Write("ProvenByTls", message.ProvenByTls);
+    }
+
+    /// <summary>
+    /// Read from its DER and its intermediates'. Marked as proven by TLS only if the recording says so and vouches
+    /// for it, as a signed one from a daemon trusted here does.
+    /// </summary>
+    static Certificate IRecordable<Certificate>.Read(RecordReader reader)
+    {
+        var certificate = FromDer(reader.Need<ReadOnlyMemory<byte>>("Der").Span, reader.Read<IReadOnlyList<ReadOnlyMemory<byte>>>("Intermediates"));
+        return reader.VouchedFor && reader.Read<bool>("ProvenByTls") ? certificate.MarkProvenByTls() : certificate;
+    }
 
     /// <summary>Marks a new certificate as proven by a TLS handshake. Only the runtime calls this, before emitting it.</summary>
     internal Certificate MarkProvenByTls()

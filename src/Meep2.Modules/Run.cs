@@ -30,6 +30,7 @@ namespace Meep2.Modules;
 /// </para>
 /// </remarks>
 [Verb("Run")]
+[StubbedWhenDry(DryRun.Outlets)]
 [EmitsInput]
 [Emits(typeof(JsonMessage))]
 public sealed class Run(RunParameters parameters) : AInflection<Message>

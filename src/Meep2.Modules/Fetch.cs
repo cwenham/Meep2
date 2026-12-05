@@ -18,6 +18,7 @@ namespace Meep2.Modules;
 /// over the size limit becomes an <see cref="ErrorMessage"/>. The body is read into memory.
 /// </remarks>
 [Verb("Fetch", Inflection = "HTTP")]
+[StubbedWhenDry(DryRun.All)]
 [Untrusted]
 [ChecksPermission(MeepPermissions.NetworkSend, "the host and port it fetches from, and each redirect's")]
 [Emits(typeof(HttpResponse))]
@@ -364,6 +365,7 @@ public sealed class HttpFetch(FetchParameters parameters) : AInflection<Message>
 /// or climb out with <c>..</c>, unless <c>any-path=true</c>.
 /// </remarks>
 [Verb("Fetch", Inflection = "File")]
+[StubbedWhenDry(DryRun.All)]
 [ChecksPermission(MeepPermissions.FilesRead, "each file it reads")]
 [Emits(typeof(FileText))]
 public sealed class FileFetch(FetchParameters parameters) : AInflection<Message>, IChosenByParameters<FetchParameters>

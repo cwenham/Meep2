@@ -24,6 +24,12 @@ public static class MeepCommand
                                                 --meep-hosts gives these hosts, known to be Meep, where messages
                                                 come from, as studio.local,10.0.0.5:8080.
                                                 --detach runs it in the background, with its output in a log.
+          meep run --replay <file.meeprec> [--dry[=all]] <pipeline.meep>
+                                                Run a pipeline on recorded messages, on the recording's clock: the
+                                                modules they were recorded from are stood in for by the recording.
+                                                A * in the recording's file name replays each it matches, in order.
+                                                --dry stubs outlets and Run, which say what they would have done;
+                                                --dry=all stubs Fetch too.
           meep daemon [--dev] [--otlp <url>] [--sample <share>] [--meep-host-public] [--meep-hosts <hosts>] [--socket-group <group>] [--config <file>] [<file.meep> ...]
                                                 Run the daemon, which hosts pipelines, until Ctrl+C. It starts
                                                 the files given, and those its settings file lists.
@@ -93,6 +99,9 @@ public static class MeepCommand
                                                 using ssh-keygen
           meep pin <file.meep> ...              Pin the files a pipeline includes on their #include lines, and
                                                 show its own SHA-256, for #sha256= on its URL
+          meep replay <file.meeprec>            Show what a recording made by Record holds
+          meep replay --print [--from <time>] [--to <time>] <file.meeprec>
+                                                Write its messages as JSON, one a line, for reading or for jq
           meep lsp                              Run the language server for editors, over standard input and output
           meep --version                        Show the version
           meep --help                           Show this help
@@ -157,6 +166,7 @@ public static class MeepCommand
             ["sign", .. var rest] when rest.Length > 0 && !rest.Contains("--key") =>
                 await KeysCommands.SignAsync(rest, keyPath: null, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
             ["pin", .. var rest] when rest.Length > 0 => await Pinning.PinAsync(rest, output, error).ConfigureAwait(false),
+            ["replay", .. var rest] => await ReplayCommands.RunAsync(rest, context.Options().Home, output, error).ConfigureAwait(false),
             ["lsp"] => await LspAsync(context).ConfigureAwait(false),
             [] => await WriteAsync(error, Usage, 2).ConfigureAwait(false),
             _ => await NotUnderstoodAsync(error, args).ConfigureAwait(false),
@@ -180,7 +190,9 @@ public static class MeepCommand
     private static async Task<int> RunAsync(CommandContext context, string[] rest)
     {
         if (HostSettings.Parse(rest, context.Error) is not { Files: [_], Config: null } run)
-            return await WriteAsync(context.Error, "meep run takes one pipeline file, with --dev, --watch, --otlp <url>, --sample <share>, --meep-host-public, --meep-hosts <hosts> or --detach.", 2).ConfigureAwait(false);
+            return await WriteAsync(context.Error, "meep run takes one pipeline file, with --dev, --watch, --otlp <url>, --sample <share>, --meep-host-public, --meep-hosts <hosts>, --detach, --replay <recording> or --dry.", 2).ConfigureAwait(false);
+        if ((run.Replay is not null || run.Dry != Meep2.SDK.Modules.DryRun.Off) && (run.Detach || run.Watch))
+            return await WriteAsync(context.Error, "meep run --replay and --dry run in the foreground and don't follow their file, so they can't have --detach or --watch.", 2).ConfigureAwait(false);
         if (run.Detach)
             return await Detaching.StartAsync(run, context.Plugins.Home, context.Output, context.Error, context.Cancellation).ConfigureAwait(false);
         // A run is a Meep host of its own, with an ID for this run: other Meep hosts count what it sends by
@@ -190,7 +202,7 @@ public static class MeepCommand
         if (run.MeepHostPublic)
             MeepHosts.AnswerAnyone = true;
         MeepHosts.Configure(run.MeepHosts);
-        return await new FileRun(context with { Plugins = context.Options(run.DeveloperMode) }, run.Files[0], run.Watch, instance).RunAsync().ConfigureAwait(false);
+        return await new FileRun(context with { Plugins = context.Options(run.DeveloperMode) }, run.Files[0], run.Watch, instance) { Replay = run.Replay, Dry = run.Dry }.RunAsync().ConfigureAwait(false);
     }
 
     // meep daemon: runs the daemon in the foreground.

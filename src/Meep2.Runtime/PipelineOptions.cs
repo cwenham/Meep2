@@ -126,10 +126,45 @@ public sealed record PipelineOptions
     public PipelineStarter? Starter { get; init; }
 
     /// <summary>
-    /// The clock the pipeline's modules read and set their timers by (<see cref="ModuleContext.Time"/>): the system's,
-    /// unless a test gives a fake one to move on by hand (expect.md, Q388). Message deadlines still follow the system's.
+    /// The clock the pipeline runs on (<see cref="ModuleContext.Time"/>): what its modules read and set their timers
+    /// by, its messages' deadlines and <c>@expires</c> follow, and new messages are made at (Q388, Q433). The system's,
+    /// unless a test gives a fake one to move on by hand, or <c>meep run --replay</c> the recording's.
     /// </summary>
     public TimeProvider Time { get; init; } = TimeProvider.System;
+
+    /// <summary>
+    /// Sources to run in place of modules, by the module's number (counting from 1, in the order the pipeline runs
+    /// them), as <c>meep run --replay</c> stands <c>Replay</c> in for the modules whose messages were recorded (Q435).
+    /// A stand-in keeps its module's name, so <c>fam</c> finds it, and takes nothing in. When any are given, an inlet
+    /// none stands in for, such as a Listen, doesn't run: a replay's input comes from the recording alone.
+    /// </summary>
+    public IReadOnlyDictionary<int, StandInSource>? StandIns { get; init; }
+
+    /// <summary>
+    /// The clock <c>Verify</c> checks dates against: credentials', certificates' and grants', and a signed request's
+    /// <c>created</c>. The system's unless set, as <c>meep run --replay</c> sets it to the recording's for a signed
+    /// recording from a daemon trusted here (Q436). Any other recording's are checked against today, since anyone can
+    /// write its times, and a request signature taken from one is then stale.
+    /// </summary>
+    public TimeProvider? VerifyTime { get; init; }
+
+    /// <summary>
+    /// Whether this is a dry run (<c>meep run --dry</c>, Q437): outlets and Run, and with <see cref="DryRun.All"/>
+    /// Fetch, don't act, but say what they would have done (<see cref="WouldHave"/>).
+    /// </summary>
+    public DryRun Dry { get; init; }
+
+    /// <summary>Told what each module a dry run stubs would have done, as <c>meep run --dry</c> writes it out.</summary>
+    public Action<WouldHave>? WouldHave { get; init; }
+
+    /// <summary>The text the pipeline was loaded from, if it was loaded from Meeplang (<see cref="ModuleContext.PipelineText"/>).</summary>
+    public string? Text { get; init; }
+
+    /// <summary>
+    /// The names the pipeline reads with <c>fam.X</c> in its parameters, as the loader found them
+    /// (<see cref="ModuleContext.FamNames"/>): what Record keeps the content of in a message's family (Q428).
+    /// </summary>
+    public IReadOnlySet<string> FamNames { get; init; } = new HashSet<string>();
 
     /// <summary>
     /// How many keys a module that remembers something for each key may hold, as Expect does, unless the module says

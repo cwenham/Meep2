@@ -40,6 +40,7 @@ internal sealed class InflectionNode : Node
     private readonly List<(InflectionSpec Inflection, string Reason)> _refusals = [];
     private volatile Route? _lastRoute;
     private CancellationTokenSource? _expiry;
+    private CancellationTokenRegistration _expiryLink;
     private volatile bool _stopped;
 
     public InflectionNode(Pipeline pipeline, NodeSpec spec, int bufferSize)
@@ -105,7 +106,7 @@ internal sealed class InflectionNode : Node
         message.ExpiresTimestamp != 0
         && !Options.AcceptExpired
         && message is not ErrorMessage
-        && Stopwatch.GetTimestamp() >= message.ExpiresTimestamp;
+        && Pipeline.Options.Time.GetTimestamp() >= message.ExpiresOn(Pipeline.Options.Time);
 
     public override IEnumerable<AModule> Instances =>
         [.. _slots.Select(slot => slot.Module).OfType<AModule>()];
@@ -222,7 +223,14 @@ internal sealed class InflectionNode : Node
         {
             // A pipeline that has halted has nothing left to flush into.
             if (Pipeline.TryHold())
-                _ = FlushAsync(finishing: false).ContinueWith(_ => Pipeline.ReleaseHold(), TaskScheduler.Default);
+            {
+                Pipeline.Busy();
+                _ = FlushAsync(finishing: false).ContinueWith(_ =>
+                {
+                    Pipeline.NotBusy();
+                    Pipeline.ReleaseHold();
+                }, TaskScheduler.Default);
+            }
         }, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         Interlocked.Exchange(ref _flushTimer, timer)?.Dispose();
         timer.Change(delay < TimeSpan.Zero ? TimeSpan.Zero : delay, Timeout.InfiniteTimeSpan);
@@ -381,7 +389,7 @@ internal sealed class InflectionNode : Node
         Interlocked.Exchange(ref _flushTimer, null)?.Dispose();
         foreach (var slot in _slots)
             await DisposeInstanceAsync(slot.Module, $"{Describe(slot.Spec.Info)} couldn't be disposed").ConfigureAwait(false);
-        _expiry?.Dispose();
+        DisposeExpiry();
     }
 
     private void OnDropped(Arrival arrival)
@@ -617,10 +625,23 @@ internal sealed class InflectionNode : Node
     {
         if (message.ExpiresTimestamp == 0 || Options.AcceptExpired)
             return abort;
-        var remaining = Stopwatch.GetElapsedTime(Stopwatch.GetTimestamp(), message.ExpiresTimestamp);
+        var clock = Pipeline.Options.Time;
+        var remaining = clock.GetElapsedTime(clock.GetTimestamp(), message.ExpiresOn(clock));
         if (remaining >= s_longestTimer)
             return abort;
-        _expiry ??= CancellationTokenSource.CreateLinkedTokenSource(abort);
+        if (_expiry is null)
+        {
+            if (ReferenceEquals(clock, TimeProvider.System))
+            {
+                _expiry = CancellationTokenSource.CreateLinkedTokenSource(abort);
+            }
+            else
+            {
+                // On the pipeline's own clock, as in a replay, the message expires when that clock says (Q388).
+                _expiry = new CancellationTokenSource(Timeout.InfiniteTimeSpan, clock);
+                _expiryLink = abort.UnsafeRegister(static source => ((CancellationTokenSource)source!).Cancel(), _expiry);
+            }
+        }
         _expiry.CancelAfter(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
         return _expiry.Token;
     }
@@ -631,10 +652,15 @@ internal sealed class InflectionNode : Node
         if (_expiry is null || token != _expiry.Token)
             return;
         if (!_expiry.TryReset())
-        {
-            _expiry.Dispose();
-            _expiry = null;
-        }
+            DisposeExpiry();
+    }
+
+    private void DisposeExpiry()
+    {
+        _expiryLink.Dispose();
+        _expiryLink = default;
+        _expiry?.Dispose();
+        _expiry = null;
     }
 
     // A module handles an error it takes in unless it passes that same error on to modules after it. A passthrough

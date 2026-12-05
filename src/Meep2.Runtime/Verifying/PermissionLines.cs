@@ -134,7 +134,7 @@ internal sealed class PermissionLines(TrustStore? store, DateTime? now = null)
                 {
                     if (verified.Subject is Credential holder)
                         _holders?.Add(holder);
-                    answer = Finish(current, requirement, narrowing, new LineAnswer(null, verified.ExpiresTimestamp));
+                    answer = Finish(current, requirement, narrowing, new LineAnswer(null, verified.ExpiresTimestamp, verified.ExpiresClock));
                     break;
                 }
                 nearest ??= here;
@@ -156,6 +156,7 @@ internal sealed class PermissionLines(TrustStore? store, DateTime? now = null)
                 return new LineAnswer("This message's family joins too many times over to check.", 0);
             string? why = null;
             long until = 0;
+            TimeProvider? clock = null;
             foreach (var parent in parents)
             {
                 var line = Line(parent, requirement, joins + 1, above);
@@ -164,9 +165,11 @@ internal sealed class PermissionLines(TrustStore? store, DateTime? now = null)
                     why = here ?? not;
                     break;
                 }
+                // The lines' deadlines are on the pipeline's clock, the one clock a pipeline's messages are stamped on.
                 until = Earliest(until, line.Until);
+                clock ??= line.Clock;
             }
-            answer = Finish(current, requirement, narrowing, new LineAnswer(why, why is null ? until : 0));
+            answer = Finish(current, requirement, narrowing, new LineAnswer(why, why is null ? until : 0, clock));
             break;
         }
         return answer.WhyNot is not null && nearest is not null ? new LineAnswer(nearest, 0) : answer;
@@ -204,7 +207,7 @@ internal sealed class PermissionLines(TrustStore? store, DateTime? now = null)
         return answer;
     }
 
-    // The earlier of two Stopwatch deadlines, 0 meaning none.
+    // The earlier of two deadlines on the pipeline's clock, 0 meaning none.
     private static long Earliest(long a, long b) => a == 0 ? b : b == 0 ? a : Math.Min(a, b);
 
     // Why a verification doesn't hold a permission (on target, if there is one), conferred by one of these authorities
@@ -443,11 +446,12 @@ internal sealed class Requirement
 
 /// <summary>A line's answer: why it doesn't carry a permission, or null if it does, and until when a yes holds.</summary>
 /// <param name="WhyNot">Why not, or null.</param>
-/// <param name="Until">A <see cref="Stopwatch"/> timestamp after which a yes must be worked out again, or 0 for never.</param>
-internal readonly record struct LineAnswer(string? WhyNot, long Until)
+/// <param name="Until">A timestamp on <paramref name="Clock"/> after which a yes must be worked out again, or 0 for never.</param>
+/// <param name="Clock">The clock <paramref name="Until"/> is on, the pipeline's (Q388); the system's when null.</param>
+internal readonly record struct LineAnswer(string? WhyNot, long Until, TimeProvider? Clock = null)
 {
     /// <summary>Whether it still holds.</summary>
-    public bool Current => WhyNot is not null || Until == 0 || Stopwatch.GetTimestamp() < Until;
+    public bool Current => WhyNot is not null || Until == 0 || (Clock ?? TimeProvider.System).GetTimestamp() < Until;
 }
 
 /// <summary>

@@ -44,6 +44,12 @@ internal sealed record HostSettings
     /// <summary>--detached-to: this is the background process of meep run --detach, and its output goes to this file.</summary>
     public string? DetachedTo { get; set; }
 
+    /// <summary>--replay: run the pipeline on a recording's messages, on its clock (meep run only, record-replay.md).</summary>
+    public string? Replay { get; set; }
+
+    /// <summary>--dry, --dry=all: outlets and Run, and with all Fetch, say what they would have done instead (meep run only, Q437).</summary>
+    public Meep2.SDK.Modules.DryRun Dry { get; set; }
+
     /// <summary>The options as words again, for running meep with them in the background or as a service.</summary>
     public IEnumerable<string> Options()
     {
@@ -138,7 +144,17 @@ internal sealed record HostSettings
                     settings.DetachedTo = next;
                     i++;
                     break;
-                case ['-', '-', ..] or "--config" or "--detached-to":
+                case "--dry":
+                    settings.Dry = Meep2.SDK.Modules.DryRun.Outlets;
+                    break;
+                case "--dry=all":
+                    settings.Dry = Meep2.SDK.Modules.DryRun.All;
+                    break;
+                case "--replay" when next is not null && !next.StartsWith("--", StringComparison.Ordinal):
+                    settings.Replay = next;
+                    i++;
+                    break;
+                case ['-', '-', ..] or "--config" or "--detached-to" or "--replay":
                     error.WriteLine($"meep doesn't know the option {word}.");
                     return null;
                 default:

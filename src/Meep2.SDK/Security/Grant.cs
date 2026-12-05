@@ -181,7 +181,7 @@ public sealed record GrantTerms
 /// revoked, is for <c>Verify.Credential</c>.
 /// </para>
 /// </remarks>
-public sealed record Grant : Message
+public sealed record Grant : Message, IRecordable<Grant>
 {
     /// <summary>The name of the format new grants are in, at the start of a grant's bytes and text.</summary>
     public const string Format = "meep-grant-v02";
@@ -252,6 +252,12 @@ public sealed record Grant : Message
         }
         return FromBlob(blob);
     }
+
+    /// <summary>Recorded as the bytes it was read from: its terms and signature (Q429).</summary>
+    static void IRecordable<Grant>.Write(Grant message, RecordWriter writer) => writer.Write("Blob", message.ToBlob());
+
+    /// <summary>Read from its terms and signature.</summary>
+    static Grant IRecordable<Grant>.Read(RecordReader reader) => FromBlob(reader.Need<ReadOnlyMemory<byte>>("Blob").Span);
 
     /// <summary>Reads a grant from its bytes: its terms' signed data, then its signature as a string.</summary>
     public static Grant FromBlob(ReadOnlySpan<byte> blob)

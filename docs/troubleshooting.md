@@ -291,3 +291,25 @@ Expect reports a key missing only when its time comes while the pipeline runs. W
 ### A device that was down when the pipeline started is never reported
 
 Expect learns keys from the messages it sees, and saves nothing, so after a restart it can't miss a key until it has seen it again. Name the keys that must always be watched with `keys="bed-1, bed-2"`, or watch for anything at all with no `by`: both start their clocks when the pipeline starts.
+
+## Record and Replay
+
+### `Record sign=true` says "Couldn't sign a recording at …"
+
+Recordings are signed with this machine's authority key, `~/.meep/trust/authority.key`, which `meep trust init` makes. Run it if there's none. A pipeline run without a trust store can't sign.
+
+### A replay says a recording "was signed by a key this machine doesn't trust to sign recordings"
+
+The recording replays as untrusted input, so a challenge or TLS handshake it recorded isn't believed, and `Verify` checks its dates against today. To trust another daemon's recordings, add its authority's public key to `~/.meep/trust/authorities` with `namespaces="meep-recording"`. A store set up with `meep trust init` before 5 December 2026 doesn't trust its own key for recordings either: add `meep-recording` to the namespaces on its line.
+
+### A replay says a segment "doesn't match its signature" or "isn't signed, though its header says the recording is"
+
+The file was changed after it was signed, or a block was put in from another recording. Everything before that point is replayed; nothing after it is.
+
+### `meep run --replay` says a recorded module "matches no module of …"
+
+The pipeline being replayed into has no module that matches it: it was removed, or changed too much for the match to find it. Its messages are left out, and counted. A recording without the pipeline's text in its header can only be matched by name, so give the module a name (`as Orders`) in both.
+
+### Nothing happens behind a gate in a replay
+
+What a replay emits is untrusted, as a Listen's messages are, so a gate refuses it unless a `Verify` under the replayed module verifies a credential it carries. Record where the messages come in, before `Verify`, so it runs again in the replay: a verification recorded below `Verify` isn't believed. A credential proven by a connection's challenge or by TLS passes only from a recording signed by a daemon this machine trusts to sign recordings. So does one proven by a signed request: otherwise its time is checked against today's, and it's stale.

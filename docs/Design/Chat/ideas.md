@@ -142,6 +142,8 @@ Messages are immutable, sorted by time and carry their families, so a recording 
 - **Outlets already declare their role,** so the runtime could stub every outlet in a replay. Each would emit what it *would* have sent, and nothing leaves the machine. `meep run --dry` would come almost free.
 - **A `Compare` verb** could pair the outputs of `main` and `pending` by the message they came from, and emit only the differences.
 
+`Record` and `Replay`'s design questions are Q426–Q440 in [record-replay.md](record-replay.md). They were built to your answers on 5 December 2026, with `meep run --replay`, `--dry` and signed recordings; what was built, what I found, and new questions from Q441 are in its "After your answers".
+
 ## 7. Hardware outlets
 
 New pieces:
@@ -167,6 +169,57 @@ Or a diary drawn on the AxiDraw at midnight: a small glyph made from the day's c
 
 `Render`'s design questions are Q391–Q408 in [render.md](render.md).
 
+### A camera
+
+Added 5 December 2026. cranberry (a Pi Zero 2 W) has a Raspberry Pi HQ camera (Sony IMX477, 4056×3040) with a zoom lens, looking out over a railway station's platform. Watching the trains is what it's there for.
+
+**A message.** An `Image` holds the JPEG as its body (`IHasBody`, `image/jpeg`), with what the camera reports for each frame as fields: width, height, when it was taken, exposure, gain, light level, colour temperature and its sharpness score. Those are numbers a pipeline can use as they are: `Where msg.Lux < 20` for night, or `Expect` for a camera that has stopped sending.
+
+**Two verbs, chosen by address as `Fetch` is today:**
+
+- `Fetch "camera://0"`: one still for each message that arrives, so `Interval 10m` above it makes a time-lapse.
+- `Listen "camera://0" fps=1`: a steady stream of frames, for watching for change.
+
+Both take `width=`, `height=`, `quality=` and `roi=` (a part of the sensor, as for focusing).
+
+**Driving the camera.** libcamera has only a C++ interface, so Meep would run `rpicam-apps` as a helper, kept running while the pipeline runs: starting `rpicam-still` for each shot costs 4–5 seconds on a Pi Zero 2 W. `rpicam-vid --codec mjpeg -o -` writes one JPEG after another to its output, which Meep splits into messages, with the frame metadata through a second pipe; `Fetch` then hands over the newest frame at once. Full-resolution stills need `rpicam-still`'s signal mode, which keeps the camera open and takes a shot when told. On a Mac, or with a USB webcam on Linux, `ffmpeg` (AVFoundation or V4L2) could serve the same `camera://` address.
+
+**Permissions and trust.**
+
+- A camera is a sensitive device, so it gets a permission of its own: `meep.devices.camera`, scoped by device, as `meep.files.read` is scoped by path.
+- Its images count as outside input under `@trust` (`[Untrusted]`, as `Fetch` is). A camera reads whatever anyone holds up to it, so once an image goes through OCR or a language model, a sign held up in its view could carry a prompt injection. Agreed 5 December 2026.
+
+**Gaps it shows:**
+
+- `Save` writes only a message's text (`ToText()`), so it can't save an image yet. It should write the body of an `IHasBody` message.
+- A full-resolution frame is about 1.3 MB. That's a test for `Record`'s `bodies=` limit (Q430), and for `Batch` and `Zip` holding frames on a Pi Zero's 415 MB.
+
+**Understanding what's in a frame.** `Analyse` (alias `Analyze`), with YOLO or another detector: see the to-do list.
+
+### Pipelines for the camera
+
+- **Trains at the platform.** Detect that a train is standing at the platform (a YOLO `train` inside a region drawn round the platform), and pair each with the live departures feed by time with `Zip`. An `Expect` reports a train that was due and never came, and a train that came but wasn't listed. The destination screens on the carriages would be better still, but they're probably too small to read from this distance with the lenses to hand; knowing a train is there is enough to start.
+- **A record of freight.** Freight trains pass each day, most of them open wagons of aggregate for concrete. The camera looks down on the line, so a load is visible. A detector that tells an aggregate wagon from a passenger carriage needs training on frames from this camera: `Record` the frames where a `train` is detected, label a few hundred, and fine-tune. Network Rail's open data (through the Rail Data Marketplace) and services such as Realtime Trains list freight movements, so each sighting could be matched with its train and kept as a record for people who follow freight.
+- **How far you can see.** The contrast along the horizon, once a day, as a rough reading of haze.
+- **The car park through the day:** how full it is, as a series to plot. An easy first test for `Record` and `Replay`.
+- **Telling the neighbourhood.** Train arrivals sent on a Meshtastic channel of their own, over LoRa, for people nearby (next section).
+
+### Serial ports and Meshtastic
+
+ESP32 boards with LoRa radios and Meshtastic firmware, wired to a Pi Zero by UART (or USB).
+
+- **`Listen` and `Send` fit.** A serial port is a byte stream, as a TCP connection is, so `Listen "serial:///dev/serial0?baud=115200"` and `Send "serial://…"` are new inflections of the same verbs, chosen by scheme, with the framing Listen.TCP already has (lines, an end marker, a fixed length). The GNSS on the cellular HAT speaks NMEA over a serial port too, so the same `serial://` reads positions.
+- **Meshtastic on top,** as an inflection of its own: `Send "meshtastic:///dev/ttyUSB0"` sends a text message, and `Listen "meshtastic://…"` emits messages heard on the mesh. Meshtastic's serial module has modes for this:
+  - `TEXTMSG`: a line written to the port goes out as a text message on the node's default channel, and messages heard come back as `ShortName: text`. Enough to broadcast arrivals, if the ESP32 is given the trains channel as its default. Simple, but it carries no signal strength or hops, and one user has reported messages from the mesh not reaching the port in this mode.
+  - `PROTO`: the full client API that the phone apps use, as protobufs. A channel can then be named in the address (`#Trains`), and a message heard carries its sender's node, channel, signal strength and hops.
+
+  `TEXTMSG` for a first version.
+- **Messages from the mesh are outside input,** `[Untrusted]` like any `Listen`.
+- **Airtime is shared.** LoRa in Europe runs under duty-cycle limits, and a mesh is shared by everyone on it, so arrivals should be short and rate-limited. `Throttle` (idea 10) would be useful here.
+- **Things to check when it's designed:**
+  - On a Pi Zero 2 W, the GPIO UART is the only full one, and a HAT may already use it. An ESP32 board's own USB serial port (`/dev/ttyUSB0`) avoids that.
+  - Meshtastic's protobuf definitions are GPL-3.0. Decided 5 December 2026: the Meshtastic inflections go in a plugin with a repository of its own, under a matching licence, as YOLO's do; `serial://` stays in Meep.
+
 ## 8. A MUD where magic is the permission system
 
 - **Rooms** are WebSocket `Listen`s. Players answer the connection challenge with their credential.
@@ -183,6 +236,26 @@ Every part of the trust store gets a meaning in the game, so it would also make 
 
 - **The fantastical version:** a bottle drifts between friends' daemons, `Distribute`d to a random peer, with `@expires=7d`. Whoever finds it reads its route from `fam`.
 - **The practical version:** a reading verified on the Pi stays verified on the Mac, so a gate there can check a permission granted on the Pi. That's where Q276 and Q324 are heading anyway.
+- **Sharing the work** (5 December 2026). A Pi Zero takes the pictures; a faster machine runs `Analyse` on them, and sends the results back or acts on them itself. Written out as two pipelines, with a `Send`–`Listen`–`Send` between them, so where the work happens is plain in the Meeplang. The address form is idea 9's to settle; this is only the shape:
+
+  ```
+  // On cranberry, the Pi Zero with the camera:
+  Interval 5s
+      Fetch "camera://0" width=640 height=480        // what a detector takes; far smaller than a full frame
+          Send "meep://blackberry.local/Frames"
+  Listen "meep://cranberry.local/Trains"
+      Send "meshtastic:///dev/ttyUSB0" text="Train at platform {msg.Platform}"
+
+  // On blackberry, the Pi 5:
+  Listen "meep://blackberry.local/Frames"
+      Analyse "~/models/trains.onnx"
+          Where msg.Found("train", within="platform")
+              Send "meep://cranberry.local/Trains"
+  ```
+
+  Two things follow from what's already planned. The result going back to cranberry descends from the frame, but needn't carry it: its family can travel as stubs (Q415, Q428), so a few hundred bytes go back for 100 KB sent. And a frame arriving at blackberry from cranberry is trusted as far as cranberry's credential and Q416 allow, while what's in the picture stays untrusted.
+
+This comes second in the order of work in [state.md](state.md), after `Record` and `Replay`, whose codec it shares.
 
 ## 10. Smaller ones
 

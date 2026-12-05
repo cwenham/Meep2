@@ -37,6 +37,10 @@ if (args is ["requests", ..])
 if (args is ["flush-wait", ..])
     return await Meep2.Benchmarks.FlushWait.RunAsync(args);
 
+// What recording costs (record-replay.md, phase 1): dotnet run -c Release -- recording [--messages 100000]
+if (args is ["recording", ..])
+    return Meep2.Benchmarks.RecordingCost.Run(args);
+
 // Pick benchmarks from the command line, for example: dotnet run -c Release -- --filter '*Pipeline*'
 BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run(args);
 return 0;

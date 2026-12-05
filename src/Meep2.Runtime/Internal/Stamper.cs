@@ -19,13 +19,19 @@ internal static class Stamper
             return;
 
         var (emitter, from, defaultParent, pipeline, inheritance) = stamping;
+        var clock = pipeline.Options.Time;
+
+        // On a clock of its own, as in a replay, a message is made at the pipeline's time unless its module said when (Q433).
+        if (!message.CreatedGiven && !ReferenceEquals(clock, TimeProvider.System))
+            message.Restamp(clock.GetUtcNow().UtcDateTime);
 
         // A new message with no parent of its own descends from the one being handled, or, from a source or from
         // outside the pipeline, such as a connection's reply, from the pipeline's own credential (Q252).
         if (message.Parents.Count == 0)
             message.SetParents(new Parents(defaultParent ?? pipeline.Credential));
 
-        var expires = message.ExpiresTimestamp;
+        // Deadlines are on the pipeline's clock (Q388). One a module set on another clock keeps its time left.
+        var expires = message.ExpiresOn(clock);
         var tracking = TrackingScopes.None;
         foreach (var parent in message.Parents)
         {
@@ -35,15 +41,15 @@ internal static class Stamper
             // A message made later from ones that have finished takes only their lineage (EmitLater).
             if (inheritance == Inheritance.LineageOnly)
                 continue;
-            expires = Deadline.Earliest(expires, parent.ExpiresTimestamp);
+            expires = Deadline.Earliest(expires, parent.ExpiresOn(clock));
             tracking = tracking.Union(parent.Tracking);
         }
 
         // @expires replaces what the message would inherit. A source's own messages get the pipeline's default.
         if (from.Options.Expires is { } lifetime)
-            expires = lifetime == Timeout.InfiniteTimeSpan ? 0 : Deadline.After(lifetime).Timestamp;
+            expires = lifetime == Timeout.InfiniteTimeSpan ? 0 : Deadline.After(lifetime, clock).Timestamp;
         else if (expires == 0 && from is SourceNode && pipeline.Options.Expires is { } defaultLifetime)
-            expires = Deadline.After(defaultLifetime).Timestamp;
+            expires = Deadline.After(defaultLifetime, clock).Timestamp;
 
         if (message is ErrorMessage error)
         {
@@ -54,6 +60,7 @@ internal static class Stamper
         }
 
         message.ExpiresTimestamp = expires;
+        message.ExpiresClock = clock;
         message.Tracking = tracking;
         message.EmittedBy = emitter;
     }

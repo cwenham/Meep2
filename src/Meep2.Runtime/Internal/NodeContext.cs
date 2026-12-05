@@ -2,6 +2,7 @@ using Meep2.Runtime.Verifying;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Security;
 using Meep2.SDK.Modules;
+using Meep2.Security;
 
 namespace Meep2.Runtime.Internal;
 
@@ -27,6 +28,50 @@ internal abstract class NodeContext<TNode>(TNode node) : ModuleContext, IPipelin
     public override TimeProvider Time => node.Pipeline.Options.Time;
 
     public override int KeyLimit => node.Pipeline.Options.KeyLimit;
+
+    public override string? PipelineText => node.Pipeline.Options.Text;
+
+    public override IReadOnlySet<string> FamNames => node.Pipeline.Options.FamNames;
+
+    public override DryRun Dry => node.Pipeline.Options.Dry;
+
+    public override void WouldHave(Message message, string? target, bool emit = true)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        var would = new WouldHave(Module.ToString(), target, message);
+        node.Pipeline.Options.WouldHave?.Invoke(would);
+        if (emit)
+            Emit(would);
+    }
+
+    public override IRecordingSigner RecordingSigner()
+    {
+        if (node.Pipeline.Options.Trust?.Current is not { } store)
+            return base.RecordingSigner();
+        try
+        {
+            return store.Folder.RecordingSigner();
+        }
+        catch (TrustStoreException exception)
+        {
+            throw new InvalidOperationException(exception.Message, exception);
+        }
+    }
+
+    public override string? RecordingAuthority(string signingKey)
+    {
+        ArgumentNullException.ThrowIfNull(signingKey);
+        if (node.Pipeline.Options.Trust?.Current is not { } store)
+            return null;
+        try
+        {
+            return store.RecordingAuthority(PublicKey.Parse("the recording's signer", signingKey))?.Name;
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+    }
 
     public override System.Collections.Concurrent.ConcurrentDictionary<string, object> Shared => node.Pipeline.Shared;
 

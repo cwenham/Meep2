@@ -1,0 +1,351 @@
+using Meep2.Cli;
+using Meep2.Codec;
+using Meep2.Modules;
+using Meep2.SDK.Messages;
+using Meep2.Tests.Support;
+
+namespace Meep2.Tests;
+
+public class ReplayTests
+{
+    private static readonly DateTime Nine = new(2026, 12, 4, 9, 0, 0, DateTimeKind.Utc);
+
+    [Test]
+    public async Task Replay_emits_what_was_recorded_with_its_ids_times_and_family()
+    {
+        using var folder = new TemporaryFolder();
+        var path = Path.Combine(folder.Path, "rec.meeprec");
+        await TestRun.Start($$"""
+            Numbers to=3 as Src
+                Tally step=10
+                    Record "{{path}}"
+                    WriteLine "{fam.Src.Value}"
+            """);
+        using var reader = RecordingReader.Open(path);
+        var recorded = reader.ReadSegments().SelectMany(s => s.Read().Messages).Select(r => r.Message).ToList();
+
+        var run = await TestRun.Start($$"""
+            Replay "{{path}}" speed=max as Again
+                Sink
+                WriteLine "{msg.Value}"
+            """);
+
+        // It can't say what it emits before it runs, so Meeplang warns that it can't check msg.Value.
+        await Assert.That(run.Diagnostics).Contains("doesn't say what it emits");
+        await Assert.That(run.Result.Pipeline).IsNotNull();
+        var replayed = run.At("Sink").Cast<Number>().ToList();
+        await Assert.That(replayed.Select(n => n.Value)).IsEquivalentTo([10, 20, 30]);
+        await Assert.That(replayed.Select(n => n.Id)).IsEquivalentTo(recorded.Select(m => m.Id));
+        await Assert.That(replayed.Select(n => n.Created)).IsEquivalentTo(recorded.Select(m => m.Created));
+        await Assert.That(((Number)replayed[0].Fam["Src"]!).Value).IsEqualTo(1);
+        await Assert.That(replayed[0].EmittedBy!.Name).IsEqualTo("Again");
+        await Assert.That(run.Output.ToString()).IsEqualTo("10\n20\n30\n".Replace("\n", Environment.NewLine, StringComparison.Ordinal));
+    }
+
+    [Test]
+    public async Task Replay_keeps_the_recorded_pace_times_the_speed()
+    {
+        using var folder = new TemporaryFolder();
+        var path = Write(folder, "rec.meeprec", (1, Nine), (2, Nine.AddMinutes(1)), (3, Nine.AddMinutes(3)));
+        var time = new FakeTime();
+
+        await using var running = TestRun.Begin($"""
+            Replay "{path}" speed=2
+                Sink
+            """, time: time);
+        await Wait.Until(() => running.Run.At("Sink").Count == 1 && time.TimerCount == 1);
+        time.Advance(TimeSpan.FromSeconds(29));
+        await Task.Delay(30);
+        await Assert.That(running.Run.At("Sink").Count).IsEqualTo(1);
+        time.Advance(TimeSpan.FromSeconds(1));
+        await Wait.Until(() => running.Run.At("Sink").Count == 2 && time.TimerCount == 1);
+        time.Advance(TimeSpan.FromMinutes(1));
+
+        await Wait.Until(() => running.Run.At("Sink").Count == 3);
+    }
+
+    [Test]
+    public async Task From_and_to_replay_only_what_was_made_between()
+    {
+        using var folder = new TemporaryFolder();
+        var path = Write(folder, "rec.meeprec", (1, Nine), (2, Nine.AddMinutes(1)), (3, Nine.AddMinutes(2)), (4, Nine.AddMinutes(3)));
+
+        var run = await TestRun.Start($"""
+            Replay "{path}" speed=max from="2026-12-04 09:01" to="2026-12-04T09:02:00Z"
+                Sink
+            """);
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(run.At("Sink").Cast<Number>().Select(n => n.Value)).IsEquivalentTo([2, 3]);
+    }
+
+    [Test]
+    public async Task A_star_replays_each_recording_in_the_order_they_started()
+    {
+        using var folder = new TemporaryFolder();
+        Write(folder, "a.meeprec", (3, Nine.AddDays(1)));
+        Write(folder, "b.meeprec", (1, Nine), (2, Nine.AddMinutes(1)));
+        folder.Write("c.txt", "not one");
+
+        var run = await TestRun.Start($"""
+            Replay "{folder.Path}/*.meeprec" speed=max
+                Sink
+            """);
+
+        await Assert.That(run.At("Sink").Cast<Number>().Select(n => n.Value)).IsEquivalentTo([1, 2, 3]);
+    }
+
+    [Test]
+    public async Task A_recording_cut_short_replays_up_to_the_cut_then_says_where()
+    {
+        using var folder = new TemporaryFolder();
+        var path = Path.Combine(folder.Path, "rec.meeprec");
+        long firstSegmentEnds;
+        using (var writer = RecordingWriter.Open(path, new RecordingHeader { Pipeline = "elsewhere", Started = Nine }))
+        {
+            writer.Add(Made(1, Nine));
+            writer.Flush();
+            firstSegmentEnds = writer.Length;
+            writer.Add(Made(2, Nine.AddMinutes(1)));
+        }
+        using (var file = File.OpenWrite(path))
+            file.SetLength(firstSegmentEnds + 12);
+
+        var run = await TestRun.Start($"""
+            Replay "{path}" speed=max
+                Sink
+                Sink as Errors @errors
+            """);
+
+        await Assert.That(run.At("Sink").OfType<Number>().Select(n => n.Value)).IsEquivalentTo([1]);
+        var error = (ErrorMessage)run.At("Errors").Single();
+        await Assert.That(error.Error).Contains("Couldn't replay all of");
+        await Assert.That(error.Error).Contains("cut short");
+    }
+
+    [Test]
+    public async Task What_it_replays_is_untrusted_so_cant_choose_a_file()
+    {
+        using var folder = new TemporaryFolder();
+        var path = Write(folder, "rec.meeprec", (1, Nine));
+
+        var run = await TestRun.Start($$"""
+            Replay "{{path}}" speed=max
+                Save "{{folder.Path}}/out-{msg.Value}.txt"
+                    Sink as Errors @errors
+            """);
+
+        await Assert.That(File.Exists(Path.Combine(folder.Path, "out-1.txt"))).IsFalse();
+        await Assert.That(run.At("Errors").Count + run.Unhandled.Count).IsGreaterThanOrEqualTo(1);
+    }
+
+    [Test]
+    [Arguments("speed=0", "speed= needs max, or a number more than zero")]
+    [Arguments("speed=fast", "speed= needs max, or a number more than zero")]
+    [Arguments("from=12", "Expected")]
+    public async Task Its_parameters_are_checked_as_it_loads(string parameter, string expected)
+    {
+        var run = await TestRun.Start($"""
+            Replay "/nowhere.meeprec" {parameter}
+                Sink
+            """, run: false);
+
+        await Assert.That(run.Diagnostics).Contains(expected);
+    }
+
+    [Test]
+    public async Task There_has_to_be_a_recording_to_replay()
+    {
+        using var folder = new TemporaryFolder();
+
+        var run = await TestRun.Start($"""
+            Replay "{folder.Path}/none-*.meeprec"
+                Sink as Errors @errors
+            """);
+
+        var error = (ErrorMessage)run.At("Errors").Single();
+        await Assert.That(error.Error).Contains("There are no recordings matching");
+    }
+
+    [Test]
+    public async Task Speeds_read_as_numbers_or_max()
+    {
+        await Assert.That(ReplaySpeed.Parse("10", null).Factor).IsEqualTo(10d);
+        await Assert.That(ReplaySpeed.Parse("0.5", null).Factor).IsEqualTo(0.5d);
+        await Assert.That(ReplaySpeed.Parse("MAX", null).IsMax).IsTrue();
+        await Assert.That(ReplaySpeed.TryParse("-1", null, out _)).IsFalse();
+        await Assert.That(ReplaySpeed.TryParse("Infinity", null, out _)).IsFalse();
+    }
+
+    [Test]
+    public async Task On_a_clock_of_its_own_a_pipeline_stamps_times_and_deadlines_by_it()
+    {
+        var time = new FakeTime();
+
+        await using var running = TestRun.Begin("""
+            Interval 1h @expires=1m
+                Sink
+            """, time: time);
+        await Wait.Until(() => running.Run.At("Sink").Count == 1);
+
+        var tick = running.Run.At("Sink").Single();
+        await Assert.That(tick.Created).IsEqualTo(FakeTime.Start.UtcDateTime);
+        await Assert.That(tick.Expires!.Value.Remaining).IsEqualTo(TimeSpan.FromMinutes(1));
+        await Assert.That(tick.Expires!.Value.ToUniversalTime()).IsEqualTo(FakeTime.Start.UtcDateTime.AddMinutes(1));
+        time.Advance(TimeSpan.FromSeconds(45));
+        await Assert.That(tick.Expires!.Value.Remaining).IsEqualTo(TimeSpan.FromSeconds(15));
+        await Assert.That(tick.Expires!.Value.HasPassed).IsFalse();
+        time.Advance(TimeSpan.FromSeconds(15));
+        await Assert.That(tick.Expires!.Value.HasPassed).IsTrue();
+    }
+
+    [Test]
+    public async Task A_deadline_set_on_another_clock_keeps_its_time_left()
+    {
+        var clock = new FakeTime();
+        var message = new Number(1) { Expires = Deadline.After(TimeSpan.FromMinutes(5)) };
+
+        var on = message.ExpiresOn(clock);
+
+        await Assert.That(on - clock.GetTimestamp()).IsGreaterThan(TimeSpan.FromMinutes(4).Ticks);
+        await Assert.That(on - clock.GetTimestamp()).IsLessThanOrEqualTo(TimeSpan.FromMinutes(5).Ticks);
+    }
+
+    [Test]
+    public async Task Meep_run_replay_runs_a_pipeline_on_a_recording_and_its_clock()
+    {
+        using var folder = new TemporaryFolder();
+        var recording = TickRecording(folder, """
+            Interval 1m as Ticks
+                Record "ticks.meeprec"
+            """);
+        // The pending version renamed the recorded module, and has a source that wasn't recorded.
+        var pending = folder.Write("ticks.meep", """
+            Interval 1m as Beats
+                WriteLine "tick {msg.Count} at {msg.Created:HH:mm:ss}"
+            Interval 45s
+                WriteLine "other {msg.Count} at {msg.Created:HH:mm:ss}"
+            """);
+        var output = new SharedText();
+        var error = new SharedText();
+
+        var code = await Wait.For(MeepCommand.RunAsync(["run", "--replay", recording, pending], output, error, folder.Path, CancellationToken.None));
+
+        await Assert.That(code).IsEqualTo(0);
+        var lines = output.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Order(StringComparer.Ordinal).ToList();
+        await Assert.That(string.Join(", ", lines)).IsEqualTo(
+            "other 1 at 09:00:00, other 2 at 09:00:45, other 3 at 09:01:30, tick 1 at 09:00:00, tick 2 at 09:01:00, tick 3 at 09:02:00");
+        await Assert.That(error.ToString()).Contains("Replayed 3 messages");
+    }
+
+    [Test]
+    public async Task Meep_run_replay_says_which_recorded_modules_match_nothing()
+    {
+        using var folder = new TemporaryFolder();
+        var recording = TickRecording(folder, """
+            Interval 1m as Ticks
+                Record "ticks.meeprec"
+            """);
+        var pending = folder.Write("other.meep", """
+            Read "elsewhere.txt"
+                WriteLine "{msg.Text}"
+            """);
+        var error = new SharedText();
+
+        var code = await Wait.For(MeepCommand.RunAsync(["run", "--replay", recording, pending], new SharedText(), error, folder.Path, CancellationToken.None));
+
+        await Assert.That(code).IsEqualTo(1);
+        await Assert.That(error.ToString()).Contains("Ticks, recorded in");
+        await Assert.That(error.ToString()).Contains("matches no module of other.meep");
+    }
+
+    [Test]
+    public async Task A_dry_run_says_what_outlets_would_have_done_and_fetches_anyway()
+    {
+        using var folder = new TemporaryFolder();
+        using var home = new TemporaryFolder();
+        folder.Write("in.txt", "hello");
+        folder.Write("data.txt", "from a file");
+        var pipeline = folder.Write("dry.meep", $$"""
+            Read "{{folder.Path}}/in.txt"
+                Save "{{folder.Path}}/out-{msg.Text}.txt"
+                Fetch "data.txt" root="{{folder.Path}}"
+                    WriteLine "fetched {msg.Text}"
+                Send "http://127.0.0.1:9/never"
+            """);
+        var output = new SharedText();
+        var error = new SharedText();
+
+        var code = await Wait.For(MeepCommand.RunAsync(["run", "--dry", pipeline], output, error, home.Path, CancellationToken.None));
+        var all = new SharedText();
+        var allCode = await Wait.For(MeepCommand.RunAsync(["run", "--dry=all", pipeline], all, error, home.Path, CancellationToken.None));
+
+        await Assert.That(code).IsEqualTo(0);
+        await Assert.That(allCode).IsEqualTo(0);
+        await Assert.That(File.Exists(Path.Combine(folder.Path, "out-hello.txt"))).IsFalse();
+        var dry = output.ToString();
+        await Assert.That(dry).Contains($"Save #2 would have: {folder.Path}/out-hello.txt");
+        await Assert.That(dry).Contains("WriteLine #4 would have: fetched from a file");
+        await Assert.That(dry).Contains("Send #5 would have: http://127.0.0.1:9/never");
+        var stubbedAll = all.ToString();
+        await Assert.That(stubbedAll).Contains("Fetch #3 would have: data.txt");
+        await Assert.That(stubbedAll).DoesNotContain("fetched");
+    }
+
+    [Test]
+    public async Task A_dry_replay_runs_the_pending_version_on_yesterday_and_changes_nothing()
+    {
+        using var folder = new TemporaryFolder();
+        var recording = TickRecording(folder, """
+            Interval 1m as Ticks
+                Record "ticks.meeprec"
+            """);
+        var pending = folder.Write("ticks.meep", $$"""
+            Interval 1m as Ticks
+                Save "{{folder.Path}}/tick-{msg.Count}.txt"
+                Record "{{folder.Path}}/again.meeprec"
+            """);
+        var output = new SharedText();
+
+        using var home = new TemporaryFolder();
+        var code = await Wait.For(MeepCommand.RunAsync(["run", "--replay", recording, "--dry", pending], output, new SharedText(), home.Path, CancellationToken.None));
+
+        await Assert.That(code).IsEqualTo(0);
+        await Assert.That(string.Join(", ", Directory.GetFiles(folder.Path).Select(Path.GetFileName).Order(StringComparer.Ordinal))).IsEqualTo("ticks.meep, ticks.meeprec");
+        await Assert.That(output.ToString()).Contains($"Save #2 would have: {folder.Path}/tick-3.txt");
+        await Assert.That(output.ToString()).Contains($"Record #3 would have: {folder.Path}/again.meeprec");
+    }
+
+    // Three ticks from Interval 1m as Ticks, a minute apart from nine, recorded with this pipeline text.
+    private static string TickRecording(TemporaryFolder folder, string text)
+    {
+        var path = Path.Combine(folder.Path, "ticks.meeprec");
+        var emitter = new Meep2.SDK.Modules.ModuleInfo(1, "Interval", "Ticks");
+        using var writer = RecordingWriter.Open(path, new RecordingHeader { Pipeline = "ticks", PipelineText = text, Started = Nine });
+        for (var i = 0; i < 3; i++)
+        {
+            var tick = new Tick(i + 1);
+            tick.Restore(Guid.CreateVersion7(Nine.AddMinutes(i)), Nine.AddMinutes(i));
+            tick.EmittedBy = emitter;
+            writer.Add(tick);
+        }
+        return path;
+    }
+
+    // A recording, made elsewhere, of numbers made at these times.
+    private static string Write(TemporaryFolder folder, string name, params (int Value, DateTime Created)[] numbers)
+    {
+        var path = Path.Combine(folder.Path, name);
+        using var writer = RecordingWriter.Open(path, new RecordingHeader { Pipeline = "elsewhere", Started = numbers[0].Created });
+        foreach (var (value, created) in numbers)
+            writer.Add(Made(value, created));
+        return path;
+    }
+
+    private static Number Made(int value, DateTime created)
+    {
+        var number = new Number(value);
+        number.Restore(Guid.CreateVersion7(created), created);
+        return number;
+    }
+}
