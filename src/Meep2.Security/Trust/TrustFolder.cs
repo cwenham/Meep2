@@ -21,6 +21,7 @@ namespace Meep2.Security;
 /// <item><c>grants</c>: grants recorded by <c>Authorise</c> (Q256), one to a line.</item>
 /// <item><c>permissions.meep</c>: permission definitions (Q257).</item>
 /// <item><c>serial</c>: the last serial <c>meep trust issue</c> gave a credential.</item>
+/// <item><c>peer.key</c> and <c>peer.credential</c>: this daemon's peer identity for meep://, made by <c>meep trust peer</c>.</item>
 /// </list>
 /// <para>
 /// The daemon, <c>meep run</c> and <c>meep trust</c> may all change the store at once, so every change holds an
@@ -51,6 +52,15 @@ public sealed class TrustFolder
 
     /// <summary>This machine's own authority's public key.</summary>
     public string AuthorityPublicKey => AuthorityKey + ".pub";
+
+    /// <summary>
+    /// This daemon's peer identity's private key, made by <c>meep trust peer</c>: what it proves who it is with to other
+    /// daemons over meep:// (meep-transport.md, Q452).
+    /// </summary>
+    public string PeerKey => File("peer.key");
+
+    /// <summary>This daemon's peer credential, for <see cref="PeerKey"/>, issued by its own authority.</summary>
+    public string PeerCredential => File("peer.credential");
 
     /// <summary>The keys trusted to issue credentials and sign grants.</summary>
     public string Authorities => File("authorities");

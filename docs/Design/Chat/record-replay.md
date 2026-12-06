@@ -358,7 +358,7 @@ The runtime against `main` (b65c57b, built the same day in a worktree of its own
 
 The first, as built. A shadow run shouldn't take live traffic or need a free port.
 
-**Answer:**
+**Answer:** It's left out, with a warning.
 
 **Q442.** A recording made below `Verify` holds verifications, which a replay doesn't believe. Gates behind them refuse.
 
@@ -367,7 +367,7 @@ The first, as built. A shadow run shouldn't take live traffic or need a free por
 
 The first for now. It's simple, and recording at the inlet is what a shadow run wants anyway.
 
-**Answer:**
+**Answer:** The first. The `Record` verb should be used after the inlets.
 
 **Q443.** How does a daemon come to trust another daemon's recordings?
 
@@ -376,7 +376,7 @@ The first for now. It's simple, and recording at the inlet is what a shadow run 
 
 The second. It's one line of code, and editing `authorities` by hand is easy to get wrong.
 
-**Answer:**
+**Answer:** Second option, with `meep trust`.
 
 **Q444.** Should `Record sign=true` need a permission? Any pipeline on the daemon can sign recordings with the machine's key. It can only sign what the runtime made, so it can't make a forged challenge believed.
 
@@ -385,7 +385,7 @@ The second. It's one line of code, and editing `authorities` by hand is easy to 
 
 The first. The signature says "this daemon saw this", which is true of whatever pipeline recorded it.
 
-**Answer:**
+**Answer:** No permission.
 
 **Q445.** In a dry run, stubs don't check permissions.
 
@@ -394,7 +394,7 @@ The first. The signature says "this daemon saw this", which is true of whatever 
 
 The second. Running a pending version dry is the natural way to find a permission it lacks.
 
-**Answer:**
+**Answer:** Yes, check them.
 
 **Q446.** A stub's target is the module's positional parameter as written, so `Save "{msg.Name}.txt" root="~/inbox"` says `alice.txt`, not `~/inbox/alice.txt`.
 
@@ -403,7 +403,7 @@ The second. Running a pending version dry is the natural way to find a permissio
 
 The second, for the verbs whose target differs from what's written. The others can stay as built.
 
-**Answer:**
+**Answer:** Worked out as the module would, with an `IDryTarget` interface.
 
 **Q447.** `Replay speed=max` and `meep run --replay` wait for room in the buffers of the modules right under them. A slow module further down can still drop messages, since a full buffer drops its oldest.
 
@@ -413,7 +413,7 @@ The second, for the verbs whose target differs from what's written. The others c
 
 The third. A replay that loses messages isn't a faithful one.
 
-**Answer:**
+**Answer:** The third. Buffers wait instead of dropping during a replay.
 
 **Q448.** `family=named` records whole the ancestors the pipeline reads with `fam.X`, but it can't see `fam` read inside a Lua script or a template.
 
@@ -422,4 +422,4 @@ The third. A replay that loses messages isn't a faithful one.
 
 The second. It's cheap to detect, and the failure is silent otherwise.
 
-**Answer:**
+**Answer:** The second.

@@ -23,9 +23,9 @@ internal static class ConnectionCheck
             verification.Fail(problem.Code, problem.Reason);
             return;
         }
-        if (!Uri.TryCreate(proof.Address, UriKind.Absolute, out var address) || address.Scheme is not ("ws" or "wss" or "tcp"))
+        if (!Uri.TryCreate(proof.Address, UriKind.Absolute, out var address) || address.Scheme is not ("ws" or "wss" or "tcp" or "meep"))
         {
-            verification.Fail(VerificationFailureCode.NoProofOfPossession, $"The address its answer was made for, {proof.Address}, isn't a ws://, wss:// or tcp:// address.");
+            verification.Fail(VerificationFailureCode.NoProofOfPossession, $"The address its answer was made for, {proof.Address}, isn't a ws://, wss://, tcp:// or meep:// address.");
             return;
         }
         if (Audience.WhyNot(address, parameters.Audience, verification.HostNames) is { } wrong)

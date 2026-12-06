@@ -24,6 +24,7 @@ public sealed class ModuleRegistration
         _emitsWhen = [.. emits.Select(a => (a.MessageType, a.When is null ? null : SwitchFor(moduleType, parametersType, a)))];
         EmitsInput = moduleType.IsDefined(typeof(EmitsInputAttribute), inherit: false);
         Untrusted = moduleType.IsDefined(typeof(UntrustedAttribute), inherit: false);
+        BringsFamily = moduleType.IsDefined(typeof(BringsFamilyAttribute), inherit: false);
         WhyNot = FindWhyNot(moduleType, parametersType);
         ChosenForEachMessage = WhyNot is not null && moduleType.IsDefined(typeof(ChosenForEachMessageAttribute), inherit: false);
         MostAtOnce = FindMostAtOnce(moduleType, parametersType);
@@ -123,6 +124,9 @@ public sealed class ModuleRegistration
     /// trusted with nothing verified before it unless its line's <c>@trust</c> says otherwise (Q368).
     /// </summary>
     public bool Untrusted { get; }
+
+    /// <summary>Whether its messages arrive with ancestors from another pipeline, which <c>fam.X</c> may name (<see cref="BringsFamilyAttribute"/>).</summary>
+    public bool BringsFamily { get; }
 
     /// <summary>
     /// Whether it only passes on the messages it receives, as they are, making none of its own: a passthrough, or a

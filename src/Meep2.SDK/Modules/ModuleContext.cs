@@ -180,6 +180,14 @@ public abstract class ModuleContext
     public virtual string? RecordingAuthority(string signingKey) => null;
 
     /// <summary>
+    /// What a meep:// Send or Listen asks about the daemon at the other end: challenges, checks of its answers against
+    /// this machine's trust store, and this daemon's own answers (meep-transport.md).
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The pipeline has no trust store, so no daemon can be checked.</exception>
+    public virtual PeerTrust PeerTrust =>
+        throw new InvalidOperationException("This pipeline has no trust store, so it can't check who's at the other end of a meep:// connection.");
+
+    /// <summary>
     /// How many messages the module's buffer holds, as set by <c>buffer</c> under <c>defaults</c>. A module that keeps messages can take
     /// it as its limit on how many to keep, as Zip does (Q131).
     /// </summary>

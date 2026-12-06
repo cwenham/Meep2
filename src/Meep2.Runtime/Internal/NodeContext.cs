@@ -58,6 +58,11 @@ internal abstract class NodeContext<TNode>(TNode node) : ModuleContext, IPipelin
         }
     }
 
+    public override PeerTrust PeerTrust =>
+        node.Pipeline.Options.Trust is { } trust
+            ? new PipelinePeerTrust(trust, node.Pipeline.Options.MeepNames)
+            : base.PeerTrust;
+
     public override string? RecordingAuthority(string signingKey)
     {
         ArgumentNullException.ThrowIfNull(signingKey);

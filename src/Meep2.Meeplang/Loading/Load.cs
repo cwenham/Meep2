@@ -317,7 +317,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
     }
 
     // What fam.Name finds: a module with that name, or failing that, modules with that verb or inflection and no name
-    // of their own (Q74).
+    // of their own (Q74), or, in a pipeline whose messages bring their family from another, a module of that one.
     private FamTarget? FamTarget(string name)
     {
         var matches = _ordered
@@ -335,7 +335,13 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
                 .ToList();
         }
         if (matches.Count == 0)
-            return null;
+        {
+            // Below a Listen "meep://…" or a Replay, it may name a module of the pipeline the messages came from.
+            if (!_ordered.Any(n => n.Registrations.Any(r => r.BringsFamily)))
+                return null;
+            _famNames.Add(name);
+            return new FamTarget(Type: null);
+        }
         _famNames.Add(name);
         var emitted = matches.SelectMany(registrations => registrations).SelectMany(r => r.Emits).Distinct().ToList();
         return new FamTarget(emitted.Count == 1 ? emitted[0] : null);

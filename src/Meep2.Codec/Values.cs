@@ -112,6 +112,24 @@ public sealed record ReadMessage(Message Message, RecordedModule? Emitter, TimeS
         Message.ExpiresClock = clock;
         return Message;
     }
+
+    /// <summary>
+    /// The message, with the time it had left when its sender wrote it, at <paramref name="sent"/> on the sender's clock,
+    /// starting now on <paramref name="clock"/>, so clocks that disagree don't change it (meep-transport.md, Q462). Null
+    /// if it had no time left. One sent without a deadline gets none.
+    /// </summary>
+    public Message? Arrived(TimeProvider clock, DateTime sent)
+    {
+        ArgumentNullException.ThrowIfNull(clock);
+        if (Lifetime is not { } lifetime)
+            return Renewed(clock);
+        var left = Message.Created.ToUniversalTime() + lifetime - sent.ToUniversalTime();
+        if (left <= TimeSpan.Zero)
+            return null;
+        Message.ExpiresTimestamp = Deadlines.After(clock, left);
+        Message.ExpiresClock = clock;
+        return Message;
+    }
 }
 
 /// <summary>The messages a segment recorded, read back, and why any couldn't be made into what they were recorded as.</summary>

@@ -41,6 +41,10 @@ if (args is ["flush-wait", ..])
 if (args is ["recording", ..])
     return Meep2.Benchmarks.RecordingCost.Run(args);
 
+// What meep:// costs between daemons (meep-transport.md): dotnet run -c Release -- meep [--messages 200000]
+if (args is ["meep", ..])
+    return await Meep2.Benchmarks.MeepTransportCost.RunAsync(args);
+
 // Pick benchmarks from the command line, for example: dotnet run -c Release -- --filter '*Pipeline*'
 BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run(args);
 return 0;

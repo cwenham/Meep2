@@ -271,6 +271,60 @@ internal static class TrustCommands
         }
     }
 
+    // meep trust peer [--vouch] [--valid <v>]: the key and credential a daemon shows other daemons over meep:// (Q452).
+    public static async Task<int> PeerAsync(string[] words, PluginOptions options, TextWriter output, TextWriter error, CancellationToken cancellationToken)
+    {
+        string? valid = null;
+        var vouch = false;
+        for (var i = 0; i < words.Length; i++)
+        {
+            switch (words[i])
+            {
+                case "--vouch": vouch = true; break;
+                case "--valid" when i + 1 < words.Length: valid = words[++i]; break;
+                default: return await FailAsync(error, PeerUsage, 2).ConfigureAwait(false);
+            }
+        }
+        var folder = TrustFolder.In(options.Home);
+        if (await LoadAsync(folder, error).ConfigureAwait(false) is not { } store)
+            return 1;
+        if (!store.IsSetUp)
+            return await FailAsync(error, "There's no authority on this machine to issue the peer credential with yet. Make one with: meep trust init", 1).ConfigureAwait(false);
+        if (File.Exists(folder.PeerCredential))
+            return await FailAsync(error, $"This daemon has a peer identity already, in {folder.PeerKey} and {folder.PeerCredential}. Remove both to make a new one.", 1).ConfigureAwait(false);
+        if (!File.Exists(folder.PeerKey))
+        {
+            try
+            {
+                var made = await SshKeygenAsync(["-q", "-t", "ed25519", "-N", "", "-C", $"meep peer {MachineName()}", "-f", folder.PeerKey], cancellationToken).ConfigureAwait(false);
+                if (!made.Succeeded)
+                    return await FailAsync(error, $"ssh-keygen couldn't make the peer key: {made.Said}", 1).ConfigureAwait(false);
+            }
+            catch (Win32Exception)
+            {
+                return await FailAsync(error, NoSshKeygen, 1).ConfigureAwait(false);
+            }
+        }
+        string[] issue =
+        [
+            folder.PeerKey + ".pub", "--id", $"meep peer {MachineName()}", "--out", folder.PeerCredential,
+            "--permission", MeepPermissions.PeerSend, "--permission", MeepPermissions.PeerReceive,
+            .. vouch ? new[] { "--permission", MeepPermissions.PeerVouch } : [],
+            .. valid is null ? [] : new[] { "--valid", valid },
+        ];
+        var issued = await IssueAsync(issue, options, output, error, cancellationToken).ConfigureAwait(false);
+        if (issued != 0)
+            return issued;
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(folder.PeerCredential, PrivateFolders.File);
+        await output.WriteLineAsync($"""
+            This daemon shows that credential to other daemons over meep://, and signs with {folder.PeerKey}.
+            For another daemon to take it, it trusts this machine's authority:
+              meep trust add-authority {store.OwnAuthority!.Name} {folder.AuthorityPublicKey}
+            """).ConfigureAwait(false);
+        return 0;
+    }
+
     // meep trust tidy: takes out of grants and revoked what's no longer needed (Q305).
     public static async Task<int> TidyAsync(PluginOptions options, TextWriter output, TextWriter error)
     {
@@ -346,6 +400,8 @@ internal static class TrustCommands
 
         static string Heading(string what, int count) => count == 0 ? $"{what}: none" : $"{what}:";
     }
+
+    private const string PeerUsage = "Make this daemon's peer identity as: meep trust peer [--vouch] [--valid <+52w | always | from:to>].";
 
     private const string NoSshKeygen = "meep trust uses ssh-keygen, which comes with OpenSSH. Install it, or put it on your PATH.";
 

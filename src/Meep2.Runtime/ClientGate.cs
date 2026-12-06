@@ -103,11 +103,30 @@ public sealed class ClientGate(TrustStoreSource trust, IReadOnlyList<string> mee
             Challenges.Forget(nonce);
             return Verification.Unchecked(new UnreadAnswer(answer), VerificationKind.Credential, VerificationFailureCode.Malformed, exception.Message);
         }
+        return CheckProof(proof, audience: null);
+    }
+
+    /// <summary>
+    /// Verifies a proof another daemon made of who it is, as <see cref="VerifyAnswer"/> does an answer: its credential,
+    /// and its signature over the challenge, the address and the binding. The address must be for one of this machine's
+    /// names, or for <paramref name="audience"/> if it's given, as when the address is the other daemon's own. Never
+    /// throws for a bad proof.
+    /// </summary>
+    public VerifiedMessage VerifyProof(ConnectionProof proof, string? audience = null)
+    {
+        ArgumentNullException.ThrowIfNull(proof);
+        var verified = CheckProof(proof, audience);
+        verified.EmittedBy = Emitter;
+        return verified;
+    }
+
+    private VerifiedMessage CheckProof(ConnectionProof proof, string? audience)
+    {
         if (trust.Current is not { } store)
             return Verification.Unchecked(proof.Credential, VerificationKind.Credential, VerificationFailureCode.UnknownAuthority, Meep2.Runtime.Trust.NoStore);
         var verification = new Verification(proof.Credential, VerificationKind.Credential, store, DateTime.UtcNow) { HostNames = meepNames };
         CredentialCheck.Check(verification, proof.Credential, proof);
-        ConnectionCheck.Check(verification, proof.Credential, proof, new VerifyParameters());
+        ConnectionCheck.Check(verification, proof.Credential, proof, new VerifyParameters { Audience = audience });
         return verification.ToMessage();
     }
 

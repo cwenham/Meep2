@@ -92,6 +92,10 @@ public static class MeepCommand
           meep trust issue <key.pub> [--id <name>] [--principals <a,b>] [--valid <+52w>] [--permission <p>]... [--bearer] [--out <file>]
                                                 Issue a credential for a key with this machine's authority,
                                                 using ssh-keygen. It's valid for 52 weeks unless --valid says.
+          meep trust peer [--vouch] [--valid <+52w>]
+                                                Make this daemon's peer identity, for meep:// between daemons: a key,
+                                                and a credential from this machine's authority that may send and
+                                                receive. --vouch lets other daemons believe proofs it passes on.
           meep trust list                       Show what the trust store holds
           meep trust tidy                       Take out expired grants, and revocations of what has expired
           meep sign <folder or files> [--key <private key>]
@@ -159,6 +163,7 @@ public static class MeepCommand
             ["trust", "add-root", ..] => await WriteAsync(error, TrustCommands.AddRootUsage, 2).ConfigureAwait(false),
             ["trust", "revoke", .. var rest] => await TrustCommands.RevokeAsync(rest, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
             ["trust", "issue", .. var rest] => await TrustCommands.IssueAsync(rest, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
+            ["trust", "peer", .. var rest] => await TrustCommands.PeerAsync(rest, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
             ["trust", "list"] => await TrustCommands.ListAsync(context.Options(), output, error).ConfigureAwait(false),
             ["trust", "tidy"] => await TrustCommands.TidyAsync(context.Options(), output, error).ConfigureAwait(false),
             ["sign", .. var rest] when rest is [.., "--key", _] && rest.Length > 2 =>
