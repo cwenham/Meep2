@@ -56,7 +56,8 @@ internal sealed class SshMeep(string destination) : IRemoteMeep
         ProgramRunner.RunAsync("ssh", ["-o", "ConnectTimeout=15", destination, Command(arguments)], cancellationToken: cancellationToken);
 
     /// <inheritdoc/>
-    public string Manual(IReadOnlyList<string> arguments) => $"ssh {destination} {Command(arguments)}";
+    /// <remarks>The command is quoted whole, so a shell here passes <c>$HOME</c> and <c>$PATH</c> on to the other machine's.</remarks>
+    public string Manual(IReadOnlyList<string> arguments) => $"ssh {destination} {Quote(Command(arguments))}";
 
     // The command the remote shell runs, each argument quoted for it.
     private static string Command(IReadOnlyList<string> arguments) =>

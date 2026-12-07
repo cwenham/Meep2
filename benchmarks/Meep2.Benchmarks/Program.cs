@@ -45,6 +45,11 @@ if (args is ["recording", ..])
 if (args is ["meep", ..])
     return await Meep2.Benchmarks.MeepTransportCost.RunAsync(args);
 
+// meep:// between two machines, with the trust stores meep peer add set up:
+// dotnet run -c Release -- meep-between listen | send host [--messages 200000] [--window 256]
+if (args is ["meep-between", ..])
+    return await Meep2.Benchmarks.MeepBetweenMachines.RunAsync(args);
+
 // Pick benchmarks from the command line, for example: dotnet run -c Release -- --filter '*Pipeline*'
 BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run(args);
 return 0;
