@@ -1,5 +1,6 @@
 using Meep2.Meeplang.Syntax;
 using Meep2.Runtime;
+using Meep2.SDK.Modules;
 
 namespace Meep2.Meeplang.Loading;
 
@@ -18,6 +19,13 @@ internal sealed class LoadNode(ModuleSyntax syntax, IReadOnlyList<ModuleRegistra
     public ModuleRegistration Registration => Registrations[0];
 
     public NodeOptions Options { get; set; } = NodeOptions.Default;
+
+    /// <summary>
+    /// Whether the modules below it never drop its messages: its verb is <see cref="LosslessAttribute"/>, or it's a source
+    /// whose parameters ask for it (<see cref="ILosslessParameters"/>).
+    /// </summary>
+    public bool Lossless =>
+        Registration.Lossless || Registration.IsSource && Candidates is [{ Parameters.Value: ILosslessParameters { Lossless: true } }, ..];
 
     /// <summary>
     /// Whether what it makes may be made from text from outside the pipeline (<see cref="Candidate.Untrusted"/>), going by

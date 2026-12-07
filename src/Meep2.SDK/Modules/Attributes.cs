@@ -121,6 +121,18 @@ public sealed class BringsFamilyAttribute : Attribute;
 public sealed class LosslessAttribute : Attribute;
 
 /// <summary>
+/// A source's parameters that can ask for what <see cref="LosslessAttribute"/> gives always: when <see cref="Lossless"/>
+/// is true, the modules below the source never drop its messages. A meep:// Listen takes <c>lossless=true</c> this way
+/// (meep-transport.md, Q468): a Listen runs for good, so it's left to the pipeline's author, who can see whether anything
+/// else feeds the same modules.
+/// </summary>
+public interface ILosslessParameters
+{
+    /// <summary>Whether the modules below never drop.</summary>
+    bool Lossless { get; }
+}
+
+/// <summary>
 /// Marks the parameter written straight after the verb, without a name: the URL in <c>Fetch "https://…"</c>.
 /// A parameters record can have at most one.
 /// </summary>

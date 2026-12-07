@@ -98,8 +98,15 @@ public static class MeepCommand
                                                 Make this daemon's peer identity, for meep:// between daemons: a key,
                                                 and a credential from this machine's authority that may send and
                                                 receive. --vouch lets other daemons believe proofs it passes on.
+          meep trust authority                  Show this machine's authority, as another machine's
+                                                meep trust add-authority takes it
           meep trust list                       Show what the trust store holds
           meep trust tidy                       Take out expired grants, and revocations of what has expired
+          meep peer add [<user>@]<host> [--recordings]
+                                                Make this daemon and the one on <host> trust each other for
+                                                meep://, over SSH: each gets a trust store and a peer identity
+                                                if it hasn't one, and trusts the other's authority. With
+                                                --recordings, each trusts the other's recordings too.
           meep sign <folder or files> [--key <private key>]
                                                 Sign a plugin's files, or .meep pipeline files, with your SSH key,
                                                 using ssh-keygen
@@ -167,6 +174,9 @@ public static class MeepCommand
             ["trust", "issue", .. var rest] => await TrustCommands.IssueAsync(rest, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
             ["trust", "peer", .. var rest] => await TrustCommands.PeerAsync(rest, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
             ["trust", "list"] => await TrustCommands.ListAsync(context.Options(), output, error).ConfigureAwait(false),
+            ["trust", "authority"] => await TrustCommands.AuthorityAsync(context.Options(), output, error).ConfigureAwait(false),
+            ["peer", "add", .. var rest] => await PeerCommands.AddAsync(rest, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
+            ["peer", ..] => await WriteAsync(error, PeerCommands.AddUsage, 2).ConfigureAwait(false),
             ["trust", "tidy"] => await TrustCommands.TidyAsync(context.Options(), output, error).ConfigureAwait(false),
             ["sign", .. var rest] when rest is [.., "--key", _] && rest.Length > 2 =>
                 await KeysCommands.SignAsync(rest[..^2], rest[^1], context.Options(), output, error, cancellationToken).ConfigureAwait(false),
