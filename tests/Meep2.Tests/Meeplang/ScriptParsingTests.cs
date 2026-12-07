@@ -285,6 +285,48 @@ public class ScriptParsingTests
     }
 
     [Test]
+    public async Task An_included_script_files_quoted_settings_keep_their_spaces()
+    {
+        var files = new Dictionary<string, string> { ["/work/chats.lua"] = "return {}" };
+        var syntax = MeeplangParser.Parse(new SourceFile("/work/main.meep", """
+            #include "chats.lua" as Chats holds="meep.files.read meep.files.write:~/x/**" @proof='a b' // a comment
+            Interval 1s
+            """), path => files.GetValueOrDefault(path));
+
+        await Assert.That(Script.Diagnostics(syntax)).IsEqualTo("");
+        var include = syntax.Includes.Single();
+        var holds = include.Settings.Single();
+        await Assert.That(holds.Name).IsEqualTo("holds");
+        await Assert.That(((LiteralSyntax)holds.Value).Value).IsEqualTo("meep.files.read meep.files.write:~/x/**");
+        await Assert.That(holds.Value.Span).IsEqualTo(new SourceSpan(1, 37, 41));
+        var proof = include.Modifiers.Single();
+        await Assert.That(proof.Name).IsEqualTo("proof");
+        await Assert.That(((LiteralSyntax)proof.Value!).Value).IsEqualTo("a b");
+    }
+
+    [Test]
+    public async Task An_included_script_files_single_permission_needs_no_quotes()
+    {
+        var files = new Dictionary<string, string> { ["/work/chats.lua"] = "return {}" };
+        var syntax = MeeplangParser.Parse(new SourceFile("/work/main.meep", """
+            #include "chats.lua" as Chats holds=meep.files.read
+            Interval 1s
+            """), path => files.GetValueOrDefault(path));
+
+        await Assert.That(Script.Diagnostics(syntax)).IsEqualTo("");
+        await Assert.That(((LiteralSyntax)syntax.Includes.Single().Settings.Single().Value).Value).IsEqualTo("meep.files.read");
+    }
+
+    [Test]
+    public async Task An_unclosed_quote_in_an_included_script_files_settings_is_reported_as_such()
+    {
+        var diagnostics = Script.Diagnostics(Script.Parse("#include \"chats.lua\" as Chats holds=\"a b"));
+
+        await Assert.That(diagnostics).Contains("This string isn't closed with a \".");
+        await Assert.That(diagnostics).DoesNotContain("Unexpected");
+    }
+
+    [Test]
     public async Task An_included_meep_file_can_hold_libraries_and_scripts()
     {
         var files = new Dictionary<string, string>
