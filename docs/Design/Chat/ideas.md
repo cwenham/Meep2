@@ -267,6 +267,28 @@ This comes second in the order of work in [state.md](state.md), after `Record` a
 - **More inflections:** `Fetch.Git` (a file at a commit), `Fetch.SQL`, `Save.SQLite` (as the original Meep did), and `Send.Notification`.
 - **More library books:** tarot, the I Ching, and moon phases, for the fantastical side of `Enumerate`.
 
+## 11. Switch: first match wins
+
+Added 7 December 2026, from Q483 in [where-narrowing.md](where-narrowing.md). Sibling `Where`s are each worked out on their own, so two can let the same message through, and there's no "none of the above" without writing out every negation. `Switch` sends each message down the first branch whose case is true, as C#'s `switch` does with patterns (`case JsonMessage j when …:`), with an `else` for the rest:
+
+```
++ Interval 1m
++ Read "people.json"
+      Extract "$.people[*]"
+Switch                                          // new
+    case msg is JsonMessage
+        Extract "$.name"
+            Sink
+    case msg is Tick and msg.Count > 10
+        WriteLine "tick {msg.Count}"
+    else
+        Save "other.log" @no-errors
+```
+
+- **Narrowing comes free.** Each branch is narrowed by its own case and by the negation of every case above it, so the `JsonMessage` branch sees only `JsonMessage`, and the `else` branch never sees one. `TypeTests` from the Where-narrowing work already does both halves.
+- **Matching a value,** as a C# `switch` on a constant, can be shorthand for the same thing: `Switch msg.Event` with `case "Created", "Changed"` means `case msg.Event == "Created" or msg.Event == "Changed"`. With enums (Q469, in `ToDo.md`), the loader could also refuse a case that isn't one of the choices, such as `"Delted"`.
+- **Syntax.** `case` and `else` lines are new to the parser, since only modules can be indented under a module today. The alternative is for `Switch`'s children to be ordinary `Where`s, with an `Otherwise` verb for the rest, and `Switch` handing each message to the first whose condition holds, routing as the runtime already does for `Distribute`. That needs less grammar, but reads like independent `Where`s; `case` is clearer.
+
 ## Things noticed along the way
 
 - **Waiting for something that never arrives** is the most useful missing building block (idea 3). Most business and home pipelines need it.
