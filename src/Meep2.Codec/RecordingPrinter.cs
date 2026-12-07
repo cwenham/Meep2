@@ -57,7 +57,10 @@ public static class RecordingPrinter
         ArgumentNullException.ThrowIfNull(output);
         var header = reader.Header;
         output.WriteLine($"Recorded by Meep {header.MeepVersion}{(header.Daemon is { } daemon ? $" on {daemon}" : "")}, from {header.Pipeline ?? "a pipeline"}{(header.Recorder is { } recorder ? $"'s {recorder}" : "")}, starting {Time(header.Started)}.");
-        output.WriteLine($"Bodies kept up to {header.Bodies:N0} bytes; family: {header.Family.ToString().ToLowerInvariant()}{(header.FamNames.Count > 0 ? $" ({string.Join(", ", header.FamNames)})" : "")}; left out: {(header.Redacted.Count > 0 ? string.Join(", ", header.Redacted) : "nothing")}.");
+        var named = header.FamNames.Contains(Meep2.SDK.Modules.ModuleContext.AnyFamName)
+            ? " (every ancestor, as a template reads fam by a value)"
+            : header.FamNames.Count > 0 ? $" ({string.Join(", ", header.FamNames)})" : "";
+        output.WriteLine($"Bodies kept up to {header.Bodies:N0} bytes; family: {header.Family.ToString().ToLowerInvariant()}{named}; left out: {(header.Redacted.Count > 0 ? string.Join(", ", header.Redacted) : "nothing")}.");
         var signer = RecordingSignature.KeyOf(header);
         long segments = 0, messages = 0, compressed = 0, raw = 0;
         DateTime? first = null, last = null;

@@ -47,9 +47,27 @@ public static class MeepPermissions
     /// <summary>Starting, stopping and changing the daemon's pipelines. A daemon client's credential must hold it.</summary>
     public const string DaemonControl = "meep.daemon.control";
 
+    /// <summary>
+    /// Sending into another daemon's inboxes over meep://, scoped by inbox, as in <c>meep.peer.send:Frames</c>. The
+    /// sending daemon's credential must hold it, and the receiving daemon checks it (meep-transport.md, Q453).
+    /// </summary>
+    public const string PeerSend = "meep.peer.send";
+
+    /// <summary>
+    /// Being sent to over meep://, scoped by the host name a sender writes, as in <c>meep.peer.receive:pi.local</c>. The
+    /// receiving daemon's credential must hold it, and the sending daemon checks it (Q453).
+    /// </summary>
+    public const string PeerReceive = "meep.peer.receive";
+
+    /// <summary>
+    /// Being believed about connections and TLS handshakes only the sending daemon saw: the proofs in the families of
+    /// the messages it sends over meep:// (Q454, applying Q416).
+    /// </summary>
+    public const string PeerVouch = "meep.peer.vouch";
+
     /// <summary>Every permission Meep defines, in the order above.</summary>
     public static IReadOnlyList<string> All { get; } =
-        [FilesRead, FilesWrite, NetworkListen, NetworkSend, ScriptsRun, DaemonObserve, DaemonInject, DaemonControl];
+        [FilesRead, FilesWrite, NetworkListen, NetworkSend, ScriptsRun, DaemonObserve, DaemonInject, DaemonControl, PeerSend, PeerReceive, PeerVouch];
 
     /// <summary>
     /// What a pipeline's own credential holds when it holds anything (Q252): every permission for what a pipeline does on

@@ -17,7 +17,7 @@ namespace Meep2.Cli;
 internal static class TrustCommands
 {
     public const string AddAuthorityUsage =
-        "Trust an authority as: meep trust add-authority <name> ssh-ed25519 AAAA…, or meep trust add-authority <name> <ca.pub>. Add --grants if its grants count too.";
+        "Trust an authority as: meep trust add-authority <name> ssh-ed25519 AAAA…, or meep trust add-authority <name> <ca.pub>. Add --grants if its grants count too, and --recordings if its recordings do.";
 
     public const string AddRootUsage = "Trust a root or CA certificate as: meep trust add-root <file.pem> [<name>].";
 
@@ -74,11 +74,15 @@ internal static class TrustCommands
         return 0;
     }
 
-    // meep trust add-authority <name> <type> <key> | <name> <file.pub> [--grants]
+    // meep trust add-authority <name> <type> <key> | <name> <file.pub> [--grants] [--recordings]: trusts a key to issue
+    // credentials, and to sign grants and recordings if asked (Q443). A key trusted already is trusted for what's asked
+    // that it isn't yet.
     public static async Task<int> AddAuthorityAsync(string[] words, PluginOptions options, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
+        string[] flags = ["--grants", "--recordings"];
         var grants = words.Contains("--grants");
-        words = [.. words.Where(word => word != "--grants")];
+        var recordings = words.Contains("--recordings");
+        words = [.. words.Where(word => !flags.Contains(word))];
         PublicKey key;
         try
         {
@@ -101,20 +105,39 @@ internal static class TrustCommands
         var folder = TrustFolder.In(options.Home);
         if (await LoadAsync(folder, error).ConfigureAwait(false) is not { } store)
             return 1;
+        List<string> namespaces = [TrustStore.CredentialNamespace];
+        if (grants)
+            namespaces.Add(TrustStore.GrantNamespace);
+        if (recordings)
+            namespaces.Add(TrustStore.RecordingNamespace);
         if (store.Authorities.FirstOrDefault(key.SameKeyAs) is { } already)
         {
-            await output.WriteLineAsync($"You trust {key.Fingerprint} already, as the authority {already.Name}.").ConfigureAwait(false);
+            var added = folder.AlsoTrustFor(already, namespaces);
+            await output.WriteLineAsync(added.Count == 0
+                ? $"You trust {key.Fingerprint} already, as the authority {already.Name}."
+                : $"You trust {key.Fingerprint} already, as the authority {already.Name}. Now {Signed(added)} can be verified too.").ConfigureAwait(false);
             return 0;
         }
         if (store.Authority(key.Name) is not null)
             return await FailAsync(error, $"There's an authority called {key.Name} already, with another key. Give this one another name.", 2).ConfigureAwait(false);
 
-        string[] namespaces = grants ? [TrustStore.CredentialNamespace, TrustStore.GrantNamespace] : [TrustStore.CredentialNamespace];
         folder.AddAuthority(key.Name, key, namespaces);
-        await output.WriteLineAsync(grants
-            ? $"Credentials issued by {key.Name}'s {key.Type} key {key.Fingerprint}, and grants it signs, can be verified now."
-            : $"Credentials issued by {key.Name}'s {key.Type} key {key.Fingerprint} can be verified now.").ConfigureAwait(false);
+        var also = namespaces.Count > 1 ? $", and {Signed(namespaces[1..])}," : "";
+        await output.WriteLineAsync($"Credentials issued by {key.Name}'s {key.Type} key {key.Fingerprint}{also} can be verified now.").ConfigureAwait(false);
         return 0;
+
+        // What a key signs in these namespaces, in words, as in "grants and recordings it signs".
+        static string Signed(IReadOnlyList<string> namespaces)
+        {
+            var things = namespaces.Select(ns => ns switch
+            {
+                TrustStore.CredentialNamespace => "credentials",
+                TrustStore.GrantNamespace => "grants",
+                TrustStore.RecordingNamespace => "recordings",
+                _ => ns,
+            }).ToList();
+            return (things.Count == 1 ? things[0] : $"{string.Join(", ", things[..^1])} and {things[^1]}") + " it signs";
+        }
     }
 
     // meep trust add-root <file> [<name>]: a CA certificate, written to roots/ as PEM.
@@ -271,6 +294,60 @@ internal static class TrustCommands
         }
     }
 
+    // meep trust peer [--vouch] [--valid <v>]: the key and credential a daemon shows other daemons over meep:// (Q452).
+    public static async Task<int> PeerAsync(string[] words, PluginOptions options, TextWriter output, TextWriter error, CancellationToken cancellationToken)
+    {
+        string? valid = null;
+        var vouch = false;
+        for (var i = 0; i < words.Length; i++)
+        {
+            switch (words[i])
+            {
+                case "--vouch": vouch = true; break;
+                case "--valid" when i + 1 < words.Length: valid = words[++i]; break;
+                default: return await FailAsync(error, PeerUsage, 2).ConfigureAwait(false);
+            }
+        }
+        var folder = TrustFolder.In(options.Home);
+        if (await LoadAsync(folder, error).ConfigureAwait(false) is not { } store)
+            return 1;
+        if (!store.IsSetUp)
+            return await FailAsync(error, "There's no authority on this machine to issue the peer credential with yet. Make one with: meep trust init", 1).ConfigureAwait(false);
+        if (File.Exists(folder.PeerCredential))
+            return await FailAsync(error, $"This daemon has a peer identity already, in {folder.PeerKey} and {folder.PeerCredential}. Remove both to make a new one.", 1).ConfigureAwait(false);
+        if (!File.Exists(folder.PeerKey))
+        {
+            try
+            {
+                var made = await SshKeygenAsync(["-q", "-t", "ed25519", "-N", "", "-C", $"meep peer {MachineName()}", "-f", folder.PeerKey], cancellationToken).ConfigureAwait(false);
+                if (!made.Succeeded)
+                    return await FailAsync(error, $"ssh-keygen couldn't make the peer key: {made.Said}", 1).ConfigureAwait(false);
+            }
+            catch (Win32Exception)
+            {
+                return await FailAsync(error, NoSshKeygen, 1).ConfigureAwait(false);
+            }
+        }
+        string[] issue =
+        [
+            folder.PeerKey + ".pub", "--id", $"meep peer {MachineName()}", "--out", folder.PeerCredential,
+            "--permission", MeepPermissions.PeerSend, "--permission", MeepPermissions.PeerReceive,
+            .. vouch ? new[] { "--permission", MeepPermissions.PeerVouch } : [],
+            .. valid is null ? [] : new[] { "--valid", valid },
+        ];
+        var issued = await IssueAsync(issue, options, output, error, cancellationToken).ConfigureAwait(false);
+        if (issued != 0)
+            return issued;
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(folder.PeerCredential, PrivateFolders.File);
+        await output.WriteLineAsync($"""
+            This daemon shows that credential to other daemons over meep://, and signs with {folder.PeerKey}.
+            For another daemon to take it, it trusts this machine's authority:
+              meep trust add-authority {store.OwnAuthority!.Name} {folder.AuthorityPublicKey}
+            """).ConfigureAwait(false);
+        return 0;
+    }
+
     // meep trust tidy: takes out of grants and revoked what's no longer needed (Q305).
     public static async Task<int> TidyAsync(PluginOptions options, TextWriter output, TextWriter error)
     {
@@ -346,6 +423,8 @@ internal static class TrustCommands
 
         static string Heading(string what, int count) => count == 0 ? $"{what}: none" : $"{what}:";
     }
+
+    private const string PeerUsage = "Make this daemon's peer identity as: meep trust peer [--vouch] [--valid <+52w | always | from:to>].";
 
     private const string NoSshKeygen = "meep trust uses ssh-keygen, which comes with OpenSSH. Install it, or put it on your PATH.";
 

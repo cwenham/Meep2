@@ -255,7 +255,7 @@ Every part of the trust store gets a meaning in the game, so it would also make 
 
   Two things follow from what's already planned. The result going back to cranberry descends from the frame, but needn't carry it: its family can travel as stubs (Q415, Q428), so a few hundred bytes go back for 100 KB sent. And a frame arriving at blackberry from cranberry is trusted as far as cranberry's credential and Q416 allow, while what's in the picture stays untrusted.
 
-This comes second in the order of work in [state.md](state.md), after `Record` and `Replay`, whose codec it shares.
+This comes second in the order of work in [state.md](state.md), after `Record` and `Replay`, whose codec it shares. Its design, from Q449, is in [meep-transport.md](meep-transport.md).
 
 ## 10. Smaller ones
 

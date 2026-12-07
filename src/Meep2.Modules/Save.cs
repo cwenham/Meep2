@@ -18,18 +18,15 @@ namespace Meep2.Modules;
 [Verb("Save")]
 [ChecksPermission(MeepPermissions.FilesWrite, "each file it writes")]
 [Role(VerbRole.Outlet)]
-public sealed class Save(SaveParameters parameters) : APassthrough<Message>
+public sealed class Save(SaveParameters parameters) : APassthrough<Message>, IDryTarget
 {
     /// <inheritdoc/>
     protected override async ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
     {
-        string path;
-        bool writtenInFull;
+        MessagePath file;
         try
         {
-            var pieces = parameters.Path.Pieces(message);
-            writtenInFull = pieces.WrittenInFull();
-            path = Paths.Resolve(pieces, parameters.Root, parameters.AnyPath);
+            file = FileFor(message);
         }
         catch (EvaluationException exception)
         {
@@ -42,7 +39,8 @@ public sealed class Save(SaveParameters parameters) : APassthrough<Message>
             return;
         }
 
-        context.DemandFile(MeepPermissions.FilesWrite, message, path, writtenInFull: writtenInFull);
+        file.Demand(MeepPermissions.FilesWrite, message, context);
+        var path = file.Path;
         try
         {
             if (Path.GetDirectoryName(path) is { Length: > 0 } folder)
@@ -58,6 +56,12 @@ public sealed class Save(SaveParameters parameters) : APassthrough<Message>
             context.EmitError($"Couldn't save to {path}: {exception.Message}", exception);
         }
     }
+
+    /// <summary>The file it would have written, with <c>root=</c> and <c>~</c> applied, checked as it would be (Q445, Q446).</summary>
+    public DryAction Dry(Message message, ModuleContext context) =>
+        MessagePath.Dry(MeepPermissions.FilesWrite, () => FileFor(message), message, context);
+
+    private MessagePath FileFor(Message message) => MessagePath.For(parameters.Path, message, parameters.Root, parameters.AnyPath);
 }
 
 /// <summary>Parameters for <see cref="Save"/>.</summary>

@@ -43,6 +43,23 @@ public class ReplayTests
     }
 
     [Test]
+    public async Task A_replay_at_full_speed_loses_nothing_to_a_slow_module_further_down()
+    {
+        using var folder = new TemporaryFolder();
+        var path = Write(folder, "rec.meeprec", [.. Enumerable.Range(1, 200).Select(i => (i, Nine.AddSeconds(i)))]);
+
+        var run = await TestRun.Start($"""
+            Replay "{path}" speed=max
+                Tally step=1
+                    Dawdle @buffer=2
+                        Sink
+            """);
+
+        await Assert.That(run.Result.Pipeline).IsNotNull();
+        await Assert.That(run.At("Sink").Cast<Number>().Select(n => n.Value)).IsEquivalentTo(Enumerable.Range(1, 200));
+    }
+
+    [Test]
     public async Task Replay_keeps_the_recorded_pace_times_the_speed()
     {
         using var folder = new TemporaryFolder();
@@ -288,8 +305,52 @@ public class ReplayTests
         await Assert.That(dry).Contains("WriteLine #4 would have: fetched from a file");
         await Assert.That(dry).Contains("Send #5 would have: http://127.0.0.1:9/never");
         var stubbedAll = all.ToString();
-        await Assert.That(stubbedAll).Contains("Fetch #3 would have: data.txt");
+        await Assert.That(stubbedAll).Contains($"Fetch #3 would have: {folder.Path}/data.txt");
         await Assert.That(stubbedAll).DoesNotContain("fetched");
+    }
+
+    [Test]
+    public async Task A_dry_run_says_where_outlets_would_really_go_and_what_would_be_refused()
+    {
+        using var folder = new TemporaryFolder();
+        using var home = new TemporaryFolder();
+        folder.Write("in.txt", "alice");
+        var pipeline = folder.Write("dry.meep", $$"""
+            #holds "meep.files.read:{{folder.Path}}/**" "meep.files.write:{{folder.Path}}/inbox/**"
+            Read "{{folder.Path}}/in.txt"
+                Save "{msg.Text}.txt" root="{{folder.Path}}/inbox"
+                Save "{{folder.Path}}/elsewhere/{msg.Text}.txt"
+                Save "../{msg.Text}.txt" root="{{folder.Path}}/inbox"
+                Send "http://127.0.0.1:9/never"
+                Record "~/{msg.Text}.meeprec"
+            """);
+        var output = new SharedText();
+        var error = new SharedText();
+
+        var code = await Wait.For(MeepCommand.RunAsync(["run", "--dry", pipeline], output, error, home.Path, CancellationToken.None));
+
+        await Assert.That(code).IsEqualTo(0);
+        var lines = output.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        await Assert.That(lines).Contains($"Save #2 would have: {folder.Path}/inbox/alice.txt");
+        await Assert.That(lines.Single(l => l.StartsWith("Save #3", StringComparison.Ordinal)))
+            .StartsWith($"Save #3 would have been refused, for {folder.Path}/elsewhere/alice.txt: ").And.Contains("doesn't hold meep.files.write for");
+        await Assert.That(lines.Single(l => l.StartsWith("Save #4", StringComparison.Ordinal)))
+            .StartsWith("Save #4 would have been refused: ").And.Contains("is outside");
+        await Assert.That(lines.Single(l => l.StartsWith("Send #5", StringComparison.Ordinal)))
+            .StartsWith("Send #5 would have been refused, for http://127.0.0.1:9/never: ").And.Contains("meep.network.send");
+        var userHome = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        await Assert.That(lines.Single(l => l.StartsWith("Record #6", StringComparison.Ordinal)))
+            .StartsWith($"Record #6 would have been refused, for {userHome}/alice.meeprec: ");
+        await Assert.That(Directory.Exists(Path.Combine(folder.Path, "inbox"))).IsFalse();
+    }
+
+    [Test]
+    public async Task A_dry_runs_stub_stands_behind_the_gate_its_module_would()
+    {
+        var stub = Meep2.SDK.Modules.DryRunStubs.For(typeof(NeedsNotes), _ => null);
+
+        await Assert.That(stub.ModuleType).IsEqualTo(typeof(NeedsNotes));
+        await Assert.That(Meep2.SDK.Security.RequiresPermissionAttribute.Of(stub.ModuleType).Select(p => p.ToString())).IsEquivalentTo(["ReadNotes"]);
     }
 
     [Test]
@@ -312,7 +373,9 @@ public class ReplayTests
 
         await Assert.That(code).IsEqualTo(0);
         await Assert.That(string.Join(", ", Directory.GetFiles(folder.Path).Select(Path.GetFileName).Order(StringComparer.Ordinal))).IsEqualTo("ticks.meep, ticks.meeprec");
-        await Assert.That(output.ToString()).Contains($"Save #2 would have: {folder.Path}/tick-3.txt");
+        // An unsigned recording's ticks are untrusted input, so a path they choose would be refused (Q436, Q445).
+        await Assert.That(output.ToString()).Contains($"Save #2 would have been refused, for {folder.Path}/tick-3.txt: ");
+        await Assert.That(output.ToString()).Contains("Ticks brings in text from outside");
         await Assert.That(output.ToString()).Contains($"Record #3 would have: {folder.Path}/again.meeprec");
     }
 

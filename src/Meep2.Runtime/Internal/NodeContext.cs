@@ -35,10 +35,10 @@ internal abstract class NodeContext<TNode>(TNode node) : ModuleContext, IPipelin
 
     public override DryRun Dry => node.Pipeline.Options.Dry;
 
-    public override void WouldHave(Message message, string? target, bool emit = true)
+    public override void WouldHave(Message message, string? target, bool emit = true, string? refused = null)
     {
         ArgumentNullException.ThrowIfNull(message);
-        var would = new WouldHave(Module.ToString(), target, message);
+        var would = new WouldHave(Module.ToString(), target, message) { Refused = refused };
         node.Pipeline.Options.WouldHave?.Invoke(would);
         if (emit)
             Emit(would);
@@ -57,6 +57,11 @@ internal abstract class NodeContext<TNode>(TNode node) : ModuleContext, IPipelin
             throw new InvalidOperationException(exception.Message, exception);
         }
     }
+
+    public override PeerTrust PeerTrust =>
+        node.Pipeline.Options.Trust is { } trust
+            ? new PipelinePeerTrust(trust, node.Pipeline.Options.MeepNames)
+            : base.PeerTrust;
 
     public override string? RecordingAuthority(string signingKey)
     {

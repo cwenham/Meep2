@@ -60,6 +60,7 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
     private TaskCompletionSource _changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private HostInfo? _identity;
     private IDisposable? _meepHosts;
+    private IDisposable? _inboxes;
     private Task _pruning = Task.CompletedTask;
 
     private readonly DaemonOptions _options;
@@ -158,7 +159,10 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
             Meep2.Modules.MeepHosts.AnswerAnyone = true;
         _meepHosts = Meep2.Modules.MeepHosts.Keep(_options.MeepHostsFile);
 
-        _control = new ControlSocket(Access, new DaemonApi(this).RouteAsync, _stopping.Token);
+        // With a listen address, its pipelines' Listen "meep:///Inbox" take other daemons' messages there.
+        if (_options.Remote is { } listening)
+            _inboxes = Meep2.Modules.MeepInboxes.Host(_identity.Id, new Uri(listening.Url).Authority);
+        _control = new ControlSocket(Access, new DaemonApi(this).RouteAsync, _stopping.Token) { MeepHost = _identity.Id };
         await _control.StartAsync(socket, _options.Remote, cancellationToken).ConfigureAwait(false);
         if (group is { } groupId && !OperatingSystem.IsWindows())
             SocketSharing.Share(socket, _options.Plugins.Home, _options.SocketGroup!, groupId);
@@ -216,6 +220,7 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
         await _pruning.ConfigureAwait(false);
         if (_control is not null)
             await _control.DisposeAsync().ConfigureAwait(false);
+        _inboxes?.Dispose();
         TryDelete(SocketPath);
         if (_runtime.IsValueCreated)
             _runtime.Value.Dispose();

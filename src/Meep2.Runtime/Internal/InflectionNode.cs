@@ -49,14 +49,19 @@ internal sealed class InflectionNode : Node
         if (bufferSize < 1)
             throw new ArgumentOutOfRangeException(nameof(bufferSize), bufferSize, $"{spec.Info} needs room for at least one message.");
 
-        _buffer = Channel.CreateBounded<Arrival>(
-            new BoundedChannelOptions(bufferSize)
-            {
-                FullMode = BoundedChannelFullMode.DropOldest,
-                SingleReader = true,
-                SingleWriter = false,
-            },
-            OnDropped);
+        // Below a replay, a full buffer holds what comes, and the modules above wait for room instead (Q447). It isn't
+        // made for a single reader, though it has one, since that kind can't count what it holds.
+        Lossless = spec.Options.Lossless;
+        _buffer = Lossless
+            ? Channel.CreateUnbounded<Arrival>(new UnboundedChannelOptions { SingleReader = false, SingleWriter = false })
+            : Channel.CreateBounded<Arrival>(
+                new BoundedChannelOptions(bufferSize)
+                {
+                    FullMode = BoundedChannelFullMode.DropOldest,
+                    SingleReader = true,
+                    SingleWriter = false,
+                },
+                OnDropped);
         Capacity = bufferSize;
         _context = new InflectionContext(this);
         _slots = [.. spec.Inflections.Select(inflection => new Slot(inflection))];
@@ -75,8 +80,14 @@ internal sealed class InflectionNode : Node
 
     public override long Queued => _buffer.Reader.Count;
 
-    /// <summary>How many messages its buffer holds.</summary>
+    /// <summary>How many messages its buffer holds: for a <see cref="Lossless"/> one, how many before the modules above it wait.</summary>
     public int Capacity { get; }
+
+    /// <summary>Whether its buffer never drops, as below a replay (<see cref="NodeOptions.Lossless"/>, Q447).</summary>
+    public bool Lossless { get; }
+
+    /// <summary>Whether its buffer is full: a source that waits for room waits for less than this.</summary>
+    public bool IsFull => _buffer.Reader.Count >= Capacity;
 
     /// <summary>
     /// Whether a message needs permissions to reach the module: it has <c>@permission</c>, or one of its inflections
@@ -365,7 +376,7 @@ internal sealed class InflectionNode : Node
         return keptAll;
     }
 
-    /// <summary>Puts a message in the buffer, dropping the oldest if it's full.</summary>
+    /// <summary>Puts a message in the buffer, dropping the oldest if it's full, unless it's <see cref="Lossless"/>.</summary>
     /// <param name="input">Which of the module's inputs it came in on, counting from 1; 0 for a message sent in as a test.</param>
     public void Enqueue(Message message, int input)
     {
@@ -392,6 +403,49 @@ internal sealed class InflectionNode : Node
         DisposeExpiry();
     }
 
+    // Whether each module below that never drops has room, so this one may handle another message (Q447). One that
+    // leads back here is left out, as it would wait for this one in turn.
+    private bool RoomBelow()
+    {
+        foreach (var below in Downstream)
+        {
+            if (below.Lossless && below.IsFull && !below.Reaches(this))
+                return false;
+        }
+        return true;
+    }
+
+    // Waits on the real clock, as a replay's doesn't move while the pipeline is busy, until the modules below have room.
+    private async ValueTask WaitForRoomBelowAsync(CancellationToken abort)
+    {
+        try
+        {
+            while (!RoomBelow())
+                await Task.Delay(TimeSpan.FromMilliseconds(1), TimeProvider.System, abort).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (abort.IsCancellationRequested)
+        {
+            // The pipeline gave up waiting, and abandons what's left.
+        }
+    }
+
+    // Whether a message from this module can come back to target, through the modules below it.
+    private bool Reaches(InflectionNode target)
+    {
+        var seen = new HashSet<InflectionNode>();
+        var next = new Stack<InflectionNode>([this]);
+        while (next.TryPop(out var node))
+        {
+            if (ReferenceEquals(node, target))
+                return true;
+            if (!seen.Add(node))
+                continue;
+            foreach (var below in node.Downstream)
+                next.Push(below);
+        }
+        return false;
+    }
+
     private void OnDropped(Arrival arrival)
     {
         Counters.Dropped();
@@ -408,8 +462,8 @@ internal sealed class InflectionNode : Node
                 $"{Describe(slot.Spec.Info)} handles {input.Name}, which is neither a message type nor an interface, so it would never receive anything.");
         }
         slot.InputType = input;
-        slot.Requires = [.. RequiresPermissionAttribute.Of(module.GetType())];
-        slot.DefaultProofs = [.. DefaultProofAttribute.Of(module.GetType())];
+        slot.Requires = [.. RequiresPermissionAttribute.Of(module.ModuleType)];
+        slot.DefaultProofs = [.. DefaultProofAttribute.Of(module.ModuleType)];
         return module;
     }
 
@@ -508,6 +562,8 @@ internal sealed class InflectionNode : Node
                 var message = arrival.Message;
                 if (Volatile.Read(ref _jobCount) != 0)
                     await RunJobsAsync().ConfigureAwait(false);
+                if (Pipeline.HasLossless && !RoomBelow())
+                    await WaitForRoomBelowAsync(abort).ConfigureAwait(false);
                 if (Pipeline.IsAborting)
                 {
                     Pipeline.Release(message, MessageOutcome.Abandoned);

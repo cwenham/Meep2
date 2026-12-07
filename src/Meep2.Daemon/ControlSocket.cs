@@ -39,6 +39,12 @@ internal sealed class ControlSocket(DaemonAccess access, Func<ApiRequest, Task<A
 
     private WebApplication? _app;
 
+    /// <summary>
+    /// The daemon's ID, whose <see cref="Meep2.Modules.MeepInboxes"/> take WebSockets to <c>/meep/Inbox</c> from other
+    /// daemons (meep-transport.md), or null if it takes none.
+    /// </summary>
+    public string? MeepHost { get; init; }
+
     // The SHA-256 of the remote listener's certificate, which a WebSocket's answer to a challenge covers there.
     private string? _binding;
 
@@ -123,6 +129,14 @@ internal sealed class ControlSocket(DaemonAccess access, Func<ApiRequest, Task<A
     {
         try
         {
+            // Another daemon sending to a Listen "meep:///Inbox": it proves who it is by answering the Listen's challenge,
+            // and has its own permissions, so it isn't a client of the API (Q453).
+            if (context.Request.Path.StartsWithSegments("/meep", StringComparison.Ordinal) && Meep2.Modules.MeepInboxes.Of(MeepHost) is { } inboxes)
+            {
+                await inboxes.AcceptAsync(context, IsLocal(context) ? null : _binding).ConfigureAwait(false);
+                return;
+            }
+
             // A WebSocket opened without a signed upgrade, by anyone but the daemon's own user, is challenged once it's
             // open, so a client that can't sign an upgrade, such as a browser's page, can still prove who it is (Q326).
             if (context.Request.Path == "/ws" && context.WebSockets.IsWebSocketRequest

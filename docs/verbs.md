@@ -10,7 +10,7 @@ Parameters are written in kebab case (`max-size`, `save-every`). The positional 
 |---|---|---|---|
 | Interval | — | Source | source |
 | Read | — | Source | source |
-| Listen | HTTP, TCP, WebSocket | Source | inlet (declared) |
+| Listen | HTTP, Meep, TCP, WebSocket | Source | inlet (declared) |
 | Replay | — | Source | inlet (declared) |
 | Fetch | HTTP, File | Inflection | step |
 | Extract | — | Inflection | step |
@@ -33,9 +33,9 @@ Parameters are written in kebab case (`max-size`, `save-every`). The positional 
 | WriteLine | — | Passthrough | outlet (declared) |
 | Save | — | Passthrough | outlet (declared) |
 | Record | — | Passthrough | outlet (declared) |
-| Send | Reply, Broadcast, HTTP, TCP, WebSocket | Passthrough | outlet (declared) |
+| Send | Reply, Broadcast, HTTP, Meep, TCP, WebSocket | Passthrough | outlet (declared) |
 
-26 verbs, 40 inflections in all, counting `Authorise` and `Authorize` once.
+26 verbs, 42 inflections in all, counting `Authorise` and `Authorize` once.
 
 Verbs that touch the machine need Meep's own permissions, which every pipeline you run holds unless it starts with less: see [Meep's own permissions](#meeps-own-permissions).
 
@@ -58,11 +58,12 @@ Reads a text file once and emits it as `FileText`.
 - Needs: `meep.files.read` for the file, held by the pipeline. Without it, Read emits a `PermissionDenied` and stops.
 
 ### Listen
-Receives messages from the network, each carrying a lease so `Send` can reply. Chosen by the address's scheme. All three can be reconfigured while running.
+Receives messages from the network: HTTP, TCP and WebSocket each with a lease so `Send` can reply, and Meep from another daemon's `Send`. Chosen by the address's scheme. HTTP, TCP and WebSocket can be reconfigured while running.
 
 | Inflection | Addresses | Emits | Parameters |
 |---|---|---|---|
 | HTTP | `http://`, `https://` | `HttpRequest` | `certificate`, `key`, `client-certificate`, `max-size`, `stream`, `default-status`, `default-reply`, `signature` |
+| Meep | `meep://` | the messages another daemon sent, as they were | `certificate`, `key`, `window`, `max-size`, `ping` |
 | TCP | `tcp://` | `TcpMessage`; `TcpConnected`/`TcpDisconnected` with `connections` | `end`, `length`, `challenge`, `connections`, `max-size` |
 | WebSocket | `ws://`, `wss://` | `WebSocketText`, `WebSocketBinary`; `WebSocketConnected`/`WebSocketDisconnected` with `connections` | `certificate`, `key`, `client-certificate`, `challenge`, `origins`, `connections`, `max-size`, `ping`, `idle-timeout`, `max-queued` |
 
@@ -72,6 +73,10 @@ Receives messages from the network, each carrying a lease so `Send` can reply. C
 - `signature=required` on an HTTP Listen refuses, with 401, a request that has no `Signature-Input`, `Signature` and `Meep-Credential`, before it reaches the pipeline, and counts it as `denied`. It only keeps anonymous requests out; `Verify` still checks the signature and the credential. `signature=optional`, the default, lets every request in.
 - `client-certificate=optional` or `required` on an https:// or wss:// Listen asks clients for a certificate (mutual TLS); `required` refuses, in the TLS handshake, a client without one. Listen takes any certificate: each request, or each message from a WebSocket, descends from the client's certificate, marked as proven by TLS (a mark only Meep can make), and `Verify` without `from=` checks it against the trust store's `roots/`, with `Proof` `Tls`. Listens sharing an address and port must agree on it.
 - `challenge=required` or `optional` on a TCP or WebSocket Listen challenges each connection to prove who opened it: Listen sends `MEEP-CHALLENGE 1 <nonce>`, and the client answers `MEEP-PROOF 1 <address> <credential> <signature>`, an SSH signature in the `meep-connection` namespace over the nonce, the address it connected to and, under TLS (wss://), the SHA-256 of the server's certificate, which ties the answer to this server. Every message from a connection that answered descends from its `ConnectionProof`, so `Verify` without `from=` checks it, once for the connection, with `Proof` `Connection`. A challenge can be answered only once, within a minute. `required` closes a connection whose first message isn't an answer, counts it as `denied`, and notes it in the log, without sending anything into the pipeline; `optional` takes it as an ordinary message. Over ws:// and tcp://, someone in the middle could take a connection over after it answered, and `Verify` notes that. `Send` with `credential=` and `identity=` answers for you; see [the challenge's protocol](clients.md#the-connection-challenge).
+- `Listen "meep:///Frames"` is an inbox on the daemon's own `listen` address, at `/meep/Frames`; `Listen "meep://:7390/Frames"` listens on a port of its own (any network), and `meep://127.0.0.1:7390/Frames` on one address. Another daemon sends to it with `Send "meep://host/Frames"`. Inbox names are letters, digits, `-`, `_` and `.`; those starting with `@` are kept for the daemon. See [meep-transport.md](Design/Chat/meep-transport.md) for the design.
+- A Meep Listen challenges each connection, and the sending daemon's credential must verify against this trust store and hold `meep.peer.send` for the inbox (`meep.peer.send:Frames`) before anything is read. It then answers the sender's challenge with this daemon's peer identity, which `meep trust peer` makes. Its own port needs `meep.network.listen`; the daemon's address needs nothing more.
+- Each message arrives as the message that was sent, emitted by the Listen, with the ancestors the pipeline names in `fam.X` (which may be modules of the sending pipeline) and stubs for the rest. Each descends from the Listen's proof of the connection, so `Verify` without `from=` checks the sending daemon's credential. Verifications made on the other daemon aren't believed here; its connection proofs and TLS certificates are only if its credential holds `meep.peer.vouch`.
+- A Meep Listen takes each sender's messages in order, once each, and acknowledges one once the modules under it have room for it, so a slow pipeline slows the sender instead of dropping messages. `window=` (256) is how many a sender may send ahead. A message that arrives with no time left is dropped, and noted.
 - HTTP and WebSocket Listens tell a client that asks with `Meep-Host: ?` the daemon's ID only if it's on this machine or a private address, unless the daemon's settings have `meep-host-public = true` (or `meep run` or `meep daemon` is given `--meep-host-public`). An origin a client gives is counted as it says; it's a claim, not proof.
 
 ### Replay
@@ -81,12 +86,14 @@ Emits the messages a recording holds, as `Record` recorded them: each with its r
 - Parameters: `speed` (`1`, as recorded, by default; `10`, ten times as fast; `max`, as fast as the pipeline takes them), `from` and `to` (times, in UTC unless they say otherwise)
 - Example: `Replay "~/recordings/orders-2026-12-04.meeprec" speed=10`
 - Needs: `meep.files.read` for each recording, held by the pipeline.
-- Each message keeps its recorded ID and `Created`. It's stamped as Replay's, and its ancestors keep the modules that emitted them, so `fam` reaches them as it did. Its recorded lifetime starts again when it's replayed. A type that isn't loaded here, such as a plugin's, replays as a dynamic message, so `msg.Total` still reads its field. A replayed error is an error again.
+- Each message keeps its recorded ID and `Created`. It's stamped as Replay's, and its ancestors keep the modules that emitted them, so `fam` reaches them as it did, even by names this pipeline has no module for. Its recorded lifetime starts again when it's replayed. A type that isn't loaded here, such as a plugin's, replays as a dynamic message, so `msg.Total` still reads its field. A replayed error is an error again.
 - What it replays is untrusted, as what a Listen receives is, unless a `Verify` under it verifies a credential the message carries. A recording signed by a daemon this machine trusts to sign recordings (`Record sign=true`) is also believed about what can't be checked again: which challenges its Listens issued, and which client certificates TLS proved. Credentials and grants are always checked again, against today's trust store. Dates are checked against today.
 - A recording cut short replays up to the cut, then emits an error naming the file. So does one tampered with, or whose signature doesn't hold. The next file carries on.
 - Gaps between recordings are kept at `speed=1`. Use `speed=max` to skip them.
+- Nothing it replays is dropped: below a Replay, a full buffer holds what comes, and the module above it waits for room before it takes another message, so a slow module further down slows the replay instead of losing messages. A module fed by a Replay and by live input too holds everything that comes.
 - `meep run --replay <file.meeprec> <pipeline.meep>` runs a pipeline on a recording instead of writing a Replay into it. Each module whose messages were recorded is stood in for by the recording, found by matching the recording's pipeline text against this one, as a live change matches modules, so a version that renamed or moved a module still gets its input. Sources that weren't recorded, such as an `Interval`, run on the recording's clock; inlets that weren't, such as a `Listen`, don't run. The pipeline stops once everything has been replayed and dealt with.
-- `meep run --dry` (with or without `--replay`) stubs every outlet and `Run`: instead of acting, each writes what it would have done, and emits a `WouldHave` (`Module`, `Target`, `Input`). `Fetch` still fetches; `--dry=all` stubs it too.
+- `meep run --dry` (with or without `--replay`) stubs every outlet and `Run`: instead of acting, each writes what it would have done, and emits a `WouldHave` (`Module`, `Target`, `Input`, `Refused`). `Fetch` still fetches; `--dry=all` stubs it too.
+- Save, Record, Send and Fetch say what they'd really act on, worked out as they would: Save's file with `root=` and `~` applied, and Send's address. A stub stands behind the gates its module would, and checks what the module would check for the message, such as `meep.files.write` for the file: one that would be refused says so, and why, as `Save #3 would have been refused, for /srv/out/alice.txt: …`. So a pending version run dry shows the permissions it lacks.
 - `meep replay <file.meeprec>` says what a recording holds, and who signed it. `meep replay --print` writes its messages as JSON, one a line, for `jq`.
 
 ## Getting and reshaping data
@@ -411,8 +418,9 @@ What Meep does on the machine is gated by permissions Meep defines itself, under
 |---|---|---|
 | `meep.files.read` | Read, Fetch.File, Replay, Learn and Classify with `file=` | the file's real path |
 | `meep.files.write` | Save, Record, Learn when it saves, Forget | the file's real path |
-| `meep.network.listen` | every Listen | its host and port, as written |
-| `meep.network.send` | Fetch.HTTP, and Send.HTTP, TCP and WebSocket (not a reply, nor a broadcast to a Listen's clients) | the host and port it sends to, and each redirect's |
+| `meep.network.listen` | every Listen (a Meep Listen only on a port of its own) | its host and port, as written |
+| `meep.network.send` | Fetch.HTTP, and Send.HTTP, Meep, TCP and WebSocket (not a reply, nor a broadcast to a Listen's clients) | the host and port it sends to, and each redirect's |
+| `meep.peer.send`, `.receive`, `.vouch` | a daemon's peer credential, for `meep://`: checked by the other daemon, not held by pipelines | `send`: the inbox; `receive`: the host name the sender wrote |
 | `meep.scripts.run` | Run, and any verb that takes a script, scoped by the script's language | the language, as in `meep.scripts.run:lua` |
 | `meep.daemon.observe`, `.inject`, `.control` | the daemon's clients: see [the daemon's clients](#the-daemons-clients) | — |
 
@@ -507,9 +515,9 @@ Records each message, with its family, to a file that `Replay` and `meep run --r
 - A path that changes, as one with a date does each day, starts a new recording. A recording already there is continued with another run. Files and folders it makes are readable by their owner only.
 - Messages are written in segments, compressed, each closed after a minute or 4 MB. Text and bytes longer than `bodies=` are cut there, with their whole length and a hash.
 - The values of `Authorization`, `Proxy-Authorization`, `Cookie` and `Set-Cookie` are left out. `redact="X-Api-Key, X-Token"` leaves out more; `redact=none` leaves out nothing.
-- `family=named` records a message's ancestors as stubs, but for those the pipeline reads with `fam.X`, and credentials, verifications and proofs, which are always recorded whole. `full` records every ancestor whole; `stubs`, none.
+- `family=named` records a message's ancestors as stubs, but for those the pipeline reads with `fam.X`, and credentials, verifications and proofs, which are always recorded whole. A Liquid template's `fam.Weather` and `fam["Weather"]` count. A template that reads `fam` any other way, as `fam[msg.Kind]` or `{% for a in fam %}`, could read any ancestor, so every one is recorded whole, and loading the pipeline says so. `full` records every ancestor whole; `stubs`, none.
 - `keep=14d` and `max=1GB` delete this module's oldest recordings: files its path matches, with any hole standing for any text, that are recordings of this pipeline. The one being written is never deleted.
-- `sign=true` signs each segment with this machine's authority key (`meep trust init` makes it), as an SSH signature in the `meep-recording` namespace. A daemon that trusts the key for recordings then believes, on replay, what only this one saw: which challenges its Listens issued, and which client certificates TLS proved.
+- `sign=true` signs each segment with this machine's authority key (`meep trust init` makes it), as an SSH signature in the `meep-recording` namespace. A daemon that trusts the key for recordings (`meep trust add-authority <name> <its authority.key.pub> --recordings`) then believes, on replay, what only this one saw: which challenges its Listens issued, and which client certificates TLS proved.
 - A message that can't be written is recorded as a stub with the reason, and counted. Live things, such as a connection, aren't written.
 
 ### The daemon's clients
@@ -549,11 +557,16 @@ Sends messages on. Every Send is a passthrough: messages carry on downstream bef
 | Broadcast | `to`: a Listen.WebSocket's name | — | `text` |
 | HTTP | `url`: `http://`, `https://` (POST) | `HttpResponse` | `text`, `content-type`, `timeout`, `max-size` |
 | TCP | `url`: `tcp://` | `TcpMessage`; `TcpConnected`/`TcpDisconnected` with `connections` | `text`, `end`, `length`, `credential`, `identity`, `timeout`, `tries`, `retry-delay`, `connections`, `max-size` |
+| Meep | `url`: `meep://` | `MeepConnected`/`MeepDisconnected` with `connections` | `credential`, `identity`, `window`, `family`, `bodies`, `drain`, `connections`, `ping` |
 | WebSocket | `url`: `ws://`, `wss://` | `WebSocketText`, `WebSocketBinary`; `WebSocketConnected`/`WebSocketDisconnected` with `connections` | `text`, `credential`, `identity`, `timeout`, `tries`, `retry-delay`, `connections`, `max-size`, `ping`, `max-queued` |
 
 - Examples: `Send text="Hello"`, `Send "Room"`, `Send "https://api.example.com/claims"`
 - Needs: `meep.network.send` for the host and port, for HTTP (and each redirect), TCP and WebSocket. Replies and broadcasts need nothing: they answer connections a Listen accepted. With `credential=`, `meep.files.read` for the credential and its key.
 - `credential=` (a `-cert.pub` file) and `identity=` (its private key) make a TCP or WebSocket Send answer a Listen's `challenge=` when it connects, so the Listen's `Verify` knows who sent what. Both or neither. A Send with them expects every connection it opens to start with a challenge, and doesn't share connections with Sends that answer as someone else. An unencrypted Ed25519 key is used by Meep itself; any other, through `ssh-keygen -Y sign`, which can use ssh-agent.
+
+- `Send "meep://blackberry.local/Frames"` sends each message, with its family, to an inbox on another daemon (a `Listen "meep://…"`), at the port in the address or 7380, the daemon's usual one. It proves who it is with this daemon's peer identity (`meep trust peer`), or `credential=` and `identity=`, and the other daemon's credential must verify here and hold `meep.peer.receive` for the host name written, before anything is sent. Both daemons trust each other's authority: `meep trust add-authority`.
+- A Meep Send holds each message until the other daemon acknowledges it, up to its `window=` (256), and sends them in order, once each: after a reconnect it sends again from the first not acknowledged, and the other daemon drops any it took already. While the other daemon is down it tries again after 1 second, then 2, 4, up to 30. A message that expires while it waits is dropped. When the pipeline finishes, it waits up to `drain=` (10 s) for what it holds to be acknowledged. When the pipeline is asked to stop, it doesn't wait. What it holds is in memory, so it's lost if this daemon stops.
+- `family=` says which ancestors travel with their content: `named` (the default), those the other pipeline names in `fam.X`; `full`; or `stubs`. Text and bytes longer than `bodies=` (1 MB) are cut, as Record cuts them. A deadline travels as the time it had left, so clocks that disagree don't change it.
 
 ## Not counted here
 

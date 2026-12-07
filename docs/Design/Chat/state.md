@@ -141,7 +141,7 @@ The store flushes each module on its own turn every so often (Q422), turning dir
 Revised on 5 December 2026. You chose to get there through new verbs, each of which leaves machinery behind for the next:
 
 1. **`Record` and `Replay`** (idea 6), designed in [record-replay.md](record-replay.md) from Q426. They need messages written down and read back with their families: this plan's old first phase, with the codec settled by Q412, Q413, Q415 and Q416 here.
-2. **`Send "meep://…"` and `Listen "meep://…"`** (idea 9). The same codec over a connection between daemons, with the challenge, TLS and trust that `/ws` already has. This gives daemons a way to talk to each other that Raft and state can both use.
+2. **`Send "meep://…"` and `Listen "meep://…"`** (idea 9). The same codec over a connection between daemons, with the challenge, TLS and trust that `/ws` already has. This gives daemons a way to talk to each other that Raft and state can both use. Designed in [meep-transport.md](meep-transport.md) from Q449.
 3. **The store, locally** (the old phases 2 and 3). `context.State`, snapshots, the log of changed entries, `meep state show` and `clear`, times as UTC with the clock check. I've put it before Raft because Raft needs the same things for itself, a log on disk with snapshots and compaction, and because `Change` should keep its machines in the store from the start (Q426 in record-replay.md).
 4. **Raft, written ourselves.** Leader election and a replicated log (below).
 5. **`Change` and `Check`.** State machines whose transitions go through Raft's log (below).

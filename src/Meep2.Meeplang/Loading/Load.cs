@@ -58,6 +58,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         }
         if (diagnostics.HasErrors)
             return false;
+        NoteTemplatesFam(templates);
 
         var wiring = new Wiring(_nodes, _ordered, diagnostics);
         wiring.Wire(_modules);
@@ -94,18 +95,19 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
     {
         var builder = new PipelineBuilder(Path.GetFileNameWithoutExtension(syntax.Source.Path) is { Length: > 0 } name ? name : "Pipeline", options);
         var infos = new Dictionary<LoadNode, ModuleInfo>();
-        var stoodIn = new HashSet<LoadNode>();
+        var standIns = new Dictionary<LoadNode, StandInSource>();
+        for (var index = 0; index < _ordered.Count; index++)
+        {
+            if (StandInFor(_ordered[index], index + 1, options) is { } standIn)
+                standIns[_ordered[index]] = standIn;
+        }
+        var stoodIn = standIns.Keys.ToHashSet();
+        var lossless = Below([.. _ordered.Where(n => stoodIn.Contains(n) || n.Registration.Lossless)], stoodIn);
         foreach (var node in _ordered)
         {
-            if (StandInFor(node, infos.Count + 1, options) is { } standIn)
-            {
-                infos[node] = AddStandIn(builder, node, standIn);
-                stoodIn.Add(node);
-            }
-            else
-            {
-                infos[node] = Add(builder, node, options.Dry);
-            }
+            infos[node] = standIns.TryGetValue(node, out var standIn)
+                ? AddStandIn(builder, node, standIn)
+                : Add(builder, node, options.Dry, lossless.Contains(node));
         }
         foreach (var node in _ordered)
         {
@@ -180,9 +182,32 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         }
     }
 
+    // The modules below these, which take what they emit, directly or further down: below a replay, those that never
+    // drop (Q447). A stand-in takes nothing in, so nothing leads into one.
+    private HashSet<LoadNode> Below(IReadOnlyList<LoadNode> from, HashSet<LoadNode> stoodIn)
+    {
+        var below = new HashSet<LoadNode>();
+        if (from.Count == 0)
+            return below;
+        var feeds = _ordered
+            .Where(node => !stoodIn.Contains(node))
+            .SelectMany(node => node.Upstream.Select(upstream => (Upstream: upstream, Node: node)))
+            .ToLookup(link => link.Upstream, link => link.Node);
+        var next = new Stack<LoadNode>(from);
+        while (next.TryPop(out var node))
+        {
+            foreach (var fed in feeds[node])
+            {
+                if (below.Add(fed))
+                    next.Push(fed);
+            }
+        }
+        return below;
+    }
+
     // A module in the builder: a source with its setup, or a verb with each inflection it could be, each stubbed if
-    // this dry run stubs it (Q437).
-    private static ModuleInfo Add(PipelineBuilder builder, LoadNode node, DryRun dry)
+    // this dry run stubs it (Q437); and below a replay, one that never drops (Q447).
+    private static ModuleInfo Add(PipelineBuilder builder, LoadNode node, DryRun dry, bool lossless)
     {
         if (node.Registration.IsSource)
         {
@@ -207,7 +232,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
                 Untrusted = c.Untrusted,
             })
             .ToList();
-        return builder.AddVerb(node.Registration.Verb, inflections, node.Syntax.Name, node.Options);
+        return builder.AddVerb(node.Registration.Verb, inflections, node.Syntax.Name, lossless ? node.Options with { Lossless = true } : node.Options);
     }
 
     // Makes the inflection, or in a dry run that stubs it, a stub that says what it would have done (Q437): every
@@ -220,12 +245,15 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
             ?? (registration.Role == VerbRole.Outlet ? DryRun.Outlets : DryRun.Off);
         if (dry == DryRun.Off || from == DryRun.Off || dry < from)
             return () => (AInflection)registration.Create(parameters);
+        // One that can say what it would act on, as it would work it out, and check it, is asked (Q445, Q446).
+        if (typeof(IDryTarget).IsAssignableFrom(registration.ModuleType))
+            return () => DryRunStubs.For((IDryTarget)registration.Create(parameters));
         var target = TargetOf(parameters);
         return () => DryRunStubs.For(registration.ModuleType, target);
     }
 
-    // What a stubbed module would have acted on, for a message: its main parameter, worked out for the message, such
-    // as Save's file or Send's address.
+    // What a stubbed module that can't say would have acted on, for a message: its main parameter, worked out for the
+    // message, such as Run's script.
     private static Func<Message, string?> TargetOf(object? parameters)
     {
         var positional = parameters?.GetType().GetProperties().FirstOrDefault(p => p.IsDefined(typeof(PositionalAttribute)));
@@ -316,8 +344,21 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         }
     }
 
+    // What the templates read with fam counts as fam.X in a parameter does, for what Record and meep:// keep of a
+    // message's family; one that reads it by a value could read any ancestor, so they keep them all, and say so (Q448).
+    private void NoteTemplatesFam(TemplateCatalog templates)
+    {
+        _famNames.UnionWith(templates.FamNames);
+        if (templates is not { FamByValueIn: { } template, FamByValueAt: { } span })
+            return;
+        _famNames.Add(ModuleContext.AnyFamName);
+        // Only what keeps a family, or asks another daemon to, is changed by it.
+        if (_ordered.Any(n => n.Registrations.Any(r => r.Verb == "Record" || r.Inflection == "Meep")))
+            diagnostics.Warning($"{template} reads fam by a value, so it could read any of a message's ancestors: Record and meep:// keep the content of them all, as family=full does.", span);
+    }
+
     // What fam.Name finds: a module with that name, or failing that, modules with that verb or inflection and no name
-    // of their own (Q74).
+    // of their own (Q74), or, in a pipeline whose messages bring their family from another, a module of that one.
     private FamTarget? FamTarget(string name)
     {
         var matches = _ordered
@@ -335,7 +376,13 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
                 .ToList();
         }
         if (matches.Count == 0)
-            return null;
+        {
+            // Below a Listen "meep://…" or a Replay, it may name a module of the pipeline the messages came from.
+            if (!_ordered.Any(n => n.Registrations.Any(r => r.BringsFamily)))
+                return null;
+            _famNames.Add(name);
+            return new FamTarget(Type: null);
+        }
         _famNames.Add(name);
         var emitted = matches.SelectMany(registrations => registrations).SelectMany(r => r.Emits).Distinct().ToList();
         return new FamTarget(emitted.Count == 1 ? emitted[0] : null);

@@ -43,10 +43,16 @@ public abstract class ModuleContext
     public virtual string? PipelineText => null;
 
     /// <summary>
-    /// The names the pipeline reads with <c>fam.X</c> in its modules' parameters. A <c>fam</c> read inside a script or a
-    /// template isn't among them.
+    /// The names the pipeline reads with <c>fam.X</c>, in its modules' parameters and its templates; and
+    /// <see cref="AnyFamName"/> if a template reads <c>fam</c> by a value, so it could read any (record-replay.md, Q448).
     /// </summary>
     public virtual IReadOnlySet<string> FamNames => s_noNames;
+
+    /// <summary>
+    /// In <see cref="FamNames"/>, says the pipeline could read any ancestor, as a template that reads
+    /// <c>fam[msg.Kind]</c> can, so every ancestor counts as named.
+    /// </summary>
+    public const string AnyFamName = "*";
 
     private static readonly IReadOnlySet<string> s_noNames = new HashSet<string>();
 
@@ -114,11 +120,12 @@ public abstract class ModuleContext
     /// Whether to emit it: true for a module whose own messages it stands for; false for a passthrough, whose
     /// messages carry on as they would have.
     /// </param>
-    public virtual void WouldHave(Message message, string? target, bool emit = true)
+    /// <param name="refused">Why it would have been refused (Q445), or null if it would have gone ahead.</param>
+    public virtual void WouldHave(Message message, string? target, bool emit = true, string? refused = null)
     {
         ArgumentNullException.ThrowIfNull(message);
         if (emit)
-            Emit(new WouldHave(Module.ToString(), target, message));
+            Emit(new WouldHave(Module.ToString(), target, message) { Refused = refused });
     }
 
     /// <summary>
@@ -178,6 +185,14 @@ public abstract class ModuleContext
     /// (in OpenSSH's form, as a recording's header has it), or null if it trusts none with that key (Q436).
     /// </summary>
     public virtual string? RecordingAuthority(string signingKey) => null;
+
+    /// <summary>
+    /// What a meep:// Send or Listen asks about the daemon at the other end: challenges, checks of its answers against
+    /// this machine's trust store, and this daemon's own answers (meep-transport.md).
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The pipeline has no trust store, so no daemon can be checked.</exception>
+    public virtual PeerTrust PeerTrust =>
+        throw new InvalidOperationException("This pipeline has no trust store, so it can't check who's at the other end of a meep:// connection.");
 
     /// <summary>
     /// How many messages the module's buffer holds, as set by <c>buffer</c> under <c>defaults</c>. A module that keeps messages can take

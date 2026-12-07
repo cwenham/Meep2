@@ -63,7 +63,7 @@ public sealed class PipelineBuilder
         ArgumentException.ThrowIfNullOrWhiteSpace(verb);
         ArgumentNullException.ThrowIfNull(setup);
         options ??= NodeOptions.Default;
-        if (options.BufferSize is not null || options.Bypass || options.Errors != ErrorDelivery.Include || options.AcceptExpired || options.HandlesType is not null)
+        if (options.BufferSize is not null || options.Bypass || options.Errors != ErrorDelivery.Include || options.AcceptExpired || options.HandlesType is not null || options.Lossless)
             throw new ArgumentException("A source doesn't receive messages, so only Expires and ErrorPolicy apply to it.", nameof(options));
         var info = NewInfo(verb, name, inflection, TrustOf(options, setup.Untrusted));
         _specs.Add(new NodeSpec(info, [new InflectionSpec(info, setup.Create, WhyNot: null) { Parameters = setup.Parameters, Reconfigure = setup.Reconfigure }], options, IsSource: true));

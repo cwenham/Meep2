@@ -37,6 +37,50 @@ public class RecordTests
     }
 
     [Test]
+    public async Task A_templates_fam_names_count_and_one_reading_fam_by_a_value_keeps_every_ancestor()
+    {
+        using var folder = new TemporaryFolder();
+        var named = Path.Combine(folder.Path, "named.meeprec");
+        var any = Path.Combine(folder.Path, "any.meeprec");
+
+        var byName = await TestRun.Start($$$"""
+            Numbers to=2 as Src
+                Tally step=10 as Totals
+                    Tally step=1
+                        Render liquid'{{ fam.Src.Value }} {{ fam["Totals"].Value }}'
+                            Record "{{{named}}}"
+            """);
+        var byValue = await TestRun.Start($$$"""
+            Numbers to=2 as Src
+                Tally step=10 as Totals
+                    Tally step=1
+                        Render liquid'{{ fam[msg.Kind].Value }}'
+                            Record "{{{any}}}"
+            """);
+
+        await Assert.That(byName.Diagnostics).IsEmpty();
+        using var namedReader = RecordingReader.Open(named);
+        await Assert.That(namedReader.Header.FamNames).IsEquivalentTo(["Src", "Totals"]);
+        var first = namedReader.ReadSegments().SelectMany(s => s.Read().Messages).First().Message;
+        await Assert.That(first.Fam["Src"]).IsTypeOf<Number>();
+        await Assert.That(first.Fam["Totals"]).IsTypeOf<Number>();
+        await Assert.That(first.Parent).IsTypeOf<MessageStub>();
+
+        await Assert.That(byValue.Diagnostics).Contains(
+            "Render's template reads fam by a value, so it could read any of a message's ancestors: Record and meep:// keep the content of them all, as family=full does.");
+        using var anyReader = RecordingReader.Open(any);
+        await Assert.That(anyReader.Header.FamNames).Contains("*");
+        var whole = anyReader.ReadSegments().SelectMany(s => s.Read().Messages).First().Message;
+        await Assert.That(whole.Parent).IsTypeOf<Number>();
+        await Assert.That(whole.Fam["Src"]).IsTypeOf<Number>();
+
+        var summary = new StringWriter();
+        using (var again = RecordingReader.Open(any))
+            RecordingPrinter.PrintSummary(again, summary);
+        await Assert.That(summary.ToString()).Contains("family: named (every ancestor, as a template reads fam by a value)");
+    }
+
+    [Test]
     public async Task A_path_with_a_hole_makes_a_recording_for_each_and_they_are_the_owners_alone()
     {
         using var folder = new TemporaryFolder();

@@ -28,6 +28,8 @@ namespace Meep2.Modules;
 /// </para>
 /// </remarks>
 [Verb("Replay")]
+[BringsFamily]
+[Lossless]
 [ChecksPermission(MeepPermissions.FilesRead, "each recording it reads")]
 [Role(VerbRole.Inlet)]
 [Untrusted]

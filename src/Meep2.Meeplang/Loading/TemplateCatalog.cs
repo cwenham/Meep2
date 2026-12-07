@@ -33,6 +33,7 @@ internal sealed class TemplateCatalog
 {
     private readonly Dictionary<string, string> _paths = new(StringComparer.Ordinal);
     private readonly HashSet<string> _folders = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _famNames = new(StringComparer.Ordinal);
     private readonly PipelineSyntax _syntax;
     private readonly bool _ownersAlone;
     private IReadOnlyList<string>? _found;
@@ -66,6 +67,21 @@ internal sealed class TemplateCatalog
         }
     }
 
+    /// <summary>
+    /// The ancestors the templates loaded so far read with <c>fam</c> by a name written in full, which the pipeline
+    /// counts among its <c>fam.X</c> names (Q448).
+    /// </summary>
+    public IReadOnlySet<string> FamNames => _famNames;
+
+    /// <summary>
+    /// The first template loaded that reads <c>fam</c> by a value, so it could read any ancestor, or null if none does
+    /// (Q448).
+    /// </summary>
+    public string? FamByValueIn { get; private set; }
+
+    /// <summary>Where the module that uses <see cref="FamByValueIn"/> names it.</summary>
+    public SourceSpan? FamByValueAt { get; private set; }
+
     /// <summary>The folder template names start from: the pipeline file's, or null for a pipeline not in a file here.</summary>
     public string? Folder => File.Exists(_syntax.Source.Path) ? Path.GetDirectoryName(Path.GetFullPath(_syntax.Source.Path)) : null;
 
@@ -95,12 +111,24 @@ internal sealed class TemplateCatalog
         var source = new ScriptSource($"{label}'s template", inline.Body.Text, inline.Body.File ?? _syntax.Source.Path, inline.Body.FirstLine);
         try
         {
-            return Library.Parse(source, null, "text/plain");
+            return NoteFam(Library.Parse(source, null, "text/plain"), inline.Span);
         }
         catch (ScriptException exception)
         {
             throw new BindException(exception.Message, exception.ScriptLine is { } line ? inline.Body.At(line) : inline.Body.At(1));
         }
+    }
+
+    // Counts what a template reads with fam among the pipeline's names (Q448).
+    private LiquidTemplate NoteFam(LiquidTemplate template, SourceSpan span)
+    {
+        _famNames.UnionWith(template.Fam.Names);
+        if (template.Fam.ByValue && FamByValueIn is null)
+        {
+            FamByValueIn = template.Name;
+            FamByValueAt = span;
+        }
+        return template;
     }
 
     // Meeplang's holes written as meep'…': the text is a template, as a double-quoted string is.
@@ -179,6 +207,7 @@ internal sealed class TemplateCatalog
             throw new BindException(exception.Message, span);
         }
         _paths[name] = path;
+        NoteFam(template, span);
         foreach (var partial in template.Partials)
             Load(folder, partial, span, name);
         return template;

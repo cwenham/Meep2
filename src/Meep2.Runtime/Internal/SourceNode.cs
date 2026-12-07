@@ -14,6 +14,7 @@ internal sealed class SourceNode : Node
     private CancellationTokenSource? _instance;
     private NodeSpec? _restartWith;
     private int _finished;
+    private int _starting;
     private PermissionName[] _needed = [];
 
     public SourceNode(Pipeline pipeline, NodeSpec spec)
@@ -96,7 +97,24 @@ internal sealed class SourceNode : Node
 
     public override IEnumerable<AModule> Instances => _module is { } module ? [module] : [];
 
-    public void Start(CancellationToken cancellationToken) => _ = Task.Run(() => RunAsync(cancellationToken));
+    /// <summary>
+    /// Starts the source on a task of its own. The pipeline counts as busy until the source has started (its
+    /// <c>RunAsync</c> has reached its first wait), so a replay doesn't move the clock on before the source has set
+    /// its timers by it (<see cref="Pipeline.WhenQuietAsync"/>).
+    /// </summary>
+    public void Start(CancellationToken cancellationToken)
+    {
+        Volatile.Write(ref _starting, 1);
+        Pipeline.Busy();
+        _ = Task.Run(() => RunAsync(cancellationToken));
+    }
+
+    // The source has started, or won't: it no longer keeps the pipeline busy.
+    private void Started()
+    {
+        if (Interlocked.Exchange(ref _starting, 0) != 0)
+            Pipeline.NotBusy();
+    }
 
     /// <summary>Treats the source as finished even if it's still running, because the pipeline gave up waiting.</summary>
     public void Abandon() => Finish();
@@ -166,7 +184,9 @@ internal sealed class SourceNode : Node
                 _context.ForgetChecks();
                 try
                 {
-                    await _module!.Run(_context, token).ConfigureAwait(false);
+                    var running = _module!.Run(_context, token);
+                    Started();
+                    await running.ConfigureAwait(false);
                     if (!token.IsCancellationRequested || cancellationToken.IsCancellationRequested || IsRemoved)
                         return; // it finished, or stopped as asked
                 }
@@ -209,6 +229,7 @@ internal sealed class SourceNode : Node
         }
         finally
         {
+            Started();
             Finish();
         }
     }

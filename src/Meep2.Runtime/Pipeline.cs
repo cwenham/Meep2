@@ -78,8 +78,12 @@ public sealed class Pipeline : IAsyncDisposable
         Install(nodes, specs, options, kept: null);
     }
 
-    private Node NewNode(NodeSpec spec, PipelineOptions options) =>
-        spec.IsSource ? new SourceNode(this, spec) : new InflectionNode(this, spec, spec.Options.BufferSize ?? options.BufferSize);
+    private Node NewNode(NodeSpec spec, PipelineOptions options)
+    {
+        if (spec.Options.Lossless)
+            HasLossless = true;
+        return spec.IsSource ? new SourceNode(this, spec) : new InflectionNode(this, spec, spec.Options.BufferSize ?? options.BufferSize);
+    }
 
     // Points each module at the ones it feeds. Specs are what the modules are to be: a kept module takes its new
     // spec a little later, between messages. A link between two modules that were linked before keeps its count.
@@ -193,6 +197,12 @@ public sealed class Pipeline : IAsyncDisposable
     internal System.Collections.Concurrent.ConcurrentDictionary<string, object> Shared { get; } = new(StringComparer.Ordinal);
 
     internal bool IsAborting => _aborting;
+
+    /// <summary>
+    /// Whether any of its modules never drops, as below a replay (<see cref="NodeOptions.Lossless"/>, Q447), so the
+    /// modules above them wait for room. Once set, it stays set.
+    /// </summary>
+    internal bool HasLossless { get; private set; }
 
     /// <summary>
     /// Why the error policy stopped the pipeline, such as "12 of the last 100 messages from its sources ended in
@@ -545,12 +555,13 @@ public sealed class Pipeline : IAsyncDisposable
         return new Fanout([.. still.Select(i => links.Targets[i])], [.. still.Select(i => links.Inputs[i])], [.. still.Select(i => links.Counts[i])]);
     }
 
-    // Whether a kept module can carry on in place: the same inflections, and the same size of buffer.
+    // Whether a kept module can carry on in place: the same inflections, and the same buffer.
     private bool SameShape(Node old, NodeSpec spec, PipelineOptions options)
     {
         if (!old.Spec.Inflections.Select(i => i.Info.Inflection).SequenceEqual(spec.Inflections.Select(i => i.Info.Inflection)))
             return false;
-        return old is not InflectionNode inflection || inflection.Capacity == (spec.Options.BufferSize ?? options.BufferSize);
+        return old is not InflectionNode inflection
+            || (inflection.Capacity == (spec.Options.BufferSize ?? options.BufferSize) && inflection.Lossless == spec.Options.Lossless);
     }
 
     // Takes modules out: sources first, then the rest, each after the removed modules that feed it, so what's in
@@ -657,8 +668,10 @@ public sealed class Pipeline : IAsyncDisposable
             if (trust is not null)
                 trust.Changed += CheckSourcesAgain;
 
-            // Held while starting up, so the pipeline can't halt before every source is running.
+            // Held while starting up, so the pipeline can't halt before every source is running, nor be quiet before
+            // every source has started (WhenQuietAsync).
             _inFlight.Add();
+            Busy();
             foreach (var node in _inflections)
                 _ = node.Start();
             foreach (var source in _sources)
@@ -666,6 +679,7 @@ public sealed class Pipeline : IAsyncDisposable
                 _inFlight.Add(); // held until the source finishes
                 source.Start(StoppingToken);
             }
+            NotBusy();
 
             using (_abort.Token.Register(static state => ((Pipeline)state!).Abort(), this))
             using (cancellationToken.Register(static state => ((Pipeline)state!).Stop(), this))

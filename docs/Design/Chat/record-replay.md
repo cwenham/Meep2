@@ -295,8 +295,8 @@ Replay:
 
 `--dry`:
 
-22. **The stub's target is the module's positional parameter,** worked out from the message as written, without `root=` or `~` expanded. See Q446.
-23. **A stub doesn't check permissions.** See Q445.
+22. **The stub's target is the module's positional parameter,** worked out from the message as written, without `root=` or `~` expanded. See Q446; changed after the answers, below.
+23. **A stub doesn't check permissions.** See Q445; changed after the answers, below.
 24. **Passthrough stubs (Save, Record, WriteLine) report and pass the message on.** Others (Send, Run, Fetch) emit their `WouldHave` downstream. A stub ignores another stub's `WouldHave`.
 25. **A plugin's outlet is stubbed by its role.** A verb that isn't an outlet but acts on the world says so with `[StubbedWhenDry]`, as Run does.
 26. **`--dry` works without `--replay`.**
@@ -312,7 +312,7 @@ Signed recordings:
 33. **Stand-ins for a vouched run are trusted as the module would be.** Others are untrusted, as Replay is.
 34. **The `Replay` verb believes vouched runs too,** but it stays untrusted and runs on today's clock. A replayed challenge from a trusted recording passes `Verify`; a replayed signed request is stale.
 35. **A verification recorded below `Verify` isn't believed.** `Verify` must run again in the replay, so record at the inlet. See Q442.
-36. **Another daemon's recordings are trusted by editing `authorities`** for now. See Q443. A store set up before today needs `meep-recording` added to its own key's line too.
+36. **Another daemon's recordings are trusted by editing `authorities`** for now. See Q443; changed after the answers, below. A store set up before today needs `meep-recording` added to its own key's line too.
 
 ### Benchmarks
 
@@ -358,7 +358,7 @@ The runtime against `main` (b65c57b, built the same day in a worktree of its own
 
 The first, as built. A shadow run shouldn't take live traffic or need a free port.
 
-**Answer:**
+**Answer:** It's left out, with a warning.
 
 **Q442.** A recording made below `Verify` holds verifications, which a replay doesn't believe. Gates behind them refuse.
 
@@ -367,7 +367,7 @@ The first, as built. A shadow run shouldn't take live traffic or need a free por
 
 The first for now. It's simple, and recording at the inlet is what a shadow run wants anyway.
 
-**Answer:**
+**Answer:** The first. The `Record` verb should be used after the inlets.
 
 **Q443.** How does a daemon come to trust another daemon's recordings?
 
@@ -376,7 +376,7 @@ The first for now. It's simple, and recording at the inlet is what a shadow run 
 
 The second. It's one line of code, and editing `authorities` by hand is easy to get wrong.
 
-**Answer:**
+**Answer:** Second option, with `meep trust`.
 
 **Q444.** Should `Record sign=true` need a permission? Any pipeline on the daemon can sign recordings with the machine's key. It can only sign what the runtime made, so it can't make a forged challenge believed.
 
@@ -385,7 +385,7 @@ The second. It's one line of code, and editing `authorities` by hand is easy to 
 
 The first. The signature says "this daemon saw this", which is true of whatever pipeline recorded it.
 
-**Answer:**
+**Answer:** No permission.
 
 **Q445.** In a dry run, stubs don't check permissions.
 
@@ -394,7 +394,7 @@ The first. The signature says "this daemon saw this", which is true of whatever 
 
 The second. Running a pending version dry is the natural way to find a permission it lacks.
 
-**Answer:**
+**Answer:** Yes, check them.
 
 **Q446.** A stub's target is the module's positional parameter as written, so `Save "{msg.Name}.txt" root="~/inbox"` says `alice.txt`, not `~/inbox/alice.txt`.
 
@@ -403,7 +403,7 @@ The second. Running a pending version dry is the natural way to find a permissio
 
 The second, for the verbs whose target differs from what's written. The others can stay as built.
 
-**Answer:**
+**Answer:** Worked out as the module would, with an `IDryTarget` interface.
 
 **Q447.** `Replay speed=max` and `meep run --replay` wait for room in the buffers of the modules right under them. A slow module further down can still drop messages, since a full buffer drops its oldest.
 
@@ -413,7 +413,7 @@ The second, for the verbs whose target differs from what's written. The others c
 
 The third. A replay that loses messages isn't a faithful one.
 
-**Answer:**
+**Answer:** The third. Buffers wait instead of dropping during a replay.
 
 **Q448.** `family=named` records whole the ancestors the pipeline reads with `fam.X`, but it can't see `fam` read inside a Lua script or a template.
 
@@ -422,4 +422,68 @@ The third. A replay that loses messages isn't a faithful one.
 
 The second. It's cheap to detect, and the failure is silent otherwise.
 
-**Answer:**
+**Answer:** The second.
+
+## Built on the answers
+
+6 December 2026, on the branch `claude/record-replay-answers`, after merging `claude/meep-transport-963feb` into it.
+
+**Q441, Q442 and Q444** were answered as built, so nothing changed.
+
+**Q443.** `meep trust add-authority <name> <key> --recordings` trusts a key to sign recordings, as `--grants` does for grants, and the two go together. For a key trusted already, it now adds what's asked that the key lacks, saying so. Before, it said "You trust … already" and changed nothing, though the troubleshooting guide told people to put `meep-grant` back that way. So `meep trust add-authority home ~/.meep/trust/authority.key.pub --recordings` mends a store set up before 5 December. `TrustFolder.AlsoTrustFor` rewrites the key's `namespaces=` in place, under the store's lock, and leaves a line with no `namespaces=` alone, since it's trusted for anything.
+
+**Q445 and Q446.** An outlet can say what it would act on, and check it, through `IDryTarget.Dry(message, context)`, which returns a `DryAction` (`Target`, `Refused`).
+
+- `DryAction.Demanding(target, demand)` runs the module's own `DemandFile` or `DemandEndpoint`, and turns a `PermissionDeniedException` into `Refused`.
+- Save, Record, Fetch.File, Fetch.HTTP, Send.HTTP, Send.TCP, Send.WebSocket and Send.Meep implement it. They share one way of working out the target with their own handling: `MessagePath` for files, `MessageAddress.DryWeb` for web addresses, and `ConnectionSend`'s `WhyNot`, `DemandReach` and `Join`, split out of `ClientFor`.
+- The stub makes the real module with its parameters, never starts it, asks it for each message, and disposes it with itself.
+- `WouldHave` gains `Refused`, and prints as `Save #3 would have been refused, for /srv/out/alice.txt: …`. A path the module refuses itself, as one outside `root=`, prints with no target.
+- WriteLine, Run, Send's reply and broadcast, and plugins' outlets still name their positional parameter as written. A plugin can implement `IDryTarget` too.
+
+**Also found under Q445:** a stub lost its module's `[RequiresPermission]`, because the runtime read the attribute off the stub's own class. So in a dry run, a plugin's outlet that requires a permission let everything through. `AInflection.ModuleType` now names the stubbed class, so the stub stands behind the same gate.
+
+**Also found under Q445:** a dry replay of an unsigned recording now says that `Save "tick-{msg.Count}.txt"` would be refused. The ticks are untrusted input, so they can't choose a path without `@trust`. That's what the replay would really do, and it's the case Q445 was for: the dry run shows a permission the pending version lacks.
+
+**Q447.** A source marked `[Lossless]` (Replay), and every stand-in in `meep run --replay`, makes the modules below it lossless (`NodeOptions.Lossless`), down to the end of each branch.
+
+- A lossless module's buffer doesn't drop. Its channel is unbounded, and `Capacity` is the size at which the modules above it wait.
+- Before a module takes its next message, it waits until each lossless module right under it has room. It polls every millisecond on the real clock, since a replay's clock is held while the pipeline is busy. So the wait reaches the source a step at a time.
+- A lossless module that leads back to the waiting one, through a reference, isn't waited for, so a loop can't wait on itself.
+- A pipeline with no lossless module pays one `bool` read per message (`Pipeline.HasLossless`).
+- **Test:** 200 messages at `speed=max` into `Tally`, then a `Dawdle @buffer=2` that takes a millisecond each. Without the change, 4 arrived; with it, all 200.
+- A module fed by a Replay and by live input too holds everything that comes, from either, since the live source isn't slowed. It's in `ToDo.md`.
+
+**Q448, a step past the answer.** Lua scripts can't read `fam` at all; they're given `msg` alone. So it's templates.
+
+- A Liquid template's `fam.Weather` and `fam["Weather"]` now count as `fam.X` does in a parameter. `LiquidLibrary` reads them off the parsed template, as it reads partials. So `family=named` keeps those ancestors, and no more.
+- Only a template that reads `fam` by a value (`fam[msg.Kind]`, `{% for a in fam %}`, `{% assign f = fam %}`) keeps whole families. It does it by adding `*` (`ModuleContext.AnyFamName`) to the pipeline's `fam` names. Loading then warns, if the pipeline has a Record or a meep:// module, since only those keep families.
+- A Listen.Meep's welcome carries the same names, so a receiving pipeline whose template reads `fam` by a value asks its senders for whole families too, with no change to the transport.
+- `meep replay` prints such a recording's family as "named (every ancestor, as a template reads fam by a value)".
+- If you'd rather any mention of `fam` kept whole families, as answered, it's a one-line change in `NoteTemplatesFam`.
+
+**Also found: a replay could move its clock past a source that hadn't started.** `Meep_run_replay_runs_a_pipeline_on_a_recording_and_its_clock` failed under load. The unrecorded `Interval 45s` started after the replay had moved the clock to 09:02, so its first tick said 09:02. A source now counts as busy (`Pipeline.Busy`) from when it's started until its `RunAsync` reaches its first wait, so `WhenQuietAsync`, and with it the replay, waits for it.
+
+**For meep://:**
+
+- Q466 noted the same gap in a meep:// Listen's backpressure. `[Lossless]` on Listen.Meep would make the modules below it hold everything, but nothing would slow the other daemon except its window. So I've left it for the transport work: an unacknowledged window is the natural brake there.
+- Send.Meep changed only by moving its address check and demands into `TryAddress` and `Demand`, which its handling and `Dry` share.
+
+**Tests added:**
+
+- `Add_authority_trusts_a_key_for_recordings_and_adds_what_a_key_trusted_already_lacks`
+- `A_templates_fam_names_count_and_one_reading_fam_by_a_value_keeps_every_ancestor`
+- `A_dry_run_says_where_outlets_would_really_go_and_what_would_be_refused`
+- `A_dry_runs_stub_stands_behind_the_gate_its_module_would`
+- `A_replay_at_full_speed_loses_nothing_to_a_slow_module_further_down`
+
+`A_dry_run_says_what_outlets_would_have_done_and_fetches_anyway` and `A_dry_replay_runs_the_pending_version_on_yesterday_and_changes_nothing` now expect the full path and the refusal.
+
+**Benchmark.** The per-message cost of Q447's check, on this Mac, the same day: `gates` from fb4ef62 against this branch, both Release builds, three rounds each, medians of the rounds. A source and four steps that each make a new message, 200,000 messages:
+
+| | before | after | allocated, before → after |
+|---|---|---|---|
+| no gate | 3,181 ns | 3,316 ns | 559 → 567 B |
+| a gate on the last module | 3,898 ns | 4,015 ns | 705 → 702 B |
+| a gate on every module | 5,692 ns | 5,748 ns | 1,240 → 1,240 B |
+
+The differences, 1 to 4%, are smaller than the spread between one round and the next (before's "no gate" ran from 3,023 to 3,448 ns), and allocation is the same, so the check costs nothing this can measure. The Mac was under heavy load from other work that evening (load average about 25 to 35), so the absolute figures run high; the rounds alternated, so the comparison holds. The Pis weren't run, as their router was still down.

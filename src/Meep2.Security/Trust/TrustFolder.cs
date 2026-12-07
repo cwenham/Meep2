@@ -21,6 +21,7 @@ namespace Meep2.Security;
 /// <item><c>grants</c>: grants recorded by <c>Authorise</c> (Q256), one to a line.</item>
 /// <item><c>permissions.meep</c>: permission definitions (Q257).</item>
 /// <item><c>serial</c>: the last serial <c>meep trust issue</c> gave a credential.</item>
+/// <item><c>peer.key</c> and <c>peer.credential</c>: this daemon's peer identity for meep://, made by <c>meep trust peer</c>.</item>
 /// </list>
 /// <para>
 /// The daemon, <c>meep run</c> and <c>meep trust</c> may all change the store at once, so every change holds an
@@ -51,6 +52,15 @@ public sealed class TrustFolder
 
     /// <summary>This machine's own authority's public key.</summary>
     public string AuthorityPublicKey => AuthorityKey + ".pub";
+
+    /// <summary>
+    /// This daemon's peer identity's private key, made by <c>meep trust peer</c>: what it proves who it is with to other
+    /// daemons over meep:// (meep-transport.md, Q452).
+    /// </summary>
+    public string PeerKey => File("peer.key");
+
+    /// <summary>This daemon's peer credential, for <see cref="PeerKey"/>, issued by its own authority.</summary>
+    public string PeerCredential => File("peer.credential");
 
     /// <summary>The keys trusted to issue credentials and sign grants.</summary>
     public string Authorities => File("authorities");
@@ -92,7 +102,7 @@ public sealed class TrustFolder
         PrivateFolders.Create(Path);
         PrivateFolders.Create(Roots);
         PrivateFolders.Create(RevocationLists);
-        CreateWith(Authorities, "# Keys trusted to issue credentials (meep-credential) and sign grants (meep-grant), as allowed_signers has them.\n");
+        CreateWith(Authorities, "# Keys trusted to issue credentials (meep-credential), and sign grants (meep-grant) and recordings (meep-recording), as allowed_signers has them.\n");
         CreateWith(Revoked, "# What's revoked: serial <authority> <serial>, key <fingerprint>, grant <ID> or certificate <SHA-256>, a line each.\n");
         CreateWith(Grants, "# Grants recorded by Authorise, a line each.\n");
         CreateWith(Permissions, """
@@ -118,6 +128,51 @@ public sealed class TrustFolder
             throw new FormatException($"{name} can't be an authority's name: it has no spaces, quotes, = or # in it.");
         AppendLine(Authorities, $"{name} namespaces=\"{string.Join(',', namespaces)}\" {key.Text}");
     }
+
+    /// <summary>
+    /// Trusts a key <see cref="Authorities"/> has already for these namespaces too, adding each it isn't trusted for to
+    /// its line's <c>namespaces=</c>, as <c>meep trust add-authority --recordings</c> does for a key it trusts already.
+    /// A line with no <c>namespaces=</c> is trusted for any, so it's left as it is.
+    /// </summary>
+    /// <returns>The namespaces added, or none if every line for the key had them already.</returns>
+    public IReadOnlyList<string> AlsoTrustFor(PublicKey key, IReadOnlyList<string> namespaces)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        ArgumentNullException.ThrowIfNull(namespaces);
+        using var held = Lock();
+        if (!System.IO.File.Exists(Authorities))
+            return [];
+        var lines = System.IO.File.ReadAllText(Authorities).Split('\n');
+        var added = new List<string>();
+        for (var index = 0; index < lines.Length; index++)
+        {
+            var line = lines[index];
+            if (line.TrimStart() is not { Length: > 0 } trimmed || trimmed[0] == '#')
+                continue;
+            PublicKey trusted;
+            try
+            {
+                trusted = PublicKey.Parse(line);
+            }
+            catch (FormatException)
+            {
+                continue; // the store's reader reports it
+            }
+            if (!trusted.SameKeyAs(key) || trusted.Namespaces is not { } had)
+                continue;
+            var missing = namespaces.Where(ns => !trusted.MaySignFor(ns)).ToList();
+            if (missing.Count == 0)
+                continue;
+            lines[index] = s_namespaces.Replace(line, $"namespaces=\"{string.Join(',', had.Concat(missing))}\"", 1);
+            added.AddRange(missing.Except(added));
+        }
+        if (added.Count > 0)
+            Write(Authorities, Encoding.UTF8.GetBytes(string.Join('\n', lines)));
+        return added;
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex s_namespaces =
+        new("namespaces=(\"[^\"]*\"|[^\\s,]*)", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     /// <summary>Writes a trusted root or CA as <c>roots/name.pem</c>, and returns the file.</summary>
     public string AddRoot(string name, ReadOnlySpan<byte> der)

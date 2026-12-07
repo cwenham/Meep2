@@ -588,7 +588,7 @@ public class ServerTests
             """, run: false);
 
         await Assert.That(run.Diagnostics).Contains(
-            "(1,8): error: None of Listen's inflections can do this: HTTP needs an http:// or https:// address, not ftp://example.com; TCP needs a tcp:// address with a port, not ftp://example.com; WebSocket needs a ws:// or wss:// address, not ftp://example.com.");
+            "(1,8): error: None of Listen's inflections can do this: HTTP needs an http:// or https:// address, not ftp://example.com; Meep needs a meep:// address, not ftp://example.com; TCP needs a tcp:// address with a port, not ftp://example.com; WebSocket needs a ws:// or wss:// address, not ftp://example.com.");
     }
 
     [Test]

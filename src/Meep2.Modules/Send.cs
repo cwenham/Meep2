@@ -297,27 +297,30 @@ public sealed class SendWebSocket(SendWebSocketParameters parameters) : Connecti
     private static bool IsWebSocket(string address, out Uri? uri) =>
         Uri.TryCreate(address, UriKind.Absolute, out uri) && (uri.Scheme == Uri.UriSchemeWs || uri.Scheme == Uri.UriSchemeWss);
 
-    private protected override SharedClient? ClientFor(MessageAddress address, Message message, ModuleContext context)
+    private protected override string? WhyNot(MessageAddress address) =>
+        IsWebSocket(address.Text, out _) ? null : $"Send.WebSocket needs a ws:// or wss:// address, not {address.Text}";
+
+    private protected override NetworkReach DemandReach(MessageAddress address, Message message, ModuleContext context)
     {
-        var url = address.Text;
-        if (!IsWebSocket(url, out var uri))
-        {
-            context.EmitError($"Send.WebSocket needs a ws:// or wss:// address, not {url}");
-            return null;
-        }
-        var reach = context.DemandEndpoint(MeepPermissions.NetworkSend, message, uri!.IdnHost, uri.Port, writtenInFull: address.HostWrittenInFull);
+        var uri = new Uri(address.Text);
+        return context.DemandEndpoint(MeepPermissions.NetworkSend, message, uri.IdnHost, uri.Port, writtenInFull: address.HostWrittenInFull);
+    }
+
+    private protected override SharedClient Join(MessageAddress address, NetworkReach reach, Message message, ModuleContext context)
+    {
+        var uri = new Uri(address.Text);
 
         // A Meep host gets a connection from this Send alone, so its origin is exact (Q216); anywhere else, one connection
         // to the address is shared (Q156). A Send that learns the host is Meep, or that it no longer is, moves.
         // Only hosts it may tell are asked or given the origin (S11).
-        var endpoint = Peers.EndpointOf(uri!);
-        var hostId = context.HostId is not null && MeepHosts.MayTell(endpoint, uri!.Host) ? context.HostId : null;
+        var endpoint = Peers.EndpointOf(uri);
+        var hostId = context.HostId is not null && MeepHosts.MayTell(endpoint, uri.Host) ? context.HostId : null;
         var origin = hostId is not null ? context.Origin : null;
-        var own = origin is not null && MeepHosts.IsMeep(endpoint, uri!.Host, uri.Port);
+        var own = origin is not null && MeepHosts.IsMeep(endpoint, uri.Host, uri.Port);
         var proving = Proves(Parameters, message, context);
         if (origin is not null)
-            Joined.Leave(WebSocketClient.Key(uri!, own ? null : origin, reach) + proving);
-        return Joined.Join(WebSocketClient.Key(uri!, own ? origin : null, reach) + proving, context, Parameters.Connections, () => new WebSocketClient(uri!, Parameters, hostId, own ? origin : null, reach));
+            Joined.Leave(WebSocketClient.Key(uri, own ? null : origin, reach) + proving);
+        return Joined.Join(WebSocketClient.Key(uri, own ? origin : null, reach) + proving, context, Parameters.Connections, () => new WebSocketClient(uri, Parameters, hostId, own ? origin : null, reach));
     }
 }
 
@@ -376,15 +379,19 @@ public sealed class SendTcp(SendTcpParameters parameters) : ConnectionSend<SendT
 
     private protected override string? End => Parameters.End;
 
-    private protected override SharedClient? ClientFor(MessageAddress address, Message message, ModuleContext context)
+    private protected override string? WhyNot(MessageAddress address) =>
+        Endpoints.TryTcp(address.Text, out _, out _) ? null : $"Send.TCP needs a tcp:// address with a port, not {address.Text}";
+
+    private protected override NetworkReach DemandReach(MessageAddress address, Message message, ModuleContext context)
+    {
+        Endpoints.TryTcp(address.Text, out var host, out var port);
+        return context.DemandEndpoint(MeepPermissions.NetworkSend, message, host, port, writtenInFull: address.HostWrittenInFull);
+    }
+
+    private protected override SharedClient Join(MessageAddress address, NetworkReach reach, Message message, ModuleContext context)
     {
         var url = address.Text;
-        if (!Endpoints.TryTcp(url, out var host, out var port))
-        {
-            context.EmitError($"Send.TCP needs a tcp:// address with a port, not {url}");
-            return null;
-        }
-        var reach = context.DemandEndpoint(MeepPermissions.NetworkSend, message, host, port, writtenInFull: address.HostWrittenInFull);
+        Endpoints.TryTcp(url, out var host, out var port);
         return Joined.Join(TcpServerClient.Key(host, port, reach) + Proves(Parameters, message, context), context, Parameters.Connections, () => new TcpServerClient(url, host, port, Parameters, reach));
     }
 }
@@ -430,10 +437,13 @@ public sealed record SendTcpParameters : SendConnectionParameters
 [ChecksPermission(MeepPermissions.NetworkSend, "the host and port it sends to, and each redirect's")]
 [Role(VerbRole.Outlet)]
 [Emits(typeof(HttpResponse))]
-public sealed class SendHttp(SendHttpParameters parameters) : APassthrough<Message>, IChosenByParameters<SendHttpParameters>, ISendsTo
+public sealed class SendHttp(SendHttpParameters parameters) : APassthrough<Message>, IChosenByParameters<SendHttpParameters>, ISendsTo, IDryTarget
 {
     /// <inheritdoc/>
     public Computed<string> Address => parameters.Url;
+
+    /// <summary>The address it would have sent to, checked as it would be (Q445, Q446).</summary>
+    public DryAction Dry(Message message, ModuleContext context) => MessageAddress.DryWeb("Send.HTTP", parameters.Url, message, context);
 
     /// <summary>Takes http and https addresses.</summary>
     public static string? WhyNot(SendHttpParameters parameters, Message message)

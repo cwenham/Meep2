@@ -93,6 +93,18 @@ public sealed class Tally(TallyParameters parameters) : AInflection<Message>
     }
 }
 
+/// <summary>Passes on what reaches it a millisecond late, so a module above it can outpace it.</summary>
+[Verb("Dawdle")]
+[EmitsInput]
+public sealed class Dawdle : AInflection<Message>
+{
+    protected override async ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
+    {
+        await Task.Delay(1, cancellationToken);
+        context.Emit(message);
+    }
+}
+
 /// <summary>Tally, but it takes new parameters while it runs and keeps counting.</summary>
 [Verb("KeepingTally")]
 [Emits(typeof(Number))]
@@ -214,6 +226,7 @@ public sealed class TestRun
             .Add(typeof(LoudEcho))
             .Add(typeof(QuietEcho))
             .Add(typeof(Tally))
+            .Add(typeof(Dawdle))
             .Add(typeof(KeepingTally))
             .Add(typeof(NeedsNotes))
             .Add(typeof(NotesSource))

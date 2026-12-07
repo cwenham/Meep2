@@ -22,10 +22,13 @@ namespace Meep2.Modules;
 [Untrusted]
 [ChecksPermission(MeepPermissions.NetworkSend, "the host and port it fetches from, and each redirect's")]
 [Emits(typeof(HttpResponse))]
-public sealed class HttpFetch(FetchParameters parameters) : AInflection<Message>, IChosenByParameters<FetchParameters>, ISendsTo
+public sealed class HttpFetch(FetchParameters parameters) : AInflection<Message>, IChosenByParameters<FetchParameters>, ISendsTo, IDryTarget
 {
     /// <inheritdoc/>
     public Computed<string> Address => parameters.Url;
+
+    /// <summary>The address it would have fetched, checked as it would be (Q445, Q446).</summary>
+    public DryAction Dry(Message message, ModuleContext context) => MessageAddress.DryWeb("Fetch.HTTP", parameters.Url, message, context);
 
     /// <summary>Takes http and https addresses.</summary>
     public static string? WhyNot(FetchParameters parameters, Message message)
@@ -368,8 +371,17 @@ public sealed class HttpFetch(FetchParameters parameters) : AInflection<Message>
 [StubbedWhenDry(DryRun.All)]
 [ChecksPermission(MeepPermissions.FilesRead, "each file it reads")]
 [Emits(typeof(FileText))]
-public sealed class FileFetch(FetchParameters parameters) : AInflection<Message>, IChosenByParameters<FetchParameters>
+public sealed class FileFetch(FetchParameters parameters) : AInflection<Message>, IChosenByParameters<FetchParameters>, IDryTarget
 {
+    /// <summary>The file it would have read, with <c>root=</c> and <c>~</c> applied, checked as it would be (Q445, Q446).</summary>
+    public DryAction Dry(Message message, ModuleContext context)
+    {
+        var address = parameters.Url.Evaluate(message);
+        if (Addresses.FilePath(address) is null)
+            return new DryAction(address) { Refused = $"Fetch.File needs a file path or a file:// address, not {address}" };
+        return MessagePath.Dry(MeepPermissions.FilesRead, () => MessagePath.For(parameters.Url, message, parameters.Root, parameters.AnyPath), message, context);
+    }
+
     /// <summary>Takes file paths and file:// addresses, and doesn't stream.</summary>
     public static string? WhyNot(FetchParameters parameters, Message message)
     {

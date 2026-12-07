@@ -300,11 +300,19 @@ Recordings are signed with this machine's authority key, `~/.meep/trust/authorit
 
 ### A replay says a recording "was signed by a key this machine doesn't trust to sign recordings"
 
-The recording replays as untrusted input, so a challenge or TLS handshake it recorded isn't believed, and `Verify` checks its dates against today. To trust another daemon's recordings, add its authority's public key to `~/.meep/trust/authorities` with `namespaces="meep-recording"`. A store set up with `meep trust init` before 5 December 2026 doesn't trust its own key for recordings either: add `meep-recording` to the namespaces on its line.
+The recording replays as untrusted input, so a challenge or TLS handshake it recorded isn't believed, and `Verify` checks its dates against today. To trust another daemon's recordings, copy its `~/.meep/trust/authority.key.pub` here and run `meep trust add-authority <name> <its authority.key.pub> --recordings`; for a key trusted already, that adds recordings to what it's trusted for. A store set up with `meep trust init` before 5 December 2026 doesn't trust its own key for recordings either: `meep trust add-authority <its name> ~/.meep/trust/authority.key.pub --recordings` puts that right.
 
 ### A replay says a segment "doesn't match its signature" or "isn't signed, though its header says the recording is"
 
 The file was changed after it was signed, or a block was put in from another recording. Everything before that point is replayed; nothing after it is.
+
+### A dry run says a module "would have been refused"
+
+What the line says after the target is why: usually a permission the message doesn't hold for it, as the run that isn't dry would find. Messages a replay brings in are untrusted, so a path or address they choose, as `Save "tick-{msg.Count}.txt"` does, needs the module's `@trust` to list the replayed module, or a signed recording from a daemon trusted for recordings. A Save or Record "refused" without a permission named refused the path itself: it's outside `root=`, or the message tried to steer it.
+
+### Loading says a template "reads fam by a value, so it could read any of a message's ancestors"
+
+A template that reads `fam[msg.Kind]`, or loops over `fam`, could read any ancestor, so Record and meep:// keep every ancestor whole, as `family=full` does. Recordings are bigger for it. Name the ancestors in full, as `fam.Weather`, and only those are kept.
 
 ### `meep run --replay` says a recorded module "matches no module of …"
 
@@ -313,3 +321,25 @@ The pipeline being replayed into has no module that matches it: it was removed, 
 ### Nothing happens behind a gate in a replay
 
 What a replay emits is untrusted, as a Listen's messages are, so a gate refuses it unless a `Verify` under the replayed module verifies a credential it carries. Record where the messages come in, before `Verify`, so it runs again in the replay: a verification recorded below `Verify` isn't believed. A credential proven by a connection's challenge or by TLS passes only from a recording signed by a daemon this machine trusts to sign recordings. So does one proven by a signed request: otherwise its time is checked against today's, and it's stale.
+
+## meep:// between daemons
+
+### Send says "not connected to meep://…: … isn't trusted to receive"
+
+The other daemon answered, but its peer credential didn't verify here, or doesn't hold `meep.peer.receive` for the host name in the address. Trust its authority on this machine (`meep trust add-authority <name> <its authority.key.pub>`), and check that it made its peer identity with `meep trust peer`. A credential issued with `--permission meep.peer.receive:pi.local` reaches only that name, so a Send to `10.0.0.5` is refused.
+
+### Listen says "refused a connection from … to inbox …"
+
+The reason follows. "doesn't hold meep.peer.send" means the sending daemon's credential verified but can't send to this inbox: issue its peer identity again, or narrow the definition differently. A credential that doesn't verify means this machine doesn't trust the authority that issued it. The sending daemon's log says the same, from its side.
+
+### Send says "This daemon has no peer identity to prove who it is with"
+
+Run `meep trust peer` on the sending machine, after `meep trust init`. A pipeline run by `meep run`, not the daemon, uses the same identity, from the same trust store.
+
+### Send says "stopped with … messages not acknowledged after waiting 10s"
+
+The pipeline finished, and the other daemon didn't take what Send held within `drain=`. Those messages are gone, since Send holds them only in memory. Start the other daemon first, or give `drain=` longer.
+
+### Listen "meep:///Inbox" says "this pipeline isn't run by a daemon with one"
+
+An inbox without a port uses the daemon's `listen` address, so it needs a daemon with `listen` in its settings. Under `meep run`, give the inbox a port of its own: `Listen "meep://:7390/Inbox"`.

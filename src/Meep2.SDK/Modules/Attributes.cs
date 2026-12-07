@@ -104,6 +104,23 @@ public sealed class RoleAttribute(VerbRole role) : Attribute
 public sealed class UntrustedAttribute : Attribute;
 
 /// <summary>
+/// Marks an inflection whose messages arrive with ancestors made in another pipeline, as <c>Listen "meep://…"</c> and
+/// <c>Replay</c> do, so <c>fam.X</c> below it may name a module of that pipeline, not this one. Such a name is checked
+/// only as the pipeline runs: until a message with an ancestor of that name arrives, <c>fam.X</c> finds nothing.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class BringsFamilyAttribute : Attribute;
+
+/// <summary>
+/// Marks a source whose messages the modules below it never drop, as <c>Replay</c>'s: their buffers hold what comes
+/// when they're full, rather than dropping the oldest, and each module above them waits for room before it takes
+/// another message (record-replay.md, Q447). A replay that lost messages wouldn't be a faithful one. A module fed by
+/// such a source and a live one too holds everything that comes, from either.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class LosslessAttribute : Attribute;
+
+/// <summary>
 /// Marks the parameter written straight after the verb, without a name: the URL in <c>Fetch "https://…"</c>.
 /// A parameters record can have at most one.
 /// </summary>
