@@ -338,7 +338,35 @@ The runtime against `main` (b65c57b, built the same day in a worktree of its own
 - **Time is the same within this Mac's noise.**
 - **Each message is 8 bytes bigger:** the clock its deadline is on. Five messages a run make the 40 bytes.
 
-**Not run on strawberry or cranberry.** The main Internet connection failed, and the router the Pis connect through with it. This Mac was on a secondary connection that doesn't reach them. Builds of both trees for linux-arm64 are published, ready to copy to `~/meep-bench/record-replay/` on each and run with `./Meep2.Benchmarks recording --messages 20000` and `./Meep2.Benchmarks gates --messages 50000`.
+**On strawberry and cranberry,** 7 December 2026, once their router was back. Three builds, each self-contained for linux-arm64 and run from `~/meep-bench/record-replay/`: `main` before Record/Replay (b65c57b), Record/Replay (165f415), and `main` that day (cd54a1d: Record/Replay, the answers below, meep:// and Watch). Neither Pi throttled (`get_throttled` 0x0, 40–53 °C).
+
+`recording`, best of five, with 100,000 messages of each kind on strawberry and 20,000 on cranberry, which has 415 MB of memory. Record/Replay's build and that day's were within 2% of each other; that day's are shown.
+
+| | written a second | signed | read back a second | bytes each |
+|---|---|---|---|---|
+| strawberry, `HttpRequest` | 32,088 | 32,192 | 16,454 | 84 |
+| strawberry, `JsonMessage` | 31,758 | 31,895 | 13,333 | 64 |
+| cranberry, `HttpRequest` | 11,619 | 11,504 | 6,355 | 85 |
+| cranberry, `JsonMessage` | 9,822 | 9,919 | 4,945 | 65 |
+
+- **Strawberry writes about a third as fast as this Mac, and cranberry about a ninth.** Reading back is 40% and 16% of the Mac's.
+- **Signing costs nothing measurable on either,** being one signature for each segment.
+- **Allocation is the Mac's,** as the code is the same: 7.0 KB / 7.6 KB and 6.0 KB / 11.9 KB.
+
+`gates`, 50,000 messages, three rounds with the builds taking turns; the range of the rounds:
+
+| | b65c57b | Record/Replay | that day's `main` |
+|---|---|---|---|
+| strawberry, no gate | 4,897–5,628 ns | 5,097–5,730 ns | 4,794–5,254 ns |
+| strawberry, a gate on the last module | 6,581–7,074 ns | 6,866–7,424 ns | 7,070–7,443 ns |
+| strawberry, a gate on every module | 9,212–9,891 ns | 10,189–10,236 ns | 10,161–10,469 ns |
+| cranberry, no gate | 11,095–12,905 ns | 11,896–13,386 ns | 10,964–11,950 ns |
+| cranberry, a gate on the last module | 15,198–16,750 ns | 15,862–17,006 ns | 14,299–17,095 ns |
+| cranberry, a gate on every module | 23,937–24,201 ns | 24,175–25,439 ns | 24,527–25,391 ns |
+
+- **With a gate on every module, Record/Replay costs strawberry about 7%** (medians 9,552 and 10,197 ns, with ranges that don't overlap) and cranberry about 3%. On the Mac it was lost in the noise. It came with 165f415, which made each message bigger; nothing since has added to it.
+- **Q447's check costs nothing measurable on either Pi:** that day's figures match Record/Replay's.
+- **A gate's walk up 100 or 1,000 generations to a verification** took 12–18% longer with Record/Replay on both Pis (on strawberry, 53.6–53.9 µs for 1,000 before and 60.0–60.3 µs after), as each message is bigger. That day's build took 85.6–85.8 µs on strawberry, in all three rounds, but the code the walk runs (`Gates.cs`, `GateAnswers`, `PermissionLines`, `Message`, `Parents`) hadn't changed since 165f415. Cranberry's went the other way (163.9–164.2 µs, against 180–200), and this Mac showed nothing between fb4ef62 and the answers. So it looks like where the runtime laid out code or the chain in memory, not a cost of the changes. A chain of 1,000 generations is far longer than a real pipeline's.
 
 ### Found along the way
 
@@ -486,4 +514,4 @@ The second. It's cheap to detect, and the failure is silent otherwise.
 | a gate on the last module | 3,898 ns | 4,015 ns | 705 → 702 B |
 | a gate on every module | 5,692 ns | 5,748 ns | 1,240 → 1,240 B |
 
-The differences, 1 to 4%, are smaller than the spread between one round and the next (before's "no gate" ran from 3,023 to 3,448 ns), and allocation is the same, so the check costs nothing this can measure. The Mac was under heavy load from other work that evening (load average about 25 to 35), so the absolute figures run high; the rounds alternated, so the comparison holds. The Pis weren't run, as their router was still down.
+The differences, 1 to 4%, are smaller than the spread between one round and the next (before's "no gate" ran from 3,023 to 3,448 ns), and allocation is the same, so the check costs nothing this can measure. The Mac was under heavy load from other work that evening (load average about 25 to 35), so the absolute figures run high; the rounds alternated, so the comparison holds. The Pis are under Benchmarks, above.
