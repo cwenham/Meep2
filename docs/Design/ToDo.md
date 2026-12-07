@@ -40,6 +40,14 @@ The plan for a store of module state, saved and shared between daemons, is in `C
 - **What recording allocates (`Chat/record-replay.md`, "Benchmarks").** Writing a message allocates about 6–7 KB and reading one back 8–12 KB, several times its size. Look for the waste before recordings carry `meep://` traffic. Noted 5 December 2026.
 - **Clocks after Raft (Q419 in `Chat/state.md`).** Restored timers wait until the computer's clock is synchronised, or 2 minutes. Once Raft is built, revisit taking time from the other daemons, measured through Raft's heartbeats, for a daemon whose clock isn't synchronised (state.md, "Clocks" under Raft). Noted 5 December 2026.
 
+## Meeplang
+
+- **Enums (Q469 in `Chat/watch.md`).** Meeplang has no enums, so a value with a fixed set of choices is text: `Watch`'s `FileEvent.Event` is `Found`, `Created`, `Changed` or `Deleted`. A typo such as `Where msg.Event == "Delted"` passes the loader and is never true. With enums, the loader could refuse a value that isn't one of the choices, and the language server could offer them. To work out: how an enum's values are written in an expression (bare, as `Deleted`, or qualified, as `FileEvent.Deleted`), how one is shown in templates and saved, and whether options such as `mode=Overwrite` share the mechanism. Asked for 7 December 2026.
+
+## Watch
+
+- **A `Renamed` event (Q473 in `Chat/watch.md`).** A rename is reported as a `Deleted` and a `Created`. A `Renamed` event with `OldPath` could come later, for following a file by identity; the system's rename events don't pair reliably across folders, or at all on some file systems, so it would need a fallback, such as matching a deleted and a created file's size and time. Left for later, 7 December 2026.
+
 ## Verbs to come
 
 - **`Analyse` (alias `Analyze`): what's in an image.** Asked for 5 December 2026, for the camera in idea 7 (`Chat/ideas.md`, "A camera"). It takes an `Image` and emits what a detector such as YOLO finds: each object's class, confidence and box, with the image's size, so `Where` can ask for a `train` inside a region drawn round a platform. To settle when it's designed:
