@@ -334,11 +334,15 @@ The reason follows. "doesn't hold meep.peer.send" means the sending daemon's cre
 
 ### Send says "This daemon has no peer identity to prove who it is with"
 
-Run `meep trust peer` on the sending machine, after `meep trust init`. A pipeline run by `meep run`, not the daemon, uses the same identity, from the same trust store.
+Run `meep peer add <the other host>`, which sets up both machines, or `meep trust peer` on the sending machine, after `meep trust init`. A pipeline run by `meep run`, not the daemon, uses the same identity, from the same trust store.
 
 ### Send says "stopped with … messages not acknowledged after waiting 10s"
 
 The pipeline finished, and the other daemon didn't take what Send held within `drain=`. Those messages are gone, since Send holds them only in memory. Start the other daemon first, or give `drain=` longer.
+
+### `meep peer add` stops at a step
+
+The step says why, and the command to do it by hand. Fix what it says and run `meep peer add` again: what's done already is left as it is. "Permission denied" or "Could not resolve hostname" come from SSH: check that `ssh <host>` works on its own, with a key, and give the user as `meep peer add pi@<host>` if it isn't yours. "meep: command not found" means Meep isn't installed there, or isn't in `~/.local/bin` or on the PATH. "There's an authority called … already, with another key" means both machines' authorities have the same name, as two Pis left as `raspberrypi` would: run the step by hand with another name in place of the first word.
 
 ### Listen "meep:///Inbox" says "this pipeline isn't run by a daemon with one"
 

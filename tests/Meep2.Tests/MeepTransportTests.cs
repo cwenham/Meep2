@@ -113,6 +113,60 @@ public sealed class MeepTransportTests
         await Assert.That(outbox.Count).IsEqualTo(0);
     }
 
+    [Test]
+    public async Task A_frame_without_the_senders_clock_comes_back_without_it()
+    {
+        using var packer = new PeerPacker();
+        using var unpacker = new PeerUnpacker();
+        var frame = unpacker.Unpack(packer.Pack(new MessagesFrame(0, 1, null, new byte[] { 1, 2, 3 }))).Single();
+        await Assert.That(((MessagesFrame)frame).Sent).IsNull().Because("deadlines=utc leaves it out, so the receiver reads deadlines on its own clock");
+    }
+
+    [Test]
+    public async Task A_message_of_a_type_not_loaded_here_goes_on_as_the_type_it_was()
+    {
+        var limits = CodecLimits.Default;
+        var options = new WriteOptions { Clock = TimeProvider.System };
+        var first = PeerMessages.Write([new Number(42)], options);
+        var here = PeerMessages.Read(first, limits, new BuildOptions { FindType = _ => null }).Messages.Single().Message;
+        await Assert.That(here).IsTypeOf<RecordedMessage>();
+        await Assert.That(((RecordedMessage)here).Type.Name).IsEqualTo(typeof(Number).FullName);
+
+        var onward = PeerMessages.Write([here], options);
+        var there = PeerMessages.Read(onward, limits, new BuildOptions()).Messages.Single().Message;
+        await Assert.That(there).IsTypeOf<Number>().Because("a third daemon that has the type makes it again (Q463)");
+        await Assert.That(((Number)there).Value).IsEqualTo(42);
+        await Assert.That(there.Id).IsEqualTo(here.Id);
+    }
+
+    [Test]
+    public async Task An_inbox_remembers_the_last_ids_it_took()
+    {
+        var seen = new MeepSeen(2);
+        Guid a = Guid.CreateVersion7(), b = Guid.CreateVersion7(), c = Guid.CreateVersion7();
+        await Assert.That(seen.Add(a)).IsTrue();
+        await Assert.That(seen.Add(b)).IsTrue();
+        await Assert.That(seen.Add(a)).IsFalse();
+        await Assert.That(seen.Add(c)).IsTrue();
+        await Assert.That(seen.Add(b)).IsFalse();
+        await Assert.That(seen.Add(a)).IsTrue().Because("a was the oldest, forgotten when c came");
+        seen.Forget(a);
+        await Assert.That(seen.Add(a)).IsTrue();
+    }
+
+    [Test]
+    public async Task Send_waits_a_random_time_under_a_limit_that_doubles_to_30_seconds()
+    {
+        var backoff = new MeepBackoff();
+        var limits = new[] { 1, 2, 4, 8, 16, 30, 30 };
+        var waits = limits.Select(_ => backoff.Next()).ToList();
+        for (var i = 0; i < limits.Length; i++)
+            await Assert.That(waits[i]).IsLessThanOrEqualTo(TimeSpan.FromSeconds(limits[i]));
+        await Assert.That(waits.Distinct().Count()).IsGreaterThan(1).Because("each wait is drawn at random (Q459)");
+        backoff.Reset();
+        await Assert.That(backoff.Next()).IsLessThanOrEqualTo(TimeSpan.FromSeconds(1));
+    }
+
     // ---- Between two pipelines ----
 
     [Test]
@@ -262,6 +316,87 @@ public sealed class MeepTransportTests
     }
 
     [Test]
+    public async Task With_deadlines_utc_a_deadline_is_read_on_the_receivers_clock()
+    {
+        Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
+        using var peers = await PeerPair.CreateAsync();
+        var port = TestServer.FreePort();
+        await using var receiver = TestRun.Begin($"""
+            Listen "meep://127.0.0.1:{port}/Clock"
+                Sink
+            """, trust: peers.ReceiverTrust);
+        await ListeningAsync(port);
+        await using var sender = TestRun.Begin($"""
+            Numbers to=1 @expires=1h
+                Send "meep://127.0.0.1:{port}/Clock" deadlines=utc
+            """, trust: peers.SenderTrust);
+
+        await Until(() => receiver.Run.At("Sink").Count >= 1, because: () => Said(receiver, sender));
+        var got = receiver.Run.At("Sink").Single();
+        var expected = got.Created.ToUniversalTime() + TimeSpan.FromHours(1) - DateTime.UtcNow;
+        var left = got.Expires!.Value.Remaining;
+
+        await Assert.That((left - expected).Duration()).IsLessThan(TimeSpan.FromSeconds(1));
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task With_lossless_a_slow_module_further_down_slows_the_sender_instead_of_dropping(bool lossless)
+    {
+        Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
+        using var peers = await PeerPair.CreateAsync();
+        var port = TestServer.FreePort();
+        await using var receiver = TestRun.Begin($"""
+            Listen "meep://127.0.0.1:{port}/Slow" lossless={(lossless ? "true" : "false")}
+                Tally step=1
+                    Dawdle @buffer=2
+                        Sink
+            """, trust: peers.ReceiverTrust);
+        await ListeningAsync(port);
+        await using var sender = TestRun.Begin($"""
+            Numbers to=200
+                Send "meep://127.0.0.1:{port}/Slow"
+            """, trust: peers.SenderTrust);
+
+        if (lossless)
+        {
+            await Until(() => receiver.Run.At("Sink").Count >= 200, because: () => Said(receiver, sender));
+            await Assert.That(receiver.Run.At("Sink").Cast<Number>().Select(n => n.Value)).IsEquivalentTo(Enumerable.Range(1, 200));
+        }
+        else
+        {
+            // Without it, Dawdle's buffer of 2 drops its oldest, as any buffer does.
+            await Until(() => receiver.Run.At("Sink").Cast<Number>().Any(n => n.Value == 200), because: () => Said(receiver, sender));
+            await Assert.That(receiver.Run.At("Sink").Count).IsLessThan(200);
+        }
+    }
+
+    [Test]
+    public async Task A_message_that_comes_again_by_another_send_is_taken_once()
+    {
+        Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
+        using var peers = await PeerPair.CreateAsync();
+        var port = TestServer.FreePort();
+        await using var receiver = TestRun.Begin($"""
+            Listen "meep://127.0.0.1:{port}/Twice"
+                Sink
+            """, trust: peers.ReceiverTrust);
+        await ListeningAsync(port);
+        await using var sender = TestRun.Begin($"""
+            Numbers to=3
+                Send "meep://127.0.0.1:{port}/Twice"
+                Send "meep://127.0.0.1:{port}/Twice"
+            """, trust: peers.SenderTrust);
+
+        // Once all three have come by both ways, three were dropped.
+        int Again() => receiver.Run.Notices.Select(n => System.Text.RegularExpressions.Regex.Match(n, @"dropped (\d+) messages? that arrived at inbox Twice again")).Where(m => m.Success).Sum(m => int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture));
+        await Until(() => Again() >= 3 && receiver.Run.At("Sink").Count >= 3, because: () => Said(receiver, sender));
+
+        await Assert.That(receiver.Run.At("Sink").Cast<Number>().Select(n => n.Value).Order()).IsEquivalentTo([1, 2, 3]).Because("each ID is taken once (Q456)");
+    }
+
+    [Test]
     public async Task Two_daemons_set_up_with_meep_trust_peer_send_to_an_inbox_on_the_daemons_own_address()
     {
         Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
@@ -292,6 +427,92 @@ public sealed class MeepTransportTests
 
         await Until(() => receiving.Output.ToString().Contains("got tick 5", StringComparison.Ordinal), because: () => $"receiving: {receiving.Output}{receiving.Log}\nsending: {sending.Output}{sending.Log}");
         await Assert.That(receiving.Output.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries)).IsEquivalentTo(Enumerable.Range(1, 5).Select(n => $"got tick {n}"));
+    }
+
+    [Test]
+    public async Task Meep_peer_add_makes_two_machines_trust_each_other_and_can_run_again()
+    {
+        Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
+        await using var here = DaemonLab.Create();
+        await using var there = DaemonLab.Create();
+        // Both are this Mac, so their authorities would both take its name.
+        await Cli(here, "trust", "init", "--name", "here");
+        await Cli(there, "trust", "init", "--name", "there");
+        var remote = new InProcessMeep(there, "there.local");
+
+        var said = new StringWriter();
+        var failed = new StringWriter();
+        var code = await new Meep2.Cli.PeerSetup(here.Options.Plugins, remote, said, failed).RunAsync(recordings: true, CancellationToken.None);
+
+        await Assert.That(code).IsEqualTo(0).Because($"{said}{failed}");
+        await Assert.That(said.ToString()).Contains("On there.local, the peer identity:");
+        foreach (var lab in new[] { here, there })
+            await Assert.That(File.Exists(TrustFolder.In(lab.Home).PeerCredential)).IsTrue();
+        await Assert.That(await TrustListAsync(here)).Contains("there");
+        await Assert.That(await TrustListAsync(there)).Contains("here");
+
+        var again = new StringWriter();
+        await Assert.That(await new Meep2.Cli.PeerSetup(here.Options.Plugins, remote, again, failed).RunAsync(recordings: true, CancellationToken.None)).IsEqualTo(0);
+        await Assert.That(again.ToString()).Contains("already");
+    }
+
+    [Test]
+    public async Task Meep_peer_add_says_which_step_failed_and_how_to_do_it_by_hand()
+    {
+        Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
+        await using var here = DaemonLab.Create();
+        await Cli(here, "trust", "init", "--name", "here");
+        var said = new StringWriter();
+        var failed = new StringWriter();
+
+        var code = await new Meep2.Cli.PeerSetup(here.Options.Plugins, new UnreachableMeep(), said, failed).RunAsync(recordings: false, CancellationToken.None);
+
+        await Assert.That(code).IsEqualTo(1);
+        await Assert.That(failed.ToString()).Contains("On far.local, the trust store, failed: ssh: connect to host far.local port 22: Connection refused");
+        await Assert.That(failed.ToString()).Contains("ssh far.local PATH=\"$HOME/.local/bin:$PATH\" meep trust init");
+    }
+
+    [Test]
+    public async Task Over_ssh_each_word_is_quoted_for_the_other_machines_shell()
+    {
+        var ssh = new Meep2.Cli.SshMeep("pi@blackberry.local");
+        await Assert.That(ssh.Host).IsEqualTo("blackberry.local");
+        await Assert.That(ssh.Manual(["trust", "add-authority", "my mac", "ssh-ed25519", "AAAA+/=", "it's"]))
+            .IsEqualTo("ssh pi@blackberry.local PATH=\"$HOME/.local/bin:$PATH\" meep trust add-authority 'my mac' ssh-ed25519 AAAA+/= 'it'\\''s'");
+    }
+
+    private static async Task<string> TrustListAsync(DaemonLab lab)
+    {
+        var output = new StringWriter();
+        await Meep2.Cli.MeepCommand.RunAsync(["trust", "list"], output, new StringWriter(), lab.Options.Plugins, CancellationToken.None);
+        return output.ToString();
+    }
+
+    // Another machine's meep, run in this process against another lab's folder, as SSH would run it there.
+    private sealed class InProcessMeep(DaemonLab lab, string host) : Meep2.Cli.IRemoteMeep
+    {
+        public string Host => host;
+
+        public async Task<Meep2.Shared.ProgramResult> RunAsync(IReadOnlyList<string> arguments, CancellationToken cancellationToken)
+        {
+            var output = new StringWriter();
+            var error = new StringWriter();
+            var code = await Meep2.Cli.MeepCommand.RunAsync([.. arguments], output, error, lab.Options.Plugins, cancellationToken);
+            return new Meep2.Shared.ProgramResult(code, output.ToString(), error.ToString());
+        }
+
+        public string Manual(IReadOnlyList<string> arguments) => new Meep2.Cli.SshMeep(host).Manual(arguments);
+    }
+
+    // A machine SSH can't reach.
+    private sealed class UnreachableMeep : Meep2.Cli.IRemoteMeep
+    {
+        public string Host => "far.local";
+
+        public Task<Meep2.Shared.ProgramResult> RunAsync(IReadOnlyList<string> arguments, CancellationToken cancellationToken) =>
+            Task.FromResult(new Meep2.Shared.ProgramResult(255, "", "ssh: connect to host far.local port 22: Connection refused"));
+
+        public string Manual(IReadOnlyList<string> arguments) => new Meep2.Cli.SshMeep(Host).Manual(arguments);
     }
 
     // Runs a meep command against the lab's folder, failing the test if it fails.

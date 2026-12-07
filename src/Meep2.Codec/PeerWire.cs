@@ -33,7 +33,7 @@ public abstract record PeerFrame
             var kind = reader.ReadInt32();
             PeerFrame frame = (kind, count) switch
             {
-                (MessagesKind, 5) => new MessagesFrame(reader.ReadInt32(), reader.ReadInt64(), DateTime.UnixEpoch.AddTicks(reader.ReadInt64()), reader.ReadByteString()),
+                (MessagesKind, 5) => new MessagesFrame(reader.ReadInt32(), reader.ReadInt64(), ReadSent(reader), reader.ReadByteString()),
                 (AckKind, 4) => new AckFrame(reader.ReadInt32(), reader.ReadInt64(), reader.ReadInt32()),
                 (CloseKind, 2) => new CloseFrame(reader.ReadTextString()),
                 _ => throw new RecordingFormatException($"A frame of kind {kind}, with {count} items, isn't one this version of Meep knows."),
@@ -47,6 +47,15 @@ public abstract record PeerFrame
         }
     }
 
+    // A frame's Sent: the sender's clock, or null for deadlines read as times on the receiver's clock.
+    private static DateTime? ReadSent(CborReader reader)
+    {
+        if (reader.PeekState() != CborReaderState.Null)
+            return DateTime.UnixEpoch.AddTicks(reader.ReadInt64());
+        reader.ReadNull();
+        return null;
+    }
+
     // Starts a frame of a kind, with its count of items, the kind included.
     private protected static void Start(CborWriter writer, int kind, int count)
     {
@@ -58,9 +67,12 @@ public abstract record PeerFrame
 /// <summary>Messages, from the sender: a segment holding one or more, numbered from <see cref="First"/>.</summary>
 /// <param name="Channel">The channel they're on: 0 until connections carry more than one (Q461).</param>
 /// <param name="First">The sequence number of the first message in the segment; each after it is one more.</param>
-/// <param name="Sent">The sender's clock, in UTC, when it wrote the segment, so deadlines travel as time left (Q462).</param>
+/// <param name="Sent">
+/// The sender's clock, in UTC, when it wrote the segment, so deadlines travel as the time they had left (Q462); or null,
+/// so the receiver reads them as times on its own clock.
+/// </param>
 /// <param name="Segment">The messages, as <see cref="PeerMessages.Write"/> wrote them.</param>
-public sealed record MessagesFrame(int Channel, long First, DateTime Sent, ReadOnlyMemory<byte> Segment) : PeerFrame
+public sealed record MessagesFrame(int Channel, long First, DateTime? Sent, ReadOnlyMemory<byte> Segment) : PeerFrame
 {
     /// <inheritdoc/>
     public override void WriteTo(CborWriter writer)
@@ -69,7 +81,10 @@ public sealed record MessagesFrame(int Channel, long First, DateTime Sent, ReadO
         Start(writer, MessagesKind, 5);
         writer.WriteInt32(Channel);
         writer.WriteInt64(First);
-        writer.WriteInt64((Sent.ToUniversalTime() - DateTime.UnixEpoch).Ticks);
+        if (Sent is { } sent)
+            writer.WriteInt64((sent.ToUniversalTime() - DateTime.UnixEpoch).Ticks);
+        else
+            writer.WriteNull();
         writer.WriteByteString(Segment.Span);
         writer.WriteEndArray();
     }

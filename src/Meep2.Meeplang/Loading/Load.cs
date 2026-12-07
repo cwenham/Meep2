@@ -102,7 +102,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
                 standIns[_ordered[index]] = standIn;
         }
         var stoodIn = standIns.Keys.ToHashSet();
-        var lossless = Below([.. _ordered.Where(n => stoodIn.Contains(n) || n.Registration.Lossless)], stoodIn);
+        var lossless = Below([.. _ordered.Where(n => stoodIn.Contains(n) || n.Lossless)], stoodIn);
         foreach (var node in _ordered)
         {
             infos[node] = standIns.TryGetValue(node, out var standIn)

@@ -384,9 +384,42 @@ Built on the recommendations, 5 December 2026, on the branch `claude/meep-transp
 
 **Worth trying on the Pis** once they're reachable: the end-to-end rate on cranberry (Pi Zero 2 W) to strawberry (Pi 4) over Wi-Fi, where the 256 window may matter; the self-signed certificate's start-up time on cranberry (1.5 s on this Mac, where macOS's keychain makes it slow); reconnecting through a Wi-Fi drop; and a Pi's clock being wrong just after it boots (Q462). Not on blackberry, whose power supply under-volts.
 
+## After your answers
+
+Built 7 December 2026, after Record/Replay's answers were merged to main and from there into this branch. Where an answer took the recommendation, nothing changed.
+
+- **Q456: at least once, each ID taken once.** Send still numbers messages and sends again after a reconnect. Each inbox now also remembers the IDs of the last 16,384 messages it took (`remember=` on Listen), from any sender, and acknowledges and drops one that comes again: by another Send, or again after a session it can't match. A message isn't remembered until it's emitted, so one cut off by a stop can come again. The sequence numbers stay, since they're what acknowledgements count.
+- **Q457: acknowledged once emitted.** Nothing changes now. The duplicate check is the place a `DuplicateMessage`, with the original's `Handled` outcome as its parent, would come from once the store keeps outcomes (in Later, below).
+- **Q459: full jitter.** Each wait before trying again is a random time up to a limit that starts at 1 second and doubles to 30 (`MeepBackoff`), as in the article. A random time up to 30 seconds from the first try would have made a moment's Wi-Fi drop cost 15 seconds on average, so I read "across 30 seconds" as the limit.
+- **Q460: in order, not promised.** The code sends in order as before; the docs and comments now say it aims to, not that it promises to.
+- **Q462: `deadlines=`** on Send: `left` (the default), `trip`, the time left less half the round trip measured as the connection opened, or `utc`, the time each expires, read on the receiver's clock. For `utc` a frame leaves out the sender's clock, which the receiver takes as "read deadlines on your own clock", so the choice is the sender's alone. The round trip includes the time the receiver takes to sign its answer, a millisecond or so here, more on a Pi Zero.
+- **Q463: a type not loaded here goes on as the type it was.** That was so already: a `RecordedMessage` keeps its `RecordedType`, and is written again under it, so a third daemon that has the type makes it. There's a test now.
+- **Q465:** `@` names were kept already; nothing serves them yet.
+- **Q467: `meep peer add [<user>@]<host> [--recordings]`.** Over SSH, it runs `meep` on the other machine, with `~/.local/bin` on the PATH, since a command run over SSH doesn't read the profile that adds it. Each machine gets a trust store and a peer identity if it hasn't one, then trusts the other's authority. Each step is shown as it's done; one that fails says why and gives the command to do it by hand. Running it again changes nothing: `meep trust peer` now succeeds when there's a peer identity already, and `add-authority` already did. A new `meep trust authority` prints this machine's authority as the other's `add-authority` takes it, which is also the manual way. The running daemons see the change without a restart, since they watch their trust stores. Two machines whose authorities have the same name, such as two Pis both called `raspberrypi`, stop at step 5: give one another name by hand, as the step says.
+
+**Q466: what's left from record-replay.md.**
+
+- **Q441:** nothing. A meep:// Listen is an inlet, so `meep run --replay` leaves it out, with a warning, unless something was recorded from it.
+- **Q442:** nothing to build. Verifications made on another daemon aren't believed here either, so `Verify` goes after the Listen.
+- **Q443:** nothing. You chose `--recordings` on `add-authority`, rather than one flag for peers, and `meep peer add --recordings` passes it on to both machines.
+- **Q447:** one question, Q468 below.
+
+**Q468.** Should the modules below a meep:// Listen never drop, as those below a Replay don't (Q447)?
+
+- **No: the Listen waits for room in the modules right under it, and further down a full buffer drops its oldest,** as with any Listen. A slow module further down loses messages there, counted.
+- **Yes, `[Lossless]` as Replay is.** Every module below waits for room, so a slow one slows the sender and nothing is dropped on this side. But a Listen runs for good, where a replay ends: a module fed by the Listen and by a live source too holds everything both send, without limit, as `[Lossless]` is built now.
+- **`lossless=true` on the Listen,** off by default, for a pipeline whose author knows nothing else feeds its branch.
+
+The third. The second is right for a pipeline fed by one Listen alone, and wrong for one that joins it with a timer, which is common. A setting puts that choice with the person who can see the pipeline.
+
+**Answer:** Okay, third option.
+
+Built 7 December: `lossless=true` on a meep:// Listen. A source's parameters can now ask for what `[Lossless]` gives always, through `ILosslessParameters`, and the loader treats such a source as it does Replay. A test sends 200 messages through a module with a buffer of 2: all arrive with `lossless=true`, and some are dropped without it.
+
 ## Later
 
 - **Ancestors once per connection,** referred to by ID after that, if a benchmark shows the encoding time matters (it's about 10 µs a message now, by the recording benchmark).
-- **`ack=handled`** (Q457), **channels** (Q461), **`Fetch "meep://…"`** (Q464), **`meep peer add`** (Q467).
+- **Channels** (Q461) and **`Fetch "meep://…"`** (Q464).
+- **Outcomes for duplicates** (Q457): once the store keeps each message's `Handled` outcome, an inbox that gets a message again sends back a `DuplicateMessage` whose parent is that outcome, so the sender learns both that it was a duplicate and how the original went. It's a step toward distributed transactions. The inbox's remembered IDs then come from the store, not memory.
 - **A queue on disk** for Send, from the state store.
 - **Trained Zstandard dictionaries** for the first frames on a connection (Q413's to-do item).

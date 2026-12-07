@@ -314,7 +314,11 @@ internal static class TrustCommands
         if (!store.IsSetUp)
             return await FailAsync(error, "There's no authority on this machine to issue the peer credential with yet. Make one with: meep trust init", 1).ConfigureAwait(false);
         if (File.Exists(folder.PeerCredential))
-            return await FailAsync(error, $"This daemon has a peer identity already, in {folder.PeerKey} and {folder.PeerCredential}. Remove both to make a new one.", 1).ConfigureAwait(false);
+        {
+            // Left as it is, so meep peer add can ask for one on each machine whether it has one or not (Q467).
+            await output.WriteLineAsync($"This daemon has a peer identity already, in {folder.PeerKey} and {folder.PeerCredential}. To make a new one, remove both first.").ConfigureAwait(false);
+            return 0;
+        }
         if (!File.Exists(folder.PeerKey))
         {
             try
@@ -345,6 +349,20 @@ internal static class TrustCommands
             For another daemon to take it, it trusts this machine's authority:
               meep trust add-authority {store.OwnAuthority!.Name} {folder.AuthorityPublicKey}
             """).ConfigureAwait(false);
+        return 0;
+    }
+
+    // meep trust authority: this machine's authority on one line, as another machine's add-authority takes it (Q467).
+    public static async Task<int> AuthorityAsync(PluginOptions options, TextWriter output, TextWriter error)
+    {
+        var folder = TrustFolder.In(options.Home);
+        if (await LoadAsync(folder, error).ConfigureAwait(false) is not { } store)
+            return 1;
+        if (store.OwnAuthority is not { } authority)
+            return await FailAsync(error, "There's no authority on this machine yet. Make one with: meep trust init", 1).ConfigureAwait(false);
+        // By the name it's trusted under here, which meep trust init gave it; the store calls its own "this machine".
+        var name = store.Authorities.FirstOrDefault(authority.SameKeyAs)?.Name ?? MachineName();
+        await output.WriteLineAsync($"{name} {authority.Text}").ConfigureAwait(false);
         return 0;
     }
 

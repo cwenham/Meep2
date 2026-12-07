@@ -28,10 +28,12 @@ namespace Meep2.Modules;
 /// <c>meep.peer.vouch</c> (Q454).
 /// </para>
 /// <para>
-/// Messages are taken in order, once each, while both daemons run: a message sent again after a reconnect is dropped.
-/// One is acknowledged once this Listen has emitted it, which waits until the modules under it have room, so a slow
+/// Messages are taken once each: one whose ID this Listen has taken already, from any sender, is acknowledged and
+/// dropped, as is one sent again after a reconnect. Each sender's come in the order it sent them, though that isn't
+/// promised (Q456, Q460). One is acknowledged once this Listen has emitted it, which waits until the modules under it have room, so a slow
 /// pipeline here slows the sender rather than losing messages (Q456–Q458). A message that arrives with no time left is
-/// dropped. A deadline travels as the time it had left, so clocks that disagree don't change it (Q462).
+/// dropped. A deadline travels as the time it had left, so clocks that disagree don't change it, unless the sender's
+/// <c>deadlines=</c> says otherwise (Q462).
 /// </para>
 /// </remarks>
 [Verb("Listen", Inflection = "Meep")]
@@ -61,7 +63,7 @@ public sealed class MeepListen(MeepListenParameters parameters) : ASource, IChos
     {
         if (!MeepAddress.TryParse(parameters.Url, out var address, out var why))
             throw new InvalidOperationException($"Listen.Meep {why}");
-        var sessions = new MeepSessions();
+        var sessions = new MeepSessions(parameters.Remember);
         IAsyncDisposable route;
         if (address.Port is { } port)
         {
@@ -127,7 +129,7 @@ public sealed class MeepListen(MeepListenParameters parameters) : ASource, IChos
 }
 
 /// <summary>Parameters for <see cref="MeepListen"/>.</summary>
-public sealed record MeepListenParameters
+public sealed record MeepListenParameters : ILosslessParameters
 {
     /// <summary>
     /// The inbox: <c>meep:///Frames</c> on the daemon's own <c>listen</c> address, or <c>meep://:7390/Frames</c> (any
@@ -158,6 +160,23 @@ public sealed record MeepListenParameters
         get;
         init => field = value is > 0 and <= int.MaxValue / 2 ? value : throw new ArgumentOutOfRangeException(nameof(MaxSize), "max-size= must be at least 1 byte, and less than 1GB.");
     } = PeerUnpacker.DefaultMaxFrameBytes;
+
+    /// <summary>
+    /// How many of the messages it has taken it remembers the IDs of, to drop one sent again (Q456): 16,384 unless set.
+    /// Messages sent again after a reconnect are dropped whatever it's set to.
+    /// </summary>
+    public int Remember
+    {
+        get;
+        init => field = value > 0 ? value : throw new ArgumentOutOfRangeException(nameof(Remember), "remember= must be at least 1 message.");
+    } = 16_384;
+
+    /// <summary>
+    /// Whether the modules below never drop what it emits (Q468): each waits for room in the one below it, so a slow one
+    /// slows the sender rather than losing messages. Off unless set: a module that other sources feed too, such as a
+    /// timer, would hold everything they send while it waits, without limit.
+    /// </summary>
+    public bool Lossless { get; init; }
 
     /// <summary>How often to ping each sender, closing connections that stop answering. 30 seconds unless set; 0 turns it off.</summary>
     public TimeSpan Ping
@@ -270,14 +289,29 @@ internal sealed class MeepInboxConnection(WebSocket socket, string inbox, string
         var read = PeerMessages.Read(frame.Segment, limits, build);
         context.CountBytes(received: frame.Segment.Length, sent: 0);
         var expired = 0;
+        var again = 0;
+        var sent = frame.Sent ?? context.Time.GetUtcNow().UtcDateTime; // with no clock of the sender's, deadlines are read on this one's
         for (var i = 0; i < read.Messages.Count; i++)
         {
             var sequence = frame.First + i;
             if (sequence <= session.Through)
                 continue; // sent again after a reconnect, and taken already
-            if (read.Messages[i].Arrived(context.Time, frame.Sent) is { } message)
+            var id = read.Messages[i].Message.Id;
+            if (!sessions.Seen.Add(id))
             {
-                await context.WaitForRoomAsync(cancellationToken).ConfigureAwait(false);
+                again++;
+            }
+            else if (read.Messages[i].Arrived(context.Time, sent) is { } message)
+            {
+                try
+                {
+                    await context.WaitForRoomAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    sessions.Seen.Forget(id); // not taken, so it can come again
+                    throw;
+                }
                 context.Emit(message);
             }
             else
@@ -288,6 +322,8 @@ internal sealed class MeepInboxConnection(WebSocket socket, string inbox, string
         }
         if (expired > 0)
             context.Notice($"dropped {expired} message{(expired == 1 ? "" : "s")} that arrived at inbox {inbox} with no time left");
+        if (again > 0)
+            context.Notice($"dropped {again} message{(again == 1 ? "" : "s")} that arrived at inbox {inbox} again, having been taken already");
     }
 
     private async Task<string> RefuseAsync(string why)
@@ -303,10 +339,12 @@ internal sealed class MeepInboxConnection(WebSocket socket, string inbox, string
 
 /// <summary>
 /// The sending sessions an inbox follows: for each, the highest sequence number it has taken, kept for 10 minutes after
-/// its last connection ends, so messages sent again after a reconnect are dropped (Q456). A new connection for a session
-/// ends the one before it.
+/// its last connection ends, so messages sent again after a reconnect are dropped. A new connection for a session ends
+/// the one before it. Also the IDs of the last messages it took from any of them, so one that comes again by another
+/// way is dropped too (Q456).
 /// </summary>
-internal sealed class MeepSessions
+/// <param name="remember">How many message IDs to remember.</param>
+internal sealed class MeepSessions(int remember)
 {
     /// <summary>The most sessions followed at once.</summary>
     public const int Limit = 10_000;
@@ -315,6 +353,9 @@ internal sealed class MeepSessions
     public static readonly TimeSpan Forget = TimeSpan.FromMinutes(10);
 
     private readonly ConcurrentDictionary<Guid, MeepSession> _sessions = new();
+
+    /// <summary>The IDs of the messages taken lately.</summary>
+    public MeepSeen Seen { get; } = new(remember);
 
     /// <summary>The session, held for this connection alone, or null if too many are followed already.</summary>
     public async Task<MeepSession.Held?> JoinAsync(Guid id, CancellationToken cancellationToken)
@@ -332,6 +373,42 @@ internal sealed class MeepSessions
         }
         var session = _sessions.GetOrAdd(id, _ => new MeepSession());
         return await session.HoldAsync(cancellationToken).ConfigureAwait(false);
+    }
+}
+
+/// <summary>
+/// The IDs of the last messages an inbox took, so it can drop one that comes again (Q456): a set, and the order they came
+/// in, so the oldest is forgotten when it's full.
+/// </summary>
+/// <param name="capacity">How many it remembers.</param>
+internal sealed class MeepSeen(int capacity)
+{
+    private readonly Lock _lock = new();
+    private readonly HashSet<Guid> _ids = new(Math.Min(capacity, 1024));
+    private readonly Guid[] _order = new Guid[capacity];
+    private int _next;
+
+    /// <summary>Remembers <paramref name="id"/>, and says whether it's new; false if it was taken already.</summary>
+    public bool Add(Guid id)
+    {
+        lock (_lock)
+        {
+            if (!_ids.Add(id))
+                return false;
+            ref var slot = ref _order[_next];
+            if (_ids.Count > _order.Length)
+                _ids.Remove(slot); // the oldest
+            slot = id;
+            _next = (_next + 1) % _order.Length;
+            return true;
+        }
+    }
+
+    /// <summary>Forgets <paramref name="id"/>, for a message that wasn't taken after all.</summary>
+    public void Forget(Guid id)
+    {
+        lock (_lock)
+            _ids.Remove(id);
     }
 }
 

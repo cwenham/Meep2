@@ -25,17 +25,18 @@ namespace Meep2.Modules;
 /// </para>
 /// <para>
 /// Send holds each message until the other daemon acknowledges it, and sends what it holds again after a reconnect, so
-/// each arrives once and in order while both daemons run (Q456). It holds at most <c>window=</c> messages, 256 unless
-/// set; when that's full, Send waits, and its own input fills (Q458). While the other daemon can't be reached, it tries
-/// again after 1 second, then 2, 4 and so on up to 30, for as long as the pipeline runs; a message that expires meanwhile
-/// is dropped and counted (Q459). When the pipeline finishes, Send waits up to <c>drain=</c> (10 seconds unless set) for
+/// each arrives at least once while both daemons run, and the other daemon drops one whose ID it has taken already
+/// (Q456). It sends them in order, though that isn't promised (Q460). It holds at most <c>window=</c> messages, 256
+/// unless set; when that's full, Send waits, and its own input fills (Q458). While the other daemon can't be reached, it
+/// tries again after a random wait of up to 1 second, then up to 2, 4 and so on to 30, for as long as the pipeline runs;
+/// a message that expires meanwhile is dropped and counted (Q459). When the pipeline finishes, Send waits up to <c>drain=</c> (10 seconds unless set) for
 /// what it holds to be acknowledged.
 /// </para>
 /// <para>
 /// A message's ancestors travel as stubs, except those the other daemon's pipeline reads with <c>fam.X</c>, which it
 /// says as the connection opens, or as <c>family=</c> says (Q455). Credentials, verifications and proofs travel whole.
 /// Text and bytes longer than <c>bodies=</c> are cut there, and secret headers left out, as <c>Record</c> does. Its
-/// deadline travels as the time it has left (Q462). Errors are left alone, so they carry on to whatever handles them.
+/// deadline travels as the time it has left, or as <c>deadlines=</c> says (Q462). Errors are left alone, so they carry on to whatever handles them.
 /// </para>
 /// </remarks>
 [Verb("Send", Inflection = "Meep")]
@@ -242,6 +243,13 @@ public sealed record MeepSendParameters
         init => field = value >= TimeSpan.Zero ? value : throw new ArgumentOutOfRangeException(nameof(Drain), "drain= can't be less than zero.");
     } = TimeSpan.FromSeconds(10);
 
+    /// <summary>
+    /// How deadlines cross to the other daemon: <c>left</c>, as the time each had left, which clocks that disagree don't
+    /// change (the default); <c>trip</c>, as that less half the round trip; or <c>utc</c>, as the time each expires, for
+    /// daemons whose clocks agree (Q462).
+    /// </summary>
+    public DeadlineRule Deadlines { get; init; } = DeadlineRule.Left;
+
     /// <summary>Also emits <see cref="MeepConnected"/> as each connection opens and <see cref="MeepDisconnected"/> as it ends.</summary>
     public bool Connections { get; init; }
 
@@ -266,9 +274,6 @@ internal sealed class MeepSender(MeepAddress address, NetworkReach reach, MeepSe
 {
     /// <summary>The most messages in one frame.</summary>
     public const int MostInFrame = 64;
-
-    private static readonly TimeSpan s_firstRetry = TimeSpan.FromSeconds(1);
-    private static readonly TimeSpan s_lastRetry = TimeSpan.FromSeconds(30);
 
     private readonly CancellationTokenSource _stopping = new();
     private readonly Lock _starting = new();
@@ -295,13 +300,13 @@ internal sealed class MeepSender(MeepAddress address, NetworkReach reach, MeepSe
     // Connects, sends, and connects again, until it's stopped.
     private async Task RunAsync(CancellationToken stopping)
     {
-        var delay = s_firstRetry;
+        var backoff = new MeepBackoff();
         while (!stopping.IsCancellationRequested)
         {
             string why;
             try
             {
-                why = await ConnectionAsync(() => delay = s_firstRetry, stopping).ConfigureAwait(false);
+                why = await ConnectionAsync(backoff.Reset, stopping).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (stopping.IsCancellationRequested)
             {
@@ -325,13 +330,12 @@ internal sealed class MeepSender(MeepAddress address, NetworkReach reach, MeepSe
             }
             try
             {
-                await Task.Delay(delay, stopping).ConfigureAwait(false);
+                await Task.Delay(backoff.Next(), stopping).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
                 return;
             }
-            delay = delay * 2 > s_lastRetry ? s_lastRetry : delay * 2;
         }
     }
 
@@ -369,8 +373,10 @@ internal sealed class MeepSender(MeepAddress address, NetworkReach reach, MeepSe
                 throw new IOException("Its first message wasn't a challenge: it may not be a meep:// inbox.");
             await MeepWire.SendLineAsync(socket, await AnswerAsync(theirs, server, binding, trust, stopping).ConfigureAwait(false), stopping).ConfigureAwait(false);
             var ours = trust.Challenge();
+            var asked = context.Time.GetTimestamp();
             await MeepWire.SendLineAsync(socket, new MeepHello(Outbox.Session, ours, MeepWire.Now(context.Time), context.HostId).ToLine(), stopping).ConfigureAwait(false);
             var answer = await MeepWire.ReceiveLineAsync(socket, stopping).ConfigureAwait(false);
+            var trip = context.Time.GetElapsedTime(asked); // with the time it took to sign its answer, which is small
             if (answer is null)
             {
                 trust.ForgetChallenge(ours);
@@ -394,7 +400,7 @@ internal sealed class MeepSender(MeepAddress address, NetworkReach reach, MeepSe
             var offset = TimeSpan.FromMilliseconds(welcome.Clock - MeepWire.Now(context.Time));
             if (parameters.Connections)
                 report(new MeepConnected { Url = address.ToString(), Peer = receiver.Who, ClockOffset = offset });
-            return await ExchangeAsync(socket, welcome, stopping).ConfigureAwait(false);
+            return await ExchangeAsync(socket, welcome, trip, stopping).ConfigureAwait(false);
         }
     }
 
@@ -410,7 +416,8 @@ internal sealed class MeepSender(MeepAddress address, NetworkReach reach, MeepSe
     }
 
     // Sends what the outbox holds as the window allows, and takes acknowledgements, until the connection ends.
-    private async Task<string> ExchangeAsync(WebSocket socket, MeepWelcome welcome, CancellationToken stopping)
+    // trip is the round trip measured as it opened.
+    private async Task<string> ExchangeAsync(WebSocket socket, MeepWelcome welcome, TimeSpan trip, CancellationToken stopping)
     {
         var window = (long)welcome.Window;
         var options = new WriteOptions { Family = parameters.Family, FamNames = welcome.Fam.ToHashSet(StringComparer.Ordinal), Bodies = parameters.Bodies, Clock = context.Time };
@@ -448,7 +455,7 @@ internal sealed class MeepSender(MeepAddress address, NetworkReach reach, MeepSe
             if (batch.Count > 0)
             {
                 var segment = PeerMessages.Write(batch, options);
-                await MeepWire.SendFramesAsync(socket, packer, [new MessagesFrame(0, first, context.Time.GetUtcNow().UtcDateTime, segment)], stopping).ConfigureAwait(false);
+                await MeepWire.SendFramesAsync(socket, packer, [new MessagesFrame(0, first, Sent(trip), segment)], stopping).ConfigureAwait(false);
                 context.CountBytes(received: 0, sent: segment.Length);
                 continue;
             }
@@ -458,6 +465,18 @@ internal sealed class MeepSender(MeepAddress address, NetworkReach reach, MeepSe
                 return closedWith ?? Closed(socket, "");
             }
         }
+    }
+
+    // The clock a frame gives, so the other daemon works out its messages' deadlines as deadlines= asks (Q462).
+    private DateTime? Sent(TimeSpan trip)
+    {
+        var now = context.Time.GetUtcNow().UtcDateTime;
+        return parameters.Deadlines switch
+        {
+            DeadlineRule.Utc => null,
+            DeadlineRule.Trip => now + trip / 2,
+            _ => now,
+        };
     }
 
     // Why a socket closed, from its close status, for a message.
@@ -481,5 +500,44 @@ internal sealed class MeepSender(MeepAddress address, NetworkReach reach, MeepSe
             }
         }
         _stopping.Dispose();
+    }
+}
+
+/// <summary>How a meep:// Send's deadlines cross to the other daemon (Q462).</summary>
+public enum DeadlineRule
+{
+    /// <summary>As the time each message had left as it was sent, starting again on the other daemon's clock, so clocks that disagree don't change it.</summary>
+    Left,
+
+    /// <summary>As the time left, less half the round trip measured as the connection opened.</summary>
+    Trip,
+
+    /// <summary>As the time each expires, read on the other daemon's clock: for daemons whose clocks agree.</summary>
+    Utc,
+}
+
+/// <summary>
+/// How long a meep:// Send waits before it tries again (Q459): a random time up to a limit that doubles from 1 second to
+/// 30 with each try, so senders that lost the same daemon don't all come back to it at once ("full jitter").
+/// </summary>
+internal sealed class MeepBackoff
+{
+    /// <summary>The limit on the first wait.</summary>
+    public static readonly TimeSpan First = TimeSpan.FromSeconds(1);
+
+    /// <summary>The limit the waits grow to.</summary>
+    public static readonly TimeSpan Last = TimeSpan.FromSeconds(30);
+
+    private TimeSpan _limit = First;
+
+    /// <summary>Starts again from the first limit, as a connection opens.</summary>
+    public void Reset() => _limit = First;
+
+    /// <summary>The next wait, and doubles the limit for the one after.</summary>
+    public TimeSpan Next()
+    {
+        var wait = _limit * Random.Shared.NextDouble();
+        _limit = _limit * 2 > Last ? Last : _limit * 2;
+        return wait;
     }
 }
