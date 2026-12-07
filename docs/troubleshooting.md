@@ -2,6 +2,27 @@
 
 Problems people are likely to meet, what causes them, and how to fix them. Started 24 November 2026, with credentials and verification. For what each verb does, see [verbs.md](verbs.md).
 
+## Loading pipelines
+
+### A pipeline won't load: "Tick can reach Extract, but Extract doesn't take it"
+
+Messages of more than one type reach the module, and it only takes some of them, as when an `Interval`'s `Tick` and a file's JSON both feed an `Extract`. Put a `Where` that tests the type above it, and the loader counts only that type as reaching what's under it:
+
+```
+Where msg is JsonMessage
+    Extract "$.name"
+```
+
+`@bypass` on the module also makes the error go away, by letting the types it doesn't take go past it, but it turns the check off for that module, so it hides real mistakes too. Prefer the `Where`. [What gets past a `Where msg is …`](expressions.md#what-gets-past-a-where-msg-is-) says which conditions narrow the types and which can't.
+
+### A warning: "@bypass does nothing here"
+
+The module takes every type that can reach it, usually because a `Where msg is …` above it keeps the others away. Take `@bypass` off, so that if a type the module doesn't take can reach it later, the loader says so.
+
+### A warning: "Where never lets anything through"
+
+The `Where`'s type tests rule out every type that can reach it, as `Where msg is Number` does under an `Interval`, which only emits `Tick`. Check the type's name, and that the `Where` is under the module you meant.
+
 ## Credentials and verification
 
 `Verify` never stops a pipeline when a check fails. It emits a `VerifiedMessage` whose `Failures` give a code and a reason for each thing wrong, and whose `Notes` say what else it found, such as a grant left out. Tap the `Verify` to see them.

@@ -22,4 +22,15 @@ internal static class CheckedComputed
     /// </summary>
     public static bool Drops(this ICheckedComputed computed, Type messageType) =>
         computed.IsFilter && !typeof(ErrorMessage).IsAssignableFrom(messageType) && computed.IsUsedFor(messageType) && !computed.AppliesTo(messageType);
+
+    /// <summary>
+    /// The types a filter lets through from messages of this type, after its tests of msg's type narrow them (Q479):
+    /// <c>Where msg is JsonMessage</c> lets no Tick through. The type comes back as it is when there's nothing to
+    /// narrow: for an expression that isn't a filter's condition, or a message it isn't worked out for or doesn't fit
+    /// (an error it doesn't fit goes past the filter, and anything else is dropped, as <see cref="Drops"/> says).
+    /// </summary>
+    public static IReadOnlyList<Type> LetsThrough(this ICheckedComputed computed, Type messageType) =>
+        computed.IsFilter && computed.IsUsedFor(messageType) && computed.AppliesTo(messageType)
+            ? computed.NarrowedFrom(messageType)
+            : [messageType];
 }

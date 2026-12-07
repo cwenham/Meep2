@@ -16,6 +16,12 @@ internal interface ICheckedComputed
     ExpressionProblem? ProblemWith(Type messageType);
 
     /// <summary>
+    /// The types a message of this type can have when the expression comes out true, from its tests of msg's type:
+    /// none if it never can, or the type itself, or narrower types, as <c>msg is JsonMessage</c> finds (Q479).
+    /// </summary>
+    IReadOnlyList<Type> NarrowedFrom(Type messageType);
+
+    /// <summary>
     /// Which messages the parameter is worked out for: null for all, true for errors only, false for the rest
     /// (<see cref="ForErrorsAttribute"/>).
     /// </summary>

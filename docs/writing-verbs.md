@@ -237,6 +237,8 @@ if (parameters.Condition.AppliesTo(message.GetType()) && parameters.Condition.Ev
 
 Errors the condition doesn't fit still skip the module, as they do any other.
 
+When the module emits its input (`[EmitsInput]`), the loader narrows the types it passes on by the condition's type tests, so the modules under `Where msg is JsonMessage` only count `JsonMessage` as reaching them. That's only right if the module passes on nothing the condition is false for, so don't mark a parameter `[FilterCondition]` unless it does. A passthrough module (`APassthrough<T>`) passes messages on before it sees them, so the loader never narrows what it passes on.
+
 ### Checking values
 
 Check a value in the property's `init` accessor and throw `ArgumentOutOfRangeException`, `ArgumentException`, `FormatException` or `InvalidOperationException`. The loader reports the exception's message on the pipeline line, as a load error:

@@ -49,6 +49,57 @@ public sealed class NumberSource(NumberSourceParameters parameters) : ASource
     }
 }
 
+/// <summary>Emits a Square with sides of 4, then a Circle with a radius of 1, and says so.</summary>
+[Verb("Shapes")]
+[Emits(typeof(Square))]
+[Emits(typeof(Circle))]
+public sealed class ShapeSource : ASource
+{
+    protected override Task RunAsync(ModuleContext context, CancellationToken cancellationToken)
+    {
+        context.Emit(new Square(4));
+        context.Emit(new Circle(1));
+        return Task.CompletedTask;
+    }
+}
+
+/// <summary>Emits a Square and a Circle, saying only that it emits shapes.</summary>
+[Verb("Outlines")]
+[Emits(typeof(Shape))]
+public sealed class OutlineSource : ASource
+{
+    protected override Task RunAsync(ModuleContext context, CancellationToken cancellationToken)
+    {
+        context.Emit(new Square(2));
+        context.Emit(new Circle(2));
+        return Task.CompletedTask;
+    }
+}
+
+/// <summary>Takes only shapes, and passes them on.</summary>
+[Verb("Area")]
+[EmitsInput]
+public sealed class Area : AInflection<Shape>
+{
+    protected override ValueTask HandleAsync(Shape message, ModuleContext context, CancellationToken cancellationToken)
+    {
+        context.Emit(message);
+        return ValueTask.CompletedTask;
+    }
+}
+
+/// <summary>Takes only things with corners, and passes them on.</summary>
+[Verb("Corners")]
+[EmitsInput]
+public sealed class CornerCount : AInflection<IHasCorners>
+{
+    protected override ValueTask HandleAsync(IHasCorners message, ModuleContext context, CancellationToken cancellationToken)
+    {
+        context.Emit((Message)message);
+        return ValueTask.CompletedTask;
+    }
+}
+
 /// <summary>One of two inflections of Echo that take the same messages, for testing how a verb chooses (Q20).</summary>
 [Verb("Echo", Inflection = "Loud")]
 [EmitsInput]
@@ -237,6 +288,12 @@ public sealed class TestRun
             .Add(typeof(KeepScript))
             .AddMessageType(typeof(Word))
             .AddMessageType(typeof(Number))
+            .Add(typeof(ShapeSource))
+            .Add(typeof(OutlineSource))
+            .Add(typeof(Area))
+            .Add(typeof(CornerCount))
+            .AddMessageType(typeof(Shape))
+            .AddMessageType(typeof(IHasCorners))
             .Add<WriteLine, WriteLineParameters>("WriteLine", p => new WriteLine(p, output));
     }
 

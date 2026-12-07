@@ -485,6 +485,7 @@ meep stop 05-github
 | Use a fixed value in several places | `const Limit = 20` at the top |
 | Fall back when a value is missing | `msg?.title ?? 'untitled'` |
 | Test what kind of message it is | `Where msg is Tick` |
+| Keep other kinds of message away from a module | `Where msg is JsonMessage` above it |
 
 And when something goes wrong:
 
@@ -493,6 +494,7 @@ And when something goes wrong:
 | `… has no 'X'. Did you mean 'Y'?` | A misspelt member; names are case-sensitive |
 | `This line is indented, but the line above can't have anything under it.` | The line above isn't a module (a `const`, say), so nothing can be indented under it |
 | `Could not find file` | The path is found from the folder you're in (or the daemon's), not the pipeline's folder |
+| `Tick can reach Extract, but Extract doesn't take it` | Two kinds of message reach the module: put `Where msg is JsonMessage` (or whichever it takes) above it; see [troubleshooting.md](troubleshooting.md#a-pipeline-wont-load-tick-can-reach-extract-but-extract-doesnt-take-it) |
 | `ErrorMessage { … }` printed or saved | An error reached a `WriteLine "{msg}"` or a `Save`: give it `@no-errors` and handle errors with an `@errors` module |
 | A `WriteLine` prints nothing | Its template reads a member the messages don't have, so they skip it: print `{msg}` to see what's arriving, or use `meep stats` |
 | A web request gets a 500, "No module answered" | No `Send` was reached: check the `Where`s on the way, or set `default-reply` |
