@@ -39,7 +39,7 @@ namespace Meep2.Modules;
 [Verb("Record")]
 [ChecksPermission(MeepPermissions.FilesWrite, "each recording it writes, and those keep= and max= delete")]
 [Role(VerbRole.Outlet)]
-public sealed class Record(RecordParameters parameters) : APassthrough<Message>, IDisposable
+public sealed class Record(RecordParameters parameters) : APassthrough<Message>, IDisposable, IDryTarget
 {
     /// <summary>How long a segment stays open before it's written, if it doesn't fill first.</summary>
     public static TimeSpan SegmentAge { get; } = TimeSpan.FromMinutes(1);
@@ -62,14 +62,10 @@ public sealed class Record(RecordParameters parameters) : APassthrough<Message>,
     /// <inheritdoc/>
     protected override ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
     {
-        string path;
-        bool writtenInFull;
-        IReadOnlyList<TextPiece> pieces;
+        MessagePath file;
         try
         {
-            pieces = parameters.Path.Pieces(message);
-            writtenInFull = pieces.WrittenInFull();
-            path = Paths.Resolve(pieces, parameters.Root, parameters.AnyPath);
+            file = FileFor(message);
         }
         catch (EvaluationException exception)
         {
@@ -82,7 +78,8 @@ public sealed class Record(RecordParameters parameters) : APassthrough<Message>,
             return ValueTask.CompletedTask;
         }
 
-        context.DemandFile(MeepPermissions.FilesWrite, message, path, writtenInFull: writtenInFull);
+        file.Demand(MeepPermissions.FilesWrite, message, context);
+        var (path, pieces) = file;
         var now = context.Time.GetUtcNow();
         OpenRecording? open = null;
         try
@@ -152,6 +149,12 @@ public sealed class Record(RecordParameters parameters) : APassthrough<Message>,
         }
         return ValueTask.CompletedTask;
     }
+
+    /// <summary>The recording it would have written to, with <c>root=</c> and <c>~</c> applied, checked as it would be (Q445, Q446).</summary>
+    public DryAction Dry(Message message, ModuleContext context) =>
+        MessagePath.Dry(MeepPermissions.FilesWrite, () => FileFor(message), message, context);
+
+    private MessagePath FileFor(Message message) => MessagePath.For(parameters.Path, message, parameters.Root, parameters.AnyPath);
 
     /// <summary>Writes what's left and closes every recording, each with its closing block.</summary>
     public void Dispose()

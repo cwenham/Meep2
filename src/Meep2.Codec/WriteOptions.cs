@@ -43,7 +43,10 @@ public sealed record WriteOptions
     /// <summary>How much of each message's family has its content written.</summary>
     public FamilyRule Family { get; init; } = FamilyRule.Named;
 
-    /// <summary>The names the pipeline reads with <c>fam.X</c>, whose ancestors keep their content under <see cref="FamilyRule.Named"/>.</summary>
+    /// <summary>
+    /// The names the pipeline reads with <c>fam.X</c>, whose ancestors keep their content under
+    /// <see cref="FamilyRule.Named"/>; with <see cref="ModuleContext.AnyFamName"/>, every ancestor does (Q448).
+    /// </summary>
     public IReadOnlySet<string> FamNames { get; init; } = new HashSet<string>();
 
     /// <summary>The clock the messages' expiry is measured on: the pipeline's.</summary>
@@ -54,7 +57,8 @@ public sealed record WriteOptions
 
     /// <summary>Whether <paramref name="module"/>'s messages keep their content as ancestors.</summary>
     internal bool NamedByFam(ModuleInfo module) =>
-        module.Name is { } name
+        FamNames.Contains(ModuleContext.AnyFamName)
+        || (module.Name is { } name
             ? FamNames.Contains(name)
-            : FamNames.Contains(module.Verb) || (module.Inflection is { } inflection && FamNames.Contains(inflection));
+            : FamNames.Contains(module.Verb) || (module.Inflection is { } inflection && FamNames.Contains(inflection)));
 }

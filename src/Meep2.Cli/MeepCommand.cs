@@ -81,10 +81,12 @@ public static class MeepCommand
           meep keys list                        Show the keys you trust
           meep trust init [--name <name>]        Set up the trust store, ~/.meep/trust, with this machine's own
                                                 authority key, which issues credentials and signs grants
-          meep trust add-authority <name> <type> <key> [--grants]
-          meep trust add-authority <name> <ca.pub> [--grants]
+                                                and recordings
+          meep trust add-authority <name> <type> <key> [--grants] [--recordings]
+          meep trust add-authority <name> <ca.pub> [--grants] [--recordings]
                                                 Trust credentials issued by an SSH certificate authority's key,
-                                                and with --grants, the grants it signs
+                                                with --grants, the grants it signs, and with --recordings,
+                                                its recordings
           meep trust add-root <file.pem> [<name>]
                                                 Trust X.509 certificates that chain to this root or CA
           meep trust revoke <thing> [--key]     Revoke a credential, key, grant ID or certificate, or add a .krl

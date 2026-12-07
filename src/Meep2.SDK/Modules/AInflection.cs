@@ -16,6 +16,10 @@ public abstract class AInflection : AModule
 
     internal virtual bool IsPassthrough => false;
 
+    // The module's class, whose attributes say what it requires of each message: a dry run's stub's is the class of
+    // the module it stands in for, so the same gate stands before it (Q445).
+    internal virtual Type ModuleType => GetType();
+
     internal abstract bool Accepts(Message message);
 
     internal abstract ValueTask Handle(Message message, ModuleContext context, CancellationToken cancellationToken);

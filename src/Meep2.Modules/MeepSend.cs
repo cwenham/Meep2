@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using System.Net.WebSockets;
 using System.Security.Cryptography.X509Certificates;
 using Meep2.Codec;
@@ -43,7 +44,7 @@ namespace Meep2.Modules;
 [Role(VerbRole.Outlet)]
 [Emits(typeof(MeepConnected), When = nameof(MeepSendParameters.Connections))]
 [Emits(typeof(MeepDisconnected), When = nameof(MeepSendParameters.Connections))]
-public sealed class MeepSend(MeepSendParameters parameters) : APassthrough<Message>, IAsyncDisposable, ISendsTo, IChosenByParameters<MeepSendParameters>
+public sealed class MeepSend(MeepSendParameters parameters) : APassthrough<Message>, IAsyncDisposable, ISendsTo, IChosenByParameters<MeepSendParameters>, IDryTarget
 {
     private readonly ConcurrentDictionary<string, MeepSender> _senders = new(StringComparer.Ordinal);
 
@@ -83,17 +84,12 @@ public sealed class MeepSend(MeepSendParameters parameters) : APassthrough<Messa
             context.EmitError(exception.Message, exception);
             return;
         }
-        if (!MeepAddress.TryParse(written.Text, out var address, out var why) || address.Host is not { } host)
+        if (!TryAddress(written, out var address, out var why))
         {
-            context.EmitError($"Send.Meep {why ?? $"needs a host to send to, not {written.Text}"}");
+            context.EmitError(why);
             return;
         }
-        var reach = context.DemandEndpoint(MeepPermissions.NetworkSend, message, host, address.PortOrDefault, writtenInFull: written.HostWrittenInFull);
-        if (parameters.Credential is { } credential && parameters.Identity is { } identity)
-        {
-            context.DemandFile(MeepPermissions.FilesRead, message, HomeFolder.Expand(credential), writtenInFull: true);
-            context.DemandFile(MeepPermissions.FilesRead, message, HomeFolder.Expand(identity), writtenInFull: true);
-        }
+        var reach = Demand(address, written, message, context);
         var sender = _senders.GetOrAdd($"{address.Signed} {reach}", _ => new MeepSender(address, reach, parameters, context, report =>
         {
             // Once the pipeline is stopping, there's no flush to come, and nothing to tell.
@@ -106,6 +102,37 @@ public sealed class MeepSend(MeepSendParameters parameters) : APassthrough<Messa
         context.Keep(message);
         await sender.Outbox.AddAsync(message, cancellationToken).ConfigureAwait(false);
         sender.Start();
+    }
+
+    /// <summary>The address it would have sent to, checked as it would be, with its credential's files (Q445, Q446).</summary>
+    public DryAction Dry(Message message, ModuleContext context)
+    {
+        var written = MessageAddress.For(parameters.Url, message);
+        if (!TryAddress(written, out var address, out var why))
+            return new DryAction(written.Text) { Refused = why };
+        return DryAction.Demanding(address.ToString(), () => Demand(address, written, message, context));
+    }
+
+    // The meep:// address worked out for a message, if it can send there; if not, why, as an error says it.
+    private static bool TryAddress(MessageAddress written, [NotNullWhen(true)] out MeepAddress? address, [NotNullWhen(false)] out string? why)
+    {
+        if (MeepAddress.TryParse(written.Text, out address, out why) && address.Host is not null)
+            return true;
+        why = $"Send.Meep {why ?? $"needs a host to send to, not {written.Text}"}";
+        return false;
+    }
+
+    // Checks the message may send there, and read the credential and identity it proves who it is with, if it's given
+    // them; and says which addresses it may reach.
+    private NetworkReach Demand(MeepAddress address, MessageAddress written, Message message, ModuleContext context)
+    {
+        var reach = context.DemandEndpoint(MeepPermissions.NetworkSend, message, address.Host!, address.PortOrDefault, writtenInFull: written.HostWrittenInFull);
+        if (parameters.Credential is { } credential && parameters.Identity is { } identity)
+        {
+            context.DemandFile(MeepPermissions.FilesRead, message, HomeFolder.Expand(credential), writtenInFull: true);
+            context.DemandFile(MeepPermissions.FilesRead, message, HomeFolder.Expand(identity), writtenInFull: true);
+        }
+        return reach;
     }
 
     /// <summary>When the pipeline finishes, waits up to <c>drain=</c> for what's held to be acknowledged.</summary>

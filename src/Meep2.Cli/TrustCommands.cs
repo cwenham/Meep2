@@ -17,7 +17,7 @@ namespace Meep2.Cli;
 internal static class TrustCommands
 {
     public const string AddAuthorityUsage =
-        "Trust an authority as: meep trust add-authority <name> ssh-ed25519 AAAA…, or meep trust add-authority <name> <ca.pub>. Add --grants if its grants count too.";
+        "Trust an authority as: meep trust add-authority <name> ssh-ed25519 AAAA…, or meep trust add-authority <name> <ca.pub>. Add --grants if its grants count too, and --recordings if its recordings do.";
 
     public const string AddRootUsage = "Trust a root or CA certificate as: meep trust add-root <file.pem> [<name>].";
 
@@ -74,11 +74,15 @@ internal static class TrustCommands
         return 0;
     }
 
-    // meep trust add-authority <name> <type> <key> | <name> <file.pub> [--grants]
+    // meep trust add-authority <name> <type> <key> | <name> <file.pub> [--grants] [--recordings]: trusts a key to issue
+    // credentials, and to sign grants and recordings if asked (Q443). A key trusted already is trusted for what's asked
+    // that it isn't yet.
     public static async Task<int> AddAuthorityAsync(string[] words, PluginOptions options, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
+        string[] flags = ["--grants", "--recordings"];
         var grants = words.Contains("--grants");
-        words = [.. words.Where(word => word != "--grants")];
+        var recordings = words.Contains("--recordings");
+        words = [.. words.Where(word => !flags.Contains(word))];
         PublicKey key;
         try
         {
@@ -101,20 +105,39 @@ internal static class TrustCommands
         var folder = TrustFolder.In(options.Home);
         if (await LoadAsync(folder, error).ConfigureAwait(false) is not { } store)
             return 1;
+        List<string> namespaces = [TrustStore.CredentialNamespace];
+        if (grants)
+            namespaces.Add(TrustStore.GrantNamespace);
+        if (recordings)
+            namespaces.Add(TrustStore.RecordingNamespace);
         if (store.Authorities.FirstOrDefault(key.SameKeyAs) is { } already)
         {
-            await output.WriteLineAsync($"You trust {key.Fingerprint} already, as the authority {already.Name}.").ConfigureAwait(false);
+            var added = folder.AlsoTrustFor(already, namespaces);
+            await output.WriteLineAsync(added.Count == 0
+                ? $"You trust {key.Fingerprint} already, as the authority {already.Name}."
+                : $"You trust {key.Fingerprint} already, as the authority {already.Name}. Now {Signed(added)} can be verified too.").ConfigureAwait(false);
             return 0;
         }
         if (store.Authority(key.Name) is not null)
             return await FailAsync(error, $"There's an authority called {key.Name} already, with another key. Give this one another name.", 2).ConfigureAwait(false);
 
-        string[] namespaces = grants ? [TrustStore.CredentialNamespace, TrustStore.GrantNamespace] : [TrustStore.CredentialNamespace];
         folder.AddAuthority(key.Name, key, namespaces);
-        await output.WriteLineAsync(grants
-            ? $"Credentials issued by {key.Name}'s {key.Type} key {key.Fingerprint}, and grants it signs, can be verified now."
-            : $"Credentials issued by {key.Name}'s {key.Type} key {key.Fingerprint} can be verified now.").ConfigureAwait(false);
+        var also = namespaces.Count > 1 ? $", and {Signed(namespaces[1..])}," : "";
+        await output.WriteLineAsync($"Credentials issued by {key.Name}'s {key.Type} key {key.Fingerprint}{also} can be verified now.").ConfigureAwait(false);
         return 0;
+
+        // What a key signs in these namespaces, in words, as in "grants and recordings it signs".
+        static string Signed(IReadOnlyList<string> namespaces)
+        {
+            var things = namespaces.Select(ns => ns switch
+            {
+                TrustStore.CredentialNamespace => "credentials",
+                TrustStore.GrantNamespace => "grants",
+                TrustStore.RecordingNamespace => "recordings",
+                _ => ns,
+            }).ToList();
+            return (things.Count == 1 ? things[0] : $"{string.Join(", ", things[..^1])} and {things[^1]}") + " it signs";
+        }
     }
 
     // meep trust add-root <file> [<name>]: a CA certificate, written to roots/ as PEM.

@@ -300,11 +300,19 @@ Recordings are signed with this machine's authority key, `~/.meep/trust/authorit
 
 ### A replay says a recording "was signed by a key this machine doesn't trust to sign recordings"
 
-The recording replays as untrusted input, so a challenge or TLS handshake it recorded isn't believed, and `Verify` checks its dates against today. To trust another daemon's recordings, add its authority's public key to `~/.meep/trust/authorities` with `namespaces="meep-recording"`. A store set up with `meep trust init` before 5 December 2026 doesn't trust its own key for recordings either: add `meep-recording` to the namespaces on its line.
+The recording replays as untrusted input, so a challenge or TLS handshake it recorded isn't believed, and `Verify` checks its dates against today. To trust another daemon's recordings, copy its `~/.meep/trust/authority.key.pub` here and run `meep trust add-authority <name> <its authority.key.pub> --recordings`; for a key trusted already, that adds recordings to what it's trusted for. A store set up with `meep trust init` before 5 December 2026 doesn't trust its own key for recordings either: `meep trust add-authority <its name> ~/.meep/trust/authority.key.pub --recordings` puts that right.
 
 ### A replay says a segment "doesn't match its signature" or "isn't signed, though its header says the recording is"
 
 The file was changed after it was signed, or a block was put in from another recording. Everything before that point is replayed; nothing after it is.
+
+### A dry run says a module "would have been refused"
+
+What the line says after the target is why: usually a permission the message doesn't hold for it, as the run that isn't dry would find. Messages a replay brings in are untrusted, so a path or address they choose, as `Save "tick-{msg.Count}.txt"` does, needs the module's `@trust` to list the replayed module, or a signed recording from a daemon trusted for recordings. A Save or Record "refused" without a permission named refused the path itself: it's outside `root=`, or the message tried to steer it.
+
+### Loading says a template "reads fam by a value, so it could read any of a message's ancestors"
+
+A template that reads `fam[msg.Kind]`, or loops over `fam`, could read any ancestor, so Record and meep:// keep every ancestor whole, as `family=full` does. Recordings are bigger for it. Name the ancestors in full, as `fam.Weather`, and only those are kept.
 
 ### `meep run --replay` says a recorded module "matches no module of …"
 

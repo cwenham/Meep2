@@ -25,6 +25,7 @@ public sealed class ModuleRegistration
         EmitsInput = moduleType.IsDefined(typeof(EmitsInputAttribute), inherit: false);
         Untrusted = moduleType.IsDefined(typeof(UntrustedAttribute), inherit: false);
         BringsFamily = moduleType.IsDefined(typeof(BringsFamilyAttribute), inherit: false);
+        Lossless = moduleType.IsDefined(typeof(LosslessAttribute), inherit: false);
         WhyNot = FindWhyNot(moduleType, parametersType);
         ChosenForEachMessage = WhyNot is not null && moduleType.IsDefined(typeof(ChosenForEachMessageAttribute), inherit: false);
         MostAtOnce = FindMostAtOnce(moduleType, parametersType);
@@ -127,6 +128,9 @@ public sealed class ModuleRegistration
 
     /// <summary>Whether its messages arrive with ancestors from another pipeline, which <c>fam.X</c> may name (<see cref="BringsFamilyAttribute"/>).</summary>
     public bool BringsFamily { get; }
+
+    /// <summary>Whether the modules below it never drop its messages (<see cref="LosslessAttribute"/>, Q447).</summary>
+    public bool Lossless { get; }
 
     /// <summary>
     /// Whether it only passes on the messages it receives, as they are, making none of its own: a passthrough, or a

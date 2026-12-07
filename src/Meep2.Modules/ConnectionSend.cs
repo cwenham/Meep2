@@ -10,7 +10,7 @@ namespace Meep2.Modules;
 /// how it checks its address and makes its connection.
 /// </summary>
 /// <typeparam name="TParameters">The inflection's parameters.</typeparam>
-public abstract class ConnectionSend<TParameters> : APassthrough<Message>, IAsyncDisposable, ISendsTo
+public abstract class ConnectionSend<TParameters> : APassthrough<Message>, IAsyncDisposable, ISendsTo, IDryTarget
     where TParameters : SendConnectionParameters
 {
     private protected ConnectionSend(TParameters parameters)
@@ -61,17 +61,40 @@ public abstract class ConnectionSend<TParameters> : APassthrough<Message>, IAsyn
             context.EmitError(exception.Message, exception);
             return;
         }
-        if (ClientFor(address, message, context) is not { } client)
+        if (WhyNot(address) is { } why)
+        {
+            context.EmitError(why);
             return;
+        }
+        var reach = DemandReach(address, message, context);
+        var client = Join(address, reach, message, context);
         await Connections.SendAsync(client, message, text, End, Parameters, context, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>The address it would have sent to, checked as it would be, with its credential's files (Q445, Q446).</summary>
+    public DryAction Dry(Message message, ModuleContext context)
+    {
+        var address = MessageAddress.For(Parameters.Url, message);
+        if (WhyNot(address) is { } why)
+            return new DryAction(address.Text) { Refused = why };
+        return DryAction.Demanding(address.Text, () =>
+        {
+            DemandReach(address, message, context);
+            Proves(Parameters, message, context);
+        });
+    }
+
+    /// <summary>Why this inflection doesn't take the address, as an error says it, or null if it does.</summary>
+    private protected abstract string? WhyNot(MessageAddress address);
+
     /// <summary>
-    /// The connection to send through, joined if this module hasn't used it before; or null, having emitted an error
-    /// saying why, if the address isn't one this inflection takes. It checks that <paramref name="message"/> may send
-    /// there (<c>meep.network.send</c>), throwing <see cref="SDK.Security.PermissionDeniedException"/> if not.
+    /// Checks that <paramref name="message"/> may send to an address this inflection takes (<c>meep.network.send</c>),
+    /// throwing <see cref="SDK.Security.PermissionDeniedException"/> if not, and says which addresses it may reach.
     /// </summary>
-    private protected abstract SharedClient? ClientFor(MessageAddress address, Message message, ModuleContext context);
+    private protected abstract NetworkReach DemandReach(MessageAddress address, Message message, ModuleContext context);
+
+    /// <summary>The connection to send through to an address checked already, joined if this module hasn't used it before.</summary>
+    private protected abstract SharedClient Join(MessageAddress address, NetworkReach reach, Message message, ModuleContext context);
 
     /// <summary>What ends each message written, or null for the connection's own way.</summary>
     private protected virtual string? End => null;

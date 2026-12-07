@@ -19,6 +19,23 @@ internal sealed record MessageAddress(string Text, bool HostWrittenInFull)
         var pieces = address.Pieces(message);
         return new(pieces.Joined(), pieces.HostWrittenInFull());
     }
+
+    /// <summary>
+    /// What a dry run says of a module that would have sent to, or fetched from, a web address (Q445, Q446): the address
+    /// worked out for the message, and whether it would have been refused, and why.
+    /// </summary>
+    /// <param name="label">The verb and inflection, for its refusal of an address that isn't on the web, as in "Send.HTTP".</param>
+    /// <param name="address">The address parameter.</param>
+    /// <param name="message">The message.</param>
+    /// <param name="context">The module's context.</param>
+    /// <exception cref="EvaluationException">It couldn't be worked out for this message.</exception>
+    public static DryAction DryWeb(string label, Computed<string> address, Message message, ModuleContext context)
+    {
+        var worked = For(address, message);
+        if (!Addresses.IsWeb(worked.Text, out var uri))
+            return new DryAction(worked.Text) { Refused = $"{label} needs an http or https address, not {worked.Text}" };
+        return DryAction.Demanding(worked.Text, () => CheckedAddress.Check(uri!, worked.HostWrittenInFull, message, context));
+    }
 }
 
 /// <summary>

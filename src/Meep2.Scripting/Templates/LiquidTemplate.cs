@@ -49,11 +49,17 @@ public sealed class LiquidTemplate : Template
     /// <summary>The partials it renders, by the names <see cref="LiquidLibrary"/> holds them by.</summary>
     public IReadOnlyList<string> Partials { get; }
 
+    /// <summary>
+    /// The ancestors it reads with <c>fam</c>, so the pipeline counts them among its <c>fam.X</c> names (record-replay.md,
+    /// Q448). Its partials' are theirs.
+    /// </summary>
+    public FamReads Fam { get; init; } = FamReads.None;
+
     internal IFluidTemplate Parsed { get; }
 
     /// <summary>The same template, parsed once, with another time limit, for a module whose <c>timeout=</c> says.</summary>
     public LiquidTemplate WithTimeout(TimeSpan timeout) =>
-        timeout == Timeout ? this : new LiquidTemplate(_library, Source, Parsed, Partials, MediaType, timeout);
+        timeout == Timeout ? this : new LiquidTemplate(_library, Source, Parsed, Partials, MediaType, timeout) { Fam = Fam };
 
     /// <inheritdoc/>
     /// <exception cref="ScriptException">It failed, ran for longer than its time limit, or made more than it may.</exception>

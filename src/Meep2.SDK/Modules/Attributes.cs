@@ -112,6 +112,15 @@ public sealed class UntrustedAttribute : Attribute;
 public sealed class BringsFamilyAttribute : Attribute;
 
 /// <summary>
+/// Marks a source whose messages the modules below it never drop, as <c>Replay</c>'s: their buffers hold what comes
+/// when they're full, rather than dropping the oldest, and each module above them waits for room before it takes
+/// another message (record-replay.md, Q447). A replay that lost messages wouldn't be a faithful one. A module fed by
+/// such a source and a live one too holds everything that comes, from either.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class LosslessAttribute : Attribute;
+
+/// <summary>
 /// Marks the parameter written straight after the verb, without a name: the URL in <c>Fetch "https://…"</c>.
 /// A parameters record can have at most one.
 /// </summary>

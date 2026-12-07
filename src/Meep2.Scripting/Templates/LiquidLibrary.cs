@@ -81,12 +81,13 @@ public sealed partial class LiquidLibrary : ITemplateFileProvider, ITemplateCach
             var (line, why) = Where(error);
             throw new ScriptException(ScriptFailure.Syntax, $"{source.Where(line)}: {why}", source, line);
         }
-        var partials = new Partials();
+        var reads = new Reads();
         foreach (var statement in ((FluidTemplate)parsed).Statements)
-            partials.Visit(statement);
-        if (partials.ByValue)
+            reads.Visit(statement);
+        if (reads.PartialByValue)
             throw new ScriptException(ScriptFailure.Syntax, $"{source.Name} renders a partial named by a value; name each in full, as {{% render \"header\" %}}, so it can be found when the pipeline loads.", source);
-        var template = new LiquidTemplate(this, source, parsed, [.. partials.Names.Distinct(StringComparer.Ordinal)], mediaType);
+        var fam = new FamReads([.. reads.Fam.Distinct(StringComparer.Ordinal)], reads.FamByValue);
+        var template = new LiquidTemplate(this, source, parsed, [.. reads.Partials.Distinct(StringComparer.Ordinal)], mediaType) { Fam = fam };
         if (name is not null)
             _templates[name] = template;
         return template;
@@ -132,28 +133,56 @@ public sealed partial class LiquidLibrary : ITemplateFileProvider, ITemplateCach
     [GeneratedRegex(@"\s*at \((?<line>\d+):(?<column>\d+)\)")]
     private static partial Regex PlaceRegex();
 
-    // The partials a template renders or includes, and whether it names any by a value.
-    private sealed class Partials : AstVisitor
+    // What a template reads that the pipeline must know of before it runs: the partials it renders or includes, and
+    // the ancestors it reads with fam, each by name or by a value.
+    private sealed class Reads : AstVisitor
     {
         private static readonly TemplateContext s_reading = new();
 
-        public List<string> Names { get; } = [];
+        public List<string> Partials { get; } = [];
 
-        public bool ByValue { get; private set; }
+        public bool PartialByValue { get; private set; }
+
+        public List<string> Fam { get; } = [];
+
+        public bool FamByValue { get; private set; }
 
         protected override Statement VisitRenderStatement(RenderStatement renderStatement)
         {
-            Names.Add(PartialName(renderStatement.Path));
+            Partials.Add(PartialName(renderStatement.Path));
             return base.VisitRenderStatement(renderStatement);
         }
 
         protected override Statement VisitIncludeStatement(IncludeStatement includeStatement)
         {
             if (includeStatement.Path is LiteralExpression { Value: StringValue path })
-                Names.Add(PartialName(path.ToStringValue(s_reading)));
+                Partials.Add(PartialName(path.ToStringValue(s_reading)));
             else
-                ByValue = true;
+                PartialByValue = true;
             return base.VisitIncludeStatement(includeStatement);
+        }
+
+        // fam.Weather and fam["Weather"] name an ancestor; fam[msg.Kind], or fam on its own, as in {% for a in fam %},
+        // could read any.
+        protected override Expression VisitMemberExpression(MemberExpression memberExpression)
+        {
+            var segments = memberExpression.Segments;
+            if (segments.Count > 0 && segments[0] is IdentifierSegment { Identifier: "fam" })
+            {
+                switch (segments.Count > 1 ? segments[1] : null)
+                {
+                    case IdentifierSegment { Identifier: var name }:
+                        Fam.Add(name);
+                        break;
+                    case IndexerSegment { Expression: LiteralExpression { Value: StringValue name } }:
+                        Fam.Add(name.ToStringValue(s_reading));
+                        break;
+                    default:
+                        FamByValue = true;
+                        break;
+                }
+            }
+            return base.VisitMemberExpression(memberExpression);
         }
     }
 }

@@ -15,6 +15,12 @@ public sealed record NodeOptions
     public int? BufferSize { get; init; }
 
     /// <summary>
+    /// Whether its buffer never drops: when full, it holds what comes, and the modules above it wait for room before
+    /// they take another message. For the modules below a replay (<see cref="SDK.Modules.LosslessAttribute"/>, Q447).
+    /// </summary>
+    public bool Lossless { get; init; }
+
+    /// <summary>
     /// Lets messages the module can't handle skip it and carry on downstream, instead of stopping there.
     /// Meeplang's <c>@bypass</c>.
     /// </summary>

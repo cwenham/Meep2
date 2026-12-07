@@ -152,6 +152,32 @@ public class TrustCommandTests
     }
 
     [Test]
+    public async Task Add_authority_trusts_a_key_for_recordings_and_adds_what_a_key_trusted_already_lacks()
+    {
+        using var home = new TemporaryFolder();
+        using var daemon = SshKeyPair.CreateEd25519("daemon");
+        using var other = SshKeyPair.CreateEd25519("other");
+        string[] daemonKey = [.. daemon.Public.Text.Split(' ')];
+
+        var recordings = await Cli(home.Path, ["trust", "add-authority", "cranberry", .. other.Public.Text.Split(' '), "--recordings"]);
+        var plain = await Cli(home.Path, ["trust", "add-authority", "strawberry", .. daemonKey]);
+        var both = await Cli(home.Path, ["trust", "add-authority", "strawberry", .. daemonKey, "--grants", "--recordings"]);
+        var again = await Cli(home.Path, ["trust", "add-authority", "strawberry", .. daemonKey, "--recordings"]);
+
+        await Assert.That(recordings.Output).StartsWith($"Credentials issued by cranberry's ssh-ed25519 key {other.Public.Fingerprint}, and recordings it signs, can be verified now.");
+        await Assert.That(plain.Output).DoesNotContain("it signs");
+        await Assert.That(both.Code).IsEqualTo(0);
+        await Assert.That(both.Output).Contains("already, as the authority strawberry. Now grants and recordings it signs can be verified too.");
+        await Assert.That(again.Output).StartsWith($"You trust {daemon.Public.Fingerprint} already, as the authority strawberry.");
+        await Assert.That(again.Output).DoesNotContain("Now");
+
+        var store = TrustStore.Load(TrustFolder.In(home.Path));
+        await Assert.That(store.Authority("cranberry")!.Namespaces!).IsEquivalentTo([TrustStore.CredentialNamespace, TrustStore.RecordingNamespace]);
+        await Assert.That(store.Authority("strawberry")!.Namespaces!).IsEquivalentTo([TrustStore.CredentialNamespace, TrustStore.GrantNamespace, TrustStore.RecordingNamespace]);
+        await Assert.That(store.RecordingAuthority(daemon.Public)?.Name).IsEqualTo("strawberry");
+    }
+
+    [Test]
     public async Task Add_root_trusts_a_CA_certificate_and_refuses_one_that_isnt()
     {
         using var home = new TemporaryFolder();
