@@ -634,7 +634,21 @@ internal sealed class LineParser(SourceFile source, bool isInclude = false)
                 continue;
             }
             while (i < text.Length && !char.IsWhiteSpace(text[i]))
+            {
+                // A quoted value straight after '=', as in holds="a b", runs to its closing quote, spaces and all.
+                if (text[i] is '"' or '\'' && i > wordStart && text[i - 1] == '=')
+                {
+                    var end = text.IndexOf(text[i], i + 1);
+                    if (end < 0)
+                    {
+                        _diagnostics.Error($"This string isn't closed with a {text[i]}.", new SourceSpan(lineNumber, i + 1, text.Length - i, _diagnostics.SpanFile));
+                        i = text.Length;
+                        break;
+                    }
+                    i = end;
+                }
                 i++;
+            }
             words.Add(new DirectiveWord(text[wordStart..i], new SourceSpan(lineNumber, wordStart + 1, i - wordStart, _diagnostics.SpanFile), false));
         }
         return words;
