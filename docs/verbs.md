@@ -1,6 +1,6 @@
 # Verbs and inflections
 
-The verbs Meeplang has so far, as of 5 December 2026, from the `[Verb]` attributes in `src/Meep2.Modules`, and the security verbs `Verify`, `Parse`, `Authorise` and `Revoke`, which the runtime provides itself (`src/Meep2.Runtime/Verifying`), since only the runtime may make a verification, and the others work with the trust store beside it. A verb with more than one inflection has a class for each. The runtime picks one by the message's type or by the parameters (usually the address's scheme), and `Verb.Inflection` names one directly, as in `Fetch.HTTP`.
+The verbs Meeplang has so far, as of 7 December 2026, from the `[Verb]` attributes in `src/Meep2.Modules`, and the security verbs `Verify`, `Parse`, `Authorise` and `Revoke`, which the runtime provides itself (`src/Meep2.Runtime/Verifying`), since only the runtime may make a verification, and the others work with the trust store beside it. A verb with more than one inflection has a class for each. The runtime picks one by the message's type or by the parameters (usually the address's scheme), and `Verb.Inflection` names one directly, as in `Fetch.HTTP`.
 
 Parameters are written in kebab case (`max-size`, `save-every`). The positional parameter, written straight after the verb without a name, is shown in the Positional column.
 
@@ -10,6 +10,7 @@ Parameters are written in kebab case (`max-size`, `save-every`). The positional 
 |---|---|---|---|
 | Interval | — | Source | source |
 | Read | — | Source | source |
+| Watch | — | Source | source |
 | Listen | HTTP, Meep, TCP, WebSocket | Source | inlet (declared) |
 | Replay | — | Source | inlet (declared) |
 | Fetch | HTTP, File | Inflection | step |
@@ -35,7 +36,7 @@ Parameters are written in kebab case (`max-size`, `save-every`). The positional 
 | Record | — | Passthrough | outlet (declared) |
 | Send | Reply, Broadcast, HTTP, Meep, TCP, WebSocket | Passthrough | outlet (declared) |
 
-26 verbs, 42 inflections in all, counting `Authorise` and `Authorize` once.
+27 verbs, 43 inflections in all, counting `Authorise` and `Authorize` once.
 
 Verbs that touch the machine need Meep's own permissions, which every pipeline you run holds unless it starts with less: see [Meep's own permissions](#meeps-own-permissions).
 
@@ -56,6 +57,23 @@ Reads a text file once and emits it as `FileText`.
 - Positional: `path`
 - Example: `Read "~/notes.txt"`
 - Needs: `meep.files.read` for the file, held by the pipeline. Without it, Read emits a `PermissionDenied` and stops.
+
+### Watch
+Watches files, and emits a `FileEvent` when one is created, changed or deleted, and with `existing=true`, one for each file there when it starts. See [watch.md](Design/Chat/watch.md) for the design.
+
+- Positional: `path`: a file, a folder (every file under it), or a pattern written as a file scope is (see [Scopes](#meeps-own-permissions)): `*` for any run of characters in a name, `?` for any one, and a part that is only `**` for any number of folders.
+- Parameters: `existing` (`false`), `settle` (`1s`), `max-wait` (`30s`), `poll`, `hidden` (`false`), `limit` (`100000`)
+- Example: `Watch "~/.claude/projects/**/*.jsonl" existing=true`
+- Emits: `FileEvent` (`Path`, `Event`, `Size`, `Modified`, `Relative`, `Name`), where `Event` is `Found`, `Created`, `Changed` or `Deleted`. `Relative` is the path from the folder watched, `Name` the file's name. A deleted file's `Size` and `Modified` are as last seen. Times are in UTC.
+- Needs: `meep.files.read` for the folder it watches (the pattern's start, up to its first wildcard), held by the pipeline, or it emits a `PermissionDenied` and stops; and for each file, by its real path, or the file is left out without a word. So `#holds` can keep a Watch out of a folder inside the one it watches, and a link can't lead it elsewhere.
+- A file is looked at once it has been quiet for `settle=`, and its size and time of last change compared with what was seen before, so a burst of writes is one `Changed`, and an event that changed nothing is nothing. A file written to all the time is looked at once `max-wait=` has passed since its first event.
+- A rename or a move is a `Deleted` for the old path and a `Created` for the new. A folder moved in reports each file in it as `Created`; one moved away, each as `Deleted`. Folders themselves aren't reported.
+- When the system says events were lost, and every `poll=` if set, every file is looked at again; only what changed is reported. Use `poll=` on file systems that don't send events, such as some network shares.
+- Files and folders whose names start with `.` are left out below the folder watched, unless `hidden=true`. A path written without wildcards, or a folder named before the first wildcard, is watched whatever its name. Links to folders aren't followed.
+- The folder watched must be there when it starts, or it emits an error and stops. A single file named without wildcards needn't be there yet, but its folder must.
+- `limit=` is how many files it watches at once. Past it, it says so once, as an error, and watches no more until some are deleted.
+- What it emits isn't text from outside, as `Read`'s isn't, but file names in a folder others write to are theirs to choose: write `@trust=none` on such a Watch.
+- Nothing is saved: a pipeline started again knows nothing of what changed while it was stopped, so use `existing=true` to look at everything again, and compare with what you made last time, as by a file's `Size`.
 
 ### Listen
 Receives messages from the network: HTTP, TCP and WebSocket each with a lease so `Send` can reply, and Meep from another daemon's `Send`. Chosen by the address's scheme. HTTP, TCP and WebSocket can be reconfigured while running.
@@ -416,7 +434,7 @@ What Meep does on the machine is gated by permissions Meep defines itself, under
 
 | Permission | Needed by | Scope matched against |
 |---|---|---|
-| `meep.files.read` | Read, Fetch.File, Replay, Learn and Classify with `file=` | the file's real path |
+| `meep.files.read` | Read, Watch, Fetch.File, Replay, Learn and Classify with `file=` | the file's real path |
 | `meep.files.write` | Save, Record, Learn when it saves, Forget | the file's real path |
 | `meep.network.listen` | every Listen (a Meep Listen only on a port of its own) | its host and port, as written |
 | `meep.network.send` | Fetch.HTTP, and Send.HTTP, Meep, TCP and WebSocket (not a reply, nor a broadcast to a Listen's clients) | the host and port it sends to, and each redirect's |
@@ -470,7 +488,7 @@ Listen "http://127.0.0.1:8081/inbox/" @trust="meep.files.write:~/inbox/**"
         Send text="Saved."
 ```
 
-- **What brings in text from outside:** each `Listen`, `Fetch.HTTP`, the replies of `Send.HTTP`, `Send.WebSocket` and `Send.TCP`, and a `Run` whose script may fetch: its `holds=`, or a named script's, lists `meep.network.send`. Not `Read` or `Fetch.File`, whose files are on your machine, nor a script that can't fetch, whose results are made from its message: write `@trust=none` on a `Read` of a folder others write to. Their errors are narrowed too, since an error can quote what came in. `meep lsp` says which verbs do it when you hover over one, and a plugin's verb declares it with `[Untrusted]`.
+- **What brings in text from outside:** each `Listen`, `Fetch.HTTP`, the replies of `Send.HTTP`, `Send.WebSocket` and `Send.TCP`, and a `Run` whose script may fetch: its `holds=`, or a named script's, lists `meep.network.send`. Not `Read`, `Watch` or `Fetch.File`, whose files are on your machine, nor a script that can't fetch, whose results are made from its message: write `@trust=none` on a `Read` of a folder others write to. Their errors are narrowed too, since an error can quote what came in. `meep lsp` says which verbs do it when you hover over one, and a plugin's verb declares it with `[Untrusted]`.
 - **Answering needs no permission,** so a `Listen` whose requests are only answered, by `Send` under it, needs no `@trust`, and neither does one whose requests go through `Verify` to a credential that holds what's needed.
 - **A redirect** to the same host and port needs nothing more, and an upgrade from `http://` to `https://` on the same host, from port 80 to 443, is the same target, checked for its new port as the first address was. One anywhere else was chosen by what came back, so it's checked as the message's own choice would be.
 - **It narrows every permission,** Meep's own and those people define. A credential verified above the module, before the text came in, doesn't vouch for what's made from the text.

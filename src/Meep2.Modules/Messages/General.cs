@@ -22,6 +22,45 @@ public sealed record TextMessage(string Text) : Message, IHasText;
 public sealed record FileText(string Path, string Text) : Message, IHasText, IHasPath;
 
 /// <summary>
+/// What <see cref="Watch"/> emits for a file it watches: one it found when it started, or one created, changed or
+/// deleted since (watch.md, Q469).
+/// </summary>
+/// <param name="Path">The file's full path.</param>
+/// <param name="Event"><c>Found</c>, <c>Created</c>, <c>Changed</c> or <c>Deleted</c>.</param>
+/// <param name="Size">Its size in bytes; for a deleted file, the size it had when last seen.</param>
+/// <param name="Modified">When it last changed, in UTC; for a deleted file, as last seen.</param>
+public sealed record FileEvent(string Path, string Event, long Size, DateTimeOffset Modified) : Message, IHasPath
+{
+    /// <summary>Its path from the folder Watch watches, with <c>/</c> between folders, as in <c>notes/today.md</c>.</summary>
+    public required string Relative { get; init; }
+
+    /// <summary>Its name, without the folders, as in <c>today.md</c>.</summary>
+    public string Name => System.IO.Path.GetFileName(Path);
+
+    /// <summary>Whether it was found when Watch started, rather than changed since.</summary>
+    public bool IsFound => Event == FileEvents.Found;
+
+    /// <summary>Whether it's gone.</summary>
+    public bool IsDeleted => Event == FileEvents.Deleted;
+}
+
+/// <summary>The events a <see cref="FileEvent"/> can be.</summary>
+public static class FileEvents
+{
+    /// <summary>There when Watch started, with <c>existing=true</c>.</summary>
+    public const string Found = "Found";
+
+    /// <summary>New since Watch started, or new again after it was deleted, or moved or renamed in.</summary>
+    public const string Created = "Created";
+
+    /// <summary>Its size or time of last change are different.</summary>
+    public const string Changed = "Changed";
+
+    /// <summary>Gone, or moved or renamed away.</summary>
+    public const string Deleted = "Deleted";
+}
+
+/// <summary>
 /// What Classify emits: the class a message most likely belongs to, and how likely. Its parent is the message that
 /// was classified, so <c>fam</c> reaches it. When the tree hasn't learned enough to classify it, <see cref="Class"/>
 /// is null and <see cref="Score"/> is 0 (Q144).

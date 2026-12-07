@@ -366,6 +366,7 @@ public class GraphTests
             ["Save"] = VerbRole.Outlet,
             ["Send"] = VerbRole.Outlet,
             ["Tap"] = VerbRole.Tap,
+            ["Watch"] = VerbRole.Source,
             ["Where"] = VerbRole.Filter,
             ["WriteLine"] = VerbRole.Outlet,
             ["Zip"] = VerbRole.Step,
