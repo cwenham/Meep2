@@ -126,7 +126,7 @@ internal static class MeepTransportCost
         return elapsed;
     }
 
-    private static Pipeline Load(ModuleRegistry registry, PipelineOptions options, string text)
+    internal static Pipeline Load(ModuleRegistry registry, PipelineOptions options, string text)
     {
         var result = new PipelineLoader(registry).Load(MeeplangParser.Parse(new SourceFile("bench.meep", text)), options);
         return result.Pipeline ?? throw new InvalidOperationException(string.Join("\n", result.Diagnostics));
@@ -185,7 +185,7 @@ internal static class MeepTransportCost
         public required int Count { get; init; }
     }
 
-    private sealed class Counted(Counter counter) : AInflection<Message>
+    internal sealed class Counted(Counter counter) : AInflection<Message>
     {
         protected override ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
         {

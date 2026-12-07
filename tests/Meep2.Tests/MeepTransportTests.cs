@@ -123,6 +123,16 @@ public sealed class MeepTransportTests
     }
 
     [Test]
+    public async Task A_welcome_says_how_long_the_receiver_held_the_handshake()
+    {
+        var welcome = new MeepWelcome(7, 256, ["Camera"], 1_000, "far", Held: 1_250);
+        await Assert.That(MeepWelcome.Read(welcome.ToLine())!.Held).IsEqualTo(1_250)
+            .Because("the sender takes it off the round trip, which a slow receiver checking and signing would otherwise swell");
+        await Assert.That(MeepWelcome.Read("MEEP-WELCOME 1 {\"through\":0,\"window\":256,\"held\":-5}")!.Held).IsEqualTo(0);
+        await Assert.That(MeepWelcome.Read("MEEP-WELCOME 1 {\"through\":0,\"window\":256}")!.Held).IsEqualTo(0);
+    }
+
+    [Test]
     public async Task A_message_of_a_type_not_loaded_here_goes_on_as_the_type_it_was()
     {
         var limits = CodecLimits.Default;
@@ -469,7 +479,7 @@ public sealed class MeepTransportTests
 
         await Assert.That(code).IsEqualTo(1);
         await Assert.That(failed.ToString()).Contains("On far.local, the trust store, failed: ssh: connect to host far.local port 22: Connection refused");
-        await Assert.That(failed.ToString()).Contains("ssh far.local PATH=\"$HOME/.local/bin:$PATH\" meep trust init");
+        await Assert.That(failed.ToString()).Contains("ssh far.local 'PATH=\"$HOME/.local/bin:$PATH\" meep trust init'");
     }
 
     [Test]
@@ -477,8 +487,17 @@ public sealed class MeepTransportTests
     {
         var ssh = new Meep2.Cli.SshMeep("pi@blackberry.local");
         await Assert.That(ssh.Host).IsEqualTo("blackberry.local");
-        await Assert.That(ssh.Manual(["trust", "add-authority", "my mac", "ssh-ed25519", "AAAA+/=", "it's"]))
-            .IsEqualTo("ssh pi@blackberry.local PATH=\"$HOME/.local/bin:$PATH\" meep trust add-authority 'my mac' ssh-ed25519 AAAA+/= 'it'\\''s'");
+        var manual = ssh.Manual(["trust", "add-authority", "my mac", "ssh-ed25519", "AAAA+/=", "it's"]);
+        await Assert.That(manual).StartsWith("ssh pi@blackberry.local ");
+
+        // What a shell here hands ssh: the destination, then the other machine's command untouched by this shell.
+        var start = new System.Diagnostics.ProcessStartInfo("/bin/sh") { RedirectStandardOutput = true };
+        start.ArgumentList.Add("-c");
+        start.ArgumentList.Add("printf '%s\\n' " + manual["ssh ".Length..]);
+        using var shell = System.Diagnostics.Process.Start(start)!;
+        await Assert.That(await shell.StandardOutput.ReadToEndAsync()).IsEqualTo(
+            "pi@blackberry.local\n" +
+            "PATH=\"$HOME/.local/bin:$PATH\" meep trust add-authority 'my mac' ssh-ed25519 AAAA+/= 'it'\\''s'\n");
     }
 
     private static async Task<string> TrustListAsync(DaemonLab lab)

@@ -382,7 +382,7 @@ Built on the recommendations, 5 December 2026, on the branch `claude/meep-transp
 
 **Measured** on this Mac (16 cores, `dotnet run -c Release -- meep`): about 31 bytes a message on the wire for a small Tick with a stub parent; packing about 115,000 messages a second, reading 210,000; Send to Listen over loopback about 110,000 a second, each acknowledged, with the 256 window or a 4,096 one. The `gates` benchmark matches main, built the same day, within run-to-run noise (two runs each).
 
-**Worth trying on the Pis** once they're reachable: the end-to-end rate on cranberry (Pi Zero 2 W) to strawberry (Pi 4) over Wi-Fi, where the 256 window may matter; the self-signed certificate's start-up time on cranberry (1.5 s on this Mac, where macOS's keychain makes it slow); reconnecting through a Wi-Fi drop; and a Pi's clock being wrong just after it boots (Q462). Not on blackberry, whose power supply under-volts.
+**Worth trying on the Pis** once they're reachable: the end-to-end rate on cranberry (Pi Zero 2 W) to strawberry (Pi 4) over Wi-Fi, where the 256 window may matter; the self-signed certificate's start-up time on cranberry (1.5 s on this Mac, where macOS's keychain makes it slow); reconnecting through a Wi-Fi drop; and a Pi's clock being wrong just after it boots (Q462). Not on blackberry, whose power supply under-volts. See "On strawberry and cranberry" below.
 
 ## After your answers
 
@@ -416,6 +416,40 @@ The third. The second is right for a pipeline fed by one Listen alone, and wrong
 
 Built 7 December: `lossless=true` on a meep:// Listen. A source's parameters can now ask for what `[Lossless]` gives always, through `ILosslessParameters`, and the loader treats such a source as it does Replay. A test sends 200 messages through a module with a buffer of 2: all arrive with `lossless=true`, and some are dropped without it.
 
+## On strawberry and cranberry
+
+7 December 2026, with main at d690e27 and the fixes below. strawberry (Pi 4) is on Ethernet, cranberry (Pi Zero 2 W) and this Mac on Wi-Fi. Neither Pi throttled. The test build ran from `~/meep-bench/mt` on each Pi, with a home of its own there, so the installed daemons and their trust stores were left alone.
+
+**`meep peer add` over real SSH** set up the Mac with each Pi: six steps each, all done. A second run changed nothing, and an unknown host stopped at step 3 with SSH's reason and the manual command. strawberry and cranberry were set up with each other by hand, through `meep trust authority` and `add-authority`.
+
+**Rates,** with `meep-between`, a mode of the benchmark that runs a Listen on one machine and a Send on another, with the trust stores `peer add` made. Each run is timed until the last message is acknowledged.
+
+| From → to | messages a second, warm | loopback on the receiver |
+|---|---|---|
+| Mac → strawberry | 33,000–35,500 | 24,600 |
+| cranberry → strawberry | 9,900–10,400 | |
+| strawberry → cranberry | 6,000–7,800 | 10,700 |
+| Mac → cranberry | 4,800–6,500 | |
+
+- **The Pis' CPUs set the rate, not the network.** strawberry takes more from the Mac than its own loopback carries, since there it runs both ends. cranberry sends at about its loopback rate.
+- **`window=4096` changed nothing:** the Listen's own window (256) is what a sender gets.
+- **The first connection to a Pi that had just started took 5.5–6.9 s,** as the JIT compiled the handshake. Later ones took about 0.5 s, most of it this Mac starting the sender.
+- **Every message arrived exactly once** in the runs above: 750,007 on strawberry and 300,002 on cranberry, as sent.
+
+**Through trouble,** with the Mac sending 300,000 to strawberry:
+
+- **The listener paused for 15 s** (`kill -STOP`), as a stalled network would leave it. The send finished 15 s late, and all 300,000 arrived exactly once.
+- **The listener killed (`kill -9`) and started again 3 s later.** The Send reconnected through its backoff. Nothing was lost: the listener marked each message's number in a memory-mapped file, which a killed process keeps. 34 arrived twice, those in flight at the kill, since a new process doesn't remember what the old one took. That's the at-least-once delivery Q456 chose.
+- **Not tried:** a real Wi-Fi drop on cranberry, and a clock that's wrong after boot. Both need `sudo` on cranberry, which asks for a password.
+
+**Starting up on cranberry,** `meep run` until the port is open: a `tcp://` Listen 7.4 s, an `http://` one 8.8 s, a `meep://` one 11.3 s. The certificate is ECDSA, which is quick to make, so the extra 2.5 s is TLS and Kestrel being compiled on first use. The JIT does that on these Pis, since .NET 11's ReadyToRun code needs LSE, which they lack.
+
+**Found and fixed:**
+
+- **A Listen on a slow machine said the sender's clock was behind.** cranberry's own loopback reported its clock as 1 second behind itself. The Listen read the hello's clock only after checking the sender's answer, which takes over a second on a Pi Zero that has just started, while the hello waited in the socket. It now compares with the time the answer arrived, which the hello follows at once.
+- **The same wait made `deadlines=trip` take too much off.** The round trip the Send measured included the receiver's checking and signing. The welcome now says how long the receiver held the handshake (`held`), and the Send takes that off.
+- **The manual command `meep peer add` prints wasn't quoted.** Pasted into a shell here, `$HOME` and `$PATH` would have been this machine's. The command for the other machine is now quoted whole, and a test runs it through `sh` to check.
+
 ## Later
 
 - **Ancestors once per connection,** referred to by ID after that, if a benchmark shows the encoding time matters (it's about 10 µs a message now, by the recording benchmark).
@@ -423,3 +457,4 @@ Built 7 December: `lossless=true` on a meep:// Listen. A source's parameters can
 - **Outcomes for duplicates** (Q457): once the store keeps each message's `Handled` outcome, an inbox that gets a message again sends back a `DuplicateMessage` whose parent is that outcome, so the sender learns both that it was a duplicate and how the original went. It's a step toward distributed transactions. The inbox's remembered IDs then come from the store, not memory.
 - **A queue on disk** for Send, from the state store.
 - **Trained Zstandard dictionaries** for the first frames on a connection (Q413's to-do item).
+- **`Listen "tcp://:7391"` is refused,** where `meep://:7391` takes the same form for any network. TCP needs `0.0.0.0` written.

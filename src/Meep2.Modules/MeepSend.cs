@@ -376,7 +376,7 @@ internal sealed class MeepSender(MeepAddress address, NetworkReach reach, MeepSe
             var asked = context.Time.GetTimestamp();
             await MeepWire.SendLineAsync(socket, new MeepHello(Outbox.Session, ours, MeepWire.Now(context.Time), context.HostId).ToLine(), stopping).ConfigureAwait(false);
             var answer = await MeepWire.ReceiveLineAsync(socket, stopping).ConfigureAwait(false);
-            var trip = context.Time.GetElapsedTime(asked); // with the time it took to sign its answer, which is small
+            var asking = context.Time.GetElapsedTime(asked); // with the time it took to check ours and sign its own
             if (answer is null)
             {
                 trust.ForgetChallenge(ours);
@@ -397,6 +397,7 @@ internal sealed class MeepSender(MeepAddress address, NetworkReach reach, MeepSe
             _lastProblem = null;
             Outbox.Acknowledge(welcome.Through);
             Outbox.Rewind();
+            var trip = asking - TimeSpan.FromMilliseconds(Math.Min(welcome.Held, (long)asking.TotalMilliseconds));
             var offset = TimeSpan.FromMilliseconds(welcome.Clock - MeepWire.Now(context.Time));
             if (parameters.Connections)
                 report(new MeepConnected { Url = address.ToString(), Peer = receiver.Who, ClockOffset = offset });

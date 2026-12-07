@@ -225,6 +225,11 @@ internal sealed class MeepInboxConnection(WebSocket socket, string inbox, string
         var nonce = trust.Challenge();
         await MeepWire.SendLineAsync(socket, ConnectionChallenge.ChallengeLine(nonce), cancellationToken).ConfigureAwait(false);
         var answer = await MeepWire.ReceiveLineAsync(socket, cancellationToken).ConfigureAwait(false);
+        // The sender sends its hello straight after its answer, so this is when the hello's clock was read, give or
+        // take the same trip. The hello itself is read only after the answer is checked, which takes over a second on
+        // a small machine that has just started.
+        var answered = context.Time.GetTimestamp();
+        var answeredAt = MeepWire.Now(context.Time);
         if (answer is null)
         {
             trust.ForgetChallenge(nonce);
@@ -249,16 +254,17 @@ internal sealed class MeepInboxConnection(WebSocket socket, string inbox, string
             context.Notice($"couldn't prove who this daemon is to {sender.Who}: {exception.Message}");
             return await RefuseAsync($"this daemon can't prove who it is: {exception.Message}").ConfigureAwait(false);
         }
+        var held = (long)context.Time.GetElapsedTime(answered).TotalMilliseconds;
         await MeepWire.SendLineAsync(socket, ours, cancellationToken).ConfigureAwait(false);
 
         using var session = await sessions.JoinAsync(hello.Session, cancellationToken).ConfigureAwait(false);
         if (session is null)
             return await RefuseAsync($"this inbox is following {MeepSessions.Limit} senders already").ConfigureAwait(false);
         var clock = context.Time;
-        var offset = TimeSpan.FromMilliseconds(hello.Clock - MeepWire.Now(clock));
+        var offset = TimeSpan.FromMilliseconds(hello.Clock - answeredAt);
         if (hello.Clock != 0 && offset.Duration() > TimeSpan.FromSeconds(1))
             context.Notice($"{sender.Who}'s clock is {Describe(offset)} this one's. Deadlines don't depend on it, but its messages' times will look {(offset > TimeSpan.Zero ? "late" : "early")}.");
-        var welcome = new MeepWelcome(session.Through, parameters.Window, [.. context.FamNames.Order(StringComparer.Ordinal)], MeepWire.Now(clock), context.HostId);
+        var welcome = new MeepWelcome(session.Through, parameters.Window, [.. context.FamNames.Order(StringComparer.Ordinal)], MeepWire.Now(clock), context.HostId, held);
         await MeepWire.SendLineAsync(socket, welcome.ToLine(), cancellationToken).ConfigureAwait(false);
 
         var build = new BuildOptions { Clock = clock, Root = proof, ToEmit = true, Vouched = sender.Vouches };

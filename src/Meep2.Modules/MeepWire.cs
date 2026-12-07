@@ -48,7 +48,11 @@ internal sealed record MeepHello(Guid Session, string Nonce, long Clock, string?
 /// <param name="Fam">The names its pipeline reads with <c>fam.X</c>.</param>
 /// <param name="Clock">The receiver's clock, in Unix milliseconds.</param>
 /// <param name="Daemon">The receiving daemon's ID, if it has one.</param>
-internal sealed record MeepWelcome(long Through, int Window, IReadOnlyList<string> Fam, long Clock, string? Daemon)
+/// <param name="Held">
+/// Milliseconds from the sender's answer arriving to the receiver sending its own: how long it took checking one and
+/// signing the other, which the sender takes off the round trip it measured.
+/// </param>
+internal sealed record MeepWelcome(long Through, int Window, IReadOnlyList<string> Fam, long Clock, string? Daemon, long Held)
 {
     public const string Word = "MEEP-WELCOME";
 
@@ -59,6 +63,7 @@ internal sealed record MeepWelcome(long Through, int Window, IReadOnlyList<strin
         ["fam"] = Fam,
         ["clock"] = Clock,
         ["daemon"] = Daemon,
+        ["held"] = Held,
     })}";
 
     public static MeepWelcome? Read(string line)
@@ -69,7 +74,8 @@ internal sealed record MeepWelcome(long Through, int Window, IReadOnlyList<strin
             ? names.EnumerateArray().Where(n => n.ValueKind == JsonValueKind.String).Select(n => n.GetString()!).Take(1024).ToList()
             : [];
         var window = (int)Math.Clamp(MeepWire.Number(json, "window"), 1, 1 << 20);
-        return new MeepWelcome(Math.Max(0, MeepWire.Number(json, "through")), window, fam, MeepWire.Number(json, "clock"), MeepWire.Text(json, "daemon"));
+        return new MeepWelcome(Math.Max(0, MeepWire.Number(json, "through")), window, fam, MeepWire.Number(json, "clock"), MeepWire.Text(json, "daemon"),
+            Math.Max(0, MeepWire.Number(json, "held")));
     }
 }
 
