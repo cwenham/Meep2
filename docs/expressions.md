@@ -343,6 +343,27 @@ The second works because the right of `or` is only reached when the left is fals
 
 When the type tests on the left settle an `and` or an `or` for a message type, the right isn't needed for it, so it needn't fit that type: `Where msg is Number or msg.Count > 1` passes every `Number`, though a `Number` has no `Count`, and `msg is Tick and msg.Count > 1` is false for every other type. The right is still checked against the type it's narrowed to, so a mistake in it is reported at load.
 
+#### What gets past a `Where msg is …`
+
+The loader works out which message types can reach each module, and refuses a pipeline where one reaches a module that doesn't take it ("Tick can reach Extract, but Extract doesn't take it"). A `Where`'s type tests narrow what it counts as reaching the modules under it, so a `Where msg is …` above a module keeps the other types away from it:
+
+```
++ Interval 1m
++ Read "people.json"
+      Extract "$.people[*]"
+Where msg is JsonMessage
+    Extract "$.name"
+```
+
+Only `JsonMessage` reaches the second `Extract`, so the `Tick` isn't a problem. The narrowing goes as far as the loader can be sure of, and no further:
+
+- `msg is T` keeps the types that are a `T`, drops the ones that can't be, and turns a type `T` is made from into `T`: `Where msg is Square` lets only `Square` through from a module that emits `Shape`s, and only `Tick` from one that doesn't say what it emits. Two classes that aren't made from one another can't both be, nor can a sealed type and an interface it doesn't have. But a `Shape` might have an interface that `Shape` itself doesn't, so `msg is IHasCorners` leaves it a `Shape`.
+- `msg is not T` drops `T` and the types made from it. It can't turn a type into a narrower one, so `msg is not Circle` leaves a `Shape` a `Shape`.
+- `and`, `or`, `not` and brackets combine them: `msg is Square or msg is Circle` lets both through, and `msg is Shape and msg is not Circle` lets through shapes other than circles.
+- Anything else, such as `msg.Count > 2`, can't rule a type out on its own, so the type still counts as reaching what's under it: `msg is Shape or msg.Count > 0` still lets a `Tick` through.
+
+A type test applies to errors too: `Where msg is JsonMessage` drops an error, and `Where msg is ErrorMessage` lets only errors through. An error still goes past a condition that doesn't fit it, such as `msg.Count > 2`. When a `Where`'s type tests rule out every type that can reach it, the loader warns that it never lets anything through. Once a `Where` makes [`@bypass`](#types-checked-at-load-or-when-a-message-arrives) on a module under it unneeded, the loader warns about that too, since it would hide a type that reaches the module by mistake later.
+
 ## When an expression is worked out
 
 An expression that doesn't read `msg` or `fam` is worked out once, when the pipeline loads: `"https://api.github.com/repos/{Repo}"`, `1h + 30m`, `Limit + 1`. A mistake in it, such as dividing by zero or a number that doesn't fit the parameter, is reported at load.
@@ -360,6 +381,8 @@ Fetch "https://example.com/{msg.Name}"
 ```
 
 passes every message that has no `Name` straight to the modules under the `Fetch`.
+
+`@bypass` on a module does the same for message types the module doesn't take at all: they go past it instead of being refused at load. It turns that check off for the module, so it hides mistakes too; a [`Where msg is …`](#what-gets-past-a-where-msg-is-) above the module is usually better, since it keeps the other types away and leaves the check on.
 
 **A filter's condition is the exception**: `Where` drops the messages its condition doesn't fit, as it drops those the condition is false for, so it only lets through what passes it. `Where msg.minutesAway < 30` drops a `Tick`, which has no `minutesAway`, and the loader warns that it will ("Where drops every Tick, since Tick has no 'minutesAway'."), saying how to choose: start the condition with `msg is Tick or …` to let them through, or `msg is Departure and …` to drop them without the warning. Errors are the one thing a filter doesn't drop: like any message, an error goes past a module that doesn't fit it, to whatever handles it.
 

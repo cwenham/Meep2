@@ -99,6 +99,9 @@ internal sealed class CompiledComputed<T>(ExpressionSyntax syntax, CompileScope 
         return compiled.Function is null ? new ExpressionProblem(compiled.Problem!, compiled.ProblemSpan) : null;
     }
 
+    public IReadOnlyList<Type> NarrowedFrom(Type messageType) =>
+        new TypeTests(scope.MessageType).Narrow(syntax, messageType, whenTrue: true);
+
     public override string ToString() => text;
 
     private Compiled For(Type messageType)

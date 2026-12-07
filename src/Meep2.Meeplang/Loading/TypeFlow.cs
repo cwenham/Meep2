@@ -49,9 +49,13 @@ internal sealed class TypeFlow(IReadOnlyList<LoadNode> ordered, Diagnostics diag
             // Q20: every type that can reach a module needs an inflection that takes it, unless @bypass lets it past.
             // Otherwise each one would become an error (Q54).
             if (!errorsOnly && !node.Options.Bypass)
-                ReportNotTaken(node, arriving.Except(taken));
+                ReportNotTaken(node, arriving.Except(taken).ToList(), taken);
+            if (!errorsOnly && node.Options.Bypass && !unknown && arriving.Count > 0 && taken.Count == arriving.Count)
+                WarnOfNeedlessBypass(node);
             ReportUnchosen(node, taken);
             CheckExpressions(node, taken, unknown);
+            if (!unknown && node.Outputs.Count == 0)
+                WarnOfNothingThrough(node, taken);
         }
     }
 
@@ -83,8 +87,10 @@ internal sealed class TypeFlow(IReadOnlyList<LoadNode> ordered, Diagnostics diag
             foreach (var candidate in Routed(taking, type))
             {
                 node.Outputs.UnionWith(Declared(candidate));
-                if (candidate.Registration.EmitsInput || candidate.Registration.IsPassthrough)
-                    node.Outputs.Add(type); // passed on
+                if (candidate.Registration.IsPassthrough)
+                    node.Outputs.Add(type); // passed on before the module sees it
+                else if (candidate.Registration.EmitsInput)
+                    node.Outputs.UnionWith(Filtered(candidate, type)); // passed on, if a filter lets it through
             }
         }
         return node.Outputs.Count != before;
@@ -105,6 +111,40 @@ internal sealed class TypeFlow(IReadOnlyList<LoadNode> ordered, Diagnostics diag
                 node.Syntax.VerbSpan);
         }
     }
+
+    // Q480: @bypass on a module that takes every type that can reach it does nothing, and would hide a type that
+    // reaches it by mistake later. Usually a filter above it has made it unneeded.
+    private void WarnOfNeedlessBypass(LoadNode node)
+    {
+        var verb = node.Syntax.Verb;
+        var span = node.Syntax.Modifiers.FirstOrDefault(m => m.Name == "bypass")?.Span ?? node.Syntax.VerbSpan;
+        diagnostics.Warning(
+            $"{verb} takes every type that can reach it, so @bypass does nothing here. Take it off, so that a type {verb} doesn't take is reported if one can reach it later.",
+            span);
+    }
+
+    // Q481: a filter whose tests of msg's type rule out every type that can reach it lets nothing through, as when
+    // Where msg is Number sits under an Interval. Types its condition doesn't fit are warned of already (Q362).
+    private void WarnOfNothingThrough(LoadNode node, List<Type> taken)
+    {
+        foreach (var condition in node.Candidates.SelectMany(c => c.Parameters.Computed).Where(c => c.IsFilter).Distinct())
+        {
+            var ruledOut = taken.Where(t => condition.IsUsedFor(t) && condition.AppliesTo(t) && condition.NarrowedFrom(t).Count == 0).ToList();
+            if (ruledOut.Count == 0)
+                continue;
+            var names = string.Join(" or ", ruledOut.Select(Friendly));
+            var only = ruledOut.Count < taken.Count ? "" : ruledOut.Count == 1 ? ", the only type that can reach it" : ", the only types that can reach it";
+            diagnostics.Warning(
+                $"{node.Syntax.Verb} never lets anything through: {condition.Text} can't be true for {names}{only}.",
+                node.Syntax.VerbSpan);
+        }
+    }
+
+    // The types a module passes on from messages of this type, once its filter's tests of msg's type have narrowed
+    // them (Q479): under Where msg is JsonMessage, a Tick is no longer one of them.
+    private static IEnumerable<Type> Filtered(Candidate candidate, Type type) =>
+        candidate.Parameters.Computed.Aggregate<ICheckedComputed, IEnumerable<Type>>(
+            [type], (types, computed) => types.SelectMany(computed.LetsThrough).Distinct());
 
     private static IEnumerable<Type> Declared(Candidate candidate)
     {
@@ -163,13 +203,16 @@ internal sealed class TypeFlow(IReadOnlyList<LoadNode> ordered, Diagnostics diag
         diagnostics.Error($"{verb} takes {input}, but only {reaching} can reach it, so it would never receive anything.", node.Syntax.VerbSpan);
     }
 
-    private void ReportNotTaken(LoadNode node, IEnumerable<Type> untaken)
+    // Q485: the fix suggested first is a Where that keeps the type out, since it narrows what reaches the module
+    // (Q479) and leaves the check on, where @bypass turns it off.
+    private void ReportNotTaken(LoadNode node, List<Type> untaken, List<Type> taken)
     {
         var verb = node.Syntax.Verb;
         foreach (var type in untaken)
         {
+            var where = taken.Count == 1 ? $"Where msg is {Friendly(taken[0])}" : $"Where msg is not {Friendly(type)}";
             diagnostics.Error(
-                $"{Friendly(type)} can reach {verb}, but {verb} doesn't take it. Add @bypass to let it go past, or filter it out before {verb}.",
+                $"{Friendly(type)} can reach {verb}, but {verb} doesn't take it. Put {where} above {verb} to keep it out, or add @bypass to let it go past.",
                 node.Syntax.VerbSpan);
         }
     }

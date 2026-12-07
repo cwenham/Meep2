@@ -42,6 +42,7 @@ The plan for a store of module state, saved and shared between daemons, is in `C
 
 ## Meeplang
 
+- **A type and an interface at once, in type flow (Q484 in `Chat/where-narrowing.md`).** Type flow carries one type per message, so it can't say "a `Shape` that's also an `IHasCorners`". A module that declares it emits an unsealed type is refused under one that takes an interface, even under `Where msg is IHasCorners`, though some of its messages would be taken. Come back to it if a real verb meets it, perhaps by letting type flow carry an intersection of types. Raised 7 December 2026.
 - **Enums (Q469 in `Chat/watch.md`).** Meeplang has no enums, so a value with a fixed set of choices is text: `Watch`'s `FileEvent.Event` is `Found`, `Created`, `Changed` or `Deleted`. A typo such as `Where msg.Event == "Delted"` passes the loader and is never true. With enums, the loader could refuse a value that isn't one of the choices, and the language server could offer them. To work out: how an enum's values are written in an expression (bare, as `Deleted`, or qualified, as `FileEvent.Deleted`), how one is shown in templates and saved, and whether options such as `mode=Overwrite` share the mechanism. Asked for 7 December 2026.
 
 ## Watch

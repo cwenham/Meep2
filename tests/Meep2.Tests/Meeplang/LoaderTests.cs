@@ -240,7 +240,7 @@ public class LoaderTests
     [Arguments("Interval 1s\n    Fetch.HTTPGet \"https://example.com\"", "(2,5): error: Fetch has no inflection called HTTPGet.")]
     [Arguments("Interval 1s\n    Fetch.Fiel \"~/x.json\"", "(2,5): error: Fetch has no inflection called Fiel. Did you mean 'File'?")]
     [Arguments("Interval 1s\n    Fetch.HTTP '~/x.json'", "(2,16): error: None of Fetch's inflections can do this: HTTP needs an http or https address, not ~/x.json.")]
-    [Arguments("+ Read 'x.json'\n+ Interval 1s\nExtract \"$.x\"", "(3,1): error: Tick can reach Extract, but Extract doesn't take it. Add @bypass to let it go past, or filter it out before Extract.")]
+    [Arguments("+ Read 'x.json'\n+ Interval 1s\nExtract \"$.x\"", "(3,1): error: Tick can reach Extract, but Extract doesn't take it. Put Where msg is FileText above Extract to keep it out, or add @bypass to let it go past.")]
     [Arguments("Interval 1s\n    Echo", "(2,5): error: Echo can't choose between Loud and Quiet for Tick. Name one, as in Echo.Loud.")]
     [Arguments("Interval 1s @accept-expired", "(1,13): error: Interval is a source, so @accept-expired doesn't apply to it.")]
     [Arguments("defaults\n    expires = 0s\nInterval 1s", "(2,15): error: Expiry needs a duration longer than zero, as in expires = 5s, or none.")]

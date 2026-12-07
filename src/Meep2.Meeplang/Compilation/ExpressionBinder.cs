@@ -506,29 +506,9 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
     };
 
     // Whether a condition is true or false for every message of this type, from its tests of msg's type alone, or
-    // null if that can't be told. A test is settled true when the type is the one tested or made from it, and false
-    // only for a sealed type that isn't, since a type made from an unsealed one might be the one tested.
-    private bool? Settled(ExpressionSyntax condition)
-    {
-        if (messageType is null)
-            return null;
-        switch (condition)
-        {
-            case IsSyntax { Operand: NameSyntax { Name: "msg" } } test when scope.MessageType(test.TypeName) is { } tested:
-                bool? result = tested.IsAssignableFrom(messageType) ? true : messageType.IsSealed ? false : null;
-                return result is { } value ? value != test.Negated : null;
-            case UnarySyntax { Operator: "not" } not:
-                return !Settled(not.Operand);
-            case BinarySyntax { Operator: "and" } both:
-                var (a, b) = (Settled(both.Left), Settled(both.Right));
-                return a == false || b == false ? false : a == true && b == true ? true : null;
-            case BinarySyntax { Operator: "or" } either:
-                var (c, d) = (Settled(either.Left), Settled(either.Right));
-                return c == true || d == true ? true : c == false && d == false ? false : null;
-            default:
-                return null;
-        }
-    }
+    // null if that can't be told. The loader narrows types the same way (Q479).
+    private bool? Settled(ExpressionSyntax condition) =>
+        messageType is null ? null : new TypeTests(scope.MessageType).Settled(condition, messageType);
 
     private static Type? Narrower(Type? a, Type? b) =>
         a is null ? b : b is null ? a : a.IsAssignableFrom(b) ? b : a;
