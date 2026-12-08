@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
+using Meep2.Codec.State;
 using Meep2.Daemon.Subscriptions;
 using Meep2.Meeplang.Compilation;
 using Meep2.Meeplang.Editing;
@@ -11,6 +12,7 @@ using Meep2.Plugins;
 using Meep2.Runtime;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
+using Meep2.SDK.Security;
 
 namespace Meep2.Daemon;
 
@@ -46,6 +48,8 @@ internal sealed class DaemonApi(MeepDaemon daemon)
             ("GET", ["pipelines", var name, "modules", var module, "tap"]) => Allowed(request, Capabilities.Observe, () => Tap(daemon.Find(name), module, request.Query)),
             ("POST", ["pipelines", var name, "modules", var module, "inject"]) => Allowed(request, Capabilities.Inject, () => Inject(daemon.Find(name), module, request)),
             ("GET", ["pipelines", var name, "source"]) => Allowed(request, Capabilities.Observe, () => Source(name)),
+            ("GET", ["pipelines", var name, "state"]) => await StateAllowedAsync(request, MeepPermissions.StateRead, name, () => StateAsync(name, request)).ConfigureAwait(false),
+            ("DELETE", ["pipelines", var name, "state"]) => await StateAllowedAsync(request, MeepPermissions.StateWrite, name, () => ClearStateAsync(name, request)).ConfigureAwait(false),
             ("POST", ["pipelines", var name, "reload"]) => await AllowedAsync(request, Capabilities.Control, () => ReloadAsync(name, request)).ConfigureAwait(false),
             ("POST", ["pipelines", var name, "edits"]) => await AllowedAsync(request, Capabilities.Control, () => EditAsync(daemon.Find(name), request)).ConfigureAwait(false),
             _ => throw new DaemonException(404, $"The daemon has nothing at {request.Method} /{string.Join('/', request.Parts.Select(Uri.EscapeDataString))}."),
@@ -115,6 +119,66 @@ internal sealed class DaemonApi(MeepDaemon daemon)
     {
         DaemonAccess.Require(request.Capabilities, need);
         return await handler().ConfigureAwait(false);
+    }
+
+    // A route on one pipeline's state: the daemon's own user may use it; a client needs the permission for the
+    // pipeline, as in meep.state.read:greenhouse, rather than a meep.daemon.* one.
+    private async Task<ApiReply> StateAllowedAsync(ApiRequest request, string permission, string name, Func<Task<Answer>> handler)
+    {
+        if (request.Access.Client is { } client && daemon.Access.Gate.WhyNot(client, $"{permission}:{name}") is { } why)
+            throw new DaemonException(403, $"That needs {permission} for {name}. {why}");
+        return await handler().ConfigureAwait(false);
+    }
+
+    // GET /pipelines/<name>/state: what its state folder holds, written first if it's running. ?entries=true lists entries.
+    private async Task<Answer> StateAsync(string name, ApiRequest request)
+    {
+        var running = daemon.Hosted.FirstOrDefault(h => h.Name == name && h.Ended is null)?.Pipeline;
+        if (running is not null)
+            await running.FlushStateAsync().ConfigureAwait(false);
+        var folder = daemon.StateFolderOf(name);
+        if (running is null && !Directory.Exists(folder))
+            throw new DaemonException(404, $"There's no saved state for a pipeline called {name}.");
+        var entries = request.Query.GetValueOrDefault("entries") is "true" or "1";
+        return Answer.Json(200, StateReports.Read(folder, name, running is not null, entries), DaemonJson.Default.StateDetail);
+    }
+
+    // DELETE /pipelines/<name>/state: forgets its state, or ?module=<number or verb>'s. One running is stopped, cleared
+    // and started again (Q506).
+    private async Task<Answer> ClearStateAsync(string name, ApiRequest request)
+    {
+        var module = request.Query.GetValueOrDefault("module");
+        var folder = daemon.StateFolderOf(name);
+        var hosted = daemon.Hosted.FirstOrDefault(h => h.Name == name && h.Ended is null);
+        if (hosted is null)
+            return Answer.Json(200, new StateCleared(name, Clear(folder, module, name), false), DaemonJson.Default.StateCleared);
+        if (hosted.Edited)
+            throw new DaemonException(409, $"{name} has edits that aren't in its file, which starting it again would lose. Save them, or stop it first.");
+        var text = hosted.Address.Origin == PipelineOrigin.Text ? hosted.SourceText : null;
+        await daemon.StopPipelineAsync(name).ConfigureAwait(false);
+        IReadOnlyList<string> forgotten;
+        try
+        {
+            forgotten = Clear(folder, module, name);
+        }
+        finally
+        {
+            await daemon.StartPipelineAsync(hosted.Address, hosted.Plugins.DeveloperMode, hosted.Watching, text, name, hosted.Starter, CancellationToken.None).ConfigureAwait(false);
+        }
+        daemon.Log($"[{name}] was started again with its state {(module is null ? "cleared" : $"for module {module} cleared")}, by {request.Access.Who}");
+        return Answer.Json(200, new StateCleared(name, forgotten, true), DaemonJson.Default.StateCleared);
+    }
+
+    private static IReadOnlyList<string> Clear(string folder, string? module, string name)
+    {
+        try
+        {
+            return StateReports.Clear(folder, module);
+        }
+        catch (StateFolderLockedException exception)
+        {
+            throw new DaemonException(409, $"{name}'s state is open in another process, such as meep run --state. Stop that first.", [exception.Message]);
+        }
     }
 
     // GET /: the daemon, and who the client is and what it may do.

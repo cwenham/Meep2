@@ -182,6 +182,7 @@ internal sealed class InflectionNode : Node
         if (slot.Module is not { } module || slot.Broken || ReferenceEquals(slot.Started, module))
             return;
         slot.Started = module;
+        _context.Starting(slot.Spec.Info);
         try
         {
             await module.StartAsync(_context, Pipeline.StoppingToken).ConfigureAwait(false);
@@ -226,6 +227,9 @@ internal sealed class InflectionNode : Node
     /// </summary>
     /// <param name="finishing">Whether it's because nothing else is left for the pipeline to do.</param>
     public Task FlushAsync(bool finishing) => RunBetweenMessagesAsync(() => FlushModuleAsync(finishing));
+
+    /// <summary>Runs <paramref name="work"/> on the module's turn, between messages, as the state store does to take what changed.</summary>
+    public Task OnTurnAsync(Func<ValueTask> work) => RunBetweenMessagesAsync(work);
 
     /// <summary>Flushes the module after a while, as it asked (<see cref="ModuleContext.FlushAfter"/>). A later request replaces an earlier one.</summary>
     public void FlushAfter(TimeSpan delay)

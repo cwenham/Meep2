@@ -35,6 +35,8 @@ internal abstract class NodeContext<TNode>(TNode node) : ModuleContext, IPipelin
 
     public override DryRun Dry => node.Pipeline.Options.Dry;
 
+    public override Meep2.SDK.State.ModuleState State => node.StateFor(Module.Inflection);
+
     public override void WouldHave(Message message, string? target, bool emit = true, string? refused = null)
     {
         ArgumentNullException.ThrowIfNull(message);

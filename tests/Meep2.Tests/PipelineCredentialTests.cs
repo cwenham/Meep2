@@ -414,7 +414,7 @@ public class PipelineCredentialTests
         await Assert.That(PermissionDefinitions.None.Find("meep.file.read")).IsNull();
         var misspelt = PermissionDefinitions.Parse("#permission meep.file.read\n", []);
         await Assert.That(misspelt.Problems.Single()).Contains("Meep has no permission called meep.file.read");
-        await Assert.That(MeepPermissions.All.Count).IsEqualTo(11);
+        await Assert.That(MeepPermissions.All.Count).IsEqualTo(13);
     }
 
     [Test]

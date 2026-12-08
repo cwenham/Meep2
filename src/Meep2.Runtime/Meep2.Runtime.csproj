@@ -12,6 +12,8 @@
     <!-- Keys and the trust store, for Verify (permissions, phase 3). -->
     <ProjectReference Include="..\Meep2.Security\Meep2.Security.csproj" />
     <ProjectReference Include="..\Meep2.Shared\Meep2.Shared.csproj" />
+    <!-- The state store's files and what they hold (state-store.md). -->
+    <ProjectReference Include="..\Meep2.Codec\Meep2.Codec.csproj" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Meep2.Tests" />

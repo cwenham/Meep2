@@ -12,10 +12,18 @@ public sealed record RecordedType(string Name, string Assembly, string Version)
     /// <summary>The type's name without its namespace, as a person would call it.</summary>
     public string ShortName => Name[(Name.LastIndexOf('.') + 1)..];
 
-    /// <summary>Where <paramref name="type"/> came from.</summary>
+    // Weak, so a plugin's message types don't keep the plugin loaded.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Type, RecordedType> s_types = new();
+
+    /// <summary>Where <paramref name="type"/> came from: worked out once for each type, as each saved message has a table of its own.</summary>
     public static RecordedType Of(Type type)
     {
         ArgumentNullException.ThrowIfNull(type);
+        return s_types.GetValue(type, Find);
+    }
+
+    private static RecordedType Find(Type type)
+    {
         var assembly = type.Assembly;
         var version = System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(assembly)?.InformationalVersion.Split('+')[0]
             ?? assembly.GetName().Version?.ToString()

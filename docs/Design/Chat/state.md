@@ -142,7 +142,7 @@ Revised on 5 December 2026. You chose to get there through new verbs, each of wh
 
 1. **`Record` and `Replay`** (idea 6), designed in [record-replay.md](record-replay.md) from Q426. They need messages written down and read back with their families: this plan's old first phase, with the codec settled by Q412, Q413, Q415 and Q416 here.
 2. **`Send "meep://…"` and `Listen "meep://…"`** (idea 9). The same codec over a connection between daemons, with the challenge, TLS and trust that `/ws` already has. This gives daemons a way to talk to each other that Raft and state can both use. Designed in [meep-transport.md](meep-transport.md) from Q449.
-3. **The store, locally** (the old phases 2 and 3). `context.State`, snapshots, the log of changed entries, `meep state show` and `clear`, times as UTC with the clock check. I've put it before Raft because Raft needs the same things for itself, a log on disk with snapshots and compaction, and because `Change` should keep its machines in the store from the start (Q426 in record-replay.md).
+3. **The store, locally** (the old phases 2 and 3). `context.State`, snapshots, the log of changed entries, `meep state show` and `clear`, times as UTC with the clock check. I've put it before Raft because Raft needs the same things for itself, a log on disk with snapshots and compaction, and because `Change` should keep its machines in the store from the start (Q426 in record-replay.md). Designed in [state-store.md](state-store.md) from Q498.
 4. **Raft, written ourselves.** Leader election and a replicated log (below).
 5. **`Change` and `Check`.** State machines whose transitions go through Raft's log (below).
 6. **Standby, built on Raft.** The old phases 4 and 5: Raft elects the active daemon; the others follow its state frames and take over when it's gone. The term is the frames' epoch.
@@ -248,6 +248,8 @@ Zstandard without dictionaries first; try dictionaries for exports once there ar
 I'd leave them out. A lease is a promise to someone outside, and only the process that made it can keep it. Batch and Zip keep only what isn't in flight (none, today).
 
 **Answer:** Leave them out.
+
+**Note, from Q505 in state-store.md (8 Dec 2026):** this still holds for messages *with* leases, but not every message has one. A message from an `Interval`, a `Watch` or a `Fetch` carries no lease, so nothing outside would send it again, and a crash lost it for good. So Batch and Zip now save the messages they hold that carry no lease, and after a restart a batch starts with them and Zip waits again with them, its `within` counted from the restart. Messages with a lease are still left out. It's at least once: a crash after a batch or pair goes out and before the next flush sends its saved messages again.
 
 **Q415.** How much of a held message's family is kept (Expect's last message per key)?
 

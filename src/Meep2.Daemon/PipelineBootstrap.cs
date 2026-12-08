@@ -1,3 +1,4 @@
+using Meep2.Codec.State;
 using Meep2.SDK.Modules;
 using System.Collections.Concurrent;
 using Meep2.Meeplang.Hosting;
@@ -74,6 +75,7 @@ internal sealed class PipelineBootstrap(HostedPipeline hosted, Action<string> lo
             ScriptCeiling = daemon.ScriptCeiling,
             Starter = hosted.Starter,
             MeepFolder = hosted.Plugins.Home,
+            State = new StateSettings { Folder = StateFolder.For(hosted.Plugins.Home, name) },
             // A file read here earns its credential now; one from elsewhere gets what Build finds on its PipelineText.
             Credential = hosted.Address.IsFile ? PipelineSources.CredentialForFile(hosted.Address.Location) : PipelineCredential.None("it came from somewhere that didn't say who vouches for it"),
             UnhandledError = e => log(e.AnsweredBy is { } answerer

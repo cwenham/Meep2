@@ -1,5 +1,6 @@
 using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
+using Meep2.SDK.State;
 
 namespace Meep2.Modules;
 
@@ -13,7 +14,7 @@ namespace Meep2.Modules;
 /// <para>
 /// The index counts from 0 and wraps around the end of the book, so 12 in a book of 5 items is item 2, and -1 is the
 /// last. Without <c>index</c>, Enumerate keeps its own place in the book: it starts at item 0 and moves on one each
-/// time, wrapping at the end (Q162). The message that asked for the item is its parent, so <c>fam</c> reaches it. To
+/// time, wrapping at the end (Q162). Its place is saved with the pipeline's state, so a restart carries on from it. The message that asked for the item is its parent, so <c>fam</c> reaches it. To
 /// pace it, put it under an Interval.
 /// </para>
 /// <para>
@@ -31,7 +32,8 @@ namespace Meep2.Modules;
 public sealed class Enumerate(EnumerateParameters parameters)
     : AInflection<Message>, IChosenByParameters<EnumerateParameters>, IEmitsAtOnce<EnumerateParameters>
 {
-    private long _next;
+    // Its own place in the book, saved with the pipeline's state so a restart carries on from it.
+    private StateValue<long>? _next;
 
     /// <summary>Takes <c>index</c> or <c>all</c>, but not both.</summary>
     public static string? WhyNot(EnumerateParameters parameters, Message message)
@@ -45,6 +47,15 @@ public sealed class Enumerate(EnumerateParameters parameters)
     {
         ArgumentNullException.ThrowIfNull(parameters);
         return parameters.All ? parameters.Book.Items.Count : null;
+    }
+
+    /// <inheritdoc/>
+    protected override ValueTask StartAsync(ModuleContext context, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        if (!parameters.All && parameters.Index is null)
+            _next = context.State.Value<long>("next");
+        return ValueTask.CompletedTask;
     }
 
     /// <inheritdoc/>
@@ -67,7 +78,7 @@ public sealed class Enumerate(EnumerateParameters parameters)
         long index;
         try
         {
-            index = parameters.Index is { } chosen ? chosen.Evaluate(message) : _next++;
+            index = parameters.Index is { } chosen ? chosen.Evaluate(message) : Next(context);
         }
         catch (EvaluationException exception)
         {
@@ -78,6 +89,14 @@ public sealed class Enumerate(EnumerateParameters parameters)
         var place = ((index % items.Count) + items.Count) % items.Count;
         context.Emit(new BookItem(parameters.Book.Name, place, items[(int)place]));
         return ValueTask.CompletedTask;
+    }
+
+    private long Next(ModuleContext context)
+    {
+        var next = _next ??= context.State.Value<long>("next");
+        var index = next.Value;
+        next.Value = index + 1;
+        return index;
     }
 }
 

@@ -73,7 +73,12 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         if (diagnostics.HasErrors)
             return false;
         wiring.CheckBuffers(options.BufferSize);
-        Options = options with { Text = syntax.Source.Text, FamNames = _famNames.ToHashSet(StringComparer.Ordinal) };
+        Options = options with
+        {
+            Text = syntax.Source.Text,
+            FamNames = _famNames.ToHashSet(StringComparer.Ordinal),
+            State = options.State is { } state ? Editing.StateMatching.For(state, syntax) : null,
+        };
         return true;
     }
 

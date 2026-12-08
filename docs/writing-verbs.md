@@ -450,6 +450,7 @@ An inflection whose choice depends on the message itself, not only on its parame
 | `Finishing` | During `FlushAsync`, true when this is the last chance to emit what the module keeps. |
 | `Time` | The pipeline's clock, a `TimeProvider`. Read the time, and make timers and delays, with it rather than with `DateTime.UtcNow` or `Stopwatch`, so tests can run the module under a fake clock. `FlushAfter` follows it. |
 | `KeyLimit` | How many keys a module that remembers something for each key may hold: `key-limit` under `defaults`, 10,000 unless it's set. |
+| `State` | Containers that are saved with the pipeline's state and restored after a restart. See [Saved state](#saved-state). |
 | `BufferSize` | How many messages the module's buffer holds, for a module that needs a limit on what it keeps. |
 | `Input` | Which line fed the message, counting from 1, for a module with several inputs (`Zip`). |
 | `Outlet` | Emits at any time from any thread, for a module that handles messages but also receives things of its own accord, such as on a connection it opened. Take it while handling a message. |
@@ -493,6 +494,36 @@ A module whose clock should start with the pipeline, before any message comes, o
 ### Leases
 
 A `Lease` is a live resource that travels with messages: an HTTP request waiting for its reply, an open response body, a connection. Derive from `Lease`, override `OnClosedAsync` to release the resource, and emit it with `context.Emit(message, lease)`. Messages made from that message inherit the lease. The runtime closes it once the last message carrying it has left the pipeline and nothing `Hold`s it. Override `OnFinishedAsync` to do something first, such as send a default reply.
+
+## Saved state
+
+A module that remembers something across messages, such as a count, a place or what it has seen for each key, keeps it in `context.State`, so a restart carries it over. Open each container when the module starts, in `StartAsync` or at the start of `RunAsync`, so what was saved is found:
+
+```csharp
+private StateValue<long>? _count;
+
+protected override ValueTask StartAsync(ModuleContext context, CancellationToken cancellationToken)
+{
+    _count = context.State.Value<long>("count");
+    return ValueTask.CompletedTask;
+}
+
+protected override ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
+{
+    _count!.Value++;
+    ...
+}
+```
+
+- `context.State.Value<T>(name)` holds one value; `context.State.Map<TKey, TValue>(name)` holds one for each key, with keys of text, whole numbers or GUIDs. Setting a value counts as a change, and the store writes what changed, about once a second (every 5 seconds on an SD card). If you change a value in place, call `Changed(key)`, or `Changed()` on a value, so it's written again.
+- Values can be numbers, text, booleans, bytes, `DateTime` (saved in UTC), `TimeSpan`, `Guid`, a `Message` or a `StateMessage`, lists of these, or a type that implements `IStateEntry<T>`, which writes its fields in order with a `StateWriter` and reads them back with a `StateReader`. Add fields only at the end: a reader past the end of what was written gets defaults, and fields it doesn't read are skipped, so an older or newer module reads what the other wrote.
+- `new StateOptions { Shape = … }` says what the state means, as text made from the parameters that decide it. Saved state with another shape is dropped, with a notice, so a module never misreads what it saved for other parameters. `Ttl` forgets an entry that long after it was last set, and `Expired` on a map says which.
+- Times saved before a restart are only as good as the computer's clock. A module that restores timers awaits `context.State.ClockReady` before using them; it waits while the clock isn't synchronised, for up to 2 minutes.
+- `context.State.Bytes` is what the module's state took to write, and `context.State.Limit` the most it may take (`state-memory` under `defaults`). A module that saves a key for each message should refuse new keys past it, as Expect does.
+- Without a store, as under `meep run` without `--state`, or `@state=none`, the same containers work in memory only. A module needn't know which.
+- Each message is saved in its own codec segment inside its entry. A `StateMessage` holds one that's made again only when its `Value` is first read, so a map of 100,000 keys with a message each opens in a fraction of the time, and one never read is written back as it was saved. `new StateMessage(message)` wraps one you have. Use it where the message may never be needed, as for Expect's last message per key.
+- A module whose state changes with every message can write it once a flush rather than at each: set `context.State.Writing` to a method that puts its changes into its containers, and call `context.State.Pending()` when there are some. The store calls `Writing` on the module's own turn, just before it writes. Expect, Batch and Zip do this.
+- Keep in state what you'd want back after a restart. A message that carries a lease (`message.Leases`), as from a queue or an HTTP request, is in flight: whoever gave the lease sends it again, so don't save it. One without a lease, as from an Interval, is lost for good if it isn't saved, as Batch and Zip save theirs. Restored messages you hold should be kept with `context.Keep`, as a message just come would be, so a pipeline that finishes still flushes them. In a flush where `context.Finishing` is true, `context.Stopping.IsCancellationRequested` tells a pipeline being stopped from one whose sources ran out: with state saved, Batch and Zip keep what they hold for the restart then, rather than sending it.
 
 ## Optional contracts
 

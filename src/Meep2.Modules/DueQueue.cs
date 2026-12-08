@@ -45,6 +45,10 @@ internal sealed class DueQueue<T>
     public static DateTime TimeAt(ModuleContext context, long timestamp) =>
         (context.Time.GetUtcNow() - Between(context, timestamp, Now(context))).UtcDateTime;
 
+    /// <summary>The timestamp for a time in UTC, such as one saved before a restart.</summary>
+    public static long At(ModuleContext context, DateTime utc) =>
+        After(context, Now(context), utc - context.Time.GetUtcNow().UtcDateTime);
+
     /// <summary>Queues an item, and asks for a flush when it's due, unless one is due sooner. One due never is ignored.</summary>
     public void Add(T item, ModuleContext context)
     {
@@ -60,6 +64,9 @@ internal sealed class DueQueue<T>
     /// </summary>
     public T? TakeDue(ModuleContext context)
     {
+        // The flush asked for has come, if this is it: a timer's delay is rounded to whole milliseconds, so it can come
+        // a little before the item it was for is due, and FlushBy must ask again rather than wait for itself.
+        _flushAt = long.MaxValue;
         var now = Now(context);
         while (_queue.TryPeek(out var next, out var due))
         {

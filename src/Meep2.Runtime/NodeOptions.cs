@@ -9,6 +9,12 @@ public sealed record NodeOptions
     public static NodeOptions Default { get; } = new();
 
     /// <summary>
+    /// Whether the module's state is saved with the pipeline's (<c>@state</c>, Q423): <see cref="StateKeeping.Saved"/>
+    /// unless the line says otherwise.
+    /// </summary>
+    public StateKeeping State { get; init; }
+
+    /// <summary>
     /// How many messages can wait for this module before the oldest is dropped. Null uses the pipeline's size.
     /// Meeplang's <c>@buffer</c>.
     /// </summary>
@@ -98,4 +104,17 @@ public sealed record NodeOptions
     /// </summary>
     /// <param name="untrusted">Whether the inflection brings in text from outside (<see cref="SDK.Modules.UntrustedAttribute"/>).</param>
     public IReadOnlyList<PermissionName>? TrustFor(bool untrusted) => TrustAll ? null : Trust ?? (untrusted ? [] : null);
+}
+
+/// <summary>Whether a module's state is saved with its pipeline's (<c>@state</c>, Q423).</summary>
+public enum StateKeeping
+{
+    /// <summary>Saved when the pipeline's state is saved.</summary>
+    Saved,
+
+    /// <summary>Saved, but never sent to another daemon (<c>@state=local</c>): the same as saved until standby daemons come.</summary>
+    Local,
+
+    /// <summary>Not saved: forgotten when the pipeline restarts (<c>@state=none</c>).</summary>
+    None,
 }

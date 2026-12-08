@@ -33,7 +33,7 @@ namespace Meep2.Codec;
 public sealed class SegmentWriter
 {
     private readonly WriteOptions _options;
-    private readonly ArrayBufferWriter<byte> _body = new(64 * 1024);
+    private readonly ArrayBufferWriter<byte> _body;
     private readonly CborWriter _entry = new(CborConformanceMode.Lax);
     private readonly TypeTable _types = new();
     private readonly ModuleTable _modules = new();
@@ -41,13 +41,15 @@ public sealed class SegmentWriter
     private readonly HashSet<RecordedModule> _emitters = [];
     private readonly List<string> _problems = [];
     private readonly ValueWriter _values;
+    private readonly CborWriter _table = new(CborConformanceMode.Lax);
     private long _baseTicks = -1;
     private long _lastTicks;
 
-    /// <summary>Starts a segment.</summary>
-    public SegmentWriter(WriteOptions? options = null)
+    /// <summary>Starts a segment, with room for <paramref name="capacity"/> bytes of entries before it grows.</summary>
+    public SegmentWriter(WriteOptions? options = null, int capacity = 64 * 1024)
     {
         _options = options ?? WriteOptions.Default;
+        _body = new ArrayBufferWriter<byte>(capacity);
         _values = new ValueWriter(_options, _types, _modules, EntryOf);
     }
 
@@ -91,10 +93,30 @@ public sealed class SegmentWriter
             _emitters.Add(new RecordedModule(emitter.Number, emitter.Verb, emitter.Name, emitter.Inflection));
     }
 
+    /// <summary>
+    /// Empties it to write another segment with the same options, keeping the room it has grown, as a saved state does
+    /// for each message it holds.
+    /// </summary>
+    public void Reset()
+    {
+        _body.ResetWrittenCount();
+        _entry.Reset();
+        _types.Clear();
+        _modules.Clear();
+        _written.Clear();
+        _emitters.Clear();
+        _problems.Clear();
+        _baseTicks = -1;
+        _lastTicks = 0;
+        RecordedCount = EntryCount = UnwritableCount = 0;
+        First = Last = null;
+    }
+
     /// <summary>The segment as written: its table, then its entries, a CBOR sequence ready to compress.</summary>
     public byte[] Finish()
     {
-        var table = new CborWriter(CborConformanceMode.Lax);
+        var table = _table;
+        table.Reset();
         table.WriteStartMap(5);
         table.WriteInt32(Layout.TableVersion);
         table.WriteInt32(Layout.Version);

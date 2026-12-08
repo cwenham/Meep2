@@ -2,6 +2,7 @@ using Meep2.SDK.Modules;
 using Meep2.Meeplang.Compilation;
 using Meep2.Meeplang.Parsing;
 using Meep2.Meeplang.Syntax;
+using Meep2.Codec.State;
 using Meep2.Runtime;
 using Meep2.SDK.Security;
 
@@ -15,8 +16,8 @@ namespace Meep2.Meeplang.Loading;
 /// <param name="diagnostics">Where mistakes are reported.</param>
 internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnostics)
 {
-    private static readonly string[] s_defaults = ["buffer", "expires", "on-error", "keep-finished", "script-timeout", "script-memory", "key-limit"];
-    private static readonly string[] s_modifiers = ["buffer", "bypass", "errors", "no-errors", "expires", "accept-expired", "on-error", "permission", "proof", "trust"];
+    private static readonly string[] s_defaults = ["buffer", "expires", "on-error", "keep-finished", "script-timeout", "script-memory", "key-limit", "state-flush", "state-snapshot", "state-memory", "state-damaged"];
+    private static readonly string[] s_modifiers = ["buffer", "bypass", "errors", "no-errors", "expires", "accept-expired", "on-error", "permission", "proof", "trust", "state"];
 
     /// <summary>The pipeline's constants, included files' first, so the pipeline's own can't be redeclared by them unnoticed.</summary>
     public Dictionary<string, ConstantValue> Constants()
@@ -202,6 +203,41 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
                     diagnostics.Error("key-limit needs a whole number of keys, at least 1.", setting.Value.Span);
                 }
                 return options;
+            case "state-flush":
+                if (Lifetime(setting.Value, "state-flush = 5s") is { } flush && flush != Timeout.InfiniteTimeSpan)
+                    return options.State is { } saved ? options with { State = saved with { Flush = flush } } : options;
+                return options;
+            case "state-damaged":
+            {
+                // A word, as written, quoted or not: carry-on would otherwise read as carry minus on.
+                var written = syntax.TextOf(setting.Value.Span).Trim().Trim('"', '\'');
+                StateDamaged? chosen = written.ToLowerInvariant() switch
+                {
+                    "carry-on" => StateDamaged.CarryOn,
+                    "stop" => StateDamaged.Stop,
+                    _ => null,
+                };
+                if (chosen is not { } when)
+                {
+                    diagnostics.Error("state-damaged needs carry-on or stop, as in state-damaged = stop.", setting.Value.Span);
+                    return options;
+                }
+                return options.State is { } saved ? options with { State = saved with { Damaged = when } } : options;
+            }
+            case "state-snapshot" or "state-memory":
+                if (TryConstant(setting.Value, diagnostics, out var amount))
+                {
+                    if (amount is not null && Dynamic.TryConvert(amount, typeof(long), out var converted) && converted is long bytes && bytes > 0)
+                    {
+                        if (options.State is not { } saved)
+                            return options;
+                        return setting.Name == "state-snapshot"
+                            ? options with { State = saved with { SnapshotBytes = bytes } }
+                            : options with { State = saved with { ModuleLimit = bytes } };
+                    }
+                    diagnostics.Error($"{setting.Name} needs a size in bytes, more than zero, as in {setting.Name} = 1MB.", setting.Value.Span);
+                }
+                return options;
             case "script-timeout":
                 return ScriptTimeout(setting.Value, diagnostics) is { } timeout
                     ? options with { ScriptLimits = options.ScriptLimits with { Timeout = timeout } }
@@ -224,6 +260,19 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
                 return Buffer(modifier) is { } size ? options with { BufferSize = size } : options;
             case "bypass":
                 return options with { Bypass = true };
+            case "state":
+                switch (modifier.Value)
+                {
+                    case NameSyntax { Name: "none" }:
+                        return options with { State = StateKeeping.None };
+                    case NameSyntax { Name: "local" }:
+                        return options with { State = StateKeeping.Local };
+                    case NameSyntax { Name: "saved" }:
+                        return options with { State = StateKeeping.Saved };
+                    default:
+                        diagnostics.Error("@state takes none (forget it on a restart), local (save it, but never send it to another daemon) or saved.", modifier.Span);
+                        return options;
+                }
             case "errors":
                 return options with { Errors = ErrorDelivery.Only };
             case "no-errors":

@@ -56,6 +56,9 @@ internal sealed class InflectionContext(InflectionNode node) : NodeContext<Infle
         _input = input;
     }
 
+    /// <summary>An inflection is starting, so what it opens and emits is its own.</summary>
+    public void Starting(ModuleInfo inflection) => _emitter = inflection;
+
     /// <summary>The module is flushing what it keeps: it can emit with no message being handled.</summary>
     /// <param name="finishing">Whether nothing else is left for the pipeline to do.</param>
     public void BeginFlush(bool finishing)

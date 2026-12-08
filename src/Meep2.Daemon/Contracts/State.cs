@@ -1,0 +1,48 @@
+namespace Meep2.Daemon;
+
+/// <summary>A pipeline's saved state, as <c>meep state show</c> lists it (state-store.md), read from its files.</summary>
+/// <param name="Pipeline">The pipeline's name.</param>
+/// <param name="Folder">Its state folder.</param>
+/// <param name="Running">Whether the daemon is running it now, in which case its changes of the last second may not be written yet.</param>
+/// <param name="Containers">Each module's containers, by module number, then name.</param>
+public sealed record StateDetail(string Pipeline, string Folder, bool Running, IReadOnlyList<StateContainerDetail> Containers)
+{
+    /// <summary>When its newest snapshot was written, in UTC, or null if it has none.</summary>
+    public DateTime? Snapshot { get; init; }
+
+    /// <summary>What reading it found to say, such as a damaged file kept aside.</summary>
+    public IReadOnlyList<string> Notices { get; init; } = [];
+}
+
+/// <summary>One container of a module's state.</summary>
+/// <param name="Module">The module's number in the pipeline's text.</param>
+/// <param name="Verb">Its verb.</param>
+/// <param name="Inflection">Its inflection, if it has more than one.</param>
+/// <param name="Name">The container's name, as the module opened it.</param>
+/// <param name="Count">How many entries it holds.</param>
+/// <param name="Bytes">What its entries take to write.</param>
+/// <param name="Version">Its version, one more for each change written.</param>
+/// <param name="Changed">When it last changed, in UTC.</param>
+public sealed record StateContainerDetail(int Module, string Verb, string? Inflection, string Name, int Count, long Bytes, long Version, DateTime Changed)
+{
+    /// <summary>What decides whether its entries still fit the module's parameters, if it says.</summary>
+    public string? Shape { get; init; }
+
+    /// <summary>Its entries, when asked for (<c>--json</c>).</summary>
+    public IReadOnlyList<StateEntryDetail>? Entries { get; init; }
+}
+
+/// <summary>One entry of a container.</summary>
+/// <param name="Key">Its key, as text.</param>
+/// <param name="Value">
+/// Its value as JSON: numbers, text, lists and fields as they are, times in UTC as ISO 8601, durations as Meeplang
+/// writes them, bytes in base64, and each message it holds whole, as a tap shows messages.
+/// </param>
+/// <param name="Written">When it was written, in UTC.</param>
+public sealed record StateEntryDetail(string Key, System.Text.Json.JsonElement Value, DateTime Written);
+
+/// <summary>What <c>meep state clear</c> did.</summary>
+/// <param name="Pipeline">The pipeline's name.</param>
+/// <param name="Forgotten">The containers it forgot, as <c>Interval #2 tick</c>; empty when the whole folder was cleared.</param>
+/// <param name="Restarted">Whether the pipeline was running, and so was stopped and started again (Q506).</param>
+public sealed record StateCleared(string Pipeline, IReadOnlyList<string> Forgotten, bool Restarted);

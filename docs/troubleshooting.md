@@ -368,3 +368,18 @@ The step says why, and the command to do it by hand. Fix what it says and run `m
 ### Listen "meep:///Inbox" says "this pipeline isn't run by a daemon with one"
 
 An inbox without a port uses the daemon's `listen` address, so it needs a daemon with `listen` in its settings. Under `meep run`, give the inbox a port of its own: `Listen "meep://:7390/Inbox"`.
+
+## A pipeline's saved state
+
+**"State: … is damaged".** A state file in `~/.meep/state/<pipeline>` didn't read whole, as after a disk fault or a file edited by hand. Meep keeps what came before the damage, sets the rest aside beside it as `….damaged-<time>`, and carries on. If a snapshot is damaged, it reads the one before it. Nothing else is needed; the set-aside file can be deleted.
+
+**"The state in … is damaged, and state-damaged = stop".** As above, but the pipeline has `state-damaged = stop` under `defaults`, so the files are left as they were found and the pipeline isn't started. Copy the folder if you want to look at it, then `meep state clear <pipeline>` to start without its state, or set `state-damaged = carry-on` to start with what can be read.
+
+**"… is in use by process …".** Another process has the pipeline's state open: the daemon, or a `meep run --state` of the same pipeline. Only one may run it with its state at a time. Stop the other, or run this one without `--state`.
+
+**"…'s saved state was dropped".** A module's saved state no longer fits it: its parameters changed what it means (Expect's `by`), or no module of the pipeline matches the one it was saved for. It starts afresh.
+
+**"The computer's clock isn't synchronised yet".** After a restart, restored timers such as Interval's wait for the clock, for up to 2 minutes, so that one without a real-time clock, such as a Raspberry Pi, doesn't fire them at the wrong time. They go ahead once it's synchronised.
+
+**Starting a pipeline afresh.** `meep state clear <pipeline>` forgets its state, or one module's with `--module <number or verb>`. `meep state show <pipeline>` lists what's saved first, and `--json` gives every entry's value, with each saved message whole.
+

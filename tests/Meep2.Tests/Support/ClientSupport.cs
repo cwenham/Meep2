@@ -37,13 +37,14 @@ internal sealed class ClientCredentials : IDisposable
 
     /// <summary>
     /// A credential for the subject's key, called <paramref name="name"/>, holding these permissions, valid for an hour
-    /// either side of now: its <c>-cert.pub</c> file, and the credential.
+    /// either side of now: its <c>-cert.pub</c> file, and the credential. A permission may have a scope, as
+    /// <c>meep.state.read:greenhouse</c>.
     /// </summary>
     public async Task<(string File, Credential Credential)> IssueAsync(string name, params string[] permissions)
     {
         var serial = ++_issued;
         var text = await Lab.IssueTextAsync(["-V", "-1h:+1h", "-I", name, "-n", name, "-z", serial.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            .. permissions.SelectMany(p => new[] { "-O", $"extension:{p}@meep" })]);
+            .. permissions.SelectMany(p => new[] { "-O", p.Split(':', 2) is [var named, var scope] ? $"extension:{named}@meep={scope}" : $"extension:{p}@meep" })]);
         var file = Path.Combine(Lab.Folder, $"{name}-{serial}-cert.pub");
         File.WriteAllText(file, text);
         return (file, Credential.Parse(text));

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Meep2.Codec.State;
 using Meep2.Modules;
 using Meep2.Runtime;
 using Meep2.SDK.Messages;
@@ -58,6 +59,30 @@ public class CombiningTests
         await Wait.For(lease.Closed);
 
         await Assert.That(seen.ToArray()).IsEquivalentTo([true]);
+    }
+
+    [Test]
+    public async Task A_batch_saves_only_the_messages_it_holds_that_carry_no_lease()
+    {
+        using var temp = new TemporaryFolder();
+        var lease = new TestLease();
+        var state = new StateSettings { Folder = Path.Combine(temp.Path, "p"), Sync = false, Flush = TimeSpan.FromDays(1) };
+        var builder = new PipelineBuilder("batched", PipelineOptions.Default with { State = state });
+        var source = builder.AddSource(() => new LeasingThenWaiting(lease, new Number(1), new Number(2)));
+        var batch = builder.Add(() => new Batch(new BatchParameters { Size = 10 }));
+        builder.Chain(source, batch);
+        await using var pipeline = builder.Build();
+        var running = pipeline.RunAsync();
+
+        var module = pipeline.Modules.Single(m => m.Verb == "Batch");
+        await Wait.Until(() => pipeline.GetStats(module).Handled >= 3);
+        await pipeline.FlushStateAsync();
+        var saved = StateFolder.Read(state.Folder!);
+        var held = saved.Containers.Single(c => c.Key.Name == "held").Value;
+
+        await Assert.That(held.Count).IsEqualTo(1); // the Number(3) emitted without the lease
+        pipeline.Stop();
+        await Wait.For(running);
     }
 
     [Test]
@@ -259,6 +284,21 @@ public class CombiningTests
         {
             Interlocked.Increment(ref _closes);
             return ValueTask.CompletedTask;
+        }
+    }
+
+    // Emits each message with the lease, then one without, and runs until it's stopped.
+    private sealed class LeasingThenWaiting(Lease lease, params Message[] messages) : ASource
+    {
+        protected override async Task RunAsync(ModuleContext context, CancellationToken cancellationToken)
+        {
+            using (lease.Hold())
+            {
+                foreach (var message in messages)
+                    context.Emit(message, lease);
+            }
+            context.Emit(new Number(3));
+            await Task.Delay(Timeout.Infinite, cancellationToken).ContinueWith(_ => { }, TaskScheduler.Default);
         }
     }
 

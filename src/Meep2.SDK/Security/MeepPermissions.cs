@@ -65,9 +65,18 @@ public static class MeepPermissions
     /// </summary>
     public const string PeerVouch = "meep.peer.vouch";
 
+    /// <summary>
+    /// Reading a pipeline's saved state through the daemon, scoped by the pipeline's name, as in
+    /// <c>meep.state.read:greenhouse</c> (state-store.md): <c>meep state show</c>.
+    /// </summary>
+    public const string StateRead = "meep.state.read";
+
+    /// <summary>Clearing a pipeline's saved state through the daemon, scoped by its name: <c>meep state clear</c>.</summary>
+    public const string StateWrite = "meep.state.write";
+
     /// <summary>Every permission Meep defines, in the order above.</summary>
     public static IReadOnlyList<string> All { get; } =
-        [FilesRead, FilesWrite, NetworkListen, NetworkSend, ScriptsRun, DaemonObserve, DaemonInject, DaemonControl, PeerSend, PeerReceive, PeerVouch];
+        [FilesRead, FilesWrite, NetworkListen, NetworkSend, ScriptsRun, DaemonObserve, DaemonInject, DaemonControl, PeerSend, PeerReceive, PeerVouch, StateRead, StateWrite];
 
     /// <summary>
     /// What a pipeline's own credential holds when it holds anything (Q252): every permission for what a pipeline does on
