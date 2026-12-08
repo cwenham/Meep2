@@ -543,6 +543,8 @@ public class HostingTests
     {
         Skip.When(OperatingSystem.IsWindows(), "--detach isn't supported on Windows yet.");
         using var folder = new TemporaryFolder();
+        // Its command line names the folder, so it's stopped however the test ends, even if the test run is stopped.
+        using var background = new DetachedProcesses(Path.GetFileName(folder.Path));
         var file = folder.Write("ticker.meep", """
             Interval 20ms
                 WriteLine "tick {msg.Count}"
@@ -551,16 +553,11 @@ public class HostingTests
         var (code, output, _) = await Meep(folder.Path, "run", "--detach", file);
         var pid = int.Parse(output.Split("process ")[1].Split('.')[0], System.Globalization.CultureInfo.InvariantCulture);
         var log = Path.Combine(folder.Path, "logs", "ticker.log");
-        try
-        {
-            // It outlives the command that started it, and carries on writing to its log.
-            await Wait.Until(() => File.Exists(log) && ReadShared(log).Contains("tick 3", StringComparison.Ordinal));
-            await Assert.That(Running(pid)).IsTrue();
-        }
-        finally
-        {
-            Process.Start("kill", ["-TERM", pid.ToString(System.Globalization.CultureInfo.InvariantCulture)])!.WaitForExit();
-        }
+
+        // It outlives the command that started it, and carries on writing to its log.
+        await Wait.Until(() => File.Exists(log) && ReadShared(log).Contains("tick 3", StringComparison.Ordinal));
+        await Assert.That(Running(pid)).IsTrue();
+        Process.Start("kill", ["-TERM", pid.ToString(System.Globalization.CultureInfo.InvariantCulture)])!.WaitForExit();
         await Wait.Until(() => !Running(pid));
 
         await Assert.That(code).IsEqualTo(0);
