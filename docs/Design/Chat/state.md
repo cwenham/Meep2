@@ -146,7 +146,7 @@ Revised on 5 December 2026. You chose to get there through new verbs, each of wh
 4. **Raft, written ourselves.** Leader election and a replicated log (below).
 5. **`Change` and `Check`.** State machines whose transitions go through Raft's log (below).
 6. **Standby, built on Raft.** The old phases 4 and 5: Raft elects the active daemon; the others follow its state frames and take over when it's gone. The term is the frames' epoch.
-7. **Merging.** As before: CRDT entries for Bayes trees and `Expect`, and keys owned per daemon.
+7. **Merging.** As before: CRDT entries for Bayes trees and `Expect`, and keys owned per daemon. A key's owner can be chosen by rendezvous hashing over `StableHash.OfKey` and each daemon's id, so a daemon that leaves moves only its own keys (stable-hash.md, Q488).
 
 ## Raft, written ourselves
 
@@ -373,7 +373,7 @@ Answered 5 December 2026. You took my recommendation on every question but Q424,
 
 ## Found along the way
 
-- **`Distribute` picks lanes with `StringComparer.Ordinal.GetHashCode`, which .NET randomises in each process.** The same key goes to a different lane after a restart, or on another daemon. Harmless today, since lanes keep nothing, but state per lane needs a stable hash: XxHash3 (`System.IO.Hashing`, a Microsoft package) or a few lines of FNV-1a. `message.Id.GetHashCode()` (no `by=`) is already stable.
+- **`Distribute` picked lanes with `StringComparer.Ordinal.GetHashCode`, which .NET randomises in each process.** The same key went to a different lane after a restart, or on another daemon. Fixed on 8 December 2026: `StableHash` in the SDK hashes keys with XXH3 over their text in UTF-8, and ids over their bytes, and picks a lane by jump consistent hashing. The state store and Raft can use it too. See stable-hash.md (Q486–Q489).
 - **`DueQueue` and Expect's `SeenAt` and `Since` are process-local timestamps;** Expect already keeps `SeenUtc` beside one of them, which shows the way.
 - **`Interval`'s count is a local variable,** so even a live change keeps it only because the loop keeps running (Q121). It moves into the store.
 - **`Message.Created` reads `DateTime.UtcNow`,** so ordering by it across daemons is only as good as their clocks. The clock stamps in Q411 order state changes; nothing should order messages from two daemons by `Created` alone.

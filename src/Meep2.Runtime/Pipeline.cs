@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Meep2.Runtime.Internal;
 using Meep2.Runtime.Verifying;
+using Meep2.SDK.Hashing;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
 using Meep2.SDK.Security;
@@ -985,12 +986,14 @@ public sealed class Pipeline : IAsyncDisposable
         try
         {
             lane = router.LaneOf(message);
+            if ((uint)lane >= (uint)lanes)
+                lane = (int)((uint)lane % (uint)lanes);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            lane = message.Id.GetHashCode();
+            // By its id, so the message takes the same copy in every process, as it would without a key.
+            lane = StableHash.Bucket(StableHash.Of(message.Id), lanes);
         }
-        lane = (int)((uint)lane % (uint)lanes);
         var size = links.Targets.Length / lanes;
         for (var i = lane * size; i < (lane + 1) * size; i++)
             DeliverTo(links.Targets[i], message, depth + 1, links.Inputs[i], links.Counts[i]);

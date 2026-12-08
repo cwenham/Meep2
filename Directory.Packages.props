@@ -16,6 +16,8 @@
     <PackageVersion Include="OpenTelemetry" Version="1.20.1" />
     <PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.20.1" />
     <!-- NuGet.Protocol asks for 8.0.1, which has known vulnerabilities; this matches the .NET 11 runtime. -->
+    <!-- XXH3 for StableHash, the hash Distribute routes keys by, which must agree in every process (Q486). -->
+    <PackageVersion Include="System.IO.Hashing" Version="11.0.0" />
     <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="11.0.0-rc.3.26522.148" />
     <PackageVersion Include="TUnit" Version="1.81.10" />
   </ItemGroup>

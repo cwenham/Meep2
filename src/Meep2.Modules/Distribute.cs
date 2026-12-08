@@ -1,4 +1,4 @@
-using System.Globalization;
+using Meep2.SDK.Hashing;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
 
@@ -13,6 +13,11 @@ namespace Meep2.Modules;
 /// The loader makes the copies. Each copy's modules handle one message at a time, as any module does, and have their
 /// own state. Without <c>by</c>, messages are spread by their ids, so order isn't kept. Distribute chooses a copy as
 /// each message is delivered to it, so it never holds messages up.
+/// <para>
+/// A key's copy is the same in every process, on every machine and in a replay: <see cref="StableHash.OfKey"/> hashes
+/// it with XXH3, and <see cref="StableHash.Bucket"/> picks the copy by jump consistent hashing, so changing the number
+/// of copies from n to n + 1 moves only 1/(n + 1) of the keys (Q486–Q489).
+/// </para>
 /// </remarks>
 [Verb("Distribute")]
 [EmitsInput]
@@ -25,10 +30,8 @@ public sealed class Distribute(DistributeParameters parameters) : AInflection<Me
     public int LaneOf(Message message)
     {
         ArgumentNullException.ThrowIfNull(message);
-        if (parameters.By is not { } by)
-            return message.Id.GetHashCode();
-        var key = Convert.ToString(by.Evaluate(message), CultureInfo.InvariantCulture) ?? "";
-        return StringComparer.Ordinal.GetHashCode(key);
+        var hash = parameters.By is { } by ? StableHash.OfKey(by.Evaluate(message)) : StableHash.Of(message.Id);
+        return StableHash.Bucket(hash, parameters.Copies);
     }
 
     /// <inheritdoc/>

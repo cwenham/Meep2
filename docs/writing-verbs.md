@@ -503,7 +503,7 @@ Implement these interfaces when they fit. The registry finds them by reflection.
 | `IChosenByParameters<TParameters>` | Refusing parameters the inflection can't serve. See above. |
 | `IReconfigurable<TParameters>` | Taking new parameters while the pipeline runs, keeping state such as a count, a cache or an open connection. Return true from `ParametersChanged(old, next)` to carry on, or false to be replaced by a new instance. A handler is asked between messages. A source is asked while it runs, so it should only change what its loop reads afresh each time round, as `Interval` does with its period. Without this interface, a module whose line is edited is replaced. |
 | `IEmitsAtOnce<TParameters>` | Saying how many messages the module can emit for one, from `static long? MostAtOnce(parameters)`. The loader warns when the next module's buffer is too small, since emitting never waits and a full buffer drops the oldest. `Enumerate` with `all=true` uses it. |
-| `IRouteMessages` | Sending each message down one of several copies of the branch below, as `Distribute` does. `LaneOf` is called on the delivering thread, so it mustn't touch unsafe state. |
+| `IRouteMessages` | Sending each message down one of several copies of the branch below, as `Distribute` does. `LaneOf` is called on the delivering thread, so it mustn't touch unsafe state. It should give a message the same copy in every process: use `StableHash` (`Meep2.SDK.Hashing`), not `GetHashCode`, which .NET changes from one process to the next. |
 | `IAsyncDisposable` / `IDisposable` | Releasing resources. The module is disposed when its pipeline finishes, and when the runtime replaces it after it throws. |
 
 ## Library books

@@ -43,6 +43,41 @@ public class ReplayTests
     }
 
     [Test]
+    public async Task A_replay_sends_each_key_to_the_copy_the_recording_did()
+    {
+        using var folder = new TemporaryFolder();
+        var path = Path.Combine(folder.Path, "rec.meeprec");
+        var recording = await TestRun.Start($$"""
+            Numbers to=40 as Src
+                Record "{{path}}"
+                Distribute 4 by msg.Value
+                    Tally
+                        Sink
+            """);
+        var replay = await TestRun.Start($$"""
+            Replay "{{path}}" speed=max as Src
+                Distribute 4 by msg.Value
+                    Tally
+                        Sink
+            """);
+
+        var recorded = CopyOfEachKey(recording);
+        var replayed = CopyOfEachKey(replay);
+        await Assert.That(recorded.Count).IsEqualTo(40);
+        await Assert.That(replayed).IsEquivalentTo(recorded);
+        // And where any other process would send them, as StableHashTests pins.
+        await Assert.That(Enumerable.Range(1, 12).Select(key => replayed[key])).IsEquivalentTo([2, 2, 2, 3, 2, 0, 2, 3, 3, 0, 3, 0]);
+    }
+
+    // Which copy each key from Src took: copies are numbered in order, so the n-th Tally by number is copy n.
+    private static Dictionary<int, int> CopyOfEachKey(TestRun run)
+    {
+        var tallies = run.At("Sink").Cast<Number>().ToList();
+        var copies = tallies.Select(t => t.EmittedBy!.Number).Distinct().Order().ToList();
+        return tallies.ToDictionary(t => ((Number)t.Fam["Src"]!).Value, t => copies.IndexOf(t.EmittedBy!.Number));
+    }
+
+    [Test]
     public async Task A_replay_at_full_speed_loses_nothing_to_a_slow_module_further_down()
     {
         using var folder = new TemporaryFolder();
