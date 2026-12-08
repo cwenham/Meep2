@@ -51,6 +51,13 @@ internal sealed class TypeTable
     /// <summary>The number of a type known only by its recorded name, as a replayed message's is.</summary>
     public int IndexOf(RecordedType type) => _byRecorded.TryGetValue(type, out var index) ? index : Add(type);
 
+    public void Clear()
+    {
+        _byType.Clear();
+        _byRecorded.Clear();
+        Entries.Clear();
+    }
+
     private int Add(RecordedType type)
     {
         if (_byRecorded.TryGetValue(type, out var index))
@@ -98,6 +105,12 @@ internal sealed class ModuleTable
         Entries.Add(module);
         _indexes[module] = index;
         return index;
+    }
+
+    public void Clear()
+    {
+        _indexes.Clear();
+        Entries.Clear();
     }
 }
 

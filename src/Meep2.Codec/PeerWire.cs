@@ -282,7 +282,8 @@ public static class PeerMessages
     public static byte[] Write(IEnumerable<Message> messages, WriteOptions options)
     {
         ArgumentNullException.ThrowIfNull(messages);
-        var segment = new SegmentWriter(options);
+        // A few messages, as a frame or a saved state's entry holds, take far less than a recording's segment.
+        var segment = new SegmentWriter(options, messages.TryGetNonEnumeratedCount(out var count) && count <= 4 ? 1024 : 64 * 1024);
         foreach (var message in messages)
             segment.Add(message);
         return segment.Finish();

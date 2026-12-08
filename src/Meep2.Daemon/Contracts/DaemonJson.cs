@@ -13,6 +13,8 @@ namespace Meep2.Daemon;
 [JsonSerializable(typeof(EditRequest))]
 [JsonSerializable(typeof(ChangeResult))]
 [JsonSerializable(typeof(SourceText))]
+[JsonSerializable(typeof(StateDetail))]
+[JsonSerializable(typeof(StateCleared))]
 [JsonSerializable(typeof(PipelineGraph))]
 [JsonSerializable(typeof(GraphNotice))]
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]

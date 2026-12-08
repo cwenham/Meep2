@@ -1,6 +1,7 @@
 using System.Globalization;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
+using Meep2.SDK.State;
 
 namespace Meep2.Modules;
 
@@ -17,8 +18,10 @@ namespace Meep2.Modules;
 /// goes on, except errors, which pass through.
 /// </para>
 /// <para>
-/// Nothing is saved: a restarted pipeline learns its keys again (Q387). When the pipeline finishes, nothing is
-/// reported missing (Q385).
+/// The keys it watches are saved with the pipeline's state, each with its last message, so a restart carries on
+/// timing them from when they were last seen. One that went missing while the pipeline wasn't running is reported once
+/// the restarted pipeline's clock can be believed (Q419). A new <c>by</c> or <c>after</c>, or a change of form, starts
+/// afresh. When the pipeline finishes, nothing is reported missing (Q385).
 /// </para>
 /// </remarks>
 [Verb("Expect")]
@@ -36,18 +39,117 @@ public sealed class Expect(ExpectParameters parameters) : AInflection<Message>, 
     // The context, once Expect has been started or given a message, for re-timing its keys when its parameters change.
     private ModuleContext? _context;
 
+    // The keys as saved with the pipeline's state, and whether the ones saved before a restart wait to be taken back.
+    private StateMap<string, ExpectedKey>? _saved;
+    private bool _restoring;
+
+    // Keys whose saved form is out of date, written into _saved once a flush rather than at every message.
+    private readonly List<Watch> _unsaved = [];
+
     /// <inheritdoc/>
     protected override ValueTask StartAsync(ModuleContext context, CancellationToken cancellationToken)
     {
         _context = context;
+        if (context.State.IsSaved)
+            _restoring = Saved(context).Count > 0; // opened now, so what was saved is found
+
+        TakeBackSaved(context);
         ExpectFromTheStart(context);
         return ValueTask.CompletedTask;
+    }
+
+    // The keys as saved, opened with a shape that changes when a new by=, after= or form would start afresh.
+    private StateMap<string, ExpectedKey> Saved(ModuleContext context)
+    {
+        if (_saved is null)
+        {
+            _saved = context.State.Map<string, ExpectedKey>("keys", new StateOptions { Shape = _parameters.Shape });
+            context.State.Writing = () => WriteUnsaved(context);
+        }
+        return _saved;
+    }
+
+    // Takes back the keys saved before a restart, once the clock can be believed, timing each from when it was last seen.
+    private void TakeBackSaved(ModuleContext context)
+    {
+        if (!_restoring || !context.State.ClockReady.IsCompleted)
+            return;
+        _restoring = false;
+        var listed = _parameters.ListedKeys().ToHashSet(StringComparer.Ordinal);
+        foreach (var (key, saved) in Saved(context).ToList())
+        {
+            if (_keys.ContainsKey(key) && _keys[key].SeenAt is not null)
+                continue; // seen again before the clock was ready
+            if (_keys.TryGetValue(key, out var fresh))
+                Forget(fresh);
+            if (_keys.Count >= (_parameters.Limit ?? context.KeyLimit))
+            {
+                Saved(context).Remove(key);
+                continue;
+            }
+            var watch = new Watch(key)
+            {
+                Saved = saved.Last,
+                SeenUtc = saved.Seen,
+                SeenAt = saved.Seen is { } seen ? DueQueue<Ticket>.At(context, seen) : null,
+                Since = DueQueue<Ticket>.At(context, saved.Since),
+                Listed = saved.Listed && listed.Contains(key),
+                Times = saved.Times,
+                ReportedAt = saved.ReportedAt is { } reported ? DueQueue<Ticket>.At(context, reported) : 0,
+                MissingSince = saved.MissingSince,
+            };
+            _keys[key] = watch;
+            Schedule(watch, context);
+        }
+    }
+
+    // Saves what Expect knows about a key, if the pipeline's state is saved: marks it to be written at the next flush,
+    // which takes only its latest.
+    private void Save(Watch watch, ModuleContext context)
+    {
+        if (_saved is null)
+            return;
+        if (!watch.Unsaved)
+        {
+            watch.Unsaved = true;
+            _unsaved.Add(watch);
+        }
+        context.State.Pending();
+    }
+
+    // At a flush, on Expect's turn: writes each key marked since the last, unless it was forgotten meanwhile.
+    private void WriteUnsaved(ModuleContext context)
+    {
+        if (_saved is not { } saved)
+            return;
+        foreach (var watch in _unsaved)
+        {
+            watch.Unsaved = false;
+            if (_keys.TryGetValue(watch.Key, out var held) && ReferenceEquals(held, watch))
+                saved[watch.Key] = Record(watch, context);
+        }
+        _unsaved.Clear();
+    }
+
+    // What's saved of a key, in UTC. A key seen last has its clock started then, whose time in UTC is known already.
+    private static ExpectedKey Record(Watch watch, ModuleContext context)
+    {
+        var since = watch.SeenAt == watch.Since && watch.SeenUtc is { } seen ? seen : DueQueue<Ticket>.TimeAt(context, watch.Since);
+        return new ExpectedKey(
+            watch.Last is { } last ? new StateMessage(last) : watch.Saved,
+            watch.SeenUtc,
+            since,
+            watch.Listed,
+            watch.Times,
+            watch.Times > 0 ? DueQueue<Ticket>.TimeAt(context, watch.ReportedAt) : null,
+            watch.MissingSince);
     }
 
     /// <inheritdoc/>
     protected override ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
     {
         _context ??= context;
+        TakeBackSaved(context);
         if (message is ErrorMessage)
         {
             context.Emit(message);
@@ -101,6 +203,7 @@ public sealed class Expect(ExpectParameters parameters) : AInflection<Message>, 
         if (context.Finishing)
             return ValueTask.CompletedTask;
 
+        TakeBackSaved(context);
         while (_due.TakeDue(context) is { } ticket)
         {
             var watch = ticket.Watch;
@@ -110,6 +213,7 @@ public sealed class Expect(ExpectParameters parameters) : AInflection<Message>, 
             {
                 Report(watch, context);
                 Schedule(watch, context);
+                Save(watch, context);
             }
             else
             {
@@ -145,6 +249,8 @@ public sealed class Expect(ExpectParameters parameters) : AInflection<Message>, 
             watch.Listed = false; // learned like any other from now on, or forgotten if it never came
             if (watch.SeenAt is null)
                 Forget(watch);
+            else if (_context is { } known)
+                Save(watch, known);
         }
         if (_context is { } context)
         {
@@ -175,6 +281,7 @@ public sealed class Expect(ExpectParameters parameters) : AInflection<Message>, 
             var watch = new Watch(key) { Listed = true, Since = now };
             _keys[key] = watch;
             Schedule(watch, context);
+            Save(watch, context);
         }
     }
 
@@ -204,6 +311,7 @@ public sealed class Expect(ExpectParameters parameters) : AInflection<Message>, 
         SeenNow(watch, message, context);
         watch.Times = 0;
         Schedule(watch, context);
+        Save(watch, context);
     }
 
     // A message that should be followed by another with its key. A second one before the follow-up changes nothing (Q378).
@@ -215,11 +323,13 @@ public sealed class Expect(ExpectParameters parameters) : AInflection<Message>, 
         _keys[key] = watch;
         SeenNow(watch, message, context);
         Schedule(watch, context);
+        Save(watch, context);
     }
 
     private static void SeenNow(Watch watch, Message message, ModuleContext context)
     {
         watch.Last = message;
+        watch.Saved = null;
         watch.SeenAt = watch.Since = DueQueue<Ticket>.Now(context);
         watch.SeenUtc = context.Time.GetUtcNow().UtcDateTime;
     }
@@ -228,9 +338,15 @@ public sealed class Expect(ExpectParameters parameters) : AInflection<Message>, 
     private bool Room(string key, ModuleContext context)
     {
         var limit = _parameters.Limit ?? context.KeyLimit;
-        if (_keys.Count < limit)
+        if (_keys.Count >= limit)
+        {
+            context.EmitError(string.Create(CultureInfo.InvariantCulture, $"Expect is already watching {limit:N0} keys, its limit, so it isn't watching {key}."));
+            return false;
+        }
+        var bytes = Math.Min(_parameters.LimitBytes ?? long.MaxValue, context.State.Limit);
+        if (context.State.Bytes < bytes)
             return true;
-        context.EmitError(string.Create(CultureInfo.InvariantCulture, $"Expect is already watching {limit:N0} keys, its limit, so it isn't watching {key}."));
+        context.EmitError(string.Create(CultureInfo.InvariantCulture, $"Expect's saved keys already take {context.State.Bytes:N0} bytes, its limit, so it isn't watching {key}."));
         return false;
     }
 
@@ -261,13 +377,15 @@ public sealed class Expect(ExpectParameters parameters) : AInflection<Message>, 
         if (watch.Times == 1)
             watch.MissingSince = due;
         watch.ReportedAt = watch.NextMissing;
+        if (_parameters.Again is { } again && DueQueue<Ticket>.After(context, watch.ReportedAt, again) < DueQueue<Ticket>.Now(context))
+            watch.ReportedAt = DueQueue<Ticket>.Now(context); // one report for all those missed while the pipeline wasn't running
         context.EmitLater(new Missing
         {
             Key = watch.Key,
             LastSeen = watch.SeenUtc,
             Due = due,
             Times = watch.Times,
-            Parents = watch.Last is { } last ? [last] : [],
+            Parents = (watch.Last ?? watch.Saved?.Value) is { } last ? [last] : [],
         });
     }
 
@@ -282,6 +400,7 @@ public sealed class Expect(ExpectParameters parameters) : AInflection<Message>, 
     private void Forget(Watch watch)
     {
         _keys.Remove(watch.Key);
+        _saved?.Remove(watch.Key);
         if (watch.Ticket is { } ticket)
             ticket.Gone = true;
         watch.Ticket = null;
@@ -294,6 +413,13 @@ public sealed class Expect(ExpectParameters parameters) : AInflection<Message>, 
 
         // The last message seen for the key; for a follow-up, the one that started its clock.
         public Message? Last { get; set; }
+
+        // The last message as it was saved before a restart, made only if it's reported: a restored Expect of many keys
+        // then opens without making a message for each.
+        public StateMessage? Saved { get; set; }
+
+        // Whether it changed since it was last written to the saved keys.
+        public bool Unsaved { get; set; }
 
         // When it was seen, as a timestamp and in UTC; null for a key from keys= never seen.
         public long? SeenAt { get; set; }
@@ -324,6 +450,31 @@ public sealed class Expect(ExpectParameters parameters) : AInflection<Message>, 
     private sealed class Ticket(Watch watch, long due) : Scheduled(due)
     {
         public Watch Watch { get; } = watch;
+    }
+}
+
+/// <summary>What <see cref="Expect"/> saves for a key, with its times in UTC.</summary>
+internal sealed record ExpectedKey(StateMessage? Last, DateTime? Seen, DateTime Since, bool Listed, int Times, DateTime? ReportedAt, DateTime MissingSince)
+    : IStateEntry<ExpectedKey>
+{
+    public static ExpectedKey Read(StateReader reader) => new(
+        reader.ReadStateMessage(),
+        reader.ReadUtc(),
+        reader.ReadUtc() ?? DateTime.UnixEpoch,
+        reader.ReadBoolean(),
+        reader.ReadInt32(),
+        reader.ReadUtc(),
+        reader.ReadUtc() ?? default);
+
+    public void Write(StateWriter writer)
+    {
+        writer.WriteStateMessage(Last);
+        writer.WriteUtc(Seen);
+        writer.WriteUtc(Since);
+        writer.WriteBoolean(Listed);
+        writer.WriteInt32(Times);
+        writer.WriteUtc(ReportedAt);
+        writer.WriteUtc(MissingSince);
     }
 }
 
@@ -383,6 +534,19 @@ public sealed record ExpectParameters : ICheckedParameters
         get;
         init => field = value is null or > 0 ? value : throw new ArgumentOutOfRangeException(nameof(Limit), "limit needs room for at least 1 key.");
     }
+
+    /// <summary>
+    /// How many bytes its saved keys may take, last messages included, as in <c>limit-bytes=8MB</c>. Without it, the
+    /// pipeline's <c>state-memory</c>, 64 MB unless it's set (Q503).
+    /// </summary>
+    public long? LimitBytes
+    {
+        get;
+        init => field = value is null or > 0 ? value : throw new ArgumentOutOfRangeException(nameof(LimitBytes), "limit-bytes must be more than zero.");
+    }
+
+    /// <summary>What decides whether saved keys still fit: <c>by</c>, <c>after</c> and the form. A change starts afresh.</summary>
+    internal string Shape => $"by={By}; after={After}{(After?.Condition is { } condition ? $" if {condition}" : "")}; {(Every is null ? "follow-up" : "quiet")}";
 
     /// <summary>The keys expected from the start: those in <see cref="Keys"/>, or the one key when there's no <see cref="By"/>.</summary>
     public IEnumerable<string> ListedKeys()

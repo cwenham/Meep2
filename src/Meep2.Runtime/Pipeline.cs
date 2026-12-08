@@ -153,6 +153,47 @@ public sealed class Pipeline : IAsyncDisposable
         _layout = new Layout(nodes, [.. specs.Select(spec => spec.Info)]);
     }
 
+    /// <summary>The pipeline's state store, while it runs, if its state is saved (<see cref="PipelineOptions.State"/>).</summary>
+    internal State.PipelineStore? Store { get; private set; }
+
+    /// <summary>
+    /// Writes what changed in the modules' state since the last flush, as the store's timer does every
+    /// <see cref="StateSettings.Flush"/>: a test or a host can call it to write now. Not while the pipeline changes.
+    /// </summary>
+    public async Task FlushStateAsync()
+    {
+        if (Store is not { } store || Volatile.Read(ref _state) != Running)
+            return;
+        await _changing.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (Volatile.Read(ref _state) == Running)
+                await store.CycleAsync(_nodes, final: false).ConfigureAwait(false);
+        }
+        finally
+        {
+            _changing.Release();
+        }
+    }
+
+    /// <summary>Flushes each module that restored state, once the clock can be believed, so it sets its restored timers going (Q419).</summary>
+    internal async Task FlushRestoredAsync()
+    {
+        foreach (var node in _inflections.Where(n => n.Restored))
+        {
+            if (Volatile.Read(ref _state) != Running || !TryHold())
+                return;
+            try
+            {
+                await node.FlushAsync(finishing: false).ConfigureAwait(false);
+            }
+            finally
+            {
+                ReleaseHold();
+            }
+        }
+    }
+
     /// <summary>The pipelines running in this process now.</summary>
     internal static ICollection<Pipeline> AllRunning => s_running.Keys;
 
@@ -489,6 +530,9 @@ public sealed class Pipeline : IAsyncDisposable
     {
         var (specs, connections, options) = (change.Next.Specs, change.Next.Connections, change.Next.Options);
         var plan = ChangePlan.Of(change, _nodesByModule, _nodes, SameShape, NewNode);
+        foreach (var (old, replacement) in plan.Replacements)
+            replacement.AdoptStates(old);
+        Store?.Changed();
         Adopt(change.Next.Resources);
         await CreateAllAsync(plan.Created).ConfigureAwait(false);
         var removed = _nodes.Where(node => !plan.Kept.Contains(node)).ToList();
@@ -654,6 +698,10 @@ public sealed class Pipeline : IAsyncDisposable
         Meep2.Security.TrustStoreSource? trust = null;
         try
         {
+            // The state store is opened first, so modules find what was saved as they start (state-store.md). A dry
+            // run saves nothing.
+            if (Options.State is { } state && Options.Dry == DryRun.Off)
+                Store = State.PipelineStore.Open(this, state);
             foreach (var node in _nodes)
                 node.CreateModule();
             s_running.TryAdd(this, 0);
@@ -680,6 +728,7 @@ public sealed class Pipeline : IAsyncDisposable
                 _inFlight.Add(); // held until the source finishes
                 source.Start(StoppingToken);
             }
+            Store?.Start();
             NotBusy();
 
             using (_abort.Token.Register(static state => ((Pipeline)state!).Abort(), this))
@@ -702,6 +751,13 @@ public sealed class Pipeline : IAsyncDisposable
             s_running.TryRemove(this, out _);
             foreach (var node in _nodes)
                 node.Taps.CloseAll();
+            if (Store is { } store)
+            {
+                // A last snapshot, so a restart reads one file (Q499).
+                store.StopFlushing();
+                await store.CycleAsync(_nodes, final: true).ConfigureAwait(false);
+                await store.DisposeAsync().ConfigureAwait(false);
+            }
             foreach (var node in _nodes)
                 await node.DisposeModuleAsync().ConfigureAwait(false);
             _abort.Dispose();

@@ -367,6 +367,9 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
         await hosted.Finished.ConfigureAwait(false);
     }
 
+    /// <summary>The state folder of the pipeline called <paramref name="name"/>, whether it's running or not.</summary>
+    internal string StateFolderOf(string name) => Meep2.Codec.State.StateFolder.For(_options.Plugins.Home, name);
+
     /// <summary>The pipeline called <paramref name="name"/>.</summary>
     /// <exception cref="DaemonException">There's none of that name.</exception>
     internal HostedPipeline Find(string name) =>

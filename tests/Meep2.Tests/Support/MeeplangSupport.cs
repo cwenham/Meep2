@@ -214,9 +214,9 @@ public sealed class TestRun
     /// Loads the text and, if it loads, runs it until it halts, with this trust store for Verify if one's given, and this
     /// credential of its own if one's given (the owner's otherwise).
     /// </summary>
-    public static async Task<TestRun> Start(string text, bool run = true, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null, string? path = null)
+    public static async Task<TestRun> Start(string text, bool run = true, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null, string? path = null, StateSettings? state = null, TimeProvider? time = null)
     {
-        var testRun = Load(text, trust, credential, meepFolder, path: path);
+        var testRun = Load(text, trust, credential, meepFolder, time: time, path: path, state: state);
         if (run && testRun.Result.Pipeline is { } pipeline)
         {
             await using (pipeline)
@@ -229,17 +229,17 @@ public sealed class TestRun
     /// Loads the text and starts running it, for pipelines that don't halt on their own, such as ones that listen.
     /// Dispose the result to stop the pipeline and wait for it to finish.
     /// </summary>
-    public static Running Begin(string text, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null, IReadOnlyList<string>? meepNames = null, TimeProvider? time = null)
+    public static Running Begin(string text, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null, IReadOnlyList<string>? meepNames = null, TimeProvider? time = null, StateSettings? state = null)
     {
-        var testRun = Load(text, trust, credential, meepFolder, meepNames, time);
+        var testRun = Load(text, trust, credential, meepFolder, meepNames, time, state: state);
         var pipeline = testRun.Result.Pipeline ?? throw new InvalidOperationException($"The pipeline didn't load:\n{testRun.Diagnostics}");
         return new Running(testRun, pipeline, pipeline.RunAsync());
     }
 
-    private static TestRun Load(string text, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null, IReadOnlyList<string>? meepNames = null, TimeProvider? time = null, string? path = null)
+    private static TestRun Load(string text, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null, IReadOnlyList<string>? meepNames = null, TimeProvider? time = null, string? path = null, StateSettings? state = null)
     {
         var testRun = new TestRun(new LoadResult(null, []), new(), new(), new(), new SharedText());
-        var options = testRun.Options with { Trust = trust, MeepNames = meepNames ?? [], Time = time ?? TimeProvider.System };
+        var options = testRun.Options with { Trust = trust, MeepNames = meepNames ?? [], Time = time ?? TimeProvider.System, State = state };
         if (credential is not null)
             options = options with { Credential = credential };
         if (meepFolder is not null)
@@ -251,11 +251,11 @@ public sealed class TestRun
     /// <summary>
     /// Loads the text as a pipeline that can be changed while it runs, and starts it. Dispose the result to stop it.
     /// </summary>
-    public static Live BeginLive(string text, TimeProvider? time = null, string? path = null)
+    public static Live BeginLive(string text, TimeProvider? time = null, string? path = null, StateSettings? state = null)
     {
         var testRun = new TestRun(new LoadResult(null, []), new(), new(), new(), new SharedText());
         var syntax = path is null ? Script.Parse(text) : Script.Parse(text, path);
-        var (live, diagnostics) = Meep2.Meeplang.Editing.LivePipeline.Load(syntax, testRun.Registry(), testRun.Options with { Time = time ?? TimeProvider.System });
+        var (live, diagnostics) = Meep2.Meeplang.Editing.LivePipeline.Load(syntax, testRun.Registry(), testRun.Options with { Time = time ?? TimeProvider.System, State = state });
         if (live is null)
             throw new InvalidOperationException($"The pipeline didn't load:\n{string.Join("\n", diagnostics)}");
         return new Live(testRun, live, live.Pipeline.RunAsync());

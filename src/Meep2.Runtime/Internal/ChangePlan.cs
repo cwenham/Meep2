@@ -31,6 +31,9 @@ internal sealed class ChangePlan
     /// <summary>The running modules those replace.</summary>
     public HashSet<Node> ReplacedOld { get; } = [];
 
+    /// <summary>Each module made afresh, with the running module it replaces, whose state it takes over.</summary>
+    public List<(Node Old, Node New)> Replacements { get; } = [];
+
     /// <summary>
     /// Works out the plan for a change, from the running modules by their identity and the pipeline's nodes now.
     /// <paramref name="sameShape"/> says whether a running module can carry on in place as a new spec, and
@@ -50,11 +53,18 @@ internal sealed class ChangePlan
         {
             var spec = specs[i];
             Node? node = null;
+            Node? replacing = null;
             if (change.KeptAs(spec.Info) is var (was, reconfigure) && running.TryGetValue(was, out var old) && nodes.Contains(old))
+            {
                 node = plan.Keep(old, was, spec, reconfigure, sameShape(old, spec, options));
+                if (node is null && plan.ReplacedOld.Contains(old))
+                    replacing = old;
+            }
             if (node is null)
             {
                 node = newNode(spec, options);
+                if (replacing is not null)
+                    plan.Replacements.Add((replacing, node));
                 plan.Created.Add(node);
                 if (!plan.Replaced.Contains(spec.Info))
                     plan.Added.Add(spec.Info);

@@ -9,7 +9,7 @@ public static class MeepCommand
 {
     private const string Usage = """
         Usage:
-          meep run [--dev] [--watch] [--otlp <url>] [--sample <share>] [--meep-host-public] [--meep-hosts <hosts>] [--detach] <pipeline>
+          meep run [--dev] [--watch] [--state] [--otlp <url>] [--sample <share>] [--meep-host-public] [--meep-hosts <hosts>] [--detach] <pipeline>
                                                 Run a pipeline until it halts, or until Ctrl+C. It's a file,
                                                 - for standard input, an https:// URL, or a file in Git, as
                                                 git+https://host/repo.git#file.meep@ref. One from a URL or Git
@@ -17,6 +17,8 @@ public static class MeepCommand
                                                 #sha256=… on a URL, a commit's full SHA as Git's ref.
                                                 --dev loads unsigned plugins from this machine.
                                                 --watch changes the running pipeline when the file changes.
+                                                --state saves its modules' state, as the daemon does, in
+                                                ~/.meep/state/<name>, and carries it over from the last run.
                                                 --otlp sends spans and metrics to an OpenTelemetry collector.
                                                 --sample records that share of traces: 0.1 unless it says (1 is all).
                                                 --meep-host-public tells clients anywhere this run's ID, when they
@@ -112,6 +114,12 @@ public static class MeepCommand
                                                 using ssh-keygen
           meep pin <file.meep> ...              Pin the files a pipeline includes on their #include lines, and
                                                 show its own SHA-256, for #sha256= on its URL
+          meep state show <pipeline> [--json]   Show each module's saved state: its containers, how many entries
+                                                and bytes each holds, and when it last changed. --json writes it
+                                                all as JSON, entries included.
+          meep state clear <pipeline> [--module <number or verb>]
+                                                Forget a pipeline's saved state, or one module's. A pipeline the
+                                                daemon is running is stopped, cleared and started again.
           meep replay <file.meeprec>            Show what a recording made by Record holds
           meep replay --print [--from <time>] [--to <time>] <file.meeprec>
                                                 Write its messages as JSON, one a line, for reading or for jq
@@ -183,6 +191,7 @@ public static class MeepCommand
             ["sign", .. var rest] when rest.Length > 0 && !rest.Contains("--key") =>
                 await KeysCommands.SignAsync(rest, keyPath: null, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
             ["pin", .. var rest] when rest.Length > 0 => await Pinning.PinAsync(rest, output, error).ConfigureAwait(false),
+            ["state", .. var rest] => await StateCommands.RunAsync(rest, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
             ["replay", .. var rest] => await ReplayCommands.RunAsync(rest, context.Options().Home, output, error).ConfigureAwait(false),
             ["lsp"] => await LspAsync(context).ConfigureAwait(false),
             [] => await WriteAsync(error, Usage, 2).ConfigureAwait(false),
@@ -207,9 +216,11 @@ public static class MeepCommand
     private static async Task<int> RunAsync(CommandContext context, string[] rest)
     {
         if (HostSettings.Parse(rest, context.Error) is not { Files: [_], Config: null } run)
-            return await WriteAsync(context.Error, "meep run takes one pipeline file, with --dev, --watch, --otlp <url>, --sample <share>, --meep-host-public, --meep-hosts <hosts>, --detach, --replay <recording> or --dry.", 2).ConfigureAwait(false);
+            return await WriteAsync(context.Error, "meep run takes one pipeline file, with --dev, --watch, --state, --otlp <url>, --sample <share>, --meep-host-public, --meep-hosts <hosts>, --detach, --replay <recording> or --dry.", 2).ConfigureAwait(false);
         if ((run.Replay is not null || run.Dry != Meep2.SDK.Modules.DryRun.Off) && (run.Detach || run.Watch))
             return await WriteAsync(context.Error, "meep run --replay and --dry run in the foreground and don't follow their file, so they can't have --detach or --watch.", 2).ConfigureAwait(false);
+        if ((run.Replay is not null || run.Dry != Meep2.SDK.Modules.DryRun.Off) && run.State)
+            return await WriteAsync(context.Error, "meep run --replay and --dry don't save state: they'd overwrite what a real run saved.", 2).ConfigureAwait(false);
         if (run.Detach)
             return await Detaching.StartAsync(run, context.Plugins.Home, context.Output, context.Error, context.Cancellation).ConfigureAwait(false);
         // A run is a Meep host of its own, with an ID for this run: other Meep hosts count what it sends by
@@ -219,7 +230,7 @@ public static class MeepCommand
         if (run.MeepHostPublic)
             MeepHosts.AnswerAnyone = true;
         MeepHosts.Configure(run.MeepHosts);
-        return await new FileRun(context with { Plugins = context.Options(run.DeveloperMode) }, run.Files[0], run.Watch, instance) { Replay = run.Replay, Dry = run.Dry }.RunAsync().ConfigureAwait(false);
+        return await new FileRun(context with { Plugins = context.Options(run.DeveloperMode) }, run.Files[0], run.Watch, instance) { Replay = run.Replay, Dry = run.Dry, SaveState = run.State }.RunAsync().ConfigureAwait(false);
     }
 
     // meep daemon: runs the daemon in the foreground.

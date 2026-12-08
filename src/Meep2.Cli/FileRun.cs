@@ -31,6 +31,9 @@ internal sealed class FileRun(CommandContext context, string file, bool watch, s
     /// <summary>The recording to run the pipeline on, with <c>--replay</c>, or null to run it live.</summary>
     public string? Replay { get; init; }
 
+    /// <summary>Whether to save the pipeline's state, with <c>--state</c>, in the folder the daemon would use for its name (Q507).</summary>
+    public bool SaveState { get; init; }
+
     /// <summary>Whether it's a dry run, with <c>--dry</c>: what the stubbed modules would have done is written out.</summary>
     public DryRun Dry { get; init; }
 
@@ -136,6 +139,7 @@ internal sealed class FileRun(CommandContext context, string file, bool watch, s
     {
         HostId = hostId,
         MeepFolder = context.Plugins.Home,
+        State = SaveState ? new StateSettings { Home = context.Plugins.Home } : null,
         // A file read here earns its credential now; one from elsewhere gets what Build finds on its PipelineText.
         Credential = address.IsFile ? PipelineSources.CredentialForFile(file) : PipelineCredential.None("it came from somewhere that didn't say who vouches for it"),
         Trust = _trust ??= TrustStoreSource.Watching(TrustFolder.In(context.Plugins.Home), Log),

@@ -167,6 +167,12 @@ public sealed record PipelineOptions
     public IReadOnlySet<string> FamNames { get; init; } = new HashSet<string>();
 
     /// <summary>
+    /// How the pipeline's state is saved (state-store.md), or null for not at all, when its modules' state is kept in
+    /// memory only. The daemon sets it for every pipeline, and <c>meep run</c> with <c>--state</c> (Q423).
+    /// </summary>
+    public StateSettings? State { get; init; }
+
+    /// <summary>
     /// How many keys a module that remembers something for each key may hold, as Expect does, unless the module says
     /// otherwise (<see cref="ModuleContext.KeyLimit"/>). Meeplang's <c>key-limit</c> default (expect.md, Q384).
     /// </summary>

@@ -33,6 +33,52 @@ internal abstract class Node(Pipeline pipeline, NodeSpec spec)
     /// </summary>
     public string? Key { get; set; }
 
+    // The module's state, for each of its inflections ("" for none), made as the module first asks for it.
+    private Dictionary<string, Meep2.SDK.State.ModuleState> _states = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The state of the module's inflection <paramref name="inflection"/>: saved with the pipeline's if the pipeline
+    /// saves its state and the module doesn't say <c>@state=none</c>, otherwise in memory (state-store.md).
+    /// </summary>
+    public Meep2.SDK.State.ModuleState StateFor(string? inflection)
+    {
+        lock (_states)
+        {
+            if (!_states.TryGetValue(inflection ?? "", out var state))
+            {
+                state = Pipeline.Store is { } store && Spec.Options.State != StateKeeping.None
+                    ? new State.SavedModuleState(store, this, inflection, Pipeline.Options.Time)
+                    : Meep2.SDK.State.ModuleState.InMemory(Pipeline.Options.Time);
+                _states[inflection ?? ""] = state;
+            }
+            return state;
+        }
+    }
+
+    /// <summary>The module's states that the store saves.</summary>
+    public IReadOnlyList<State.SavedModuleState> SavedStates()
+    {
+        lock (_states)
+            return [.. _states.Values.OfType<State.SavedModuleState>()];
+    }
+
+    /// <summary>Whether any of the module's state was filled from what was saved.</summary>
+    public bool Restored => SavedStates().Any(s => s.Restored);
+
+    /// <summary>Whether the module has used its state, for this inflection.</summary>
+    public bool Touched(string? inflection)
+    {
+        lock (_states)
+            return _states.ContainsKey(inflection ?? "");
+    }
+
+    /// <summary>Takes over the state of the module this one replaces, so a module made again with new parameters keeps it, as its shape allows.</summary>
+    public void AdoptStates(Node old)
+    {
+        lock (old._states)
+            _states = new Dictionary<string, Meep2.SDK.State.ModuleState>(old._states, StringComparer.Ordinal);
+    }
+
     /// <summary>How long the module takes to handle each message (<see cref="HandlingTimes"/>).</summary>
     public TimingRecorder Timing { get; } = new();
 

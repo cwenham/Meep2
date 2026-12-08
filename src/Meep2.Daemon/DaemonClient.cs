@@ -102,6 +102,14 @@ public sealed class DaemonClient : IDisposable
     public Task<SourceText> SourceAsync(string name, CancellationToken cancellationToken = default) =>
         SendAsync(HttpMethod.Get, $"pipelines/{Uri.EscapeDataString(name)}/source", null, DaemonJson.Default.SourceText, cancellationToken);
 
+    /// <summary>A pipeline's saved state, running or not, with each container's entries if <paramref name="entries"/> is set.</summary>
+    public Task<StateDetail> StateAsync(string name, bool entries = false, CancellationToken cancellationToken = default) =>
+        SendAsync(HttpMethod.Get, $"pipelines/{Uri.EscapeDataString(name)}/state{(entries ? "?entries=true" : "")}", null, DaemonJson.Default.StateDetail, cancellationToken);
+
+    /// <summary>Forgets a pipeline's saved state, or one module's, by its number or verb. One running is started again.</summary>
+    public Task<StateCleared> ClearStateAsync(string name, string? module = null, CancellationToken cancellationToken = default) =>
+        SendAsync(HttpMethod.Delete, $"pipelines/{Uri.EscapeDataString(name)}/state{(module is null ? "" : $"?module={Uri.EscapeDataString(module)}")}", null, DaemonJson.Default.StateCleared, cancellationToken);
+
     /// <summary>
     /// Reads a running pipeline's file again and changes the pipeline to match, plugins included. It's refused if that
     /// would undo edits that aren't in the file yet, unless <paramref name="force"/> is set (Q120).

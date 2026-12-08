@@ -35,6 +35,9 @@ internal sealed record HostSettings
     /// <summary>--watch: change the running pipeline whenever its file changes (goal 4).</summary>
     public bool Watch { get; set; }
 
+    /// <summary>--state: save the pipeline's state, and carry it over from the last run (meep run only, Q423, Q507).</summary>
+    public bool State { get; set; }
+
     /// <summary>--config: the daemon's settings file (meep daemon only).</summary>
     public string? Config { get; set; }
 
@@ -57,6 +60,8 @@ internal sealed record HostSettings
             yield return "--dev";
         if (Watch)
             yield return "--watch";
+        if (State)
+            yield return "--state";
         if (MeepHostPublic)
             yield return "--meep-host-public";
         if (MeepHosts.Count > 0)
@@ -143,6 +148,9 @@ internal sealed record HostSettings
                 case "--detached-to" when next is not null:
                     settings.DetachedTo = next;
                     i++;
+                    break;
+                case "--state":
+                    settings.State = true;
                     break;
                 case "--dry":
                     settings.Dry = Meep2.SDK.Modules.DryRun.Outlets;

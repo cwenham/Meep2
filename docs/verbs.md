@@ -48,7 +48,8 @@ The role says what a verb does with messages, so tools can show it without knowi
 Emits a `Tick` straight away, then every period, until stopped or until it has emitted `count` ticks. Can be reconfigured while running.
 
 - Positional: `period`
-- Parameters: `count`, `count-start`, `payload`
+- Parameters: `count`, `count-start`, `payload`, `missed`
+- Where the pipeline's state is saved (see [Saved state](#saved-state)), a restart carries on the same count and schedule. `missed=` says what happens to the ticks due while it wasn't running: `one` (the default) emits one tick at once, numbered as if none were missed; `skip` carries on with the next tick due; `all` emits every tick missed, at once, up to 1,000. Either way the next tick keeps the old schedule's timing. One that had reached its `count` stays finished.
 - Example: `Interval 500ms count=3`
 
 ### Read
@@ -142,6 +143,7 @@ Emits an item from a book in the library for each message it receives, as a `Boo
 
 - Positional: `book`
 - Parameters: `index`, `all`
+- Without `index`, its place in the book is saved with the pipeline's state, so a restart carries on from it.
 - Example: `Enumerate "Countries" index=msg.Count`
 
 ## Flow
@@ -186,7 +188,7 @@ Expect by msg.Body.OrderId after=Orders within=48h
     Send "https://hooks.example.com/ops" text="Order {msg.Key} hasn't shipped to {fam.Orders.Body.Customer}"
 ```
 
-- Parameters: `by`, `every`, `after`, `within`, `keys`, `again`, `forget`, `until`, `limit`
+- Parameters: `by`, `every`, `after`, `within`, `keys`, `again`, `forget`, `until`, `limit`, `limit-bytes`
 - Emits: `Missing` (`Key`, `LastSeen`, `Due`, `Times`) when a key is missing, and `Late` (`Key`, `LastSeen`, `MissingSince`, `Times`) when a message comes for a key it reported missing: a heartbeat that's back, or a shipment after its time. Write `Where msg is Missing` under it to leave out `Late`. Times are in UTC.
 - Nothing else it receives goes on, apart from errors, which pass through. It doesn't keep messages in flight: a heartbeat sent over HTTP gets its reply at once.
 - `after=` takes a module's name, or a condition, as in `after=msg.Body.Type == "order"`. A name picks out the messages that module emitted, and messages descended from them, so a module in between, such as an `Extract`, doesn't matter. A filter such as `Where` passes on the message it was given, so a filter's name picks out nothing: use a condition instead.
@@ -195,7 +197,8 @@ Expect by msg.Body.OrderId after=Orders within=48h
 - A follow-up's key is forgotten when its follow-up comes. A quiet key is watched for as long as Expect runs, unless `forget=7d` forgets it seven days after its last message (after any `Missing` it was due). A key from `keys` is never forgotten. `until=msg.Status == "gone"` stops watching the key of a message the condition is true for; that message emits nothing.
 - `limit=` is how many keys it watches at once: the pipeline's `key-limit` under `defaults`, 10,000 unless it's set. Past it, a message with a new key becomes an error ("Expect is already watching 10,000 keys, its limit, so it isn't watching …"), and keys already watched keep their clocks.
 - A `Missing` descends from the last message seen for its key (for a follow-up, the one that started the clock), so `fam` reaches back through it, and it holds only what that message held: `@trust` carries through. But it doesn't inherit that message's leases, which closed long ago, or its deadline. A key from `keys` that was never seen has a `Missing` that descends from the pipeline's own credential. A message whose `by` is null or empty is ignored.
-- When the pipeline finishes, nothing is reported missing. Nothing is saved, so a restarted pipeline learns its keys again; use `keys`, or no `by`, for what must be noticed even then. Changing `every`, `within`, `again`, `forget`, `until`, `limit` or `keys` while the pipeline runs keeps the keys it's watching, and times them again from when each was last seen; changing `by` or `after` starts afresh.
+- `limit-bytes=` is how much its saved keys may take, their last messages included: the pipeline's `state-memory` under `defaults`, 64 MB unless it's set. Past it, a new key becomes an error, as past `limit`.
+- When the pipeline finishes, nothing is reported missing. Where the pipeline's state is saved (see [Saved state](#saved-state)), the keys it watches are saved, each with its last message, and a restart times them from when each was last seen. One that went missing while the pipeline wasn't running is reported once the restarted pipeline starts, with one `Missing` however many `again=` were due. A new `by` or `after`, or a change between `every` and `after`, drops what was saved. Changing `every`, `within`, `again`, `forget`, `until`, `limit` or `keys` while the pipeline runs keeps the keys it's watching, and times them again from when each was last seen; changing `by` or `after` starts afresh.
 - Example: `Expect by msg.Query['device'] every=15m again=1h`
 
 ### Distribute
@@ -590,6 +593,35 @@ Sends messages on. Every Send is a passthrough: messages carry on downstream bef
 - `Send "meep://blackberry.local/Frames"` sends each message, with its family, to an inbox on another daemon (a `Listen "meep://…"`), at the port in the address or 7380, the daemon's usual one. It proves who it is with this daemon's peer identity (`meep trust peer`), or `credential=` and `identity=`, and the other daemon's credential must verify here and hold `meep.peer.receive` for the host name written, before anything is sent. Both daemons trust each other's authority: `meep trust add-authority`.
 - A Meep Send holds each message until the other daemon acknowledges it, up to its `window=` (256), so each arrives at least once while both daemons run: after a reconnect it sends again from the first not acknowledged, and the other daemon drops any it took already. It sends them in order, though that isn't promised. While the other daemon is down it tries again after a random wait of up to 1 second, then up to 2, 4 and so on to 30, so senders that lost the same daemon don't all come back at once. A deadline travels as the time the message had left; `deadlines=trip` takes off half the round trip, and `deadlines=utc` sends the time it expires, for daemons whose clocks agree. A message that expires while it waits is dropped. When the pipeline finishes, it waits up to `drain=` (10 s) for what it holds to be acknowledged. When the pipeline is asked to stop, it doesn't wait. What it holds is in memory, so it's lost if this daemon stops.
 - `family=` says which ancestors travel with their content: `named` (the default), those the other pipeline names in `fam.X`; `full`; or `stubs`. Text and bytes longer than `bodies=` (1 MB) are cut, as Record cuts them. A deadline travels as the time it had left, so clocks that disagree don't change it.
+
+## Saved state
+
+The daemon saves each pipeline's state, so a pipeline that stops or a daemon that restarts carries on where it was. `meep run --state` saves it too, in the same place, so a pipeline can be stopped in the daemon and run by hand with its state. It's kept in `~/.meep/state/<pipeline>`, by the pipeline's name.
+
+What's saved:
+
+- `Interval`: its count, and when its last tick was due.
+- `Enumerate`: its place in the book.
+- `Expect`: the keys it watches, each with its last message.
+- `Batch`: the messages in a part-filled batch that carry no lease, as from an `Interval` or a `Fetch`. After a restart they start the batch again, which goes out `within` after the restart.
+- `Zip`: the messages waiting for a partner that carry no lease, with their keys. After a restart they wait again, their `within` counted from the restart. A changed `by` starts afresh.
+
+A message with a lease, as from a queue or an HTTP request, isn't saved by `Batch` or `Zip`: whoever gave the lease sends it again, as a queue redelivers what wasn't acknowledged. This is at least once, not exactly once: a crash or power cut after a batch or pair goes out, and before the next write, sends its saved messages again. When the pipeline is stopped, as when the daemon restarts, a part-filled batch isn't sent and nothing `Zip` holds becomes an error: they're kept for the restart, and what has a lease is let go for its source to send again. A pipeline that finishes, as a `meep run` whose sources have run out, still sends a part-filled batch and gives up on what `Zip` holds, as do both when the state isn't saved. `Learn` and `Classify` keep their own files.
+
+State follows its module when the pipeline's text changes: a module added above it, or a module renamed, doesn't lose it, as for a live change. A module whose parameters change what its state means, such as Expect's `by`, starts afresh, with a notice. A module in a branch that `Distribute` copies keeps its state only while the number of copies is the same.
+
+Changes are written once a second, or once every 5 seconds on an SD card, as a Raspberry Pi's is, since a card wears with what's written to it. The files are synced to the disk, so at most that long is lost when the machine loses power. Times are saved in UTC. After a restart, if the computer's clock isn't synchronised yet, as on a Raspberry Pi without a real-time clock, restored timers wait for it, up to 2 minutes.
+
+Under `defaults`:
+
+- `state-flush`: how often changes are written, `1s` unless it's set, or `5s` when the state is on an SD card or eMMC (an `mmcblk` device on Linux).
+- `state-snapshot`: how long the log of changes may grow before it's folded into a new snapshot, `1MB` unless it's set.
+- `state-memory`: the most one module's state may take, `64MB` unless it's set.
+- `state-damaged`: what happens when a saved file is damaged, as by a failing SD card. `carry-on`, the default, starts with what could be read: a damaged snapshot gives way to the one before it, and a damaged log keeps the changes before the damage. The damaged rest is kept beside it, named `.damaged-` and the time, and the daemon says what was lost. `stop` leaves the files as they are and doesn't start the pipeline, saying what's damaged, until `meep state clear` forgets the state or the setting is changed. A write a crash or power cut left unfinished at the end isn't damage, and is cut off either way.
+
+On a module, `@state=none` keeps its state in memory only, forgotten on a restart, as it was before state was saved. `@state=local` saves it but will never send it to another daemon.
+
+`meep state show <pipeline>` lists what's saved; with `--json`, every entry too, its value as JSON: times in UTC, durations as Meeplang writes them, bytes in base64, a verb's own records as a list of their fields, and each saved message whole, as a tap shows it. `meep state clear <pipeline>` forgets it, or one module's with `--module`. Through the daemon, these need `meep.state.read` and `meep.state.write` for the pipeline, as in `meep.state.read:greenhouse`. A pipeline the daemon is running is stopped, cleared and started again.
 
 ## Not counted here
 

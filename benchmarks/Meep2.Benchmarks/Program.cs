@@ -54,6 +54,14 @@ if (args is ["meep-between", ..])
 if (args is ["distribute", ..])
     return await Meep2.Benchmarks.DistributeCost.RunAsync(args);
 
+// What the state store costs (state-store.md): dotnet run -c Release -- state [--frames 200]
+if (args is ["state", ..])
+    return Meep2.Benchmarks.StateCost.Run(args);
+
+// What saving state costs a stateful pipeline, against main: dotnet run -c Release -- state-pipeline [--messages 200000]
+if (args is ["state-pipeline", ..])
+    return await Meep2.Benchmarks.StatePipelineCost.RunAsync(args);
+
 // Pick benchmarks from the command line, for example: dotnet run -c Release -- --filter '*Pipeline*'
 BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run(args);
 return 0;

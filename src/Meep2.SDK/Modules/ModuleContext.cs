@@ -57,6 +57,14 @@ public abstract class ModuleContext
     private static readonly IReadOnlySet<string> s_noNames = new HashSet<string>();
 
     /// <summary>
+    /// The module's state (state-store.md): the containers it keeps what it remembers in, which the store saves and
+    /// restores with the pipeline's state. Without a store, they're kept in memory only.
+    /// </summary>
+    public virtual Meep2.SDK.State.ModuleState State => _state ??= Meep2.SDK.State.ModuleState.InMemory(Time);
+
+    private Meep2.SDK.State.ModuleState? _state;
+
+    /// <summary>
     /// How many keys a module that remembers something for each key may hold, as set by <c>key-limit</c> under
     /// <c>defaults</c>, 10,000 unless it's set. A module can take a parameter of its own that overrides it, as Expect's
     /// <c>limit</c> does.

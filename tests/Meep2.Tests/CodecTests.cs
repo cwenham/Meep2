@@ -77,6 +77,29 @@ public class CodecTests
     }
 
     [Test]
+    public async Task A_segment_writer_emptied_between_messages_writes_each_as_a_new_one_would()
+    {
+        var source = Emitted(new TextMessage("first"), Module(1, "Listen", "Door"));
+        var child = Emitted(new TextMessage("second"), Module(2, "Map"), source);
+        var other = Emitted(Samples.Make(typeof(HttpRequest))!, Module(3, "Http"));
+        var options = WriteOptions.Default;
+
+        var segment = new SegmentWriter(options, 16);
+        var reused = new List<byte[]>();
+        foreach (var message in new Message[] { child, other, source })
+        {
+            segment.Reset();
+            segment.Add(message);
+            reused.Add(segment.Finish());
+        }
+
+        await Assert.That(reused[0]).IsEquivalentTo(PeerMessages.Write([child], options));
+        await Assert.That(reused[1]).IsEquivalentTo(PeerMessages.Write([other], options));
+        await Assert.That(reused[2]).IsEquivalentTo(PeerMessages.Write([source], options));
+        await Assert.That(segment.RecordedCount).IsEqualTo(1);
+    }
+
+    [Test]
     public async Task A_message_keeps_its_ID_time_emitter_parents_and_lifetime()
     {
         var source = Emitted(new TextMessage("first"), Module(1, "Listen", "Door"));
