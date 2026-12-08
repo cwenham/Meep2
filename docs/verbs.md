@@ -203,6 +203,9 @@ Spreads messages across copies of the branch below it; messages with the same ke
 
 - Positional: `copies`
 - Parameters: `by`
+- Without `by`, messages are spread by their ids, so they don't keep their order.
+- A key takes the same copy in every process, on every machine and in a replay of a recording, so two daemons running the same pipeline agree on it. The hash is XXH3 (64 bits, seed 0) over the key's text in UTF-8, or over the message's id when there's no key; the copy is chosen from it by jump consistent hashing. Keys that are equal have the same text: the number 1 and the string "1" are one key, as are 1.5 and 1.50.
+- Changing the number of copies from n to n + 1 moves only about 1/(n + 1) of the keys, all to the new copy; the others stay where they were.
 - Example: `Distribute 4 by msg.CustomerId`
 
 ## Scripts

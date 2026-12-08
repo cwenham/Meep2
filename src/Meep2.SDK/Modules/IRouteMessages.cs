@@ -11,6 +11,10 @@ public interface IRouteMessages
     /// <summary>How many copies of the branch there are.</summary>
     int Lanes { get; }
 
-    /// <summary>Which copy a message goes down, from 0 to <see cref="Lanes"/> - 1.</summary>
+    /// <summary>
+    /// Which copy a message goes down, from 0 to <see cref="Lanes"/> - 1. It should be the same in every process, so
+    /// don't use <see cref="object.GetHashCode"/>; <see cref="Hashing.StableHash"/> has a hash and a way to pick a copy
+    /// that are.
+    /// </summary>
     int LaneOf(Message message);
 }

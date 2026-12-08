@@ -50,6 +50,10 @@ if (args is ["meep", ..])
 if (args is ["meep-between", ..])
     return await Meep2.Benchmarks.MeepBetweenMachines.RunAsync(args);
 
+// What Distribute costs to choose a copy, and which copies some keys take: dotnet run -c Release -- distribute [--messages 1000000]
+if (args is ["distribute", ..])
+    return await Meep2.Benchmarks.DistributeCost.RunAsync(args);
+
 // Pick benchmarks from the command line, for example: dotnet run -c Release -- --filter '*Pipeline*'
 BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run(args);
 return 0;
