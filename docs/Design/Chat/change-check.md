@@ -95,7 +95,7 @@ machine Order
 
 The first. It reads like the sketch, keeps machines beside the pipeline as you asked, and a block can be included from a template file now.
 
-**Answer:**
+**Answer:** As built.
 
 **Q548.** How a move names the state it goes to.
 
@@ -105,7 +105,7 @@ The first. It reads like the sketch, keeps machines beside the pipeline as you a
 
 The first. It never guesses, and short names work for most machines. The second is how some statechart tools do it, but a move that silently means something else after a state is added elsewhere is worse than an error.
 
-**Answer:**
+**Answer:** The first.
 
 **Q549.** A state with substates and no `start`.
 
@@ -114,7 +114,7 @@ The first. It never guesses, and short names work for most machines. The second 
 
 The first: it's what you'd write anyway nearly every time.
 
-**Answer:**
+**Answer:** As built.
 
 **Q550.** Which model a name means, when pipelines or daemons load different ones.
 
@@ -126,7 +126,7 @@ Each model has a hash of its text (comments and blank lines left out). The first
 
 The first. A model is edited by reloading the pipeline that defines it, and that should take effect; a stale pipeline elsewhere then says why it can't move rather than moving machines by rules no one wants any more. The second makes editing a model a matter of stopping everything else first.
 
-**Answer:**
+**Answer:** The first.
 
 **Q551.** What `unhandled error` is for.
 
@@ -135,7 +135,7 @@ The first. A model is edited by reloading the pipeline that defines it, and that
 
 The first. An order that gets "shipped" while it's still "placed" is a mistake worth an error, and a catch-all at the top can't say which state it was in without a script.
 
-**Answer:**
+**Answer:** The first.
 
 **Q552.** When a machine left in a removed state moves (Q540).
 
@@ -144,7 +144,7 @@ The first. An order that gets "shipped" while it's still "placed" is a mistake w
 
 The first. Thousands of machines can be moved lazily at no cost, the actions have a message to descend from, and nothing happens to a machine no one touches.
 
-**Answer:**
+**Answer:** The first.
 
 **Q553.** Words that mean something in a machine block, used as states' names.
 
@@ -153,7 +153,7 @@ The first. Thousands of machines can be moved lazily at no cost, the actions hav
 
 The first. `on` and `off` are the commonest states there are.
 
-**Answer:**
+**Answer:** The first.
 
 **Q554.** A state with both `on` lines and a script: which is asked first?
 
@@ -162,7 +162,7 @@ The first. `on` and `off` are the commonest states there are.
 
 The first: the simple cases are written as `on` lines, and the script handles the rest.
 
-**Answer:**
+**Answer:** The first.
 
 **Q555.** Which states a script may pick.
 
@@ -171,7 +171,7 @@ The first: the simple cases are written as `on` lines, and the script handles th
 
 The first. The model says what's allowed, so a script can't move a machine anywhere the author didn't write down.
 
-**Answer:**
+**Answer:** As built.
 
 **Q556.** A daemon's own machines and its group's.
 
@@ -180,7 +180,7 @@ The first. The model says what's allowed, so a script can't move a machine anywh
 
 The first. Carrying them in means merging two histories of one machine, and the group's is the one everyone else has been acting on.
 
-**Answer:**
+**Answer:** As built.
 
 **Q557.** `meep run --state` while a daemon on the same Meep folder has its machines open.
 
@@ -190,7 +190,7 @@ The first. Carrying them in means merging two histories of one machine, and the 
 
 The first for now, and the second later, with the rest of `meep run` reaching a daemon's state. Without `--state`, `meep run` keeps machines in memory, shared by every pipeline in the process.
 
-**Answer:**
+**Answer:**  As built.
 
 **Q558.** Two daemons that keep moving one machine at once.
 
@@ -202,7 +202,7 @@ The two-daemon test found it: the leader flipped a machine every 5 ms while a fo
 
 The first for now: a machine moved by people or devices rarely sees two moves within milliseconds, and the error says what happened. The second is the fix if it's seen in use.
 
-**Answer:**
+**Answer:** Let's do the second: Ask the leader.
 
 **Q559.** How often a daemon's own machines are written to disk.
 
@@ -212,7 +212,7 @@ The first for now: a machine moved by people or devices rarely sees two moves wi
 
 The first now, the second when it's needed. Moves come from people and devices, not floods, and a Raspberry Pi's card wears with each sync: 1,000 moves a day is 1,000 small writes. The second keeps the guarantee and saves the card.
 
-**Answer:**
+**Answer:** The first: as built.
 
 **Q560.** `Check` on a follower.
 
@@ -221,7 +221,7 @@ The first now, the second when it's needed. Moves come from people and devices, 
 
 The first now, with the second as an option when it's asked for: most `Check`s are a dashboard or a branch that only needs to be nearly right.
 
-**Answer:**
+**Answer:** Provide `consistency=leader` as an option now.
 
 **Q561.** Seeing and clearing machines from the command line.
 
@@ -230,7 +230,7 @@ The first now, with the second as an option when it's asked for: most `Check`s a
 
 The first, next. The store can already forget (the `Forget` command is in the log's format), so it's the command line and the daemon's API that are left. Not built yet.
 
-**Answer:**
+**Answer:** The first.
 
 ## Found along the way
 
