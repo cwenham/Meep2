@@ -32,7 +32,15 @@ internal static class Telemetry
     {
         if (otlp is null && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("OTEL_EXPORTER_OTLP_ENDPOINT")))
             return null;
+        return Export(otlp, sample, instance);
+    }
 
+    // Kept apart from Start, and never inlined, so OpenTelemetry's assemblies are loaded only when something is
+    // exported: compiling a method loads the assemblies of the types it names, and on a small machine three
+    // assemblies that are never used cost about 1 MB.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static Providers Export(string? otlp, double? sample, string? instance)
+    {
         var resource = ResourceBuilder.CreateDefault();
         var service = Environment.GetEnvironmentVariable("OTEL_SERVICE_NAME") is { Length: > 0 } named ? named : "meep";
         resource.AddService(service, serviceInstanceId: instance, autoGenerateServiceInstanceId: instance is null);

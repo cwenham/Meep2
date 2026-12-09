@@ -97,6 +97,10 @@ internal static class DaemonCommands
         }
         var command = MeepExecutable.Command().Concat(["daemon", .. settings.Options(), .. settings.Files.Select(Path.GetFullPath)]).ToList();
         var environment = MeepExecutable.Environment(plugins.Home);
+        // On a machine with little memory, settings that save some at costs a larger one needn't pay (SmallMachine).
+        var small = SmallMachine.Variables();
+        foreach (var (name, value) in small)
+            environment.TryAdd(name, value);
         if (runAs is not null)
         {
             environment["MEEP_HOME"] = plugins.Home;
@@ -132,6 +136,8 @@ internal static class DaemonCommands
                     : $"Only {runAs.Name} can reach its socket. To let others connect with credentials, add --socket-group <group>, or listen in its settings file.")}
                 Remove it with: sudo meep daemon uninstall --system
                 """).ConfigureAwait(false);
+        if (small.Count > 0)
+            await output.WriteLineAsync($"This machine has {SmallMachine.Memory / (1 << 20):N0} MB of memory, so the service starts with {string.Join(" and ", small.Select(v => $"{v.Key}={v.Value}"))}, which save memory (see Memory in docs/troubleshooting.md).").ConfigureAwait(false);
         return 0;
     }
 
