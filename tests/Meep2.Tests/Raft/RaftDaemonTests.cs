@@ -118,6 +118,52 @@ public sealed class RaftDaemonTests
         await Until(() => Task.FromResult(a.Log.ToString().Contains("this daemon was removed", StringComparison.Ordinal)), group.Logs);
     }
 
+    [Test]
+    public async Task Change_on_two_members_moves_one_machine_by_compare_and_set_and_Check_sees_it_on_both()
+    {
+        // change-check.md, Q539: both daemons flip the same machine at once; every flip must take exactly once, so after
+        // 20 from each it has moved 40 times and is back where it started, as each member's Check says.
+        Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
+        await using var group = await Trio.StartAsync(count: 2);
+        var (a, b) = (group.Labs[0], group.Labs[1]);
+        await a.Client.RaftInitAsync(new RaftInitRequest($"meep://127.0.0.1:{group.Ports[0]}", 100, 600), group.Token);
+        await Until(async () => (await a.Client.RaftStatusAsync(group.Token)).Leader == a.Daemon.Id, () => a.Log.ToString());
+        await a.Client.RaftAddAsync(new RaftAddRequest($"127.0.0.1:{group.Ports[1]}", Witness: false), group.Token);
+
+        const string light = """
+            machine Light
+                dark
+                    on msg.Payload == "flip" -> lit
+                lit
+                    on msg.Payload == "flip" -> dark
+
+            """;
+        foreach (var lab in new[] { a, b })
+        {
+            await lab.Daemon.StartPipelineAsync(lab.Write("flip.meep", light + """
+                Interval 5ms count=20 payload="flip"
+                    Change Light name="hall"
+                        WriteLine "flipped {msg.Value}"
+                """));
+        }
+        await Until(() => Task.FromResult(Flips(a) + Flips(b) == 40), group.Logs);
+        await Assert.That(a.Log.ToString() + b.Log.ToString()).DoesNotContain("error from");
+
+        foreach (var lab in new[] { a, b })
+        {
+            await lab.Daemon.StartPipelineAsync(lab.Write("check.meep", light + """
+                Interval 50ms
+                    Check Light name="hall"
+                        WriteLine "checked {msg.Value} after {msg.Moves}"
+                """));
+        }
+        await Until(() => Task.FromResult(a.Output.ToString().Contains("checked dark after 40") && b.Output.ToString().Contains("checked dark after 40")),
+            () => $"{group.Logs()}\na: {a.Output}\nb: {b.Output}");
+        await Assert.That(a.Daemon.Machines.Describe).StartsWith("group ");
+    }
+
+    private static int Flips(DaemonLab lab) => lab.Output.ToString().Split('\n').Count(line => line.StartsWith("flipped ", StringComparison.Ordinal));
+
     private static async Task Until(Func<Task<bool>> condition, Func<string> because)
     {
         var deadline = DateTime.UtcNow + s_within;

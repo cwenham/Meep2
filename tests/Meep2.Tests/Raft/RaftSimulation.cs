@@ -40,6 +40,9 @@ internal sealed record SimulationOptions
 
     public int Clients { get; init; } = 3;
 
+    /// <summary>How many clients move state machines by compare-and-set through the <c>change</c> topic (change-check.md).</summary>
+    public int Movers { get; init; }
+
     /// <summary>How many entries a member applies between snapshots.</summary>
     public int SnapshotEvery { get; init; } = 40;
 
@@ -78,6 +81,7 @@ internal sealed class RaftSimulation
     private readonly PriorityQueue<Action, (long Time, long Seq)> _events = new();
     private readonly Dictionary<string, SimMember> _members = new(StringComparer.Ordinal);
     private readonly List<SimClient> _clients = [];
+    private readonly List<SimMover> _movers = [];
     private readonly Checker _checker;
     private readonly Queue<string> _trace = new();
     private readonly HashSet<(string, string)> _cut = [];
@@ -93,7 +97,13 @@ internal sealed class RaftSimulation
         _options = options ?? new SimulationOptions();
         _random = new Random(seed);
         _checker = new Checker(this);
+        Moves = new MoveChecker();
     }
+
+    /// <summary>The checks on moves of state machines.</summary>
+    internal MoveChecker Moves { get; }
+
+    internal IEnumerable<SimMover> Movers => _movers;
 
     public int Seed { get; }
 
@@ -165,6 +175,12 @@ internal sealed class RaftSimulation
             var client = new SimClient(this, Guid(_random));
             _clients.Add(client);
             At(_random.Next(500, 1500), client.Act);
+        }
+        for (var i = 0; i < _options.Movers; i++)
+        {
+            var mover = new SimMover(this, Guid(_random));
+            _movers.Add(mover);
+            At(_random.Next(500, 1500), mover.Act);
         }
         if (_options.Crashes || _options.Partitions || _options.MembershipChanges)
             At(_random.Next(_options.TroubleEveryMs), Trouble);
@@ -548,6 +564,7 @@ internal sealed class SimMember(RaftSimulation sim, string id, Configuration con
     private bool _busy;
     private ReplicatedState _state = null!;
     private SimRegister _register = null!;
+    private Meep2.Daemon.Raft.RaftMachinesTopic _change = null!;
 
     public string Id => id;
 
@@ -559,13 +576,17 @@ internal sealed class SimMember(RaftSimulation sim, string id, Configuration con
 
     public SimRegister Register => _register;
 
+    /// <summary>Its machines, as it has applied the log.</summary>
+    public Meep2.Daemon.Raft.RaftMachinesTopic Change => _change;
+
     public void Boot()
     {
         if (IsUp)
             return;
         _incarnation++;
         _register = new SimRegister();
-        _state = new ReplicatedState([_register]);
+        _change = new Meep2.Daemon.Raft.RaftMachinesTopic();
+        _state = new ReplicatedState([_register, _change]);
         var start = _disk.Start();
         _state.Restore(start.Snapshot);
         Node = new RaftNode(sim.OptionsFor(id), start);
@@ -683,7 +704,13 @@ internal sealed class SimMember(RaftSimulation sim, string id, Configuration con
         {
             var applied = _state.Apply(entry);
             sim.Checker.Applied(this, applied);
-            if (entry.Client is { } stamp)
+            if (entry.Topic == Meep2.Daemon.Raft.RaftMachinesTopic.TopicName)
+            {
+                sim.Moves.Applied(this, applied);
+                foreach (var mover in sim.Movers)
+                    mover.Applied(this, applied);
+            }
+            else if (entry.Client is { } stamp)
             {
                 foreach (var client in sim.Clients)
                     client.Applied(this, stamp, entry.Index);

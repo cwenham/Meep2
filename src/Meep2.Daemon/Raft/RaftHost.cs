@@ -5,7 +5,9 @@ using System.Threading.Channels;
 using Meep2.Codec;
 using Meep2.Codec.State;
 using Meep2.Modules;
+using Meep2.Codec.Machines;
 using Meep2.Raft;
+using Meep2.SDK.Machines;
 using Meep2.SDK.Modules;
 using Microsoft.AspNetCore.Http;
 
@@ -75,6 +77,7 @@ internal sealed class RaftHost : IAsyncDisposable
     private RaftNode? _node;
     private ReplicatedState? _state;
     private RaftNotesTopic? _notes;
+    private volatile RaftMachinesTopic? _machines;
     private Configuration _applied = Configuration.Empty;
     private string? _group;
     private string? _problem;
@@ -521,7 +524,8 @@ internal sealed class RaftHost : IAsyncDisposable
         _disk = disk;
         _savedTerm = disk.Hard.Term;
         _notes = new RaftNotesTopic();
-        _state = new ReplicatedState([_notes]);
+        _machines = new RaftMachinesTopic();
+        _state = new ReplicatedState([_notes, _machines]);
         _state.Restore(disk.Start.Snapshot);
         _applied = disk.Start.Snapshot.Meta.Configuration;
         _node = new RaftNode(new RaftOptions { Id = _options.DaemonId, Random = new Random(), TickMs = _options.TickMs }, disk.Start);
@@ -539,6 +543,7 @@ internal sealed class RaftHost : IAsyncDisposable
         _node = null;
         _state = null;
         _notes = null;
+        _machines = null;
         _group = null;
         _leader = null;
         _applied = Configuration.Empty;
@@ -728,6 +733,52 @@ internal sealed class RaftHost : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(text);
         if (Encoding.UTF8.GetByteCount(text) > RaftNotesTopic.MaxBytes)
             throw new DaemonException(413, $"A note can be at most {RaftNotesTopic.MaxBytes} bytes.");
+        var command = RaftNotesTopic.Command(_options.DaemonId, _options.Clock.GetUtcNow().UtcDateTime, text);
+        var applied = await ProposeCommandAsync(RaftNotesTopic.TopicName, command, TimeSpan.FromSeconds(15), cancellationToken).ConfigureAwait(false);
+        return await OnLoopAsync(() => _notes!.Notes.LastOrDefault(n => n.Index == applied.Entry.Index)
+            ?? new RaftNote(applied.Entry.Index, _options.DaemonId, _options.Clock.GetUtcNow().UtcDateTime, text)).ConfigureAwait(false);
+    }
+
+    // ───── Machines (change-check.md) ─────
+
+    /// <summary>Whether this daemon is in a group whose log it can use now: if not, its machines are its own.</summary>
+    public bool InGroupNow => _machines is not null && _problem is null;
+
+    /// <summary>The group's ID, or null when this daemon is in none.</summary>
+    public string? GroupId => _group;
+
+    /// <summary>Where a machine is, as this daemon has applied the group's log, or null; also null when it's in no group.</summary>
+    public MachineRecord? ReadMachine(MachineKey key) => _machines?.Read(key);
+
+    /// <summary>Which model a model's name means, as this daemon has applied the group's log.</summary>
+    public ModelDeclared? DeclaredModel(string model) => _machines?.Declared(model);
+
+    /// <summary>Every machine of the group, as this daemon has applied its log; empty when it's in no group.</summary>
+    public IReadOnlyList<KeyValuePair<MachineKey, MachineRecord>> Machines() => _machines?.All() ?? [];
+
+    /// <summary>
+    /// Proposes a move as a compare-and-set, and waits for it to be applied here (Q539): the result says whether it took,
+    /// or the machine had moved first, and where the machine is now, as this daemon has applied it.
+    /// </summary>
+    /// <exception cref="DaemonException">The group couldn't apply it in time, as with no leader, or this daemon left it.</exception>
+    public async Task<MachineCommit> MoveMachineAsync(MachineMove move, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(move);
+        var applied = await ProposeCommandAsync(RaftMachinesTopic.TopicName, MachineCodec.Move(move), TimeSpan.FromSeconds(15), cancellationToken).ConfigureAwait(false);
+        var now = _machines?.Read(move.Key);
+        return MachineCodec.ReadResult(applied.Result) is { } result
+            ? new MachineCommit(result.Outcome, now, result.Why)
+            : new MachineCommit(MoveOutcome.Refused, now, "the group's log didn't take the move");
+    }
+
+    /// <summary>Says through the group's log which model a model's name means from now on (Q540, Q550).</summary>
+    public Task DeclareModelAsync(string model, string hash, string by, CancellationToken cancellationToken) =>
+        ProposeCommandAsync(RaftMachinesTopic.TopicName, MachineCodec.Declare(model, hash, by), TimeSpan.FromSeconds(15), cancellationToken);
+
+    // Proposes a command of a topic under this daemon's client ID and the next serial, so a retry isn't applied twice,
+    // and waits for it to be applied here.
+    private async Task<AppliedEntry> ProposeCommandAsync(string topic, byte[] command, TimeSpan within, CancellationToken cancellationToken)
+    {
         var (entry, waiter) = await OnLoopAsync(() =>
         {
             InGroup();
@@ -736,12 +787,9 @@ internal sealed class RaftHost : IAsyncDisposable
             _outstanding.Add(serial);
             var waiting = new TaskCompletionSource<AppliedEntry>(TaskCreationOptions.RunContinuationsAsynchronously);
             _proposals[serial] = waiting;
-            var command = Entry.Command(RaftNotesTopic.TopicName, RaftNotesTopic.Command(_options.DaemonId, _options.Clock.GetUtcNow().UtcDateTime, text), new ClientStamp(_client, serial, acked));
-            return (command, waiting);
+            return (Entry.Command(topic, command, new ClientStamp(_client, serial, acked)), waiting);
         }).ConfigureAwait(false);
-        var applied = await ProposeUntilAsync(() => _node!.Propose(entry), waiter.Task, TimeSpan.FromSeconds(15), cancellationToken).ConfigureAwait(false);
-        return await OnLoopAsync(() => _notes!.Notes.LastOrDefault(n => n.Index == applied.Entry.Index)
-            ?? new RaftNote(applied.Entry.Index, _options.DaemonId, _options.Clock.GetUtcNow().UtcDateTime, text)).ConfigureAwait(false);
+        return await ProposeUntilAsync(() => _node!.Propose(entry), waiter.Task, within, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>The notes, read as of an index the leader confirmed it still leads at (ReadIndex, Q521).</summary>

@@ -76,6 +76,9 @@ public sealed class Change(ChangeParameters parameters) : AInflection<Message>
                     case Tried.Done:
                         return;
                     case Tried.Again:
+                        // Another daemon moved it first: wait a little, longer each time, so one further from the
+                        // leader gets a turn between the moves of one nearer (change-check.md, Q558).
+                        await Task.Delay(BackOff(attempt), context.Time, cancellationToken).ConfigureAwait(false);
                         continue;
                 }
             }
@@ -85,6 +88,16 @@ public sealed class Change(ChangeParameters parameters) : AInflection<Message>
         {
             context.EmitError($"{model.Name} {name} couldn't be moved: {exception.Message}", exception);
         }
+    }
+
+    /// <summary>
+    /// How long to wait before the next try, after a number of tries found the machine moved: doubling from 2 ms to at
+    /// most half a second, each a random time between half that and all of it, so two daemons that collided don't again.
+    /// </summary>
+    public static TimeSpan BackOff(int tries)
+    {
+        var most = Math.Min(500, 2 << Math.Min(tries, 10));
+        return TimeSpan.FromMilliseconds(Random.Shared.Next(most / 2, most + 1));
     }
 
     private enum Tried

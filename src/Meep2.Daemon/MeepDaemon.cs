@@ -63,6 +63,7 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
     private IDisposable? _meepHosts;
     private IDisposable? _inboxes;
     private RaftHost? _raft;
+    private DaemonMachines? _machines;
     private Task _pruning = Task.CompletedTask;
 
     private readonly DaemonOptions _options;
@@ -88,6 +89,9 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
 
     /// <summary>This daemon's member of its Raft group (raft.md).</summary>
     internal RaftHost Raft => _raft ?? throw new DaemonException(503, "The daemon hasn't started yet.");
+
+    /// <summary>Its machines, for <c>Change</c> and <c>Check</c>.</summary>
+    internal DaemonMachines Machines => _machines ?? throw new DaemonException(503, "The daemon hasn't started yet.");
 
     // The fingerprint of this daemon's peer identity's key, which other members know it by (Q513), or null if it has none.
     private string? PeerKey()
@@ -184,6 +188,8 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
         _raft = new RaftHost(new RaftHostOptions(_options.RaftFolder, _identity.Id, Meep2.Runtime.Verifying.PeerTrusts.Of(_trust, _options.MeepNames), PeerKey,
             _options.Remote?.Url, Log) { Join = _options.RaftJoin });
         _raft.Start(Meep2.Modules.MeepInboxes.Of(_identity.Id));
+        // Its machines, for Change and Check: the group's while it's in one, its own otherwise (change-check.md).
+        _machines = new DaemonMachines(_raft, _options.Plugins.Home);
         _control = new ControlSocket(Access, new DaemonApi(this).RouteAsync, _stopping.Token) { MeepHost = _identity.Id };
         await _control.StartAsync(socket, _options.Remote, cancellationToken).ConfigureAwait(false);
         if (group is { } groupId && !OperatingSystem.IsWindows())
@@ -242,6 +248,7 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
         await _pruning.ConfigureAwait(false);
         if (_raft is not null)
             await _raft.DisposeAsync().ConfigureAwait(false);
+        _machines?.Dispose();
         if (_control is not null)
             await _control.DisposeAsync().ConfigureAwait(false);
         _inboxes?.Dispose();
@@ -314,7 +321,7 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
             throw new DaemonException(400, $"Only a file on this machine can be watched, and {address} isn't one.");
         var hosted = Reserve(name ?? address.Name, address, developerMode);
         hosted.Starter = starter;
-        var bootstrap = new PipelineBootstrap(hosted, Log, _trust, _options);
+        var bootstrap = new PipelineBootstrap(hosted, Log, _trust, _options, Machines);
         var pipeline = bootstrap.Build(text, _options.Catalog, ((ISubscriptionHost)this).Identity.Id);
         hosted.Bootstrap = pipeline;
         hosted.Finished = Task.Run(() => RunBootstrapAsync(hosted, bootstrap, pipeline), CancellationToken.None);
