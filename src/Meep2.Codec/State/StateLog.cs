@@ -71,7 +71,14 @@ public sealed class StateLog : IDisposable
 
     /// <summary>Adds blocks after the last, and syncs them if the log was opened to.</summary>
     /// <exception cref="IOException">They couldn't all be written. The log is cut back to where it was.</exception>
-    public void Add(IReadOnlyList<byte[]> blocks)
+    public void Add(IReadOnlyList<byte[]> blocks) => Add(blocks, sync: true);
+
+    /// <summary>
+    /// Adds blocks after the last, and syncs them if <paramref name="sync"/> says to and the log was opened to. Blocks
+    /// not synced are synced by the next add that is; a crash before then may lose them, which the checksums notice.
+    /// </summary>
+    /// <exception cref="IOException">They couldn't all be written. The log is cut back to where it was.</exception>
+    public void Add(IReadOnlyList<byte[]> blocks, bool sync)
     {
         ArgumentNullException.ThrowIfNull(blocks);
         var start = End;
@@ -79,7 +86,8 @@ public sealed class StateLog : IDisposable
         {
             foreach (var block in blocks)
                 Write(block);
-            Sync();
+            if (sync)
+                Sync();
         }
         catch (IOException)
         {

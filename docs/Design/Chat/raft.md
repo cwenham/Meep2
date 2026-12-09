@@ -195,7 +195,7 @@ Everything above is built, on branch `claude/raft-f277ff`, as recommended in the
 ### Where it is
 
 - `src/Meep2.Raft`: the pure state machine. It has no I/O, no clock and no threads. A host calls `Tick`, `Step` and `Propose`, takes a `Ready`, saves it, sends it, applies it and calls `Advance`, as etcd's does.
-- `src/Meep2.Daemon/Raft`: the daemon's host. `RaftDisk` keeps the log and snapshots on the store's blocks. `RaftPeers` keeps one connection to each member. `RaftClock` keeps offsets and φ. `RaftHost` runs it all on one task, ticked every 50 ms by the daemon's clock.
+- `src/Meep2.Daemon/Raft`: the daemon's host. `RaftDisk` keeps the log and snapshots on the store's blocks. `RaftPeers` keeps one connection to each member. `RaftClock` keeps offsets and φ. `RaftHost` runs it all on one task, ticked every 50 ms by the daemon's clock, but syncs the log off it, and each connection encodes and decodes its own frames ("Sending and saving" below).
 - `src/Meep2.Modules/MeepLink.cs`: the meep:// handshake, taken out of Send and Listen so Raft can use it.
 - `src/Meep2.Cli/RaftCommands.cs`: `meep raft`.
 
@@ -267,7 +267,7 @@ What it shows:
   - At 5, a majority must include a Pi Zero on Wi-Fi, and the median nearly doubles.
   - At 7, huckleberry's second member joins that majority, so it's a little faster than at 5.
   - At 9, the majority needs two of the Zeros and the Mac members (the Mac's sync takes 23 ms).
-- **Throughput falls as members are added, but less with each step.** The leader sends every batch to each follower and reads each answer, all on one thread. It ran at about 1.3 cores of the Pi 4's four, whatever the size.
+- **Throughput falls as members are added, but less with each step.** The leader sends every batch to each follower and reads each answer. It ran at about 1.3 cores of the Pi 4's four, whatever the size. Most of its loop's time turned out to be syncs, not sending: see "Sending and saving" below.
 - **Elections don't get slower with more members.** They take the election timeout (2 to 4 s, randomised) plus a round of votes. A follower that hears nothing for its timeout starts one, and the first to start usually wins: cranberry, a Pi Zero, won 9 of the 20.
 - **Handing leadership on takes about 50 ms,** against 2–3 s for an election after a failure. So `meep raft lead` before taking a leader's machine down costs almost nothing.
 - **Idle cost is small:** heartbeats five times a second cost the leader about a third of a percent of a core for each follower.
@@ -282,6 +282,30 @@ Found and fixed while measuring:
 - **`meep raft lead <member>`** (`POST /raft/leader`) hands leadership to a voter. The core had it already (§3.10); the benchmark needed it to put the leader back on strawberry after each election test.
 
 Caveats: the notes are about 20 bytes each, and the writers were a Python script on strawberry itself, sharing its CPU. huckleberry's two members share one SD card, and the Mac's three share one disk, so sizes 7 and 9 are kinder than nine separate machines would be.
+
+### Sending and saving
+
+Measured on 9 December 2026, after the group sizes above: five Pis (strawberry leading, on Ethernet; huckleberry; three Pi Zero 2 Ws), each with one member, with 16 writers on strawberry, and timers on the leader's loop that have since been taken out.
+
+Sending was already parallel: each member has its own connection, with its own task and queue. What held the loop up was the disk:
+
+| Leader's loop over 10 s, 16 writers | 3 members | 5 members |
+|---|---|---|
+| Busy | 9.6 s | 8.6 s |
+| … saving and syncing | 6.7 s | 6.1 s |
+| … encoding frames and queuing them | 0.6 s | 0.7 s |
+| … decoding, stepping and applying | 0.65 s | 0.65 s |
+| Syncs | 4,986 | 4,949 |
+
+What changed, in order:
+
+- **A change of commit index alone isn't synced.** The log ignored `Ready.MustSync`, so every commit paid for a second sync, on the leader and on every follower. A member that loses a commit index learns it again from the leader, as in etcd. The leader's syncs fell from 4,949 to 4,040 for 5 members, and throughput rose from 740 to 816 notes/s.
+- **The sync is done off the loop.** A Ready that must be synced is saved on another thread, and the loop carries on taking frames and proposals into the node, which go into the next save. The leader sends its appends and heartbeats before saving, in a term already on disk (§10.2.1 of Ongaro's thesis); answers and votes wait for the save. The node counts the leader's own entries towards a commit only once they're saved, so this is safe. The loop went from 67–78% busy to 22–28%.
+- **Each connection encodes and decodes its own frames,** so the loop no longer encodes the same entries for each follower in turn.
+
+Restarting strawberry with the sync on the loop and off it, three times each, on the same group: off the loop won every pair, by 724 notes/s against 680 on average, with a lower 95th percentile (33–40 ms against 35–43). With the build as it is now, 3 members took 1,061 and 1,067 notes/s, against 883 before these changes. 64 writers took about 1,000 notes/s with 3 or 5 members, with or without the changes.
+
+What limits it now isn't the loop, which is idle three-quarters of the time, nor the disk, busy less than a third of the time on every member. The daemon used 1.6–2.3 of strawberry's cores, about 2 ms of CPU for each note. It sent about 2.7 frames for each note and took 2 back, each through TLS and a WebSocket, and each note came through the HTTP API, with the Python writers taking most of another core. Fewer, larger frames would help most: a frame that only carries a new commit index could wait for the next append while one is due. Round trips to the Pi Zeros on Wi-Fi took 2–4 ms on average, up to 12 ms, with power saving on.
 
 ## Questions
 

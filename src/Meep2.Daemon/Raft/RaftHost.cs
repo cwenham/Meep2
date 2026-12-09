@@ -68,6 +68,10 @@ internal sealed class RaftHost : IAsyncDisposable
     private readonly List<(Func<Configuration, bool> Done, TaskCompletionSource<Configuration> Waiter)> _configurations = [];
 
     private RaftDisk? _disk;
+    // The Ready being saved off the loop, if one is; the term last saved; and the save, to wait for before closing.
+    private Ready? _saving;
+    private long _savedTerm;
+    private Task _saved = Task.CompletedTask;
     private RaftNode? _node;
     private ReplicatedState? _state;
     private RaftNotesTopic? _notes;
@@ -188,38 +192,29 @@ internal sealed class RaftHost : IAsyncDisposable
         }
     }
 
-    // Does what the node asks, until it asks nothing more.
+    // Does what the node asks, until it asks nothing more or waits for a sync. A Ready that must be synced is saved off
+    // the loop, so frames and proposals that arrive meanwhile are taken into the node, and go into the next save
+    // together, as etcd's asynchronous writes do. The leader sends its appends while it saves (§10.2.1 of Ongaro's
+    // thesis): the node counts its own entries towards a commit only once they're saved.
     private void Drain()
     {
-        if (_node is null || _disk is null || _state is null)
+        if (_node is null || _disk is null || _state is null || _saving is not null)
             return;
         while (_node.HasReady)
         {
             var ready = _node.TakeReady();
-            if (ready.HardState is not null || ready.Entries.Count > 0 || ready.Snapshot is not null)
+            if (ready.MustSync)
             {
-                var started = Stopwatch.GetTimestamp();
+                var early = ready.Messages.ToLookup(SendsBeforeSave);
+                Send([.. early[true]]);
+                _saving = ready;
+                var (disk, after) = (_disk, early[false].ToList());
+                _saved = Task.Run(() => Save(disk, ready, after));
+                return;
+            }
+            if (ready.HardState is not null)
                 _disk.Save(ready);
-                _saveTicks += Stopwatch.GetTimestamp() - started;
-                _saves++;
-            }
-            Send(ready.Messages);
-            if (ready.Snapshot is { } snapshot)
-            {
-                _state.Restore(snapshot);
-                Applied(snapshot.Meta.Configuration);
-            }
-            foreach (var entry in ready.Committed)
-                Apply(entry);
-            foreach (var read in ready.Reads)
-            {
-                if (_reads.Remove(read.RequestId, out var waiter))
-                    waiter.TrySetResult(read.Index);
-            }
-            _node.Advance();
-            if (ready.Soft is { } soft)
-                SoftChanged(soft);
-            ReleaseApplied();
+            Finish(ready, ready.Messages);
         }
         _peers.Update(_node.Configuration, _node.Role == RaftRole.Leader ? _node.Followers.Keys : null);
         if (_disk.WantsCompaction && _node.Applied > _node.SnapshotIndex && _state.Index == _node.Applied)
@@ -227,6 +222,85 @@ internal sealed class RaftHost : IAsyncDisposable
             _node.Compact(_node.Applied, _state.Save());
             _disk.NewGeneration(_node.Snapshot, _node.Entries(_node.SnapshotIndex + 1, _node.LastIndex));
         }
+    }
+
+    // Off the loop: saves and syncs a Ready, then hands the rest of it back to the loop.
+    private void Save(RaftDisk disk, Ready ready, IReadOnlyList<RaftMessage> after)
+    {
+        var started = Stopwatch.GetTimestamp();
+        try
+        {
+            disk.Save(ready);
+        }
+#pragma warning disable CA1031 // any failure to save stops Raft here, as one on the loop would
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            _work.Writer.TryWrite(() =>
+            {
+                if (_saving != ready)
+                    return;
+                _saving = null;
+                Fail($"Raft stopped: its log couldn't be written: {exception.Message}");
+            });
+            return;
+        }
+        var took = Stopwatch.GetTimestamp() - started;
+        _work.Writer.TryWrite(() =>
+        {
+            if (_saving != ready)
+                return;
+            _saving = null;
+            _saveTicks += took;
+            _saves++;
+            _savedTerm = ready.HardState?.Term ?? _savedTerm;
+            if (_problem is not null || _node is null)
+                return;
+            Finish(ready, after);
+            Drain();
+        });
+    }
+
+    // Whether a message can go before the Ready it came in is saved: only a leader's appends, heartbeats and
+    // snapshots, in a term already on disk. Answers and votes promise what's saved, so they wait.
+    private bool SendsBeforeSave(RaftMessage message) =>
+        _node is { Role: RaftRole.Leader } && message.Term == _savedTerm
+        && message.Kind is MessageKind.Append or MessageKind.Heartbeat or MessageKind.Snapshot;
+
+    // Does the rest of what a saved Ready asks: sends, applies, answers reads, and advances the node.
+    private void Finish(Ready ready, IReadOnlyList<RaftMessage> messages)
+    {
+        Send(messages);
+        if (ready.Snapshot is { } snapshot)
+        {
+            _state!.Restore(snapshot);
+            Applied(snapshot.Meta.Configuration);
+        }
+        foreach (var entry in ready.Committed)
+            Apply(entry);
+        foreach (var read in ready.Reads)
+        {
+            if (_reads.Remove(read.RequestId, out var waiter))
+                waiter.TrySetResult(read.Index);
+        }
+        _node!.Advance();
+        if (ready.Soft is { } soft)
+            SoftChanged(soft);
+        ReleaseApplied();
+    }
+
+    // Waits for a save in flight, before the log is closed.
+    private void WaitForSave()
+    {
+        try
+        {
+            _saved.Wait();
+        }
+        catch (AggregateException)
+        {
+            // Its failure has been handed to the loop.
+        }
+        _saving = null;
     }
 
     private void Send(IReadOnlyList<RaftMessage> messages)
@@ -241,7 +315,9 @@ internal sealed class RaftHost : IAsyncDisposable
             var (echo, held) = ClockOf(to.Key).LastFrame is { } last
                 ? (last.Sent, (long)_options.Clock.GetElapsedTime(last.ArrivedTicks, ticks).TotalMilliseconds)
                 : (0L, 0L);
-            var queued = _peers.Send(to.Key, new RaftFrame(_group, now, echo, held, RaftWire.WriteBatch([.. to]), reply));
+            // Encoded on the member's own connection, so the loop doesn't encode for every follower in turn.
+            var (group, batch) = (_group, to.ToList());
+            var queued = _peers.Send(to.Key, () => new RaftFrame(group, now, echo, held, RaftWire.WriteBatch(batch), reply));
             if (_options.Trace)
                 _options.Log($"[raft] → {to.Key}{(queued ? "" : " (dropped)")}: {string.Join("; ", to)}");
         }
@@ -344,20 +420,14 @@ internal sealed class RaftHost : IAsyncDisposable
     private Task AcceptAsync(HttpContext http, string? binding) =>
         RaftPeers.AcceptAsync(http, binding, _options.Trust, _options.DaemonId, _options.Clock, notice => _options.Log($"[raft] {notice}"), Received, _stopping.Token);
 
-    // On a connection's own thread: hands the frame to the loop, with when it arrived.
+    // On a connection's own thread: reads the frame's messages, so each connection decodes its own, and hands them to
+    // the loop with when they arrived.
     private void Received(MeepLink link, RaftFrame frame)
     {
         var arrived = _options.Clock.GetTimestamp();
         var wall = _options.Clock.GetUtcNow().ToUnixTimeMilliseconds();
         var key = link.PeerKey;
         var daemon = link.Daemon;
-        _work.Writer.TryWrite(() => Take(key, daemon, frame, arrived, wall));
-    }
-
-    private void Take(string key, string? daemon, RaftFrame frame, long arrived, long wall)
-    {
-        if (_problem is not null)
-            return;
         IReadOnlyList<RaftMessage> messages;
         try
         {
@@ -365,9 +435,16 @@ internal sealed class RaftHost : IAsyncDisposable
         }
         catch (RecordingFormatException exception)
         {
-            NoticeOnce($"unreadable:{key}", $"dropped Raft messages from {key} that can't be read: {exception.Message}");
+            _work.Writer.TryWrite(() => NoticeOnce($"unreadable:{key}", $"dropped Raft messages from {key} that can't be read: {exception.Message}"));
             return;
         }
+        _work.Writer.TryWrite(() => Take(key, daemon, frame, messages, arrived, wall));
+    }
+
+    private void Take(string key, string? daemon, RaftFrame frame, IReadOnlyList<RaftMessage> messages, long arrived, long wall)
+    {
+        if (_problem is not null)
+            return;
         if (_options.Trace)
             _options.Log($"[raft] ← {daemon} ({key}): {string.Join("; ", messages)}");
         if (_node is null && !Invited(frame, messages, key, daemon))
@@ -442,6 +519,7 @@ internal sealed class RaftHost : IAsyncDisposable
         }
         _group = File.ReadAllText(groupPath).Trim();
         _disk = disk;
+        _savedTerm = disk.Hard.Term;
         _notes = new RaftNotesTopic();
         _state = new ReplicatedState([_notes]);
         _state.Restore(disk.Start.Snapshot);
@@ -455,6 +533,7 @@ internal sealed class RaftHost : IAsyncDisposable
     private void Close()
     {
         _peers.Clear();
+        WaitForSave();
         _disk?.Dispose();
         _disk = null;
         _node = null;
@@ -933,6 +1012,7 @@ internal sealed class RaftHost : IAsyncDisposable
         await Task.WhenAll(_loop, _ticker).ConfigureAwait(false);
         await _peers.DisposeAsync().ConfigureAwait(false);
         FailWaiters("the daemon is stopping");
+        WaitForSave();
         _disk?.Dispose();
         _stopping.Dispose();
     }
