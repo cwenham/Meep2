@@ -225,4 +225,80 @@ public class MachineStoreTests
         await Assert.That(older.At("Sink").OfType<State>().Single().Value).IsEqualTo("on");
         await Assert.That(store.Declared("Lamp")!.By).IsEqualTo("test");
     }
+
+    [Test]
+    public async Task A_request_to_the_leader_and_its_answer_read_back_as_written()
+    {
+        var before = new MachineRecord("radio:station1", new Dictionary<string, string> { ["radio"] = "station2" }, "h1", 4, new DateTime(2026, 12, 9, 12, 0, 0, DateTimeKind.Utc), Guid.NewGuid());
+        var after = before with { Value = "cd:track1", Version = 5, Transition = Guid.NewGuid() };
+        var outcome = MachineOutcome.Moved(before, "cd", after) with { Rehomed = MachineOutcome.Moved(null, "radio", before) };
+
+        var ask = (MachineAsk)MachineCodec.ReadAskOrAnswer(MachineCodec.Ask(new MachineAsk(7, "RadioCD", "h1", "kitchen", new byte[] { 1, 2, 3 })));
+        var answer = (MachineAnswer)MachineCodec.ReadAskOrAnswer(MachineCodec.Answer(new MachineAnswer(7, MachineAnswerStatus.Done, outcome)));
+        var refused = (MachineAnswer)MachineCodec.ReadAskOrAnswer(MachineCodec.Answer(new MachineAnswer(8, MachineAnswerStatus.UnknownModel, null, "no RadioCD here")));
+
+        await Assert.That(ask with { Message = default }).IsEqualTo(new MachineAsk(7, "RadioCD", "h1", "kitchen", default));
+        await Assert.That(ask.Message.ToArray()).IsEquivalentTo(new byte[] { 1, 2, 3 });
+        await Assert.That(answer.Id).IsEqualTo(7);
+        await Assert.That(answer.Outcome!.Kind).IsEqualTo(MachineOutcomeKind.Moved);
+        await Assert.That(answer.Outcome.Target).IsEqualTo("cd");
+        await Assert.That(answer.Outcome.After!.Value).IsEqualTo("cd:track1");
+        await Assert.That(answer.Outcome.After.Transition).IsEqualTo(after.Transition);
+        await Assert.That(answer.Outcome.Before!.Remembered["radio"]).IsEqualTo("station2");
+        await Assert.That(answer.Outcome.Before.Changed).IsEqualTo(before.Changed);
+        await Assert.That(answer.Outcome.Rehomed!.Before).IsNull();
+        await Assert.That(answer.Outcome.Rehomed.Target).IsEqualTo("radio");
+        await Assert.That(refused.Status).IsEqualTo(MachineAnswerStatus.UnknownModel);
+        await Assert.That(refused.Why).IsEqualTo("no RadioCD here");
+        await Assert.That(() => MachineCodec.ReadAskOrAnswer(new byte[] { 0x80 })).Throws<FormatException>();
+    }
+
+    [Test]
+    public async Task Forgetting_through_a_log_says_how_many_it_forgot()
+    {
+        var table = new MachineTable();
+        table.Apply(Move(0, "radio:station2"));
+        table.Apply(Move(0, "radio:station2", key: new MachineKey("RadioCD", "garage")));
+        table.Apply(Move(0, "on", key: new MachineKey("Lamp", "hall")));
+
+        var one = MachineCodec.ReadForgotten(MachineCodec.Execute(table, MachineCodec.Forget("RadioCD", "kitchen")));
+        var rest = MachineCodec.ReadForgotten(MachineCodec.Execute(table, MachineCodec.Forget("RadioCD", null)));
+        var moved = MachineCodec.ReadResult(MachineCodec.Execute(table, MachineCodec.Move(Move(1, "off", key: new MachineKey("Lamp", "hall")))));
+
+        await Assert.That(one).IsEqualTo(1);
+        await Assert.That(rest).IsEqualTo(1);
+        await Assert.That(moved!.Value.Outcome).IsEqualTo(MoveOutcome.Committed);
+        await Assert.That(table.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Meep_machines_lists_and_forgets_this_folders_machines_with_no_daemon_running()
+    {
+        using var home = DaemonLab.ShortFolder();
+        using (var machines = LocalMachines.Open(LocalMachines.For(home.Path)))
+        {
+            await machines.DeclareAsync("RadioCD", "h1", "radio on strawberry", CancellationToken.None);
+            await machines.MoveAsync(Move(0, "radio:station2", hash: "h1"), CancellationToken.None);
+            await machines.MoveAsync(Move(0, "cd:track1", hash: "h1", key: new MachineKey("RadioCD", "garage")), CancellationToken.None);
+        }
+        var plugins = new Meep2.Plugins.PluginOptions { Home = home.Path };
+        var output = new SharedText();
+        var error = new SharedText();
+
+        var listed = await Meep2.Cli.MachinesCommands.RunAsync([], plugins, output, error, CancellationToken.None);
+        var forgot = await Meep2.Cli.MachinesCommands.RunAsync(["forget", "RadioCD", "kitchen"], plugins, output, error, CancellationToken.None);
+        var json = new SharedText();
+        await Meep2.Cli.MachinesCommands.RunAsync(["--json", "--model", "RadioCD"], plugins, json, error, CancellationToken.None);
+        var wrong = await Meep2.Cli.MachinesCommands.RunAsync(["forget"], plugins, output, error, CancellationToken.None);
+
+        await Assert.That(listed).IsEqualTo(0).Because(error.ToString());
+        await Assert.That(forgot).IsEqualTo(0);
+        await Assert.That(wrong).IsEqualTo(2);
+        await Assert.That(output.ToString()).Contains("Machines in this daemon: 2");
+        await Assert.That(output.ToString()).Contains("RadioCD: 2 machines, loaded by radio on strawberry");
+        await Assert.That(output.ToString()).Contains("kitchen  radio:station2");
+        await Assert.That(output.ToString()).Contains("Forgot RadioCD kitchen, in this daemon.");
+        var list = System.Text.Json.JsonSerializer.Deserialize(json.ToString(), Meep2.Daemon.DaemonJson.Default.MachineList)!;
+        await Assert.That(list.Machines.Select(m => m.Name)).IsEquivalentTo(["garage"]);
+    }
 }

@@ -66,6 +66,8 @@ internal sealed class RaftHost : IAsyncDisposable
     private readonly SortedSet<long> _outstanding = [];
     private readonly Dictionary<long, TaskCompletionSource<AppliedEntry>> _proposals = [];
     private readonly Dictionary<long, TaskCompletionSource<long>> _reads = [];
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, TaskCompletionSource<MachineAnswer>> _asks = new();
+    private long _askId;
     private readonly List<(long Index, TaskCompletionSource Done)> _applying = [];
     private readonly List<(Func<Configuration, bool> Done, TaskCompletionSource<Configuration> Waiter)> _configurations = [];
 
@@ -421,7 +423,7 @@ internal sealed class RaftHost : IAsyncDisposable
     // ───── Frames from other members ─────
 
     private Task AcceptAsync(HttpContext http, string? binding) =>
-        RaftPeers.AcceptAsync(http, binding, _options.Trust, _options.DaemonId, _options.Clock, notice => _options.Log($"[raft] {notice}"), Received, _stopping.Token);
+        RaftPeers.AcceptAsync(http, binding, _options.Trust, _options.DaemonId, _options.Clock, notice => _options.Log($"[raft] {notice}"), Received, Asked, _stopping.Token);
 
     // On a connection's own thread: reads the frame's messages, so each connection decodes its own, and hands them to
     // the loop with when they arrived.
@@ -756,6 +758,9 @@ internal sealed class RaftHost : IAsyncDisposable
     /// <summary>Every machine of the group, as this daemon has applied its log; empty when it's in no group.</summary>
     public IReadOnlyList<KeyValuePair<MachineKey, MachineRecord>> Machines() => _machines?.All() ?? [];
 
+    /// <summary>Each model's name with the model it means, as this daemon has applied the group's log.</summary>
+    public IReadOnlyList<KeyValuePair<string, ModelDeclared>> MachineModels() => _machines?.Models() ?? [];
+
     /// <summary>
     /// Proposes a move as a compare-and-set, and waits for it to be applied here (Q539): the result says whether it took,
     /// or the machine had moved first, and where the machine is now, as this daemon has applied it.
@@ -795,6 +800,24 @@ internal sealed class RaftHost : IAsyncDisposable
     /// <summary>The notes, read as of an index the leader confirmed it still leads at (ReadIndex, Q521).</summary>
     public async Task<RaftNotes> NotesAsync(CancellationToken cancellationToken)
     {
+        var index = await ReadIndexAsync("a read that must see the latest notes", cancellationToken).ConfigureAwait(false);
+        return await OnLoopAsync(() => new RaftNotes(_notes!.Notes, index)).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Where a machine is, as of an index the leader confirmed it still leads at, so every move committed before this
+    /// was asked is seen (<c>Check consistency=leader</c>, Q560).
+    /// </summary>
+    /// <exception cref="DaemonException">No leader could confirm it in time, or this daemon is in no group.</exception>
+    public async Task<MachineRecord?> ReadMachineLatestAsync(MachineKey key, CancellationToken cancellationToken)
+    {
+        await ReadIndexAsync("a Check that must see the latest moves", cancellationToken).ConfigureAwait(false);
+        return _machines?.Read(key);
+    }
+
+    // Asks the leader for the index a read must wait for, and waits until it's applied here (ReadIndex, §6.4).
+    private async Task<long> ReadIndexAsync(string what, CancellationToken cancellationToken)
+    {
         var deadline = _options.Clock.GetTimestamp();
         while (true)
         {
@@ -824,13 +847,152 @@ internal sealed class RaftHost : IAsyncDisposable
                 if (index >= 0)
                 {
                     await AppliedThroughAsync(index, cancellationToken).ConfigureAwait(false);
-                    return await OnLoopAsync(() => new RaftNotes(_notes!.Notes, index)).ConfigureAwait(false);
+                    return index;
                 }
             }
             if (_options.Clock.GetElapsedTime(deadline) > TimeSpan.FromSeconds(15))
-                throw new DaemonException(503, "The group has no leader that can confirm it still leads, so a read that must see the latest notes can't be answered.");
+                throw new DaemonException(503, $"The group has no leader that can confirm it still leads, so {what} can't be answered.");
             await Task.Delay(TimeSpan.FromMilliseconds(200), _options.Clock, cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>Forgets a machine of the group, or with no name, every machine of a model, through its log; gives how many (Q561).</summary>
+    /// <exception cref="DaemonException">The group couldn't apply it in time, or this daemon is in no group.</exception>
+    public async Task<int> ForgetMachinesAsync(string model, string? name, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        var applied = await ProposeCommandAsync(RaftMachinesTopic.TopicName, MachineCodec.Forget(model, name), TimeSpan.FromSeconds(15), cancellationToken).ConfigureAwait(false);
+        return MachineCodec.ReadForgotten(applied.Result) ?? 0;
+    }
+
+    // ───── Asking the leader to move a machine (Q558) ─────
+
+    /// <summary>
+    /// What moves a machine when another member asks this daemon, as its leader, to: set by the daemon's machines, which
+    /// know the models this daemon runs.
+    /// </summary>
+    public Func<MachineAsk, CancellationToken, Task<MachineAnswer>>? MoveFor { get; set; }
+
+    /// <summary>How long a member waits for the leader's answer before it carries on itself.</summary>
+    public static readonly TimeSpan AskWithin = TimeSpan.FromSeconds(5);
+
+    /// <summary>How many moves this daemon has made as leader for other members, and asked another to make, since it started.</summary>
+    public (long MovedForOthers, long Asked) AskCounts => (Interlocked.Read(ref _movedForOthers), Interlocked.Read(ref _asked));
+
+    private long _movedForOthers;
+    private long _asked;
+
+    /// <summary>
+    /// Asks the group's leader to move a machine for this daemon, and waits for its answer: null if there's no leader,
+    /// or it didn't answer in time. When this daemon leads, it moves the machine itself.
+    /// </summary>
+    public async Task<MachineAnswer?> AskLeaderAsync(MachineAsk ask, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(ask);
+        var (leader, group) = await OnLoopAsync(() => (_node is null || _problem is not null ? null : _leader, _group)).ConfigureAwait(false);
+        if (leader is null || group is null)
+            return null;
+        if (leader == _options.DaemonId)
+            return MoveFor is { } move ? await move(ask, cancellationToken).ConfigureAwait(false) : null;
+
+        var id = Interlocked.Increment(ref _askId);
+        var waiting = new TaskCompletionSource<MachineAnswer>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _asks[id] = waiting;
+        try
+        {
+            var body = MachineCodec.Ask(ask with { Id = id });
+            if (!_peers.Send(leader, () => new MachineFrame(group, body)))
+                return null;
+            Interlocked.Increment(ref _asked);
+            return await waiting.Task.WaitAsync(AskWithin, _options.Clock, cancellationToken).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            return null;
+        }
+        finally
+        {
+            _asks.TryRemove(id, out _);
+        }
+    }
+
+    // On a connection's own thread: a member asking this daemon to move a machine, or the leader answering this one.
+    private void Asked(MeepLink link, MachineFrame frame)
+    {
+        var group = _group;
+        if (group is null || frame.Group != group)
+            return;
+        object read;
+        try
+        {
+            read = MachineCodec.ReadAskOrAnswer(frame.Body);
+        }
+        catch (FormatException exception)
+        {
+            _work.Writer.TryWrite(() => NoticeOnce($"unreadable-ask:{link.PeerKey}", $"dropped a request from {link.PeerKey} that can't be read: {exception.Message}"));
+            return;
+        }
+        switch (read)
+        {
+            case MachineAnswer answer:
+                if (_asks.TryGetValue(answer.Id, out var waiting))
+                    waiting.TrySetResult(answer);
+                break;
+            case MachineAsk ask:
+                var (key, daemon) = (link.PeerKey, link.Daemon);
+                _ = Task.Run(() => AnswerAsync(key, daemon, group, ask));
+                break;
+        }
+    }
+
+    // Moves a machine for a member that asked, if this daemon leads, and sends it the answer. Only a member is answered,
+    // known by the key its connection proved, as Raft's own messages are (Q513).
+    private async Task AnswerAsync(string key, string? daemon, string group, MachineAsk ask)
+    {
+        bool leads;
+        string? asker;
+        try
+        {
+            (leads, asker) = await OnLoopAsync(() =>
+            {
+                var configuration = _node?.Configuration;
+                var member = configuration?.Members.FirstOrDefault(m => m.Key == key)?.Id
+                    ?? (daemon is not null && configuration?.Find(daemon) is { Key: null or "" } ? daemon : null);
+                return (_node is { Role: RaftRole.Leader } && _problem is null, member);
+            }).ConfigureAwait(false);
+        }
+        catch (DaemonException)
+        {
+            return; // stopping
+        }
+        if (asker is null)
+            return;
+        MachineAnswer answer;
+        try
+        {
+            if (!leads)
+                answer = new MachineAnswer(ask.Id, MachineAnswerStatus.NotLeader, null, "this daemon doesn't lead the group");
+            else if (MoveFor is not { } move)
+                answer = new MachineAnswer(ask.Id, MachineAnswerStatus.UnknownModel, null, "this daemon runs no machines");
+            else
+            {
+                answer = await move(ask, _stopping.Token).ConfigureAwait(false) with { Id = ask.Id };
+                if (answer.Status == MachineAnswerStatus.Done)
+                    Interlocked.Increment(ref _movedForOthers);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+#pragma warning disable CA1031 // whatever went wrong is the asker's answer
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            answer = new MachineAnswer(ask.Id, MachineAnswerStatus.Failed, null, exception.Message);
+        }
+        var body = MachineCodec.Answer(answer);
+        _peers.Send(asker, () => new MachineFrame(group, body));
     }
 
     /// <summary>

@@ -2,6 +2,8 @@
 
 Written 9 December 2026, on the branch `claude/change-check-build` from `main` at f6afff1. Step 5 of the order of work in [state.md](state.md), built to your answers to Q534–Q546 there. Questions are numbered from Q547. This time it's built: each question says what I did, and I'll change it to your answer. Please answer inline.
 
+**Since your answers to Q547–Q561** (later on 9 December): Q558, Q560 and Q561 are built as you answered, and the rest were already as built. Building them raised Q562–Q565, at the end, each built to its recommendation.
+
 ## What it does
 
 A pipeline defines machines in `machine` blocks, beside its modules, or in a file it includes. `Change` moves a machine by a message; `Check` says where one is.
@@ -72,10 +74,13 @@ machine Order
 
 - **The model** (`MachineModel`, in the SDK) is the machine block made into states with their moves, scripts, actions and `start`, checked as the pipeline loads: a move to a state that isn't there is an error at its target, as is a `start` that names nothing under it. `MachineEngine` decides a move (innermost first, bubbling up), works out what it exits and enters, and moves a machine whose state was taken out of its model. It's pure, and the same for every store.
 - **Where machines are kept** (`IMachineStore`): `MemoryMachines`, one for the whole process; `LocalMachines`, on disk in `~/.meep/machines`, a snapshot and a log of moves as the state store keeps them, with a lock, CRCs, compaction and damage kept aside; and through a Raft group's log. Each machine's record holds its state, what each `remember` state remembers, the model's hash, a version (its count of moves), when it last moved and the last move's ID.
-- **A move is a compare-and-set** (`MachineMove`) everywhere, not only in Raft: it names the version it was worked out from, and `MachineTable.Apply` commits it only if the machine is still at that version and the model's hash is the one in use. Otherwise it's `Moved`, and `Change` works the message out again, up to 10 times, waiting a little longer each time (Q558).
+- **A move is a compare-and-set** (`MachineMove`) everywhere, not only in Raft: it names the version it was worked out from, and `MachineTable.Apply` commits it only if the machine is still at that version and the model's hash is the one in use. Otherwise it's `Moved`, and `Change` works the message out again, up to 10 times, waiting a little longer each time. In a Raft group, after two such tries it asks the leader to make the move (Q558, below).
 - **The daemon** keeps its machines in its group's log while it's in a group (`change` topic, `RaftMachinesTopic`), and on its own disk otherwise (`DaemonMachines`). Every pipeline on a daemon shares them. `meep run` keeps them in memory, or with `--state` where the daemon keeps its own (Q557).
 - **The machine block** is parsed by `MachineParser`, from lines kept raw as a script's are, so it has its own small grammar (Q547). Conditions on `on` lines are expressions, compiled once; a quoted string alone is matched against the message's text.
-- **Change and Check** are in `src/Meep2.Modules/Machines`, with the messages they emit: `State`, `Action`, `InvalidTransition` (an error) and `ModelChanged`.
+- **Change and Check** are in `src/Meep2.Modules/Machines`, with the messages they emit: `State`, `Action`, `InvalidTransition` (an error) and `ModelChanged`. What `Change` does for one message is `MachineMover`: `TryAsync` works a move out and commits it, giving a `MachineOutcome` (moved, stayed, invalid, failed or stale, with a move made first for an edited model), and `Messages` makes what's emitted from an outcome, wherever it was worked out.
+- **Asking the leader** (Q558): a follower whose move is found stale twice sends the leader a `MachineFrame` (a new meep:// frame, kind 7, on the connections Raft already has) holding the model's name and hash, the machine's name and the message. The leader runs the move with the model and context of its own pipeline that has the same hash, one move of a machine at a time, and answers with the outcome; the follower makes the actions and `State` from it. A leader that runs no such model says so, and the follower carries on itself, as does one that gets no answer in 5 seconds.
+- **`Check consistency=leader`** (Q560) asks the leader for the index a read must wait for (ReadIndex, as `meep raft notes` does), waits until it's applied here, and reads.
+- **`meep machines`** (Q561) lists a daemon's machines (`GET /machines`, `--model`, `--json`) and forgets them (`DELETE /machines/{model}[/{name}]`), through the group's log in a group, so every member forgets alike. With no daemon running, it opens `~/.meep/machines` itself.
 
 ## How it's tested
 
@@ -83,7 +88,8 @@ machine Order
 - **The stores** (`MachineStoreTests`): the compare-and-set and the model's hash, the codec, a store on disk reopened and compacted after 30,000 moves, its lock, a damaged log, a model edited under a machine (Q540), and the last pipeline to load a model winning.
 - **The machine block** (`MachineSyntaxTests`): each mistake and what it says.
 - **The simulation** (`RaftSimulationTests`): four movers move two machines through every kind of trouble the simulation makes, crashes, partitions, lost and repeated messages and members changing included, each reading a machine where some member has it, perhaps behind. Every member must give each move the same result, no two moves may be committed from one version, and a move found stale must really be. 60 seeds: about 11,000 moves committed, and 6,000 found stale and worked out again.
-- **Two daemons** (`RaftDaemonTests`): in a group over meep://, each runs a pipeline that flips one machine 20 times at once, and a `Check` on each then says it's back where it started, after 40 moves. This found Q558.
+- **Two daemons** (`RaftDaemonTests`): in a group over meep://, each runs a pipeline that flips one machine 40 times, 2 ms apart, at once, and a `Check` on each then says it's back where it started, after 80 moves. The first version found Q558; now the follower hands a couple of its flips to the leader each run, and none fails. Another test asks the leader directly and checks what it worked out and what the follower makes of it, that a model the leader doesn't run is left to the follower, a `Check consistency=leader` on the follower, and `meep machines` listing and forgetting the group's machine on either member.
+- **Asking the leader, alone** (`ChangeTests`): a store whose moves are always stale, with a leader that moves at once: `Change` asks after two tries and emits what the leader worked out. And the codec reads back a request and an answer, and `meep machines` lists and forgets with no daemon running.
 
 ## Questions
 
@@ -204,6 +210,8 @@ The first for now: a machine moved by people or devices rarely sees two moves wi
 
 **Answer:** Let's do the second: Ask the leader.
 
+**Built** as you answered: after two stale tries (Q565), the follower asks the leader, which runs the script and commits the move, and the follower emits. See "Asking the leader" above, and Q562–Q564.
+
 **Q559.** How often a daemon's own machines are written to disk.
 
 - **As built:** each move is synced before `Change` emits, since actions must not go out for a move a power cut would lose (Q538).
@@ -223,6 +231,8 @@ The first now, with the second as an option when it's asked for: most `Check`s a
 
 **Answer:** Provide `consistency=leader` as an option now.
 
+**Built:** `Check RadioCD name=msg.Device consistency=leader`. With no leader, it's an error after 15 seconds; on a daemon in no group, or in `meep run`, it reads as `local` does.
+
 **Q561.** Seeing and clearing machines from the command line.
 
 - **`meep machines`** lists a daemon's machines (`--model`), and `meep machines forget RadioCD [name]` forgets them, needing `meep.state.read` and `meep.state.write`.
@@ -232,13 +242,60 @@ The first, next. The store can already forget (the `Forget` command is in the lo
 
 **Answer:** The first.
 
+**Built:** `meep machines [--model <name>] [--json]` and `meep machines forget <model> [<name>]`. For the permissions, see Q564.
+
+**Q562.** A follower asks a leader that doesn't run its model.
+
+The leader needs the model to run its scripts and conditions, and has it only if one of its own pipelines has a machine block that hashes the same. Many groups won't run every pipeline on every member.
+
+- **As built:** the leader says it doesn't run that model, and the follower carries on itself, with the back-off, and the error after 10 tries.
+- **Send the machine block's text** with the request, and the leader compiles it, keeping it by hash. Its expressions and scripts can use the pipeline's constants and named scripts, which would have to go with it.
+- **Refuse** to load a pipeline with `Change` on a member while the leader doesn't run the same model.
+
+The first for now. The second is the full fix, but compiling another daemon's text on the leader is a bigger step, and a `Change` contended across daemons usually runs the same pipeline on each. Step 6's standby may settle it, if pipelines come to move between members.
+
+**Answer:**
+
+**Q563.** What a script the leader runs for a follower may do.
+
+- **As built:** it runs in the context of the leader's own pipeline with that model, with the message's permissions, as a script always does. One that reads a file reads the leader's.
+- **Compute only:** run it with no context, so it can't reach files or the network.
+
+The first. A model's scripts should only compute, and most will, but one that can't do on the leader what it does on its own daemon would fail in a way that's hard to see. The docs say scripts may run on the leader.
+
+**Answer:**
+
+**Q564.** The permissions for `meep machines`.
+
+- **As built:** `meep.state.read:machines` and `meep.state.write:machines`, since machines belong to no one pipeline. A grant without a scope covers them, as it covers every pipeline's state.
+- **Scoped by model,** as `meep.state.read:machine/RadioCD`.
+- **`meep.daemon.observe` and `meep.daemon.control`.**
+
+The first. It's one more scope on the permissions you named, and models are few enough per daemon that one scope will do. A pipeline called `machines` would share it, which is the one catch.
+
+**Answer:**
+
+**Q565.** When a follower asks the leader.
+
+- **As built:** after 2 of its own tries are found stale.
+- **At once:** a follower always asks the leader, and never moves a machine itself.
+- **After 1.**
+
+The first. A follower's own try costs one commit and usually wins when there's no contention; asking costs a round trip to the leader as well, and runs the scripts away from the message. Two stale tries in a row is a fair sign of a race it will keep losing. In the two-daemon test, the follower asked twice in 40 flips.
+
+**Answer:**
+
 ## Found along the way
 
 - **A follower's moves can lose every race to the leader's** under steady contention (Q558).
 - **`Meep2.Modules` has a `MeepSend` that uses `System.Action`,** so the `Action` message is in `Meep2.Modules.Machines`, and code that uses both writes `using Action = Meep2.Modules.Machines.Action;`.
 
+- **A daemon of an older build closes the `@raft` connection a `MachineFrame` comes on,** as it does any frame kind it doesn't know, and it's opened again at once, losing only frames queued on it. So a group should run one build; until the first release, that's no change.
+- **The leader keeps a small lock for each machine it has moved for others,** for as long as it runs. That's one small object per contended machine, which is fine for devices and orders, but not for millions of machines.
+
 ## Not done
 
-- `meep machines` (Q561).
-- Batching syncs (Q559) and `consistency=leader` (Q560).
-- A test on the Pis: the two-daemon test runs over meep:// in one process, and the simulation covers trouble a real network can't be made to show on demand.
+- Batching syncs (Q559): as you answered, left until it's needed.
+- Sending a model to a leader that doesn't run it (Q562).
+- The simulation doesn't ask the leader: its movers are its own small statechart, not pipelines, so it tests the compare-and-set under trouble, and the daemon tests test asking.
+- A test on the Pis: the two-daemon tests run over meep:// in one process, and the simulation covers trouble a real network can't be made to show on demand.

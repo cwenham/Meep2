@@ -10,35 +10,59 @@ namespace Meep2.Modules.Machines;
 /// reached is in its model's start, with <c>Changed</c> unset (Q541).
 /// </summary>
 /// <remarks>
-/// It reads this daemon's own copy. In a Raft group, that can be a commit behind the leader's.
+/// It reads this daemon's own copy, which in a Raft group can be a commit behind the leader's. With
+/// <c>consistency=leader</c>, it sees every move committed before the message came, by asking the leader to confirm
+/// where its log is, at the cost of a round trip (Q560).
 /// </remarks>
 [Verb("Check")]
 [Emits(typeof(State))]
 public sealed class Check(CheckParameters parameters) : AInflection<Message>
 {
     /// <inheritdoc/>
-    protected override ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
+    protected override async ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
     {
         if (message is ErrorMessage)
         {
             context.Emit(message);
-            return ValueTask.CompletedTask;
+            return;
         }
+        MachineModel model;
+        MachineKey key;
         try
         {
-            var model = parameters.Model.For(message);
+            model = parameters.Model.For(message);
             var name = parameters.Name.Evaluate(message) ?? throw new EvaluationException($"{parameters.Name} gave no machine's name.");
-            var key = new MachineKey(model.Name, name);
-            var record = context.Machines.Read(key);
-            var state = Change.StateOf(model, key, record, model.Start, changed: record is null ? null : false);
-            context.Emit(state);
+            key = new MachineKey(model.Name, name);
         }
         catch (EvaluationException exception)
         {
             context.EmitError(exception.Message, exception);
+            return;
         }
-        return ValueTask.CompletedTask;
+        MachineRecord? record;
+        try
+        {
+            record = parameters.Consistency == CheckConsistency.Leader
+                ? await context.Machines.ReadLatestAsync(key, cancellationToken).ConfigureAwait(false)
+                : context.Machines.Read(key);
+        }
+        catch (MachineStoreException exception)
+        {
+            context.EmitError($"{key} couldn't be checked: {exception.Message}", exception);
+            return;
+        }
+        context.Emit(MachineMover.StateOf(model, key, record, model.Start, changed: record is null ? null : false));
     }
+}
+
+/// <summary>How up to date a <see cref="Check"/> must be.</summary>
+public enum CheckConsistency
+{
+    /// <summary>This daemon's own copy: in a Raft group, perhaps a commit behind.</summary>
+    Local,
+
+    /// <summary>Every move committed before the message came, as the leader confirms (Q560).</summary>
+    Leader,
 }
 
 /// <summary>Parameters for <see cref="Check"/>.</summary>
@@ -50,4 +74,10 @@ public sealed record CheckParameters
 
     /// <summary>Which machine of the model.</summary>
     public required Computed<string> Name { get; init; }
+
+    /// <summary>
+    /// <c>local</c>, the default, reads this daemon's copy; <c>leader</c> sees every move committed before the message
+    /// came, at the cost of a round trip to the group's leader (Q560).
+    /// </summary>
+    public CheckConsistency Consistency { get; init; } = CheckConsistency.Local;
 }

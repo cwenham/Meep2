@@ -43,11 +43,18 @@ internal sealed class RaftMachinesTopic : IRaftTopic
             return [.. _table.Machines.OrderBy(m => m.Key.Model, StringComparer.Ordinal).ThenBy(m => m.Key.Name, StringComparer.Ordinal)];
     }
 
+    /// <summary>Each model's name, with the model it means now, in order of name.</summary>
+    public IReadOnlyList<KeyValuePair<string, ModelDeclared>> Models()
+    {
+        lock (_lock)
+            return [.. _table.Models.OrderBy(m => m.Key, StringComparer.Ordinal)];
+    }
+
     public ReadOnlyMemory<byte> Apply(Entry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
         lock (_lock)
-            return MachineCodec.Apply(_table, entry.Data) is { } commit ? MachineCodec.Result(commit) : default;
+            return MachineCodec.Execute(_table, entry.Data);
     }
 
     public byte[] Save()

@@ -75,7 +75,7 @@ internal sealed class RaftPeers(string selfId, PeerTrust trust, TimeProvider clo
     /// Queues a frame for a member, made by <paramref name="frame"/> on the member's own connection; false if it was
     /// dropped.
     /// </summary>
-    public bool Send(string id, Func<RaftFrame> frame) => _peers.TryGetValue(id, out var peer) && peer.Queue.Writer.TryWrite(frame);
+    public bool Send(string id, Func<PeerFrame> frame) => _peers.TryGetValue(id, out var peer) && peer.Queue.Writer.TryWrite(frame);
 
     /// <summary>Stops every connection.</summary>
     public void Clear()
@@ -119,11 +119,11 @@ internal sealed class RaftPeers(string selfId, PeerTrust trust, TimeProvider clo
             _peers = peers;
             _id = id;
             _stop = CancellationTokenSource.CreateLinkedTokenSource(peers._stopping.Token);
-            Queue = Channel.CreateBounded<Func<RaftFrame>>(new BoundedChannelOptions(RaftPeers.Queue) { FullMode = BoundedChannelFullMode.DropWrite, SingleReader = true });
+            Queue = Channel.CreateBounded<Func<PeerFrame>>(new BoundedChannelOptions(RaftPeers.Queue) { FullMode = BoundedChannelFullMode.DropWrite, SingleReader = true });
             _ = Task.Run(RunAsync);
         }
 
-        public Channel<Func<RaftFrame>> Queue { get; }
+        public Channel<Func<PeerFrame>> Queue { get; }
 
         public volatile string Address = "";
 
@@ -249,7 +249,7 @@ internal sealed class RaftPeers(string selfId, PeerTrust trust, TimeProvider clo
 
     /// <summary>Takes a connection to this daemon's <c>@raft</c>, and hands each Raft frame on, until it closes.</summary>
     public static async Task AcceptAsync(HttpContext http, string? binding, PeerTrust trust, string selfId, TimeProvider clock, Action<string> notice,
-        Action<MeepLink, RaftFrame> received, CancellationToken cancellationToken)
+        Action<MeepLink, RaftFrame> received, Action<MeepLink, MachineFrame> asked, CancellationToken cancellationToken)
     {
         await using var link = await MeepLink.AcceptAsync(http, binding, RaftHost.Inbox, trust, selfId, clock, MaxBytes, notice, cancellationToken).ConfigureAwait(false);
         if (link is null)
@@ -263,10 +263,13 @@ internal sealed class RaftPeers(string selfId, PeerTrust trust, TimeProvider clo
                     case RaftFrame raft:
                         received(link, raft);
                         break;
+                    case MachineFrame machine:
+                        asked(link, machine);
+                        break;
                     case CloseFrame:
                         return;
                     default:
-                        await link.RefuseAsync($"A {frame.GetType().Name} came to {RaftHost.Inbox}, which takes only Raft frames.").ConfigureAwait(false);
+                        await link.RefuseAsync($"A {frame.GetType().Name} came to {RaftHost.Inbox}, which takes only Raft frames and requests between members.").ConfigureAwait(false);
                         return;
                 }
             }

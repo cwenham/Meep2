@@ -263,7 +263,7 @@ Listen "http://0.0.0.0:8080/microwave/"
 - `State` has `Model`, `Name`, `Value` (the chain, as `radio:station2`), `Path` (the chain as a list), `Changed` (false when no state picked a move), `From`, `Moves` (how many times the machine has moved), `Since` (when it last moved, in UTC) and `Transition`. `msg.In("radio")` is true in `radio` and anything under it. Its text is its `Value`.
 - A move the model doesn't allow is an `InvalidTransition` error (`Model`, `Name`, `From`, `Picked`), and the machine doesn't move.
 - Actions and `State` descend from the message that caused the move. Each action carries the move's `Transition` ID, for anything downstream that must not act twice.
-- Machines are kept by the daemon, shared by all its pipelines: on its disk, in `~/.meep/machines`, or in its Raft group's log while it's in one, where every member agrees on each machine. A move is saved only if the machine hasn't moved since it was worked out; if another pipeline or daemon moved it first, the message is worked out again, up to 10 times. In a group, only the daemon that got the message emits. `meep run` keeps machines in memory, or where the daemon does with `--state`.
+- Machines are kept by the daemon, shared by all its pipelines: on its disk, in `~/.meep/machines`, or in its Raft group's log while it's in one, where every member agrees on each machine. A move is saved only if the machine hasn't moved since it was worked out; if another pipeline or daemon moved it first, the message is worked out again, up to 10 times, waiting a little longer each time. In a group, after two such tries the daemon asks the leader to work the move out instead, which it does from the latest place, so it can't lose; its scripts then run on the leader, which must run a pipeline with the same model. Only the daemon that got the message emits, and its actions' fields are worked out there. `meep run` keeps machines in memory, or where the daemon does with `--state`.
 - When two pipelines load different models of one name, the last to load is the one in use, and a `Change` with the other is an error until its pipeline is loaded again with the same model.
 
 ### Check
@@ -276,9 +276,11 @@ Interval 1m
         WriteLine "The kitchen's microwave is {msg.Value}"
 ```
 
-- Parameters: as `Change`'s.
+- Parameters: as `Change`'s, and `consistency`: `local`, the default, or `leader`.
 - Emits: `State`, with `Changed` false, or unset for a machine no message has moved yet, which is in its start state.
-- On a daemon in a Raft group, it reads the daemon's own copy, which can be a moment behind the leader's.
+- On a daemon in a Raft group, it reads the daemon's own copy, which can be a moment behind the leader's. With `consistency=leader`, it sees every move committed before the message came, by asking the leader to confirm where the log is, at the cost of a round trip; with no leader, it's an error after 15 seconds.
+
+`meep machines` lists a daemon's machines, where each is and how many times it has moved, with `--model <name>` for one model's and `--json` for all of it. `meep machines forget <model> [<name>]` forgets one machine, or every machine of a model, so the next `Change` starts it at its start. In a Raft group they're the group's, and forgetting goes through its log. Through the daemon, these need `meep.state.read:machines` and `meep.state.write:machines`; with no daemon running, they open `~/.meep/machines` themselves.
 
 ## Scripts
 

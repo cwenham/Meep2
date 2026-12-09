@@ -120,6 +120,9 @@ public static class MeepCommand
           meep state clear <pipeline> [--module <number or verb>]
                                                 Forget a pipeline's saved state, or one module's. A pipeline the
                                                 daemon is running is stopped, cleared and started again.
+          meep machines [--model <name>] [--json]
+                                                List the daemon's state machines, and where each is
+          meep machines forget <model> [<name>] Forget one machine, or every machine of a model
           meep raft init [--address <meep://host:port>] [--heartbeat <200ms>] [--election <2s>]
                                                 Make a Raft group of one: this daemon
           meep raft add <host> [--witness]      Add the daemon on <host> as a learner, then a voter or witness
@@ -201,6 +204,7 @@ public static class MeepCommand
                 await KeysCommands.SignAsync(rest, keyPath: null, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
             ["pin", .. var rest] when rest.Length > 0 => await Pinning.PinAsync(rest, output, error).ConfigureAwait(false),
             ["state", .. var rest] => await StateCommands.RunAsync(rest, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
+            ["machines", .. var rest] => await MachinesCommands.RunAsync(rest, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
             ["raft", .. var rest] => await RaftCommands.RunAsync(rest, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
             ["replay", .. var rest] => await ReplayCommands.RunAsync(rest, context.Options().Home, output, error).ConfigureAwait(false),
             ["lsp"] => await LspAsync(context).ConfigureAwait(false),

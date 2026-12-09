@@ -15,6 +15,8 @@ namespace Meep2.Daemon;
 [JsonSerializable(typeof(SourceText))]
 [JsonSerializable(typeof(StateDetail))]
 [JsonSerializable(typeof(StateCleared))]
+[JsonSerializable(typeof(MachineList))]
+[JsonSerializable(typeof(MachinesForgotten))]
 [JsonSerializable(typeof(PipelineGraph))]
 [JsonSerializable(typeof(GraphNotice))]
 [JsonSerializable(typeof(RaftStatus))]

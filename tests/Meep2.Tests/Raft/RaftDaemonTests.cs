@@ -122,7 +122,8 @@ public sealed class RaftDaemonTests
     public async Task Change_on_two_members_moves_one_machine_by_compare_and_set_and_Check_sees_it_on_both()
     {
         // change-check.md, Q539: both daemons flip the same machine at once; every flip must take exactly once, so after
-        // 20 from each it has moved 40 times and is back where it started, as each member's Check says.
+        // 40 from each it has moved 80 times and is back where it started, as each member's Check says. The follower's
+        // flips keep losing to the leader's, so it hands them to the leader (Q558).
         Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
         await using var group = await Trio.StartAsync(count: 2);
         var (a, b) = (group.Labs[0], group.Labs[1]);
@@ -141,12 +142,12 @@ public sealed class RaftDaemonTests
         foreach (var lab in new[] { a, b })
         {
             await lab.Daemon.StartPipelineAsync(lab.Write("flip.meep", light + """
-                Interval 5ms count=20 payload="flip"
+                Interval 2ms count=40 payload="flip"
                     Change Light name="hall"
                         WriteLine "flipped {msg.Value}"
                 """));
         }
-        await Until(() => Task.FromResult(Flips(a) + Flips(b) == 40), group.Logs);
+        await Until(() => Task.FromResult(Flips(a) + Flips(b) == 80), group.Logs);
         await Assert.That(a.Log.ToString() + b.Log.ToString()).DoesNotContain("error from");
 
         foreach (var lab in new[] { a, b })
@@ -157,9 +158,80 @@ public sealed class RaftDaemonTests
                         WriteLine "checked {msg.Value} after {msg.Moves}"
                 """));
         }
-        await Until(() => Task.FromResult(a.Output.ToString().Contains("checked dark after 40") && b.Output.ToString().Contains("checked dark after 40")),
+        await Until(() => Task.FromResult(a.Output.ToString().Contains("checked dark after 80") && b.Output.ToString().Contains("checked dark after 80")),
             () => $"{group.Logs()}\na: {a.Output}\nb: {b.Output}");
         await Assert.That(a.Daemon.Machines.Describe).StartsWith("group ");
+    }
+
+    [Test]
+    public async Task A_follower_hands_a_move_to_the_leader_and_Check_and_meep_machines_see_it_on_both()
+    {
+        // Q558: a follower's move is worked out by the leader, which runs the same model; Q560: a Check with
+        // consistency=leader on the follower sees it; Q561: meep machines lists and forgets the group's machines.
+        Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
+        await using var group = await Trio.StartAsync(count: 2);
+        var (a, b) = (group.Labs[0], group.Labs[1]);
+        await a.Client.RaftInitAsync(new RaftInitRequest($"meep://127.0.0.1:{group.Ports[0]}", 100, 600), group.Token);
+        await Until(async () => (await a.Client.RaftStatusAsync(group.Token)).Leader == a.Daemon.Id, () => a.Log.ToString());
+        await a.Client.RaftAddAsync(new RaftAddRequest($"127.0.0.1:{group.Ports[1]}", Witness: false), group.Token);
+        await Until(async () => (await b.Client.RaftStatusAsync(group.Token)).Leader == a.Daemon.Id, group.Logs);
+
+        const string light = """
+            machine Light
+                dark
+                    on msg.Payload == "flip" -> lit
+                    exit Off
+                lit
+                    on msg.Payload == "flip" -> dark
+                    entry On level=7
+
+            """;
+        foreach (var lab in new[] { a, b })
+        {
+            await lab.Daemon.StartPipelineAsync(lab.Write("flip.meep", light + """
+                Interval 10ms count=1 payload="flip"
+                    Change Light name="hall"
+                        WriteLine "flipped {msg.Value}"
+                """));
+        }
+        await Until(() => Task.FromResult(Flips(a) + Flips(b) == 2), group.Logs);
+
+        var model = b.Daemon.Machines.Learned("Light")!;
+        var key = new Meep2.SDK.Machines.MachineKey("Light", "hall");
+        var message = new Meep2.Modules.Tick(3) { Payload = "flip" };
+        var outcome = await b.Daemon.Machines.AskLeaderAsync(model, key, message, group.Token);
+
+        await Assert.That(outcome).IsNotNull().Because(group.Logs());
+        await Assert.That(outcome!.Kind).IsEqualTo(Meep2.SDK.Machines.MachineOutcomeKind.Moved);
+        await Assert.That(outcome.After!.Version).IsEqualTo(3);
+        await Assert.That(a.Daemon.Raft.AskCounts.MovedForOthers).IsEqualTo(1);
+        await Assert.That(b.Daemon.Raft.AskCounts.Asked).IsEqualTo(1);
+        var emitted = Meep2.Modules.Machines.MachineMover.Messages(model, key, outcome, message);
+        await Assert.That(((Meep2.Modules.Machines.State)emitted[^1]).Value).IsEqualTo("lit");
+        var on = emitted.OfType<Meep2.Modules.Machines.Action>().ToList();
+        await Assert.That(on.Select(x => $"{x.Kind} {x.Name}")).IsEquivalentTo(["exit Off", "entry On"]);
+        await Assert.That(Convert.ToString(on[1].Fields["level"], System.Globalization.CultureInfo.InvariantCulture)).IsEqualTo("7");
+
+        // A model the leader doesn't run is left to the follower.
+        var other = new Meep2.SDK.Machines.MachineState("Other");
+        other.Add(new Meep2.SDK.Machines.MachineState("idle"));
+        var unknown = new Meep2.SDK.Machines.MachineModel("Other", "not-run-anywhere", other);
+        await Assert.That(await b.Daemon.Machines.AskLeaderAsync(unknown, new("Other", "x"), message, group.Token)).IsNull();
+
+        await b.Daemon.StartPipelineAsync(b.Write("check.meep", light + """
+            Interval 50ms count=1
+                Check Light name="hall" consistency=leader
+                    WriteLine "checked {msg.Value} after {msg.Moves}"
+            """));
+        await Until(() => Task.FromResult(b.Output.ToString().Contains("checked lit after 3")), () => $"{group.Logs()}\nb: {b.Output}");
+
+        var listed = await b.Client.MachinesAsync(cancellationToken: group.Token);
+        await Assert.That(listed.Store).StartsWith("group ");
+        await Assert.That(listed.Machines.Single().Value).IsEqualTo("lit");
+        await Assert.That(listed.Models.Single().Name).IsEqualTo("Light");
+        var forgotten = await b.Client.ForgetMachinesAsync("Light", "hall", group.Token);
+        await Assert.That(forgotten.Forgotten).IsEqualTo(1);
+        await Until(async () => (await a.Client.MachinesAsync("Light", group.Token)).Machines.Count == 0, group.Logs);
     }
 
     private static int Flips(DaemonLab lab) => lab.Output.ToString().Split('\n').Count(line => line.StartsWith("flipped ", StringComparison.Ordinal));

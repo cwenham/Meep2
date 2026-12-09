@@ -337,4 +337,84 @@ public class ChangeTests
         await Assert.That(output[^1]).StartsWith("Error There's no machine called Kettle");
         await Assert.That(run.At("Sink").OfType<State>().First().Model).IsEqualTo("Lamp");
     }
+
+    [Test]
+    public async Task Check_with_consistency_leader_reads_a_store_with_one_copy_as_it_is()
+    {
+        var store = new MemoryMachines();
+        var run = await TestRun.Start(RadioCD + """
+
+            Say "mode@kitchen"
+                Change RadioCD name=msg.Device
+            """, machines: store);
+        await Assert.That(run.Diagnostics).IsEmpty();
+
+        var after = await TestRun.Start(RadioCD + """
+
+            Say "x@kitchen"
+                Check RadioCD name=msg.Device consistency=leader
+                    Sink
+            """, machines: store);
+
+        await Assert.That(after.Diagnostics).IsEmpty();
+        await Assert.That(Out(after)).IsEquivalentTo(["State cd:track1 (unchanged)"]);
+    }
+
+    [Test]
+    public async Task A_Change_whose_moves_keep_being_found_stale_hands_the_move_to_the_leader_and_emits_what_it_worked_out()
+    {
+        // Q558: after AskLeaderAfter stale tries, the leader works the move out; the daemon that got the message makes
+        // the actions and the State from its answer.
+        var store = new StaleUntilAsked();
+        var run = await TestRun.Start(RadioCD + """
+
+            Say "mode@kitchen"
+                Change RadioCD name=msg.Device
+                    Sink
+            """, machines: store);
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(store.Asked).IsEqualTo(1);
+        await Assert.That(store.Tries).IsEqualTo(Change.AskLeaderAfter);
+        await Assert.That(Out(run)).IsEquivalentTo(["exit Mute radio", "entry Spin cd", "entry Skip cd:track1", "State cd:track1"]);
+        var actions = run.At("Sink").OfType<Action>().ToList();
+        await Assert.That(actions.Select(a => a.Transition).Distinct().Single()).IsEqualTo(store.Read(new MachineKey("RadioCD", "kitchen"))!.Transition);
+        await Assert.That(Convert.ToString(actions[2].Fields["track"], System.Globalization.CultureInfo.InvariantCulture)).IsEqualTo("1");
+    }
+
+    // A store whose own moves are always found stale, as a follower's are when the leader keeps moving the machine
+    // first, and whose leader moves it at once.
+    private sealed class StaleUntilAsked : IMachineStore, IMachineLeader
+    {
+        private readonly MemoryMachines _inner = new();
+
+        public int Tries { get; private set; }
+
+        public int Asked { get; private set; }
+
+        public string Describe => "a follower";
+
+        public MachineRecord? Read(MachineKey key) => _inner.Read(key);
+
+        public ModelDeclared? Declared(string model) => _inner.Declared(model);
+
+        public ValueTask<MachineCommit> MoveAsync(MachineMove move, CancellationToken cancellationToken)
+        {
+            Tries++;
+            return ValueTask.FromResult(new MachineCommit(MoveOutcome.Moved, _inner.Read(move.Key)));
+        }
+
+        public ValueTask DeclareAsync(string model, string hash, string by, CancellationToken cancellationToken) =>
+            _inner.DeclareAsync(model, hash, by, cancellationToken);
+
+        public void Learn(MachineModel model, Meep2.SDK.Modules.ModuleContext context)
+        {
+        }
+
+        public async ValueTask<MachineOutcome?> AskLeaderAsync(MachineModel model, MachineKey key, Message message, CancellationToken cancellationToken)
+        {
+            Asked++;
+            return await MachineMover.TryAsync(_inner, model, key, message, null, DateTime.UtcNow, cancellationToken);
+        }
+    }
 }

@@ -13,6 +13,14 @@ public interface IMachineStore
     /// <summary>Where a machine is, as this store's copy has it, or null for one no move has reached.</summary>
     MachineRecord? Read(MachineKey key);
 
+    /// <summary>
+    /// Where a machine is, seeing every move committed before it was asked: in a Raft group, as of an index the leader
+    /// confirmed it still leads at, at the cost of a round trip (<c>Check consistency=leader</c>, Q560). A store with
+    /// only one copy reads it.
+    /// </summary>
+    /// <exception cref="MachineStoreException">The group has no leader that could confirm it.</exception>
+    ValueTask<MachineRecord?> ReadLatestAsync(MachineKey key, CancellationToken cancellationToken) => ValueTask.FromResult(Read(key));
+
     /// <summary>The model a model's name means now, as this store's copy has it, or null if no one has said.</summary>
     ModelDeclared? Declared(string model);
 

@@ -19,6 +19,7 @@ public abstract record PeerFrame
     private protected const int AckKind = 2;
     private protected const int CloseKind = 5;
     private protected const int RaftKind = 6;
+    private protected const int MachineKind = 7;
 
     /// <summary>Writes the frame as CBOR.</summary>
     public abstract void WriteTo(CborWriter writer);
@@ -38,6 +39,7 @@ public abstract record PeerFrame
                 (AckKind, 4) => new AckFrame(reader.ReadInt32(), reader.ReadInt64(), reader.ReadInt32()),
                 (CloseKind, 2) => new CloseFrame(reader.ReadTextString()),
                 (RaftKind, 7) => new RaftFrame(reader.ReadTextString(), reader.ReadInt64(), reader.ReadInt64(), reader.ReadInt64(), reader.ReadByteString(), reader.ReadTextString()),
+                (MachineKind, 3) => new MachineFrame(reader.ReadTextString(), reader.ReadByteString()),
                 _ => throw new RecordingFormatException($"A frame of kind {kind}, with {count} items, isn't one this version of Meep knows."),
             };
             reader.ReadEndArray();
@@ -305,6 +307,25 @@ public sealed class PeerUnpacker(int maxFrameBytes = PeerUnpacker.DefaultMaxFram
 
     /// <inheritdoc/>
     public void Dispose() => _decoder.Dispose();
+}
+
+/// <summary>
+/// A request between two members of a Raft group, on the same connections as Raft's own messages: a member asking the
+/// leader to move a machine for it, or the leader's answer (change-check.md, Q558).
+/// </summary>
+/// <param name="Group">The group's ID, so a daemon drops what's meant for another group.</param>
+/// <param name="Body">The request or answer, as <c>MachineCodec</c> writes it.</param>
+public sealed record MachineFrame(string Group, ReadOnlyMemory<byte> Body) : PeerFrame
+{
+    /// <inheritdoc/>
+    public override void WriteTo(CborWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        Start(writer, MachineKind, 3);
+        writer.WriteTextString(Group);
+        writer.WriteByteString(Body.Span);
+        writer.WriteEndArray();
+    }
 }
 
 /// <summary>Messages as a frame carries them: a segment of the codec, written and read as a recording's are.</summary>

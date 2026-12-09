@@ -39,6 +39,12 @@ public sealed class Change(ChangeParameters parameters) : AInflection<Message>
     /// <summary>How many times a move is worked out again when others keep moving the machine first.</summary>
     public const int MaxTries = 10;
 
+    /// <summary>
+    /// How many of a daemon's own tries may be found stale before it asks its group's leader to make the move instead
+    /// (Q558).
+    /// </summary>
+    public const int AskLeaderAfter = 2;
+
     // The models this module has told its store it runs, by hash, so it says so once (Q540).
     private readonly HashSet<string> _declared = new(StringComparer.Ordinal);
 
@@ -71,16 +77,18 @@ public sealed class Change(ChangeParameters parameters) : AInflection<Message>
             await DeclareAsync(store, model, context, cancellationToken).ConfigureAwait(false);
             for (var attempt = 0; attempt < MaxTries; attempt++)
             {
-                switch (await TryAsync(store, model, key, message, context, cancellationToken).ConfigureAwait(false))
-                {
-                    case Tried.Done:
-                        return;
-                    case Tried.Again:
-                        // Another daemon moved it first: wait a little, longer each time, so one further from the
-                        // leader gets a turn between the moves of one nearer (change-check.md, Q558).
-                        await Task.Delay(BackOff(attempt), context.Time, cancellationToken).ConfigureAwait(false);
-                        continue;
-                }
+                // After a few stale tries, the leader works it out from the latest place, where it can't lose (Q558);
+                // a store with no leader, or a leader that doesn't run this model, leaves it to this daemon.
+                MachineOutcome? outcome = null;
+                if (attempt >= AskLeaderAfter && store is IMachineLeader leader)
+                    outcome = await leader.AskLeaderAsync(model, key, message, cancellationToken).ConfigureAwait(false);
+                outcome ??= await MachineMover.TryAsync(store, model, key, message, context, context.Time.GetUtcNow().UtcDateTime, cancellationToken).ConfigureAwait(false);
+                foreach (var emitted in MachineMover.Messages(model, key, outcome, message))
+                    context.Emit(emitted);
+                if (outcome.Kind != MachineOutcomeKind.Stale)
+                    return;
+                // Another daemon moved it first: wait a little, longer each time, so they don't collide again.
+                await Task.Delay(MachineMover.BackOff(attempt), context.Time, cancellationToken).ConfigureAwait(false);
             }
             context.EmitError($"{model.Name} {name} kept being moved by others before this message's move could be saved; it was tried {MaxTries} times.");
         }
@@ -90,159 +98,19 @@ public sealed class Change(ChangeParameters parameters) : AInflection<Message>
         }
     }
 
-    /// <summary>
-    /// How long to wait before the next try, after a number of tries found the machine moved: doubling from 2 ms to at
-    /// most half a second, each a random time between half that and all of it, so two daemons that collided don't again.
-    /// </summary>
-    public static TimeSpan BackOff(int tries)
-    {
-        var most = Math.Min(500, 2 << Math.Min(tries, 10));
-        return TimeSpan.FromMilliseconds(Random.Shared.Next(most / 2, most + 1));
-    }
-
-    private enum Tried
-    {
-        Done,
-        Again,
-    }
-
-    // Tells the store which model this name means, once for each model this module runs, if it doesn't know already.
+    // Tells the store which model this name means, once for each model this module runs, if it doesn't know already,
+    // and a store whose leader can move machines for it which model and context its scripts run in.
     private async ValueTask DeclareAsync(IMachineStore store, MachineModel model, ModuleContext context, CancellationToken cancellationToken)
     {
         if (_declared.Contains(model.Hash))
             return;
         if (store.Declared(model.Name)?.Hash != model.Hash)
             await store.DeclareAsync(model.Name, model.Hash, By(context), cancellationToken).ConfigureAwait(false);
+        (store as IMachineLeader)?.Learn(model, context);
         _declared.Add(model.Hash);
     }
 
     private static string By(ModuleContext context) => context.HostId is { } host ? $"{context.PipelineName} on {host}" : context.PipelineName;
-
-    // Works out the message's move from where the machine is now, and tries to save it.
-    private async ValueTask<Tried> TryAsync(IMachineStore store, MachineModel model, MachineKey key, Message message, ModuleContext context, CancellationToken cancellationToken)
-    {
-        var record = store.Read(key);
-        var at = MachineEngine.StateOf(model, record);
-        if (at is null)
-        {
-            // The model was edited, and no longer has the state the machine is in (Q540).
-            var moved = await RehomeAsync(store, model, key, record!, message, context, cancellationToken).ConfigureAwait(false);
-            if (moved is null)
-                return Tried.Again;
-            record = moved;
-            at = model.Find(record.Value)!;
-        }
-
-        var decision = MachineEngine.Decide(at, message, (level, msg) =>
-            level.Script!.Run(msg, context, new MachineNow(model.Name, key.Name, at.Chain, at.Chain.Split(':'), level.Chain)));
-        if (!decision.Moves)
-        {
-            if (decision.Why is { } why)
-                context.Emit(InvalidTransition.Of(model.Name, key.Name, at.Chain, decision.Named!, why));
-            else if (model.Unhandled == Unhandled.Error)
-                context.EmitError($"Nothing in {model.Name} {key.Name}, in {at.Chain}, handles this message.");
-            else
-                context.Emit(StateOf(model, key, record, at, changed: false));
-            return Tried.Done;
-        }
-
-        var transition = MachineEngine.Move(at, decision.Target!, record?.Remembered ?? MachineRecord.NoneRemembered);
-        var id = Guid.CreateVersion7();
-        List<Action> actions;
-        try
-        {
-            actions = Actions(model, key, transition, id, message);
-        }
-        catch (EvaluationException exception)
-        {
-            context.EmitError($"{model.Name} {key.Name} didn't move from {at.Chain} to {transition.To.Chain}: {exception.Message}", exception);
-            return Tried.Done;
-        }
-
-        var move = new MachineMove(key, record?.Version ?? 0, at.Chain, transition.To.Chain, transition.Remembered, model.Hash, id, context.Time.GetUtcNow().UtcDateTime);
-        var commit = await store.MoveAsync(move, cancellationToken).ConfigureAwait(false);
-        switch (commit.Outcome)
-        {
-            case MoveOutcome.Moved:
-                return Tried.Again;
-            case MoveOutcome.Refused:
-                context.EmitError($"{model.Name} {key.Name} didn't move from {at.Chain} to {transition.To.Chain}: {commit.Why}.");
-                return Tried.Done;
-        }
-        foreach (var action in actions)
-            context.Emit(action);
-        context.Emit(StateOf(model, key, commit.Now, transition.To, changed: true) with { From = at.Chain });
-        return Tried.Done;
-    }
-
-    // Moves a machine whose state its model no longer has to the nearest that still exists, and says so: the record
-    // after, or null if another move got there first.
-    private static async ValueTask<MachineRecord?> RehomeAsync(IMachineStore store, MachineModel model, MachineKey key, MachineRecord record, Message message, ModuleContext context, CancellationToken cancellationToken)
-    {
-        var transition = MachineEngine.Rehome(model, record);
-        var id = Guid.CreateVersion7();
-        var actions = Actions(model, key, transition, id, message);
-        var move = new MachineMove(key, record.Version, record.Value, transition.To.Chain, transition.Remembered, model.Hash, id, context.Time.GetUtcNow().UtcDateTime);
-        var commit = await store.MoveAsync(move, cancellationToken).ConfigureAwait(false);
-        switch (commit.Outcome)
-        {
-            case MoveOutcome.Moved:
-                return null;
-            case MoveOutcome.Refused:
-                throw new MachineStoreException($"it's in {record.Value}, which {model.Name} no longer has, and couldn't be moved from there: {commit.Why}");
-        }
-        context.Emit(new ModelChanged { Model = model.Name, Name = key.Name, From = record.Value, To = transition.To.Chain });
-        foreach (var action in actions)
-            context.Emit(action);
-        context.Emit(StateOf(model, key, commit.Now, transition.To, changed: true) with { From = record.Value });
-        return commit.Now;
-    }
-
-    // A move's actions: exits innermost first, then entries outermost first (Q538), each worked out for the message.
-    private static List<Action> Actions(MachineModel model, MachineKey key, MachineTransition transition, Guid id, Message message)
-    {
-        var actions = new List<Action>();
-        foreach (var state in transition.Exited)
-        {
-            foreach (var action in state.Exit)
-                actions.Add(Make(model, key, state, action, entry: false, id, message));
-        }
-        foreach (var state in transition.Entered)
-        {
-            foreach (var action in state.Entry)
-                actions.Add(Make(model, key, state, action, entry: true, id, message));
-        }
-        return actions;
-    }
-
-    private static Action Make(MachineModel model, MachineKey key, MachineState state, MachineAction action, bool entry, Guid id, Message message)
-    {
-        var fields = new Dictionary<string, object?>(action.Fields.Count, StringComparer.Ordinal);
-        foreach (var (field, value) in action.Fields)
-        {
-            try
-            {
-                fields[field] = value.Evaluate(message);
-            }
-            catch (EvaluationException exception)
-            {
-                throw new EvaluationException($"{(entry ? "entry" : "exit")} {action.Name}'s {field} on {state.Chain}: {exception.Message}", exception);
-            }
-        }
-        return new Action { Name = action.Name, Model = model.Name, Machine = key.Name, State = state.Chain, Entry = entry, Transition = id, Fields = fields };
-    }
-
-    /// <summary>The <see cref="State"/> for a machine, as a record has it, or at a model's start for one never moved.</summary>
-    internal static State StateOf(MachineModel model, MachineKey key, MachineRecord? record, MachineState at, bool? changed) => new()
-    {
-        Model = model.Name,
-        Name = key.Name,
-        Value = record?.Value ?? at.Chain,
-        Changed = changed,
-        Moves = record?.Version ?? 0,
-        Since = record?.Changed,
-        Transition = record?.Transition,
-    };
 }
 
 /// <summary>Parameters for <see cref="Change"/>.</summary>

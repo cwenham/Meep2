@@ -106,6 +106,13 @@ public sealed class LocalMachines : IMachineStore, IDisposable
             return [.. _table.Machines.OrderBy(m => m.Key.Model, StringComparer.Ordinal).ThenBy(m => m.Key.Name, StringComparer.Ordinal)];
     }
 
+    /// <summary>Each model's name, with the model it means now, in order of name.</summary>
+    public IReadOnlyList<KeyValuePair<string, ModelDeclared>> Models()
+    {
+        lock (_writing)
+            return [.. _table.Models.OrderBy(m => m.Key, StringComparer.Ordinal)];
+    }
+
     /// <inheritdoc/>
     public ValueTask<MachineCommit> MoveAsync(MachineMove move, CancellationToken cancellationToken)
     {
