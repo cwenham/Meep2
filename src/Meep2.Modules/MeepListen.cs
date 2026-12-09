@@ -511,9 +511,14 @@ public sealed class MeepInboxes
         return Task.CompletedTask;
     }
 
-    /// <summary>Adds an inbox; dispose the result to take it away.</summary>
+    /// <summary>
+    /// Adds an inbox; dispose the result to take it away. A pipeline's Listen adds its own; the daemon adds those whose
+    /// names start with @, such as @raft, which no Listen may take (<see cref="MeepAddress.WhyNotInbox"/>).
+    /// </summary>
+    /// <param name="inbox">The inbox's name.</param>
+    /// <param name="accept">Takes each connection to it, with the hash of the certificate the daemon's address shows.</param>
     /// <exception cref="InvalidOperationException">Another Listen takes it already.</exception>
-    internal IAsyncDisposable Add(string inbox, Func<HttpContext, string?, Task> accept)
+    public IAsyncDisposable Add(string inbox, Func<HttpContext, string?, Task> accept)
     {
         if (!_inboxes.TryAdd(inbox, accept))
             throw new InvalidOperationException($"Another Listen on this daemon takes the inbox {inbox} already.");

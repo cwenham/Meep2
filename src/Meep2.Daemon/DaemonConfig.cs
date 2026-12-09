@@ -28,6 +28,7 @@ public sealed record DaemonStart(string Path, bool DeveloperMode = false, bool W
 ///     certificate = "server.pem"         // listen's TLS certificate, and key = "server.key" if its key is apart
 ///     client-certificate = "required"    // clients must also show a certificate from a root in the trust store
 ///     socket-group = "meep"              // members of this group may connect to the socket, with credentials
+///     raft-join = "refuse"               // don't take invitations to join a Raft group (raft.md, Q517)
 /// const Pipelines = "~/pipelines"
 /// Start "{Pipelines}/ticker.meep" watch=true
 /// Start "feed.meep" dev=true
@@ -53,6 +54,9 @@ public sealed record DaemonConfig
 
     /// <summary>The names this host answers to besides its own, each a host or <c>host:port</c> (Q282).</summary>
     public IReadOnlyList<string> MeepNames { get; init; } = [];
+
+    /// <summary>Whether the daemon takes invitations to join a Raft group: <c>raft-join = "accept"</c> or <c>"refuse"</c> (Q517).</summary>
+    public bool RaftJoin { get; init; } = true;
 
     /// <summary>The most a pipeline's scripts may ask for: <c>script-timeout-limit</c> and <c>script-memory-limit</c> (Q342).</summary>
     public ScriptLimits ScriptCeiling { get; init; } = ScriptLimits.Ceiling;

@@ -8,6 +8,15 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!--
+      Dependency injection (Kestrel's, for the control socket and Listen) resolves services by reflection rather than
+      compiling resolvers with Reflection.Emit: those resolvers are jitted code that a host resolving a few services a
+      few times never earns back (docs/Design/Chat/memory.md).
+    -->
+    <RuntimeHostConfigurationOption Include="Microsoft.Extensions.DependencyInjection.DisableDynamicEngine" Value="true" Trim="true" />
+  </ItemGroup>
+
   <!--
     Meep2's version is 2.0.<patch>, where <patch> counts the commits on this branch's
     first-parent line since VersionBase, the last commit before versioning began.

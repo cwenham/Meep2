@@ -70,6 +70,29 @@ public class SystemServiceTests
     }
 
     [Test]
+    public async Task A_service_on_a_small_machine_starts_with_settings_that_save_memory()
+    {
+        static string? none(string name) => null;
+        const long zero = 415L << 20; // a Pi Zero 2 W
+        const long pi4 = 8L << 30;
+
+        await Assert.That(SmallMachine.Variables(zero, linux: true, none)).IsEquivalentTo(new Dictionary<string, string>
+        {
+            ["DOTNET_TieredPGO"] = "0",
+            ["DOTNET_SYSTEM_GLOBALIZATION_INVARIANT"] = "1",
+            ["MALLOC_ARENA_MAX"] = "2",
+        });
+        // glibc's variable only where glibc reads it.
+        await Assert.That(SmallMachine.Variables(zero, linux: false, none).Keys).IsEquivalentTo(["DOTNET_TieredPGO", "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT"]);
+        // A larger machine keeps its speed.
+        await Assert.That(SmallMachine.Variables(pi4, linux: true, none)).IsEmpty();
+        // One set already, perhaps to 1, stands.
+        await Assert.That(SmallMachine.Variables(zero, linux: true, name => name == "DOTNET_TieredPGO" ? "1" : null).Keys).IsEquivalentTo(["DOTNET_SYSTEM_GLOBALIZATION_INVARIANT", "MALLOC_ARENA_MAX"]);
+        // Memory .NET couldn't read isn't taken for small.
+        await Assert.That(SmallMachine.Is(0)).IsFalse();
+    }
+
+    [Test]
     public async Task System_and_user_go_together()
     {
         var error = new StringWriter();

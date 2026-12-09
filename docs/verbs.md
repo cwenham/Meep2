@@ -621,7 +621,7 @@ Under `defaults`:
 
 On a module, `@state=none` keeps its state in memory only, forgotten on a restart, as it was before state was saved. `@state=local` saves it but will never send it to another daemon.
 
-`meep state show <pipeline>` lists what's saved; with `--json`, every entry too, its value as JSON: times in UTC, durations as Meeplang writes them, bytes in base64, a verb's own records as a list of their fields, and each saved message whole, as a tap shows it. `meep state clear <pipeline>` forgets it, or one module's with `--module`. Through the daemon, these need `meep.state.read` and `meep.state.write` for the pipeline, as in `meep.state.read:greenhouse`. A pipeline the daemon is running is stopped, cleared and started again.
+`meep state show <pipeline>` lists what's saved; with `--json`, every entry too, its value as JSON: times in UTC, durations as Meeplang writes them, bytes in base64, a verb's own records as a list of their fields, and each saved message whole, as a tap shows it. `meep state clear <pipeline>` forgets it, or one module's with `--module`. It doesn't touch the daemon's Raft log, which is in `~/.meep/raft` (see `clients.md`). Through the daemon, these need `meep.state.read` and `meep.state.write` for the pipeline, as in `meep.state.read:greenhouse`. A pipeline the daemon is running is stopped, cleared and started again.
 
 ## Not counted here
 

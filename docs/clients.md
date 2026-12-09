@@ -133,3 +133,32 @@ client: MEEP-PROOF 1 <address> <credential base64> <signature base64>
 ## Mutual TLS for a Listen
 
 `Listen "https://…" client-certificate=required` (or `wss://`) asks clients for a certificate in the handshake and takes any; each request or WebSocket message descends from it, marked proven by TLS, and `Verify` without `from=` checks it against `roots/`, with `Proof` `Tls`. A certificate says who someone is, not what they may do: X.509 certificates carry no Meep permissions, so a gate needs a credential as well, or a `Verify.Permission` that a pipeline's own logic grants on the strength of the certificate.
+
+## A group of daemons (Raft)
+
+Daemons can form a Raft group, which agrees on one log of entries and one leader. For now the log holds notes, there to try it with. Later it will hold pipelines' state, so another daemon can take over a pipeline when one fails.
+
+```
+meep raft init [--address <meep://host:port>] [--heartbeat <200ms>] [--election <2s>]
+meep raft add <host> [--witness]
+meep raft remove <member>
+meep raft lead <member>
+meep raft status [--json]
+meep raft members
+meep raft note <text>
+meep raft notes [--json]
+meep raft leave [--force]
+```
+
+- `init` makes a group of one: this daemon. Other members reach it at `--address`, which defaults to this machine's name with `.local` and the port of `listen`. So the daemon needs `listen` in its settings, and a peer identity (`meep trust peer`).
+- `add` sets the other daemon up as a learner, copies the log to it, and makes it a voter once it has caught up, or a witness with `--witness`. Run it on any member. Each daemon must trust the other's authority, as `meep peer add` sets up.
+- A witness votes and keeps the log, but leads only long enough to hand over to a voter. A small machine, such as a Pi Zero, makes a good one.
+- `lead` hands leadership to another voter in about 50 ms, where an election after a leader fails takes 2 to 4 seconds. Run it on the leader before taking its machine down.
+- `status` shows the term, the leader, how far the log has come, and each member's role, progress, clock offset and round trip. A member that's gone quiet for longer than usual is marked "suspect".
+- `note` writes a note to the log; `notes` reads them back, after checking with the leader that nothing newer has been committed.
+- `leave` asks the group to remove this daemon. `--force` forgets the group without asking, for a daemon whose group is gone or whose log is damaged.
+- The daemon's setting `raft-join = "refuse"` stops it from joining when another daemon's `meep raft add` invites it. It's `accept` unless set.
+- A group of three keeps working with one member down; five, with two down. Two voters and a witness is the cheapest three.
+- Each note waits for a majority to save it, so it's as fast as the slowest member of the fastest majority. More members give more to lose before the group stops, not more speed: on Raspberry Pis, three members wrote about 970 notes a second and nine about 480 (`Chat/raft.md`, "Group sizes"). Put the leader on the fastest machine, on a wire if it can be.
+- Over the daemon's API, `GET /raft` and `GET /raft/notes` need `meep.daemon.observe`. `POST /raft/init`, `POST /raft/members`, `DELETE /raft/members/{id}`, `POST /raft/leader`, `POST /raft/notes` and `POST /raft/leave` need `meep.daemon.control`.
+- Raft's files are in `~/.meep/raft`. Every change is synced to the disk before it's acknowledged, SD card or not. `meep state clear` doesn't touch them.

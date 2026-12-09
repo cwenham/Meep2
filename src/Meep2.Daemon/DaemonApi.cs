@@ -52,6 +52,20 @@ internal sealed class DaemonApi(MeepDaemon daemon)
             ("DELETE", ["pipelines", var name, "state"]) => await StateAllowedAsync(request, MeepPermissions.StateWrite, name, () => ClearStateAsync(name, request)).ConfigureAwait(false),
             ("POST", ["pipelines", var name, "reload"]) => await AllowedAsync(request, Capabilities.Control, () => ReloadAsync(name, request)).ConfigureAwait(false),
             ("POST", ["pipelines", var name, "edits"]) => await AllowedAsync(request, Capabilities.Control, () => EditAsync(daemon.Find(name), request)).ConfigureAwait(false),
+            ("GET", ["raft"]) => await AllowedAsync(request, Capabilities.Observe, async () => Answer.Json(200, await daemon.Raft.StatusAsync().ConfigureAwait(false), DaemonJson.Default.RaftStatus)).ConfigureAwait(false),
+            ("GET", ["raft", "notes"]) => await AllowedAsync(request, Capabilities.Observe, async () => Answer.Json(200, await daemon.Raft.NotesAsync(request.Aborted).ConfigureAwait(false), DaemonJson.Default.RaftNotes)).ConfigureAwait(false),
+            ("POST", ["raft", "init"]) => await AllowedAsync(request, Capabilities.Control, async () =>
+                Answer.Json(201, await daemon.Raft.InitAsync(Body(request, DaemonJson.Default.RaftInitRequest) ?? new RaftInitRequest(null, null, null)).ConfigureAwait(false), DaemonJson.Default.RaftStatus)).ConfigureAwait(false),
+            ("POST", ["raft", "members"]) => await AllowedAsync(request, Capabilities.Control, async () =>
+                Answer.Json(200, await daemon.Raft.AddAsync(Body(request, DaemonJson.Default.RaftAddRequest) ?? throw new DaemonException(400, "Adding a member needs its address, as in {\"address\": \"strawberry.local\"}."), request.Aborted).ConfigureAwait(false), DaemonJson.Default.RaftChange)).ConfigureAwait(false),
+            ("DELETE", ["raft", "members", var member]) => await AllowedAsync(request, Capabilities.Control, async () =>
+                Answer.Json(200, await daemon.Raft.RemoveAsync(member, request.Aborted).ConfigureAwait(false), DaemonJson.Default.RaftChange)).ConfigureAwait(false),
+            ("POST", ["raft", "leader"]) => await AllowedAsync(request, Capabilities.Control, async () =>
+                Answer.Json(200, await daemon.Raft.LeadAsync((Body(request, DaemonJson.Default.RaftLeadRequest) ?? throw new DaemonException(400, "Handing leadership on needs the member, as in {\"member\": \"6d8cf2cf\"}.")).Member, request.Aborted).ConfigureAwait(false), DaemonJson.Default.RaftChange)).ConfigureAwait(false),
+            ("POST", ["raft", "notes"]) => await AllowedAsync(request, Capabilities.Control, async () =>
+                Answer.Json(201, await daemon.Raft.NoteAsync((Body(request, DaemonJson.Default.RaftNoteRequest) ?? throw new DaemonException(400, "A note needs its text, as in {\"text\": \"hello\"}.")).Text, request.Aborted).ConfigureAwait(false), DaemonJson.Default.RaftNote)).ConfigureAwait(false),
+            ("POST", ["raft", "leave"]) => await AllowedAsync(request, Capabilities.Control, async () =>
+                Answer.Json(200, await daemon.Raft.LeaveAsync(request.Query.GetValueOrDefault("force") is "true" or "1", request.Aborted).ConfigureAwait(false), DaemonJson.Default.RaftChange)).ConfigureAwait(false),
             _ => throw new DaemonException(404, $"The daemon has nothing at {request.Method} /{string.Join('/', request.Parts.Select(Uri.EscapeDataString))}."),
         };
     }
@@ -256,6 +270,10 @@ internal sealed class DaemonApi(MeepDaemon daemon)
         daemon.Log($"[{name}] reloaded: {HostedPipeline.Summary(change.Report!)}");
         return Answer.Json(200, Reloading.Describe(change), DaemonJson.Default.ChangeResult);
     }
+
+    // A request's JSON body, or null if it has none.
+    private static T? Body<T>(ApiRequest request, JsonTypeInfo<T> type) where T : class =>
+        request.Json is { } json ? Deserialize(json, type) : null;
 
     private static T Deserialize<T>(JsonElement json, JsonTypeInfo<T> type)
     {

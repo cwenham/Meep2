@@ -1,0 +1,125 @@
+namespace Meep2.Daemon;
+
+/// <summary>The Raft group this daemon is in, as <c>meep raft status</c> shows it (raft.md, "The command line and the daemon").</summary>
+/// <param name="Daemon">This daemon's ID, which is its member ID.</param>
+/// <param name="InGroup">Whether it's in a group.</param>
+public sealed record RaftStatus(string Daemon, bool InGroup)
+{
+    /// <summary>The group's ID.</summary>
+    public string? Group { get; init; }
+
+    /// <summary>This member's role in Raft now: follower, pre-candidate, candidate or leader.</summary>
+    public string? State { get; init; }
+
+    /// <summary>The term it's in.</summary>
+    public long Term { get; init; }
+
+    /// <summary>The member it takes to lead, if it knows of one.</summary>
+    public string? Leader { get; init; }
+
+    /// <summary>The last entry it knows to be committed.</summary>
+    public long Commit { get; init; }
+
+    /// <summary>The last entry it has applied.</summary>
+    public long Applied { get; init; }
+
+    /// <summary>The last entry in its log.</summary>
+    public long LastIndex { get; init; }
+
+    /// <summary>The last entry its snapshot covers.</summary>
+    public long SnapshotIndex { get; init; }
+
+    /// <summary>The heartbeat, in milliseconds.</summary>
+    public int HeartbeatMs { get; init; }
+
+    /// <summary>The election timeout, in milliseconds, before it's randomised up to twice as long.</summary>
+    public int ElectionMs { get; init; }
+
+    /// <summary>The members.</summary>
+    public IReadOnlyList<RaftMemberStatus> Members { get; init; } = [];
+
+    /// <summary>How many times its log has been synced since the daemon started.</summary>
+    public long Syncs { get; init; }
+
+    /// <summary>The average time a save took, sync included, in milliseconds.</summary>
+    public double? SaveMs { get; init; }
+
+    /// <summary>Why Raft isn't running here, such as a damaged log.</summary>
+    public string? Problem { get; init; }
+}
+
+/// <summary>One member of the group.</summary>
+/// <param name="Id">Its daemon's ID.</param>
+/// <param name="Role">voter, witness or learner.</param>
+/// <param name="Address">Where it's reached, as in meep://strawberry.local:7380/@raft.</param>
+public sealed record RaftMemberStatus(string Id, string Role, string Address)
+{
+    /// <summary>The key ID its peer identity proves itself with.</summary>
+    public string? Key { get; init; }
+
+    /// <summary>Whether it's this daemon.</summary>
+    public bool Self { get; init; }
+
+    /// <summary>Whether it leads.</summary>
+    public bool Leader { get; init; }
+
+    /// <summary>On the leader: how far its log is known to match the leader's.</summary>
+    public long? Match { get; init; }
+
+    /// <summary>On the leader: probe, replicate or snapshot.</summary>
+    public string? Progress { get; init; }
+
+    /// <summary>Whether this daemon's connection to it is open.</summary>
+    public bool? Connected { get; init; }
+
+    /// <summary>How far its clock is ahead of this one's, in milliseconds, give or take half the round trip.</summary>
+    public double? OffsetMs { get; init; }
+
+    /// <summary>The shortest round trip to it in the last minute, in milliseconds.</summary>
+    public double? RoundTripMs { get; init; }
+
+    /// <summary>How unlikely its silence is, as phi-accrual measures it.</summary>
+    public double? Phi { get; init; }
+
+    /// <summary>Whether phi has passed 8: it's only reported, and starts nothing (Q526).</summary>
+    public bool Suspect { get; init; }
+
+    /// <summary>The last problem connecting to it, if the connection isn't open.</summary>
+    public string? Problem { get; init; }
+}
+
+/// <summary>What <c>meep raft init</c> sends.</summary>
+/// <param name="Address">Where other daemons reach this one, or null for the daemon's listen address.</param>
+/// <param name="HeartbeatMs">The heartbeat, in milliseconds, or null for 200.</param>
+/// <param name="ElectionMs">The election timeout, in milliseconds, or null for 2000.</param>
+public sealed record RaftInitRequest(string? Address, int? HeartbeatMs, int? ElectionMs);
+
+/// <summary>What <c>meep raft add</c> sends.</summary>
+/// <param name="Address">The daemon to add, as a host, host:port, or meep:// address.</param>
+/// <param name="Witness">Whether it's to be a witness rather than a voter.</param>
+public sealed record RaftAddRequest(string Address, bool Witness);
+
+/// <summary>What <c>meep raft lead</c> sends.</summary>
+/// <param name="Member">The voter to hand leadership to, by its ID or the start of it.</param>
+public sealed record RaftLeadRequest(string Member);
+
+/// <summary>What changing the group did, step by step, and the group after.</summary>
+/// <param name="Steps">Each step, as it happened.</param>
+/// <param name="Status">The group after.</param>
+public sealed record RaftChange(IReadOnlyList<string> Steps, RaftStatus Status);
+
+/// <summary>What <c>meep raft note</c> sends.</summary>
+/// <param name="Text">The note.</param>
+public sealed record RaftNoteRequest(string Text);
+
+/// <summary>A note, as the group's log holds it.</summary>
+/// <param name="Index">Its entry's index.</param>
+/// <param name="From">The daemon it was written on.</param>
+/// <param name="At">When, by that daemon's clock, in UTC.</param>
+/// <param name="Text">What it says.</param>
+public sealed record RaftNote(long Index, string From, DateTime At, string Text);
+
+/// <summary>The notes, as of an index every member has committed.</summary>
+/// <param name="Notes">The last notes, oldest first.</param>
+/// <param name="Index">The index they're read as of.</param>
+public sealed record RaftNotes(IReadOnlyList<RaftNote> Notes, long Index);

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Raft, written ourselves (raft.md): a pure state machine, as etcd's is. No threads, sockets, disk or clock of its
+    own, and no references, so a deterministic simulation can run it thousands of times a second. The daemon hosts it
+    (Meep2.Daemon/Raft): its disk, its timers and its meep:// connections.
+  -->
+  <PropertyGroup>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Meep2.Tests" />
+    <InternalsVisibleTo Include="Meep2.Benchmarks" />
+  </ItemGroup>
+</Project>

@@ -109,6 +109,11 @@ internal sealed class DaemonConfigReader(string file, string folder)
                 return config with { ClientCertificate = clients };
             case "socket-group" when setting.Value is string group && group.Length > 0 && !group.Any(char.IsWhiteSpace):
                 return config with { SocketGroup = group };
+            case "raft-join" when setting.Value is "accept" or "refuse":
+                return config with { RaftJoin = (string)setting.Value == "accept" };
+            case "raft-join":
+                Problem(setting.Span, "raft-join is accept or refuse: whether this daemon takes another's invitation to join its Raft group (meep raft add).");
+                return config;
             case "socket-group":
                 Problem(setting.Span, "socket-group is a group on this machine, as in \"meep\", whose members may connect to the daemon's socket with credentials.");
                 return config;
@@ -126,7 +131,7 @@ internal sealed class DaemonConfigReader(string file, string folder)
                 Problem(setting.Span, $"script-memory-limit is the most memory any pipeline's script may use, in bytes, at least {ScriptLimits.LeastMemory:N0}, as in 256 * 1024 * 1024.");
                 return config;
             default:
-                Problem(setting.Span, $"The daemon has no setting called {name}. Its settings are otlp, sample, meep-hosts, meep-host-public, meep-names, listen, certificate, key, client-certificate, socket-group, script-timeout-limit and script-memory-limit.");
+                Problem(setting.Span, $"The daemon has no setting called {name}. Its settings are otlp, sample, meep-hosts, meep-host-public, meep-names, listen, certificate, key, client-certificate, socket-group, raft-join, script-timeout-limit and script-memory-limit.");
                 return config;
         }
     }

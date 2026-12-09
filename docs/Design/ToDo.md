@@ -39,6 +39,7 @@ The plan for a store of module state, saved and shared between daemons, is in `C
 - **A module below a Replay that live input feeds too (`Chat/record-replay.md`, Q447).** Below a Replay, buffers don't drop, and the modules above wait for room. A live source isn't slowed, so a module it feeds as well as the Replay holds everything that comes, and its buffer can grow without end if it's slow. Decide whether such a buffer should drop the live messages only, once a pipeline mixes the two in earnest. Noted 6 December 2026.
 - **What recording allocates (`Chat/record-replay.md`, "Benchmarks").** Writing a message allocates about 6–7 KB and reading one back 8–12 KB, several times its size. Look for the waste before recordings carry `meep://` traffic. Noted 5 December 2026.
 - **Clocks after Raft (Q419 in `Chat/state.md`).** Restored timers wait until the computer's clock is synchronised, or 2 minutes. Once Raft is built, revisit taking time from the other daemons, measured through Raft's heartbeats, for a daemon whose clock isn't synchronised (state.md, "Clocks" under Raft). Noted 5 December 2026.
+- **Correcting the pipeline clock by Raft's offsets (Q525 in `Chat/raft.md`).** Raft now measures each member's clock offset from its heartbeats, keeping the sample with the least round trip in the last minute, and logs a notice past 1 second. On 8 December 2026 it found the Mac 3.98 s behind the Pis, which `sntp` confirmed. Next: give pipelines a clock corrected by the median of the members' offsets, for a daemon whose own clock isn't synchronised, with tests that set clocks wrong on purpose. Noted 8 December 2026.
 
 ## Meeplang
 
@@ -51,6 +52,10 @@ The plan for a store of module state, saved and shared between daemons, is in `C
 ## Watch
 
 - **A `Renamed` event (Q473 in `Chat/watch.md`).** A rename is reported as a `Deleted` and a `Created`. A `Renamed` event with `OldPath` could come later, for following a file by identity; the system's rename events don't pair reliably across folders, or at all on some file systems, so it would need a fallback, such as matching a deleted and a created file's size and time. Left for later, 7 December 2026.
+
+## Memory
+
+- **ReadyToRun on a Pi Zero 2 W (`Chat/memory.md`).** .NET 11 runs no precompiled code on Linux arm64 without ARMv8.1's LSE atomics, so on the Zero's Cortex-A53 every method is jitted: 8,900 at idle against the Mac's 1,500. This is so with the 11.0.1 runtime, and with Meep's assemblies compiled by crossgen2 for `armv8-a`. Try again with each servicing release, and find out whether it's meant to apply to code compiled for `armv8-a`. Precompiled code there would save about 7–10 MB, and much of the 4.5 s start. Noted 9 December 2026.
 
 ## Verbs to come
 

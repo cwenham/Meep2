@@ -314,8 +314,12 @@ public sealed class StateFolder : IDisposable
         return w.Encode();
     }
 
-    // Takes the folder's lock, which the operating system lets go of if the process dies.
-    private static FileStream Lock(string folder)
+    /// <summary>
+    /// Takes a folder's lock, which the operating system lets go of if the process dies, and writes this process's ID
+    /// beside it to say who has it. Raft's folder is locked the same way.
+    /// </summary>
+    /// <exception cref="StateFolderLockedException">Another process, or this one, has it already.</exception>
+    public static FileStream Lock(string folder)
     {
         var path = System.IO.Path.Combine(folder, "lock");
         try
