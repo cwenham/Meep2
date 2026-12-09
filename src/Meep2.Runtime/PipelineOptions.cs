@@ -75,6 +75,12 @@ public sealed record PipelineOptions
     public string? HostId { get; init; }
 
     /// <summary>
+    /// Where <c>Change</c> and <c>Check</c> keep machines: the daemon's own store, which is its Raft group's when it's in
+    /// one (change-check.md). Null for memory shared by the whole process.
+    /// </summary>
+    public Meep2.SDK.Machines.IMachineStore? Machines { get; init; }
+
+    /// <summary>
     /// Where <c>Verify</c> gets the trust store it checks against: this machine's, kept current, in the daemon and
     /// <c>meep run</c>. Null for none, and then nothing verifies, saying why.
     /// </summary>

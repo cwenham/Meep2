@@ -66,6 +66,9 @@ internal sealed class ScriptCatalog
     /// <summary>The templates the pipeline renders, which are written as scripts are but in a template language.</summary>
     public TemplateCatalog Templates { get; }
 
+    /// <summary>The state machines' models the pipeline has, whose scripts are among these; set once they're compiled.</summary>
+    public MachineCatalog? Machines { get; set; }
+
     /// <summary>
     /// The template a parameter's value means, with the module's <c>timeout=</c>, or the pipeline's limit if it
     /// doesn't say.

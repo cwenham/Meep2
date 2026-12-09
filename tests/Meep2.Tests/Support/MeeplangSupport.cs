@@ -49,6 +49,40 @@ public sealed class NumberSource(NumberSourceParameters parameters) : ASource
     }
 }
 
+/// <summary>Emits a Said for each of its words, separated by commas, as buttons pressed on a device.</summary>
+[Verb("Say")]
+[Emits(typeof(Said))]
+public sealed class SaySource(SaySourceParameters parameters) : ASource
+{
+    protected override async Task RunAsync(ModuleContext context, CancellationToken cancellationToken)
+    {
+        foreach (var word in parameters.Words.Split(','))
+        {
+            var device = parameters.Device;
+            var text = word.Trim();
+            var at = text.IndexOf('@', StringComparison.Ordinal);
+            if (at > 0)
+                (text, device) = (text[..at], text[(at + 1)..]);
+            // One at a time, so each move is made before the next word comes.
+            var outcome = await context.EmitTracked(new Said(text, device));
+            _ = outcome;
+        }
+    }
+}
+
+/// <summary>Parameters for <see cref="SaySource"/>.</summary>
+public sealed record SaySourceParameters
+{
+    /// <summary>The words, separated by commas; word@device says it on another device.</summary>
+    [Positional]
+    public required string Words { get; init; }
+
+    public string Device { get; init; } = "kitchen";
+}
+
+/// <summary>A word said on a device: text, as a button's name.</summary>
+public sealed record Said(string Text, string Device) : Message, IHasText;
+
 /// <summary>Emits a Square with sides of 4, then a Circle with a radius of 1, and says so.</summary>
 [Verb("Shapes")]
 [Emits(typeof(Square))]
@@ -214,9 +248,9 @@ public sealed class TestRun
     /// Loads the text and, if it loads, runs it until it halts, with this trust store for Verify if one's given, and this
     /// credential of its own if one's given (the owner's otherwise).
     /// </summary>
-    public static async Task<TestRun> Start(string text, bool run = true, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null, string? path = null, StateSettings? state = null, TimeProvider? time = null)
+    public static async Task<TestRun> Start(string text, bool run = true, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null, string? path = null, StateSettings? state = null, TimeProvider? time = null, Meep2.SDK.Machines.IMachineStore? machines = null)
     {
-        var testRun = Load(text, trust, credential, meepFolder, time: time, path: path, state: state);
+        var testRun = Load(text, trust, credential, meepFolder, time: time, path: path, state: state, machines: machines);
         if (run && testRun.Result.Pipeline is { } pipeline)
         {
             await using (pipeline)
@@ -236,10 +270,10 @@ public sealed class TestRun
         return new Running(testRun, pipeline, pipeline.RunAsync());
     }
 
-    private static TestRun Load(string text, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null, IReadOnlyList<string>? meepNames = null, TimeProvider? time = null, string? path = null, StateSettings? state = null)
+    private static TestRun Load(string text, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null, IReadOnlyList<string>? meepNames = null, TimeProvider? time = null, string? path = null, StateSettings? state = null, Meep2.SDK.Machines.IMachineStore? machines = null)
     {
         var testRun = new TestRun(new LoadResult(null, []), new(), new(), new(), new SharedText());
-        var options = testRun.Options with { Trust = trust, MeepNames = meepNames ?? [], Time = time ?? TimeProvider.System, State = state };
+        var options = testRun.Options with { Trust = trust, MeepNames = meepNames ?? [], Time = time ?? TimeProvider.System, State = state, Machines = machines };
         if (credential is not null)
             options = options with { Credential = credential };
         if (meepFolder is not null)
@@ -289,6 +323,7 @@ public sealed class TestRun
             .AddMessageType(typeof(Word))
             .AddMessageType(typeof(Number))
             .Add(typeof(ShapeSource))
+            .Add(typeof(SaySource))
             .Add(typeof(OutlineSource))
             .Add(typeof(Area))
             .Add(typeof(CornerCount))

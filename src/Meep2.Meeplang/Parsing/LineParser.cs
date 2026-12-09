@@ -19,6 +19,7 @@ internal sealed class LineParser(SourceFile source, bool isInclude = false)
     private readonly List<ModuleSyntax> _modules = [];
     private readonly List<ScriptBlock> _scripts = [];
     private readonly List<LibraryBlock> _libraries = [];
+    private readonly List<MachineBlock> _machines = [];
 
     // A script whose header was on the line just parsed, waiting for its lines, which follow it.
     private PendingScript? _pendingScript;
@@ -53,6 +54,7 @@ internal sealed class LineParser(SourceFile source, bool isInclude = false)
             Holds = _holds,
             Scripts = _scripts,
             Libraries = _libraries,
+            Machines = _machines,
         };
     }
 
@@ -109,7 +111,9 @@ internal sealed class LineParser(SourceFile source, bool isInclude = false)
         {
             if (pending.Complete is null)
                 return header;
-            _diagnostics.Error("This script has no lines. Indent them under it, or put them between ``` lines under it.", pending.Header);
+            _diagnostics.Error(pending.Language == "machine"
+                ? "This machine has no states. Indent them under it, each on a line of its own."
+                : "This script has no lines. Indent them under it, or put them between ``` lines under it.", pending.Header);
             return header;
         }
         var taken = lines[next..(last + 1)];
@@ -226,6 +230,9 @@ internal sealed class LineParser(SourceFile source, bool isInclude = false)
                     return;
                 case "library":
                     ParseLibraryHeader(tokens, owner);
+                    return;
+                case "machine":
+                    ParseMachineHeader(tokens, owner, indent);
                     return;
             }
         }
@@ -823,6 +830,35 @@ internal sealed class LineParser(SourceFile source, bool isInclude = false)
         _templates.Add(template);
         _seenModule = true;
         _lastOpener = template;
+    }
+
+    // machine Name: a state machine's model, whose lines under it have a grammar of their own (MachineParser).
+    private void ParseMachineHeader(List<Token> tokens, object? owner, int indent)
+    {
+        _lastOpener = null;
+        _pendingScript = PendingScript.PassOver(indent);
+        var first = tokens[0];
+        if (owner is not null)
+        {
+            _diagnostics.Error("'machine' goes at the left margin.", first.Span);
+            return;
+        }
+        var name = tokens[1];
+        if (name.Kind != TokenKind.Identifier || tokens[2].Kind != TokenKind.End)
+        {
+            _diagnostics.Error("Write a machine as: machine Name, with its states indented under it.", first.Span);
+            return;
+        }
+        if (_machines.Any(m => m.Name == name.Text))
+        {
+            _diagnostics.Error($"There's already a machine called {name.Text}.", name.Span);
+            return;
+        }
+        _pendingScript = new PendingScript(indent, "machine", name.Span, body =>
+        {
+            var root = new MachineParser(body, _diagnostics).Parse(name.Text, name.Span);
+            _machines.Add(new MachineBlock(name.Text, name.Span, source.Path, body, root));
+        });
     }
 
     // library Name: the scripts indented under it are its own, used as Name.Script.

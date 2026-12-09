@@ -35,4 +35,12 @@ public abstract class EmbeddedScript
     /// </exception>
     /// <exception cref="Exception">It raised an error, ran out of time or memory, or returned something that can't go in a message.</exception>
     public abstract object? Run(Message? message, ModuleContext? context);
+
+    /// <summary>
+    /// Runs it for a message, with one more value it reads as <c>state</c>, as a state machine's script reads where its
+    /// machine is (change-check.md). Scripts keep nothing between runs (Q424), so what they need comes in this way.
+    /// </summary>
+    /// <exception cref="NotSupportedException">Its language can't be given a <c>state</c>.</exception>
+    public virtual object? Run(Message? message, ModuleContext? context, object? state) =>
+        state is null ? Run(message, context) : throw new NotSupportedException($"{Language} scripts can't read a state.");
 }

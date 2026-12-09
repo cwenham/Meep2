@@ -81,24 +81,31 @@ public sealed class LuaScript : EmbeddedScript, IDisposable
     /// for one), text, a list, a dictionary with text keys, or a value from the message itself.
     /// </summary>
     /// <exception cref="ScriptException">It raised an error, ran out of time or memory, or returned something that can't go in a message.</exception>
-    public override object? Run(Message? message, ModuleContext? context = null)
+    public override object? Run(Message? message, ModuleContext? context = null) => Run(message, context, state: null);
+
+    /// <summary>
+    /// Runs the script for a message, with <paramref name="state"/> as the global <c>state</c>, read as the message is,
+    /// as a state machine's script reads where its machine is.
+    /// </summary>
+    /// <exception cref="ScriptException">It raised an error, ran out of time or memory, or returned something that can't go in a message.</exception>
+    public override object? Run(Message? message, ModuleContext? context, object? state)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var state = _idle.TryTake(out var idle) ? idle : new LuaState(Source, Limits, Function);
+        var lua = _idle.TryTake(out var idle) ? idle : new LuaState(Source, Limits, Function);
         try
         {
-            var result = state.Run(message, context, Holds);
-            Return(state);
+            var result = lua.Run(message, context, Holds, state);
+            Return(lua);
             return result;
         }
         catch (Exception exception) when (exception is ScriptException or PermissionDeniedException)
         {
-            Return(state); // the state is sound; only the run failed
+            Return(lua); // the state is sound; only the run failed
             throw;
         }
         catch
         {
-            state.Dispose();
+            lua.Dispose();
             throw;
         }
     }
