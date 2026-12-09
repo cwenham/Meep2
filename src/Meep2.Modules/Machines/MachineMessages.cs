@@ -1,4 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
 using Meep2.SDK.Messages;
 
 namespace Meep2.Modules.Machines;
@@ -100,28 +99,27 @@ public sealed record Action : Message, IHasDynamicMembers
 /// </summary>
 public sealed record InvalidTransition : ErrorMessage
 {
-    /// <summary>Made with its description.</summary>
-    [SetsRequiredMembers]
-    public InvalidTransition(string model, string name, string from, string picked, string why)
+    /// <summary>Makes one, with its description.</summary>
+    public static InvalidTransition Of(string model, string name, string from, string picked, string why) => new()
     {
-        Model = model;
-        Name = name;
-        From = from;
-        Picked = picked;
-        Error = $"{model} {name} can't move from {from} to {picked}: {why}";
-    }
+        Model = model,
+        Name = name,
+        From = from,
+        Picked = picked,
+        Error = $"{model} {name} can't move from {from} to {picked}: {why}",
+    };
 
     /// <summary>The model's name.</summary>
-    public string Model { get; }
+    public required string Model { get; init; }
 
     /// <summary>The machine's name.</summary>
-    public string Name { get; }
+    public required string Name { get; init; }
 
     /// <summary>The state it's in, and stays in.</summary>
-    public string From { get; }
+    public required string From { get; init; }
 
     /// <summary>What the script picked, as it gave it.</summary>
-    public string Picked { get; }
+    public required string Picked { get; init; }
 }
 
 /// <summary>

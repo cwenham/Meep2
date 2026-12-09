@@ -173,6 +173,8 @@ Raft is two things: an election, so every daemon agrees which one leads, and a l
 
 ## Change and Check
 
+Built on 9 December 2026 to the answers below: see [change-check.md](change-check.md), which has the questions that came up while building it, from Q547.
+
 From your notes:
 
 - Scriptable finite state machines.

@@ -1,6 +1,6 @@
 # Verbs and inflections
 
-The verbs Meeplang has so far, as of 7 December 2026, from the `[Verb]` attributes in `src/Meep2.Modules`, and the security verbs `Verify`, `Parse`, `Authorise` and `Revoke`, which the runtime provides itself (`src/Meep2.Runtime/Verifying`), since only the runtime may make a verification, and the others work with the trust store beside it. A verb with more than one inflection has a class for each. The runtime picks one by the message's type or by the parameters (usually the address's scheme), and `Verb.Inflection` names one directly, as in `Fetch.HTTP`.
+The verbs Meeplang has so far, as of 9 December 2026, from the `[Verb]` attributes in `src/Meep2.Modules`, and the security verbs `Verify`, `Parse`, `Authorise` and `Revoke`, which the runtime provides itself (`src/Meep2.Runtime/Verifying`), since only the runtime may make a verification, and the others work with the trust store beside it. A verb with more than one inflection has a class for each. The runtime picks one by the message's type or by the parameters (usually the address's scheme), and `Verb.Inflection` names one directly, as in `Fetch.HTTP`.
 
 Parameters are written in kebab case (`max-size`, `save-every`). The positional parameter, written straight after the verb without a name, is shown in the Positional column.
 
@@ -22,6 +22,8 @@ Parameters are written in kebab case (`max-size`, `save-every`). The positional 
 | Zip | — | Inflection | step |
 | Expect | — | Inflection | step |
 | Distribute | — | Routes its input | router |
+| Change | — | Inflection | step |
+| Check | — | Inflection | step |
 | Learn | — | Emits its input | step |
 | Classify | — | Inflection | step |
 | Run | — | Inflection, and emits its input | step |
@@ -36,7 +38,7 @@ Parameters are written in kebab case (`max-size`, `save-every`). The positional 
 | Record | — | Passthrough | outlet (declared) |
 | Send | Reply, Broadcast, HTTP, Meep, TCP, WebSocket | Passthrough | outlet (declared) |
 
-27 verbs, 43 inflections in all, counting `Authorise` and `Authorize` once.
+29 verbs, 45 inflections in all, counting `Authorise` and `Authorize` once.
 
 Verbs that touch the machine need Meep's own permissions, which every pipeline you run holds unless it starts with less: see [Meep's own permissions](#meeps-own-permissions).
 
@@ -210,6 +212,73 @@ Spreads messages across copies of the branch below it; messages with the same ke
 - A key takes the same copy in every process, on every machine and in a replay of a recording, so two daemons running the same pipeline agree on it. The hash is XXH3 (64 bits, seed 0) over the key's text in UTF-8, or over the message's id when there's no key; the copy is chosen from it by jump consistent hashing. Keys that are equal have the same text: the number 1 and the string "1" are one key, as are 1.5 and 1.50.
 - Changing the number of copies from n to n + 1 moves only about 1/(n + 1) of the keys, all to the new copy; the others stay where they were.
 - Example: `Distribute 4 by msg.CustomerId`
+
+## State machines
+
+A machine is a set of states, the moves between them, and what to do on entering and leaving each, written in a `machine` block beside the pipeline's modules or in a file it includes. `Change` moves one machine of a model by a message, and `Check` says where one is. A model can track any number of machines, one for each name, such as each device or each order. The design, and what's still to decide, is in [change-check.md](Design/Chat/change-check.md).
+
+```
+machine Microwave
+    start closed
+    closed
+        on msg.Door == "open" -> open
+        on msg.Button == "start" -> cooking
+    open
+        on msg.Door == "closed" -> closed
+    cooking
+        entry Heat power=800
+        exit Stop
+        on msg.Door == "open" -> open
+        on msg.Timer == "done" -> closed
+```
+
+A machine block:
+
+- **A state** is a name alone on its line, and the states under it, indented, are its substates. A state's name can't hold a colon. Any word can be a state, `on` and `off` included, except `remember`.
+- **`start name`** says which substate a state is entered at, the first listed unless it says. **`remember`** enters it at the substate it was last in instead, one level down.
+- **`on condition -> state`** is a move. The condition is an expression on `msg`, or a quoted string alone, matched against the message's text. The state is named by its chain from the machine's top, as `radio:station2`, or by its name alone where only one state has it.
+- **`entry Name field=value …`** and **`exit Name …`** are actions, emitted as `Action` messages when the state is entered or left. Fields are written as a module's parameters are, holes and expressions on the message included.
+- **`script = lua:`**, with its lines indented under it, or `script = lua'…'` or `script = Name` for a script defined elsewhere, picks a move in Lua: it's given `msg` and `state` (the machine's `Value`, `Path`, `Model`, `Name`, and the state whose script is running), and returns a state's name, or nothing. It may pick only the states its own `on` lines move to and those its `to` line lists (`to shipped, refunded`), or any with `to *`.
+- **`unhandled error`**, on the machine itself, makes a message no state picks a move for an `InvalidTransition`. By default it's `State` unchanged.
+
+How a message moves a machine:
+
+- The innermost state the machine is in is asked first: its `on` lines in order, then its script. The first to pick a move wins. One that picks none passes the message to its parent, and so on up.
+- A move exits states up to the nearest one it shares with where it's going, and enters down from there; a move to the state it's in leaves it and enters it again. Exit actions come innermost first, then entry actions outermost first, then `State`, all once the move is saved. If an action's fields can't be worked out, nothing comes out, the machine doesn't move, and there's an error.
+- When a pipeline's model is edited and a machine is in a state it no longer has, its next `Change` moves it to the start of the nearest state that's still there, with a `ModelChanged` message and the entry actions of what it enters, before handling the message.
+
+### Change
+
+Moves a machine by the message, and emits its actions and its new `State`.
+
+```
+Listen "http://0.0.0.0:8080/microwave/"
+    Change Microwave name=msg.Query['oven']
+        Where msg is Action
+            Send "http://{msg.Machine}.local/{msg.Name}"
+```
+
+- Parameters: the model (positional), and `name`, the machine's name. The model can come from the message too, as `Change msg.Kind name=msg.Id`: it must name a machine block the pipeline has.
+- Emits: `Action` (`Name`, `Model`, `Machine`, `State`, `Entry`, `Kind` as `entry` or `exit`, `Transition`, and its fields, read as `msg.power`) for each action, then `State`. `ModelChanged` (`Model`, `Name`, `From`, `To`) comes first when the model was edited under the machine. Errors pass through.
+- `State` has `Model`, `Name`, `Value` (the chain, as `radio:station2`), `Path` (the chain as a list), `Changed` (false when no state picked a move), `From`, `Moves` (how many times the machine has moved), `Since` (when it last moved, in UTC) and `Transition`. `msg.In("radio")` is true in `radio` and anything under it. Its text is its `Value`.
+- A move the model doesn't allow is an `InvalidTransition` error (`Model`, `Name`, `From`, `Picked`), and the machine doesn't move.
+- Actions and `State` descend from the message that caused the move. Each action carries the move's `Transition` ID, for anything downstream that must not act twice.
+- Machines are kept by the daemon, shared by all its pipelines: on its disk, in `~/.meep/machines`, or in its Raft group's log while it's in one, where every member agrees on each machine. A move is saved only if the machine hasn't moved since it was worked out; if another pipeline or daemon moved it first, the message is worked out again, up to 10 times. In a group, only the daemon that got the message emits. `meep run` keeps machines in memory, or where the daemon does with `--state`.
+- When two pipelines load different models of one name, the last to load is the one in use, and a `Change` with the other is an error until its pipeline is loaded again with the same model.
+
+### Check
+
+Says where a machine is, as a `State`, without moving it or emitting actions.
+
+```
+Interval 1m
+    Check Microwave name="kitchen"
+        WriteLine "The kitchen's microwave is {msg.Value}"
+```
+
+- Parameters: as `Change`'s.
+- Emits: `State`, with `Changed` false, or unset for a machine no message has moved yet, which is in its start state.
+- On a daemon in a Raft group, it reads the daemon's own copy, which can be a moment behind the leader's.
 
 ## Scripts
 

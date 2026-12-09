@@ -138,7 +138,7 @@ public sealed class Change(ChangeParameters parameters) : AInflection<Message>
         if (!decision.Moves)
         {
             if (decision.Why is { } why)
-                context.Emit(new InvalidTransition(model.Name, key.Name, at.Chain, decision.Named!, why));
+                context.Emit(InvalidTransition.Of(model.Name, key.Name, at.Chain, decision.Named!, why));
             else if (model.Unhandled == Unhandled.Error)
                 context.EmitError($"Nothing in {model.Name} {key.Name}, in {at.Chain}, handles this message.");
             else
