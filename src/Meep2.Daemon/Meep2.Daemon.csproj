@@ -14,6 +14,7 @@
     <ProjectReference Include="..\Meep2.Modules\Meep2.Modules.csproj" />
     <ProjectReference Include="..\Meep2.Plugins\Meep2.Plugins.csproj" />
     <ProjectReference Include="..\Meep2.Git\Meep2.Git.csproj" />
+    <ProjectReference Include="..\Meep2.Raft\Meep2.Raft.csproj" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Meep2.Tests" />

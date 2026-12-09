@@ -18,6 +18,7 @@ public abstract record PeerFrame
     private protected const int MessagesKind = 1;
     private protected const int AckKind = 2;
     private protected const int CloseKind = 5;
+    private protected const int RaftKind = 6;
 
     /// <summary>Writes the frame as CBOR.</summary>
     public abstract void WriteTo(CborWriter writer);
@@ -36,6 +37,7 @@ public abstract record PeerFrame
                 (MessagesKind, 5) => new MessagesFrame(reader.ReadInt32(), reader.ReadInt64(), ReadSent(reader), reader.ReadByteString()),
                 (AckKind, 4) => new AckFrame(reader.ReadInt32(), reader.ReadInt64(), reader.ReadInt32()),
                 (CloseKind, 2) => new CloseFrame(reader.ReadTextString()),
+                (RaftKind, 7) => new RaftFrame(reader.ReadTextString(), reader.ReadInt64(), reader.ReadInt64(), reader.ReadInt64(), reader.ReadByteString(), reader.ReadTextString()),
                 _ => throw new RecordingFormatException($"A frame of kind {kind}, with {count} items, isn't one this version of Meep knows."),
             };
             reader.ReadEndArray();
@@ -117,6 +119,36 @@ public sealed record CloseFrame(string Why) : PeerFrame
         ArgumentNullException.ThrowIfNull(writer);
         Start(writer, CloseKind, 2);
         writer.WriteTextString(Why);
+        writer.WriteEndArray();
+    }
+}
+
+/// <summary>
+/// Raft's messages for one group, between two daemons' <c>@raft</c> inboxes (raft.md, "Over meep://"), with the clock
+/// stamps that measure how far apart the two daemons' clocks are.
+/// </summary>
+/// <param name="Group">The group's ID, so a daemon drops what's meant for another group.</param>
+/// <param name="Sent">The sender's clock as it sent this, in Unix milliseconds.</param>
+/// <param name="Echo">The <paramref name="Sent"/> of the last frame the sender had from this end, or 0.</param>
+/// <param name="Held">Milliseconds between that frame arriving and this one leaving, which a round trip leaves out.</param>
+/// <param name="Batch">The messages, in CBOR, as Raft's host writes them.</param>
+/// <param name="Reply">
+/// The sender's own <c>@raft</c> address, so a daemon just invited, which doesn't yet have the configuration that says
+/// where the leader is, can answer it.
+/// </param>
+public sealed record RaftFrame(string Group, long Sent, long Echo, long Held, ReadOnlyMemory<byte> Batch, string Reply = "") : PeerFrame
+{
+    /// <inheritdoc/>
+    public override void WriteTo(CborWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        Start(writer, RaftKind, 7);
+        writer.WriteTextString(Group);
+        writer.WriteInt64(Sent);
+        writer.WriteInt64(Echo);
+        writer.WriteInt64(Held);
+        writer.WriteByteString(Batch.Span);
+        writer.WriteTextString(Reply);
         writer.WriteEndArray();
     }
 }

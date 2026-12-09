@@ -369,6 +369,44 @@ The step says why, and the command to do it by hand. Fix what it says and run `m
 
 An inbox without a port uses the daemon's `listen` address, so it needs a daemon with `listen` in its settings. Under `meep run`, give the inbox a port of its own: `Listen "meep://:7390/Inbox"`.
 
+## Raft groups
+
+### "[raft] isn't running: … Forget it with: meep raft leave --force"
+
+A block in the Raft log in `~/.meep/raft` didn't read, as after an SD card fault. Raft doesn't start on this daemon, whatever `state-damaged` says, since a member that forgets entries could help elect a leader without them. Run `meep raft leave --force`, then `meep raft add` this daemon again from another member. It gets the log afresh.
+
+### "[raft] can't send to … at meep://…"
+
+This daemon couldn't connect to a member, or lost its connection. It tries again, waiting up to 5 seconds between tries, and says "connected to … again" when it can. Check the other daemon is running, that its `listen` address is reachable from here, and that each daemon trusts the other's authority. The rest of the group carries on while a majority can reach each other.
+
+### "[raft] …'s clock is 4 seconds ahead of this one's"
+
+The two machines' clocks disagree by more than a second. Raft doesn't need them to agree, but pipelines that compare times across machines will see the difference. Check each machine's time synchronisation (`sntp`, `timedatectl`). The figure is measured over the network, so it's right to within half a round trip.
+
+### "[raft] refused an invitation … as raft-join is refuse"
+
+Another daemon's `meep raft add` invited this one, and its settings say `raft-join = "refuse"`. Remove the setting, or set it to `accept`, if it should join.
+
+### `meep raft add` says it hadn't caught up after some minutes
+
+The new member is still a learner, copying the log. It's made a voter or witness when it catches up, whether or not the command waits. Watch it with `meep raft status`. A slow link or a large log can take a while on a Pi Zero.
+
+### "[raft] this daemon was removed from group …"
+
+Someone ran `meep raft remove` for this daemon on another member. Run `meep raft leave` here to forget the group. Until then it doesn't join another.
+
+### Notes sometimes take hundreds of milliseconds
+
+A member on Wi-Fi with power saving on can take 300 ms or more to answer, now and then. If a majority needs that member, its notes wait too. On a Raspberry Pi, `iw dev wlan0 get power_save` says whether it's on, and `sudo iw dev wlan0 set power_save off` turns it off until the next restart. Better still, put the leader on Ethernet, and run `meep raft lead` to move leadership to it.
+
+### "Only the leader can hand leadership on"
+
+`meep raft lead` must run on the daemon that leads. The message names it. Run the command there.
+
+### A group has no leader
+
+A majority of the voters and witnesses must be able to reach each other. With two of three members down, the last one can't elect itself. Start one of the others, or, if they're gone for good, `meep raft leave --force` on the last and `meep raft init` a new group.
+
 ## A pipeline's saved state
 
 **"State: … is damaged".** A state file in `~/.meep/state/<pipeline>` didn't read whole, as after a disk fault or a file edited by hand. Meep keeps what came before the damage, sets the rest aside beside it as `….damaged-<time>`, and carries on. If a snapshot is damaged, it reads the one before it. Nothing else is needed; the set-aside file can be deleted.

@@ -51,6 +51,12 @@ public sealed record DaemonOptions
     /// </summary>
     public bool MeepHostPublic { get; init; }
 
+    /// <summary>Whether the daemon takes invitations to join a Raft group, from <c>raft-join</c> (Q517).</summary>
+    public bool RaftJoin { get; init; } = true;
+
+    /// <summary>Raft's folder (Q529): <c>raft</c> in Meep's folder.</summary>
+    public string RaftFolder => Path.Combine(Plugins.Home, "raft");
+
     /// <summary>
     /// The file in which the Meep hosts Fetch and Send learn are remembered across restarts (Q213):
     /// <c>daemon/meep-hosts</c> in Meep's folder.

@@ -18,6 +18,7 @@
     <ProjectReference Include="..\..\src\Meep2.Git\Meep2.Git.csproj" />
     <ProjectReference Include="..\..\src\Meep2.Scripting\Meep2.Scripting.csproj" />
     <ProjectReference Include="..\..\src\Meep2.Codec\Meep2.Codec.csproj" />
+    <ProjectReference Include="..\..\src\Meep2.Raft\Meep2.Raft.csproj" />
     <!-- Built, but not referenced: the tests install it as a plugin. -->
     <ProjectReference Include="..\Meep2.TestPlugin\Meep2.TestPlugin.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>

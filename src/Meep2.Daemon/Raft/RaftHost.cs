@@ -1,0 +1,939 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using System.Threading.Channels;
+using Meep2.Codec;
+using Meep2.Codec.State;
+using Meep2.Modules;
+using Meep2.Raft;
+using Meep2.SDK.Modules;
+using Microsoft.AspNetCore.Http;
+
+namespace Meep2.Daemon.Raft;
+
+/// <summary>What a daemon's Raft host needs from it.</summary>
+/// <param name="Folder">Raft's folder, <c>~/.meep/raft</c> (Q529).</param>
+/// <param name="DaemonId">The daemon's ID, which is its member ID (Q513).</param>
+/// <param name="Trust">What proves who the daemon is to other daemons, and checks them.</param>
+/// <param name="Key">The key ID of the daemon's peer identity, or null if it has none yet.</param>
+/// <param name="Listen">The daemon's listen address (https://host:port), if it has one.</param>
+/// <param name="Log">The daemon's log.</param>
+internal sealed record RaftHostOptions(string Folder, string DaemonId, PeerTrust Trust, Func<string?> Key, string? Listen, Action<string> Log)
+{
+    /// <summary>The daemon's clock: steady timestamps for ticks, its wall clock for the stamps that measure offsets.</summary>
+    public TimeProvider Clock { get; init; } = TimeProvider.System;
+
+    /// <summary>Whether to take invitations to join a group (<c>raft-join</c>, Q517).</summary>
+    public bool Join { get; init; } = true;
+
+    /// <summary>Whether to sync the log after each write (always, outside tests, Q524).</summary>
+    public bool Sync { get; init; } = true;
+
+    /// <summary>Whether to log every frame sent and taken, for finding faults: MEEP_RAFT_TRACE=1.</summary>
+    public bool Trace { get; init; } = Environment.GetEnvironmentVariable("MEEP_RAFT_TRACE") is "1" or "true";
+
+    /// <summary>How often the node is ticked.</summary>
+    public int TickMs { get; init; } = 50;
+}
+
+/// <summary>
+/// Runs this daemon's member of its Raft group (raft.md): ticks the node on the daemon's steady clock, saves, sends and
+/// applies what each <see cref="Ready"/> asks, in that order, takes Raft frames at the daemon's <c>@raft</c> inbox, and
+/// answers <c>meep raft</c>. Everything that touches the node runs on one loop.
+/// </summary>
+internal sealed class RaftHost : IAsyncDisposable
+{
+    /// <summary>The daemon's inbox for Raft (Q465).</summary>
+    public const string Inbox = "@raft";
+
+    private const string GroupFile = "group";
+
+    private static readonly TimeSpan Retry = TimeSpan.FromSeconds(1);
+
+    private readonly RaftHostOptions _options;
+    private readonly Channel<Action> _work = Channel.CreateUnbounded<Action>(new UnboundedChannelOptions { SingleReader = true });
+    private readonly CancellationTokenSource _stopping = new();
+    private readonly RaftPeers _peers;
+    private readonly Dictionary<string, RaftClock> _clocks = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _noticed = new(StringComparer.Ordinal);
+
+    // Groups this daemon has left since it started: their leaders' last messages, sent so a removed member learns it was
+    // removed, aren't an invitation to join again.
+    private readonly HashSet<string> _left = new(StringComparer.Ordinal);
+    private readonly Guid _client = Guid.NewGuid();
+    private readonly SortedSet<long> _outstanding = [];
+    private readonly Dictionary<long, TaskCompletionSource<AppliedEntry>> _proposals = [];
+    private readonly Dictionary<long, TaskCompletionSource<long>> _reads = [];
+    private readonly List<(long Index, TaskCompletionSource Done)> _applying = [];
+    private readonly List<(Func<Configuration, bool> Done, TaskCompletionSource<Configuration> Waiter)> _configurations = [];
+
+    private RaftDisk? _disk;
+    private RaftNode? _node;
+    private ReplicatedState? _state;
+    private RaftNotesTopic? _notes;
+    private Configuration _applied = Configuration.Empty;
+    private string? _group;
+    private string? _problem;
+    private long _serial;
+    private long _readId;
+    private long _saves;
+    private long _saveTicks;
+    private long _ticks;
+    private string? _leader;
+    private IAsyncDisposable? _inbox;
+    private Task _loop = Task.CompletedTask;
+    private Task _ticker = Task.CompletedTask;
+
+    public RaftHost(RaftHostOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        _options = options;
+        _peers = new RaftPeers(options.DaemonId, options.Trust, options.Clock, options.Log);
+    }
+
+    /// <summary>Raised on the loop when the leader or the term changes: for step 6's standby and its fences (Q527).</summary>
+    public event Action<SoftState>? LeaderChanged;
+
+    /// <summary>
+    /// Opens Raft's folder if it holds a group, starts the loop, and takes Raft frames at <paramref name="inboxes"/>, if
+    /// the daemon has a listen address.
+    /// </summary>
+    public void Start(MeepInboxes? inboxes)
+    {
+        if (RaftDisk.Exists(_options.Folder))
+        {
+            try
+            {
+                Open(RaftDisk.Open(_options.Folder, _options.Sync));
+            }
+            catch (Exception exception) when (exception is RaftDamagedException or StateFolderLockedException or IOException or InvalidOperationException)
+            {
+                _problem = exception.Message;
+                _options.Log($"[raft] isn't running: {exception.Message}{(exception is RaftDamagedException ? " Forget it with: meep raft leave --force" : "")}");
+            }
+        }
+        if (inboxes is not null)
+            _inbox = inboxes.Add(Inbox, AcceptAsync);
+        _loop = Task.Run(RunAsync);
+        _ticker = Task.Run(TickAsync);
+    }
+
+    // ───── The loop ─────
+
+    private async Task RunAsync()
+    {
+        try
+        {
+            await foreach (var work in _work.Reader.ReadAllAsync(_stopping.Token).ConfigureAwait(false))
+            {
+                // What else is waiting is done too before the node's Ready is taken, so proposals and frames that
+                // arrived together share one save and one sync, as etcd's do.
+                Do(work);
+                for (var taken = 1; taken < MaxBatch && _work.Reader.TryRead(out var next); taken++)
+                    Do(next);
+                Do(() =>
+                {
+                    if (_problem is null)
+                        Drain();
+                });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Stopping.
+        }
+    }
+
+    // The most work done between two saves.
+    private const int MaxBatch = 1024;
+
+    private void Do(Action work)
+    {
+        try
+        {
+            work();
+        }
+        catch (IOException exception)
+        {
+            // A member that can't save mustn't carry on: what it would send next could promise what it hasn't kept.
+            Fail($"Raft stopped: its log couldn't be written: {exception.Message}");
+        }
+    }
+
+    private async Task TickAsync()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(_options.TickMs), _options.Clock);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(_stopping.Token).ConfigureAwait(false))
+                _work.Writer.TryWrite(Tick);
+        }
+        catch (OperationCanceledException)
+        {
+            // Stopping.
+        }
+    }
+
+    private void Tick()
+    {
+        if (_node is null || _problem is not null)
+            return;
+        _node.Tick();
+        _ticks++;
+        // Once a second: the leader promotes learners that have caught up, and offsets far apart are noticed.
+        if (_ticks % Math.Max(1, 1000 / _options.TickMs) == 0)
+        {
+            PromoteCaughtUp();
+            NoticeClocks();
+        }
+    }
+
+    // Does what the node asks, until it asks nothing more.
+    private void Drain()
+    {
+        if (_node is null || _disk is null || _state is null)
+            return;
+        while (_node.HasReady)
+        {
+            var ready = _node.TakeReady();
+            if (ready.HardState is not null || ready.Entries.Count > 0 || ready.Snapshot is not null)
+            {
+                var started = Stopwatch.GetTimestamp();
+                _disk.Save(ready);
+                _saveTicks += Stopwatch.GetTimestamp() - started;
+                _saves++;
+            }
+            Send(ready.Messages);
+            if (ready.Snapshot is { } snapshot)
+            {
+                _state.Restore(snapshot);
+                Applied(snapshot.Meta.Configuration);
+            }
+            foreach (var entry in ready.Committed)
+                Apply(entry);
+            foreach (var read in ready.Reads)
+            {
+                if (_reads.Remove(read.RequestId, out var waiter))
+                    waiter.TrySetResult(read.Index);
+            }
+            _node.Advance();
+            if (ready.Soft is { } soft)
+                SoftChanged(soft);
+            ReleaseApplied();
+        }
+        _peers.Update(_node.Configuration, _node.Role == RaftRole.Leader ? _node.Followers.Keys : null);
+        if (_disk.WantsCompaction && _node.Applied > _node.SnapshotIndex && _state.Index == _node.Applied)
+        {
+            _node.Compact(_node.Applied, _state.Save());
+            _disk.NewGeneration(_node.Snapshot, _node.Entries(_node.SnapshotIndex + 1, _node.LastIndex));
+        }
+    }
+
+    private void Send(IReadOnlyList<RaftMessage> messages)
+    {
+        if (messages.Count == 0 || _group is null)
+            return;
+        var now = _options.Clock.GetUtcNow().ToUnixTimeMilliseconds();
+        var ticks = _options.Clock.GetTimestamp();
+        var reply = _node?.Configuration.Find(_options.DaemonId)?.Address ?? "";
+        foreach (var to in messages.GroupBy(m => m.To))
+        {
+            var (echo, held) = ClockOf(to.Key).LastFrame is { } last
+                ? (last.Sent, (long)_options.Clock.GetElapsedTime(last.ArrivedTicks, ticks).TotalMilliseconds)
+                : (0L, 0L);
+            var queued = _peers.Send(to.Key, new RaftFrame(_group, now, echo, held, RaftWire.WriteBatch([.. to]), reply));
+            if (_options.Trace)
+                _options.Log($"[raft] → {to.Key}{(queued ? "" : " (dropped)")}: {string.Join("; ", to)}");
+        }
+    }
+
+    private void Apply(Entry entry)
+    {
+        var applied = _state!.Apply(entry);
+        if (entry.Kind == EntryKind.Configuration && entry.Configuration is { } configuration)
+            Applied(configuration);
+        if (entry.Client is { } stamp && stamp.Client == _client && _proposals.Remove(stamp.Serial, out var waiter))
+        {
+            _outstanding.Remove(stamp.Serial);
+            waiter.TrySetResult(applied);
+        }
+    }
+
+    private void Applied(Configuration configuration)
+    {
+        var wasMember = _applied.Find(_options.DaemonId) is not null;
+        _applied = configuration;
+        for (var i = _configurations.Count - 1; i >= 0; i--)
+        {
+            if (_configurations[i].Done(configuration))
+            {
+                _configurations[i].Waiter.TrySetResult(configuration);
+                _configurations.RemoveAt(i);
+            }
+        }
+        // A member removed from the group stops once that's applied: it has nobody to talk to. A daemon that has just
+        // joined applies the configurations from before it was added, which don't name it: that isn't a removal.
+        if (wasMember && _node is not null && configuration.Find(_options.DaemonId) is null && _node.Configuration.Find(_options.DaemonId) is null)
+            _options.Log($"[raft] this daemon was removed from group {_group}; forget it with: meep raft leave");
+    }
+
+    private void ReleaseApplied()
+    {
+        for (var i = _applying.Count - 1; i >= 0; i--)
+        {
+            if (_state!.Index >= _applying[i].Index)
+            {
+                _applying[i].Done.TrySetResult();
+                _applying.RemoveAt(i);
+            }
+        }
+    }
+
+    private void SoftChanged(SoftState soft)
+    {
+        if (soft.Leader != _leader)
+        {
+            _leader = soft.Leader;
+            _options.Log(soft.Leader is null
+                ? $"[raft] has no leader in term {soft.Term}"
+                : soft.Leader == _options.DaemonId ? $"[raft] this daemon leads, in term {soft.Term}" : $"[raft] {soft.Leader} leads, in term {soft.Term}");
+        }
+        LeaderChanged?.Invoke(soft);
+    }
+
+    // A learner added to become a voter or witness is made one once its log is within an election timeout of the
+    // leader's: here, within as many entries as the leader appended in the last one, or ten at least (Q520).
+    private void PromoteCaughtUp()
+    {
+        if (_node is not { Role: RaftRole.Leader, CommittedInTerm: true } node)
+            return;
+        foreach (var member in node.Configuration.Members)
+        {
+            if (member is not { Role: MemberRole.Learner, Becomes: { } becomes } || becomes == MemberRole.Learner)
+                continue;
+            if (node.Followers.TryGetValue(member.Id, out var progress) && progress.State == "replicate" && progress.Match >= Math.Max(1, node.LastIndex - 10))
+            {
+                var result = node.ChangeMembers(node.Configuration.With(member with { Role = becomes, Becomes = null }));
+                if (result.Outcome == ProposeOutcome.Appended)
+                    _options.Log($"[raft] {member.Id} has caught up, and is made a {Describe(becomes)}");
+                return; // one change at a time
+            }
+        }
+    }
+
+    private void NoticeClocks()
+    {
+        var now = NowMs;
+        foreach (var (id, clock) in _clocks)
+        {
+            if (clock.Best(now) is not { } best)
+                continue;
+            var off = Math.Abs(best.OffsetMs) > RaftClock.Noticeable.TotalMilliseconds;
+            if (off != clock.OffNoticed)
+            {
+                clock.OffNoticed = off;
+                _options.Log(off
+                    ? $"[raft] {id}'s clock is {Math.Abs(best.OffsetMs) / 1000:0.#} seconds {(best.OffsetMs > 0 ? "ahead of" : "behind")} this one's (round trip {best.TripMs:0} ms)"
+                    : $"[raft] {id}'s clock is within a second of this one's again");
+            }
+        }
+    }
+
+    // ───── Frames from other members ─────
+
+    private Task AcceptAsync(HttpContext http, string? binding) =>
+        RaftPeers.AcceptAsync(http, binding, _options.Trust, _options.DaemonId, _options.Clock, notice => _options.Log($"[raft] {notice}"), Received, _stopping.Token);
+
+    // On a connection's own thread: hands the frame to the loop, with when it arrived.
+    private void Received(MeepLink link, RaftFrame frame)
+    {
+        var arrived = _options.Clock.GetTimestamp();
+        var wall = _options.Clock.GetUtcNow().ToUnixTimeMilliseconds();
+        var key = link.PeerKey;
+        var daemon = link.Daemon;
+        _work.Writer.TryWrite(() => Take(key, daemon, frame, arrived, wall));
+    }
+
+    private void Take(string key, string? daemon, RaftFrame frame, long arrived, long wall)
+    {
+        if (_problem is not null)
+            return;
+        IReadOnlyList<RaftMessage> messages;
+        try
+        {
+            messages = RaftWire.ReadBatch(frame.Batch);
+        }
+        catch (RecordingFormatException exception)
+        {
+            NoticeOnce($"unreadable:{key}", $"dropped Raft messages from {key} that can't be read: {exception.Message}");
+            return;
+        }
+        if (_options.Trace)
+            _options.Log($"[raft] ← {daemon} ({key}): {string.Join("; ", messages)}");
+        if (_node is null && !Invited(frame, messages, key, daemon))
+            return;
+        if (frame.Group != _group)
+        {
+            NoticeOnce($"group:{key}:{frame.Group}", $"dropped Raft messages from {daemon ?? key} for group {frame.Group}; this daemon is in {_group}");
+            return;
+        }
+        var configuration = _node!.Configuration;
+        var from = configuration.Members.FirstOrDefault(m => m.Key == key)?.Id ?? daemon;
+        if (from is not null)
+            ClockOf(from).Heard(frame.Sent, frame.Echo, frame.Held, NowMs, wall, arrived);
+        // A daemon just invited learns where its leader is from the log; until then, from the frame.
+        if (daemon is not null && configuration.Find(daemon) is null && frame.Reply.Length > 0 && !configuration.Contains(_options.DaemonId))
+            _peers.Reach(daemon, frame.Reply);
+        foreach (var message in messages)
+        {
+            if (message.To != _options.DaemonId)
+                continue;
+            // On a connection that proved key K, only the member whose key is K is read (Q513).
+            if (configuration.Find(message.From) is { Key: { Length: > 0 } memberKey } && memberKey != key)
+            {
+                NoticeOnce($"key:{key}:{message.From}", $"dropped Raft messages claiming to be from {message.From} on a connection that proved {key}, not {memberKey}");
+                continue;
+            }
+            if (configuration.Find(message.From) is null && message.From != daemon)
+                continue;
+            _node.Step(message);
+        }
+    }
+
+    // A daemon in no group takes the first messages a group's leader sends it as an invitation, if it takes them (Q517).
+    private bool Invited(RaftFrame frame, IReadOnlyList<RaftMessage> messages, string key, string? daemon)
+    {
+        var lead = messages.FirstOrDefault(m => m.To == _options.DaemonId && m.From == daemon && m.Kind is MessageKind.Append or MessageKind.Heartbeat or MessageKind.Snapshot);
+        if (lead is null || _left.Contains(frame.Group))
+            return false;
+        if (!_options.Join)
+        {
+            NoticeOnce($"invite:{frame.Group}", $"refused an invitation from {daemon} ({key}) to join group {frame.Group}, as raft-join is refuse");
+            return false;
+        }
+        if (_problem is not null)
+            return false;
+        try
+        {
+            if (Directory.Exists(_options.Folder))
+                Directory.Delete(_options.Folder, recursive: true);
+            var disk = RaftDisk.Create(_options.Folder, RaftStart.New(Configuration.Empty), _options.Sync);
+            File.WriteAllText(Path.Combine(_options.Folder, GroupFile), frame.Group);
+            Open(disk);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            NoticeOnce($"join:{frame.Group}", $"couldn't join group {frame.Group}: {exception.Message}");
+            return false;
+        }
+        _options.Log($"[raft] joined group {frame.Group}, invited by {daemon} ({key})");
+        return true;
+    }
+
+    // ───── Starting and stopping the node ─────
+
+    private void Open(RaftDisk disk)
+    {
+        var groupPath = Path.Combine(_options.Folder, GroupFile);
+        if (!File.Exists(groupPath))
+        {
+            disk.Dispose();
+            throw new RaftDamagedException($"{groupPath} is missing, so the group this daemon is in isn't known.");
+        }
+        _group = File.ReadAllText(groupPath).Trim();
+        _disk = disk;
+        _notes = new RaftNotesTopic();
+        _state = new ReplicatedState([_notes]);
+        _state.Restore(disk.Start.Snapshot);
+        _applied = disk.Start.Snapshot.Meta.Configuration;
+        _node = new RaftNode(new RaftOptions { Id = _options.DaemonId, Random = new Random(), TickMs = _options.TickMs }, disk.Start);
+        _peers.Update(_node.Configuration);
+        _leader = null;
+        _options.Log($"[raft] is in group {_group}, as {Describe(_node.Configuration.Find(_options.DaemonId)?.Role)}, from entry {_node.LastIndex} of term {_node.Term}");
+    }
+
+    private void Close()
+    {
+        _peers.Clear();
+        _disk?.Dispose();
+        _disk = null;
+        _node = null;
+        _state = null;
+        _notes = null;
+        _group = null;
+        _leader = null;
+        _applied = Configuration.Empty;
+        _clocks.Clear();
+        FailWaiters("this daemon left the group");
+    }
+
+    private void Fail(string why)
+    {
+        _problem = why;
+        _options.Log($"[raft] {why}");
+        _peers.Clear();
+        FailWaiters(why);
+    }
+
+    private void FailWaiters(string why)
+    {
+        var error = new DaemonException(503, why);
+        // Whoever was waiting may have given up already: the exceptions are observed here so none goes unseen.
+        foreach (var waiter in _proposals.Values)
+            _ = waiter.TrySetException(error) ? waiter.Task.Exception : null;
+        foreach (var waiter in _reads.Values)
+            _ = waiter.TrySetException(error) ? waiter.Task.Exception : null;
+        foreach (var (_, done) in _applying)
+            _ = done.TrySetException(error) ? done.Task.Exception : null;
+        foreach (var (_, waiter) in _configurations)
+            _ = waiter.TrySetException(error) ? waiter.Task.Exception : null;
+        _proposals.Clear();
+        _outstanding.Clear();
+        _reads.Clear();
+        _applying.Clear();
+        _configurations.Clear();
+    }
+
+    // ───── What meep raft asks ─────
+
+    /// <summary>The group as this daemon sees it.</summary>
+    public Task<RaftStatus> StatusAsync() => OnLoopAsync(Status);
+
+    /// <summary>Makes a group of one: this daemon.</summary>
+    public Task<RaftStatus> InitAsync(RaftInitRequest request) => OnLoopAsync(() =>
+    {
+        if (_node is not null)
+            throw new DaemonException(409, $"This daemon is in group {_group} already. Leave it first with: meep raft leave");
+        if (_problem is not null)
+            throw new DaemonException(409, $"Raft isn't running here: {_problem}");
+        var key = _options.Key() ?? throw new DaemonException(409, "This daemon has no peer identity to prove who it is to other members. Make one with: meep trust peer");
+        var address = request.Address ?? DefaultAddress()
+            ?? throw new DaemonException(409, "Other daemons reach a member at the daemon's listen address, and this daemon has none. Set listen in its settings, or give --address.");
+        MeepAddress where;
+        try
+        {
+            where = RaftPeers.AddressOf(address);
+        }
+        catch (FormatException exception)
+        {
+            throw new DaemonException(400, exception.Message);
+        }
+        var timing = new GroupTiming(request.HeartbeatMs ?? GroupTiming.Default.HeartbeatMs, request.ElectionMs ?? GroupTiming.Default.ElectionMs);
+        if (timing.HeartbeatMs < _options.TickMs || timing.ElectionMs < 3 * timing.HeartbeatMs)
+            throw new DaemonException(400, $"The heartbeat must be at least {_options.TickMs} ms, and the election timeout at least three heartbeats.");
+        var configuration = new Configuration([new Member(_options.DaemonId, MemberRole.Voter, where.Signed, key)], timing);
+        if (Directory.Exists(_options.Folder))
+            Directory.Delete(_options.Folder, recursive: true);
+        var disk = RaftDisk.Create(_options.Folder, RaftStart.New(configuration), _options.Sync);
+        File.WriteAllText(Path.Combine(_options.Folder, GroupFile), Guid.NewGuid().ToString("N"));
+        Open(disk);
+        return Status();
+    });
+
+    /// <summary>
+    /// Adds a daemon: connects to it to learn its ID and key, adds it as a learner, and waits for the leader to make it a
+    /// voter or witness once it has caught up (Q520), saying each step.
+    /// </summary>
+    public async Task<RaftChange> AddAsync(RaftAddRequest request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var steps = new List<string>();
+        await OnLoopAsync(() =>
+        {
+            InGroup();
+            return 0;
+        }).ConfigureAwait(false);
+        MeepAddress address;
+        try
+        {
+            address = RaftPeers.AddressOf(request.Address);
+        }
+        catch (FormatException exception)
+        {
+            throw new DaemonException(400, exception.Message);
+        }
+        string id, key;
+        try
+        {
+            await using var link = await MeepLink.ConnectAsync(address, _options.Trust, _options.DaemonId, _options.Clock, RaftPeers.MaxBytes, cancellationToken).ConfigureAwait(false);
+            id = link.Daemon ?? throw new DaemonException(502, $"{address} didn't say which daemon it is.");
+            key = link.PeerKey;
+        }
+        catch (Exception exception) when (exception is IOException or System.Net.WebSockets.WebSocketException or InvalidOperationException or System.Net.Http.HttpRequestException)
+        {
+            throw new DaemonException(502, $"Couldn't reach {address}: {exception.Message}", steps);
+        }
+        steps.Add($"Reached {address.Signed}: daemon {id}, proving key {key}.");
+        var role = request.Witness ? MemberRole.Witness : MemberRole.Voter;
+        var now = await OnLoopAsync(() => _applied).ConfigureAwait(false);
+        if (now.Find(id) is { } existing && existing.Role == role)
+        {
+            steps.Add($"It's a {Describe(role)} already.");
+            return new RaftChange(steps, await StatusAsync().ConfigureAwait(false));
+        }
+        if (now.Find(id) is null || now.Find(id)!.Becomes != role)
+        {
+            var learner = new Member(id, MemberRole.Learner, address.Signed, key, role);
+            await ChangeAsync(c => c.With(learner), c => c.Find(id) is { } m && (m.Role == role || m.Becomes == role), cancellationToken).ConfigureAwait(false);
+            steps.Add($"Added as a learner; the leader sends it the log, and makes it a {Describe(role)} once it has caught up.");
+        }
+        await WaitForAsync(c => c.Find(id)?.Role == role, TimeSpan.FromMinutes(10), cancellationToken).ConfigureAwait(false);
+        steps.Add($"It has caught up, and is a {Describe(role)}.");
+        return new RaftChange(steps, await StatusAsync().ConfigureAwait(false));
+    }
+
+    /// <summary>Removes a member, by its ID or the start of it.</summary>
+    public async Task<RaftChange> RemoveAsync(string member, CancellationToken cancellationToken)
+    {
+        var steps = new List<string>();
+        var id = await OnLoopAsync(() => MemberNamed(member)).ConfigureAwait(false);
+        await ChangeAsync(c => c.Without(id), c => c.Find(id) is null, cancellationToken).ConfigureAwait(false);
+        steps.Add($"Removed {id}.");
+        return new RaftChange(steps, await StatusAsync().ConfigureAwait(false));
+    }
+
+    /// <summary>
+    /// Hands leadership to a voter, by its ID or the start of it, and waits until it leads (§3.10). Only the leader can:
+    /// it brings the voter up to date, then tells it to start an election at once.
+    /// </summary>
+    public async Task<RaftChange> LeadAsync(string member, CancellationToken cancellationToken)
+    {
+        var steps = new List<string>();
+        var (id, within) = await OnLoopAsync(() =>
+        {
+            var id = MemberNamed(member);
+            if (_leader == id)
+                return (id, TimeSpan.Zero);
+            var result = _node!.TransferTo(id);
+            return result.Outcome switch
+            {
+                ProposeOutcome.NoLeader => throw new DaemonException(409, _leader is { } leader
+                    ? $"Only the leader can hand leadership on. Run this on the daemon that leads: {leader}."
+                    : "The group has no leader to hand leadership on."),
+                ProposeOutcome.Refused => throw new DaemonException(409, $"Leadership can't be handed to {id}: {result.Why}."),
+                _ => (id, TimeSpan.FromMilliseconds(2 * _node.Configuration.Timing.ElectionMs)),
+            };
+        }).ConfigureAwait(false);
+        if (within == TimeSpan.Zero)
+        {
+            steps.Add($"{id} leads already.");
+            return new RaftChange(steps, await StatusAsync().ConfigureAwait(false));
+        }
+        var started = _options.Clock.GetTimestamp();
+        while (await OnLoopAsync(() => _leader).ConfigureAwait(false) != id)
+        {
+            if (_options.Clock.GetElapsedTime(started) > within)
+                throw new DaemonException(504, $"{id} didn't take over within {within.TotalSeconds:0} seconds, so this daemon leads on. Is it reachable? See: meep raft status");
+            await Task.Delay(TimeSpan.FromMilliseconds(20), _options.Clock, cancellationToken).ConfigureAwait(false);
+        }
+        steps.Add(string.Create(CultureInfo.InvariantCulture, $"{id} leads, after {_options.Clock.GetElapsedTime(started).TotalMilliseconds:0} ms."));
+        return new RaftChange(steps, await StatusAsync().ConfigureAwait(false));
+    }
+
+    // The member a command names, by its ID or the start of it. Run on the loop.
+    private string MemberNamed(string member)
+    {
+        InGroup();
+        var matches = _applied.Members.Where(m => m.Id == member || m.Id.StartsWith(member, StringComparison.Ordinal)).ToList();
+        return matches.Count switch
+        {
+            1 => matches[0].Id,
+            0 => throw new DaemonException(404, $"No member of group {_group} is {member}."),
+            _ => throw new DaemonException(400, $"{member} could be any of {string.Join(", ", matches.Select(m => m.Id))}."),
+        };
+    }
+
+    /// <summary>Writes a note to the group's log, and waits for it to be applied here.</summary>
+    public async Task<RaftNote> NoteAsync(string text, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        if (Encoding.UTF8.GetByteCount(text) > RaftNotesTopic.MaxBytes)
+            throw new DaemonException(413, $"A note can be at most {RaftNotesTopic.MaxBytes} bytes.");
+        var (entry, waiter) = await OnLoopAsync(() =>
+        {
+            InGroup();
+            var serial = ++_serial;
+            var acked = _outstanding.Count == 0 ? serial - 1 : _outstanding.Min - 1;
+            _outstanding.Add(serial);
+            var waiting = new TaskCompletionSource<AppliedEntry>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _proposals[serial] = waiting;
+            var command = Entry.Command(RaftNotesTopic.TopicName, RaftNotesTopic.Command(_options.DaemonId, _options.Clock.GetUtcNow().UtcDateTime, text), new ClientStamp(_client, serial, acked));
+            return (command, waiting);
+        }).ConfigureAwait(false);
+        var applied = await ProposeUntilAsync(() => _node!.Propose(entry), waiter.Task, TimeSpan.FromSeconds(15), cancellationToken).ConfigureAwait(false);
+        return await OnLoopAsync(() => _notes!.Notes.LastOrDefault(n => n.Index == applied.Entry.Index)
+            ?? new RaftNote(applied.Entry.Index, _options.DaemonId, _options.Clock.GetUtcNow().UtcDateTime, text)).ConfigureAwait(false);
+    }
+
+    /// <summary>The notes, read as of an index the leader confirmed it still leads at (ReadIndex, Q521).</summary>
+    public async Task<RaftNotes> NotesAsync(CancellationToken cancellationToken)
+    {
+        var deadline = _options.Clock.GetTimestamp();
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var (outcome, waiter) = await OnLoopAsync(() =>
+            {
+                InGroup();
+                var id = ++_readId;
+                var waiting = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _reads[id] = waiting;
+                var result = _node!.Read(id);
+                if (result.Outcome is ProposeOutcome.NoLeader or ProposeOutcome.Refused)
+                    _reads.Remove(id);
+                return (result, waiting);
+            }).ConfigureAwait(false);
+            if (outcome.Outcome is ProposeOutcome.Appended or ProposeOutcome.Forwarded)
+            {
+                long index;
+                try
+                {
+                    index = await waiter.Task.WaitAsync(Retry, _options.Clock, cancellationToken).ConfigureAwait(false);
+                }
+                catch (TimeoutException)
+                {
+                    index = -1;
+                }
+                if (index >= 0)
+                {
+                    await AppliedThroughAsync(index, cancellationToken).ConfigureAwait(false);
+                    return await OnLoopAsync(() => new RaftNotes(_notes!.Notes, index)).ConfigureAwait(false);
+                }
+            }
+            if (_options.Clock.GetElapsedTime(deadline) > TimeSpan.FromSeconds(15))
+                throw new DaemonException(503, "The group has no leader that can confirm it still leads, so a read that must see the latest notes can't be answered.");
+            await Task.Delay(TimeSpan.FromMilliseconds(200), _options.Clock, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Leaves the group: asks it to remove this daemon, then forgets the group. With <paramref name="force"/>, forgets
+    /// it without asking, as for a damaged log (Q528).
+    /// </summary>
+    public async Task<RaftChange> LeaveAsync(bool force, CancellationToken cancellationToken)
+    {
+        var steps = new List<string>();
+        var (inGroup, alone) = await OnLoopAsync(() => (_node is not null, _applied.Voters.All(v => v.Id == _options.DaemonId))).ConfigureAwait(false);
+        if (inGroup && !force && !alone)
+        {
+            await ChangeAsync(c => c.Without(_options.DaemonId), c => c.Find(_options.DaemonId) is null, cancellationToken).ConfigureAwait(false);
+            steps.Add("The group removed this daemon.");
+        }
+        await OnLoopAsync(() =>
+        {
+            var group = _group;
+            if (group is not null)
+                _left.Add(group);
+            Close();
+            _problem = null;
+            if (Directory.Exists(_options.Folder))
+                Directory.Delete(_options.Folder, recursive: true);
+            steps.Add(group is null ? "Raft's folder was cleared." : $"Forgot group {group}.");
+            return 0;
+        }).ConfigureAwait(false);
+        return new RaftChange(steps, await StatusAsync().ConfigureAwait(false));
+    }
+
+    // Proposes a change of members until it's applied here, as the leader may change or a forwarded request be lost.
+    private async Task ChangeAsync(Func<Configuration, Configuration> change, Func<Configuration, bool> done, CancellationToken cancellationToken)
+    {
+        var waiter = await OnLoopAsync(() =>
+        {
+            InGroup();
+            var waiting = new TaskCompletionSource<Configuration>(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (done(_applied))
+                waiting.TrySetResult(_applied);
+            else
+                _configurations.Add((done, waiting));
+            return waiting;
+        }).ConfigureAwait(false);
+        await ProposeUntilAsync(() => _node!.ChangeMembers(change(_node.Configuration)), waiter.Task, TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task WaitForAsync(Func<Configuration, bool> done, TimeSpan within, CancellationToken cancellationToken)
+    {
+        var waiter = await OnLoopAsync(() =>
+        {
+            var waiting = new TaskCompletionSource<Configuration>(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (done(_applied))
+                waiting.TrySetResult(_applied);
+            else
+                _configurations.Add((done, waiting));
+            return waiting;
+        }).ConfigureAwait(false);
+        try
+        {
+            await waiter.Task.WaitAsync(within, _options.Clock, cancellationToken).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            throw new DaemonException(504, $"It hadn't caught up after {within.TotalMinutes:0} minutes. It's still a learner, and is made a voter when it catches up; see: meep raft status");
+        }
+    }
+
+    // Proposes, and again each second, until the waiter completes or time runs out. Refusals that won't change by
+    // waiting are given straight back.
+    private async Task<T> ProposeUntilAsync<T>(Func<Proposed> propose, Task<T> waiter, TimeSpan within, CancellationToken cancellationToken)
+    {
+        var started = _options.Clock.GetTimestamp();
+        string? last = null;
+        while (!waiter.IsCompleted)
+        {
+            var result = await OnLoopAsync(() => waiter.IsCompleted ? new Proposed(ProposeOutcome.Appended) : propose()).ConfigureAwait(false);
+            last = result.Outcome switch
+            {
+                ProposeOutcome.NoLeader => "the group has no leader",
+                ProposeOutcome.Refused => result.Why,
+                _ => last,
+            };
+            try
+            {
+                return await waiter.WaitAsync(Retry, _options.Clock, cancellationToken).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                if (_options.Clock.GetElapsedTime(started) > within)
+                    throw new DaemonException(504, $"The group didn't apply it within {within.TotalSeconds:0} seconds{(last is null ? "" : $": {last}")}.");
+            }
+        }
+        return await waiter.ConfigureAwait(false);
+    }
+
+    private async Task AppliedThroughAsync(long index, CancellationToken cancellationToken)
+    {
+        var waiter = await OnLoopAsync(() =>
+        {
+            var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (_state is null || _state.Index >= index)
+                done.TrySetResult();
+            else
+                _applying.Add((index, done));
+            return done;
+        }).ConfigureAwait(false);
+        await waiter.Task.WaitAsync(TimeSpan.FromSeconds(15), _options.Clock, cancellationToken).ConfigureAwait(false);
+    }
+
+    private void InGroup()
+    {
+        if (_problem is not null)
+            throw new DaemonException(409, $"Raft isn't running here: {_problem}");
+        if (_node is null)
+            throw new DaemonException(409, "This daemon isn't in a Raft group. Start one with: meep raft init");
+    }
+
+    private RaftStatus Status()
+    {
+        var status = new RaftStatus(_options.DaemonId, _node is not null) { Problem = _problem, Group = _group };
+        if (_node is not { } node)
+            return status;
+        var now = NowMs;
+        var followers = node.Role == RaftRole.Leader ? node.Followers : null;
+        var members = node.Configuration.Members.Select(m =>
+        {
+            var self = m.Id == _options.DaemonId;
+            var clock = _clocks.GetValueOrDefault(m.Id);
+            var best = clock?.Best(now);
+            var phi = clock?.Phi(now);
+            var peer = self ? null : _peers.StateOf(m.Id);
+            (long Match, long Next, string State, bool Active)? progress = followers is not null && followers.TryGetValue(m.Id, out var p) ? p : null;
+            return new RaftMemberStatus(m.Id, Describe(m.Role) + (m.Becomes is { } b ? $" (to be a {Describe(b)})" : ""), m.Address)
+            {
+                Key = m.Key,
+                Self = self,
+                Leader = node.Leader == m.Id,
+                Match = self && node.Role == RaftRole.Leader ? node.LastIndex : progress?.Match,
+                Progress = progress?.State,
+                Connected = peer?.Connected,
+                Problem = peer is { Connected: false } ? peer.Value.Problem : null,
+                OffsetMs = best is { } o ? Math.Round(o.OffsetMs, 1) : null,
+                RoundTripMs = best is { } t ? Math.Round(t.TripMs, 1) : null,
+                Phi = phi is { } f ? Math.Round(f, 2) : null,
+                Suspect = phi > RaftClock.SuspectPhi,
+            };
+        }).ToList();
+        return status with
+        {
+            State = node.Role switch
+            {
+                RaftRole.PreCandidate => "pre-candidate",
+                var role => role.ToString().ToLowerInvariant(),
+            },
+            Term = node.Term,
+            Leader = node.Leader,
+            Commit = node.Committed,
+            Applied = node.Applied,
+            LastIndex = node.LastIndex,
+            SnapshotIndex = node.SnapshotIndex,
+            HeartbeatMs = node.Configuration.Timing.HeartbeatMs,
+            ElectionMs = node.Configuration.Timing.ElectionMs,
+            Members = members,
+            Syncs = _disk?.Syncs ?? 0,
+            SaveMs = _saves == 0 ? null : Math.Round(_saveTicks * 1000.0 / Stopwatch.Frequency / _saves, 3),
+        };
+    }
+
+    // ───── Helpers ─────
+
+    private RaftClock ClockOf(string id)
+    {
+        if (!_clocks.TryGetValue(id, out var clock))
+            _clocks[id] = clock = new RaftClock();
+        return clock;
+    }
+
+    private long NowMs => (long)(_options.Clock.GetTimestamp() * 1000.0 / _options.Clock.TimestampFrequency);
+
+    private string? DefaultAddress()
+    {
+        if (_options.Listen is not { } listen || !Uri.TryCreate(listen, UriKind.Absolute, out var url))
+            return null;
+        var host = url.Host is "0.0.0.0" or "::" or "[::]" or "*" or "+" ? $"{Environment.MachineName.Split('.')[0].ToLowerInvariant()}.local" : url.Host;
+        return $"{MeepAddress.Scheme}://{host}:{url.Port}/{Inbox}";
+    }
+
+    private void NoticeOnce(string key, string text)
+    {
+        if (_noticed.Count < 1000 && _noticed.Add(key))
+            _options.Log($"[raft] {text}");
+    }
+
+    private static string Describe(MemberRole? role) => role switch
+    {
+        MemberRole.Voter => "voter",
+        MemberRole.Witness => "witness",
+        MemberRole.Learner => "learner",
+        _ => "a non-member",
+    };
+
+    private Task<T> OnLoopAsync<T>(Func<T> work)
+    {
+        var done = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var posted = _work.Writer.TryWrite(() =>
+        {
+            try
+            {
+                done.TrySetResult(work());
+            }
+            catch (Exception exception)
+            {
+                done.TrySetException(exception);
+            }
+        });
+        if (!posted)
+            done.TrySetException(new DaemonException(503, "The daemon is stopping."));
+        return done.Task;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_inbox is not null)
+            await _inbox.DisposeAsync().ConfigureAwait(false);
+        await _stopping.CancelAsync().ConfigureAwait(false);
+        _work.Writer.TryComplete();
+        await Task.WhenAll(_loop, _ticker).ConfigureAwait(false);
+        await _peers.DisposeAsync().ConfigureAwait(false);
+        FailWaiters("the daemon is stopping");
+        _disk?.Dispose();
+        _stopping.Dispose();
+    }
+}

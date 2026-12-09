@@ -41,6 +41,7 @@ internal static class DaemonCommands
             MeepHosts = [.. settings.MeepHosts, .. config.MeepHosts],
             MeepHostPublic = config.MeepHostPublic || settings.MeepHostPublic,
             MeepNames = config.MeepNames,
+            RaftJoin = config.RaftJoin,
             ScriptCeiling = config.ScriptCeiling,
             SocketGroup = settings.SocketGroup ?? config.SocketGroup,
             Remote = config.Listen is { } listen ? new RemoteAccess(listen, config.Certificate!, config.Key, config.ClientCertificate) : null,

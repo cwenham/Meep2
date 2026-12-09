@@ -150,6 +150,38 @@ public sealed class DaemonClient : IDisposable
     public Task StopAsync(string name, CancellationToken cancellationToken = default) =>
         SendAsync(HttpMethod.Delete, $"pipelines/{Uri.EscapeDataString(name)}", null, cancellationToken);
 
+    /// <summary>The Raft group the daemon is in (raft.md).</summary>
+    public Task<RaftStatus> RaftStatusAsync(CancellationToken cancellationToken = default) =>
+        SendAsync(HttpMethod.Get, "raft", null, DaemonJson.Default.RaftStatus, cancellationToken);
+
+    /// <summary>Makes a Raft group of one: the daemon.</summary>
+    public Task<RaftStatus> RaftInitAsync(RaftInitRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync(HttpMethod.Post, "raft/init", JsonContent.Create(request, DaemonJson.Default.RaftInitRequest), DaemonJson.Default.RaftStatus, cancellationToken);
+
+    /// <summary>Adds a daemon to the group, waiting until it's a voter or witness.</summary>
+    public Task<RaftChange> RaftAddAsync(RaftAddRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync(HttpMethod.Post, "raft/members", JsonContent.Create(request, DaemonJson.Default.RaftAddRequest), DaemonJson.Default.RaftChange, cancellationToken);
+
+    /// <summary>Hands leadership to a voter; only the leader can.</summary>
+    public Task<RaftChange> RaftLeadAsync(string member, CancellationToken cancellationToken = default) =>
+        SendAsync(HttpMethod.Post, "raft/leader", JsonContent.Create(new RaftLeadRequest(member), DaemonJson.Default.RaftLeadRequest), DaemonJson.Default.RaftChange, cancellationToken);
+
+    /// <summary>Removes a member from the group.</summary>
+    public Task<RaftChange> RaftRemoveAsync(string member, CancellationToken cancellationToken = default) =>
+        SendAsync(HttpMethod.Delete, $"raft/members/{Uri.EscapeDataString(member)}", null, DaemonJson.Default.RaftChange, cancellationToken);
+
+    /// <summary>Writes a note to the group's log.</summary>
+    public Task<RaftNote> RaftNoteAsync(string text, CancellationToken cancellationToken = default) =>
+        SendAsync(HttpMethod.Post, "raft/notes", JsonContent.Create(new RaftNoteRequest(text), DaemonJson.Default.RaftNoteRequest), DaemonJson.Default.RaftNote, cancellationToken);
+
+    /// <summary>The group's notes, as of an index the leader confirmed.</summary>
+    public Task<RaftNotes> RaftNotesAsync(CancellationToken cancellationToken = default) =>
+        SendAsync(HttpMethod.Get, "raft/notes", null, DaemonJson.Default.RaftNotes, cancellationToken);
+
+    /// <summary>Leaves the group, or with <paramref name="force"/>, forgets it without asking it.</summary>
+    public Task<RaftChange> RaftLeaveAsync(bool force, CancellationToken cancellationToken = default) =>
+        SendAsync(HttpMethod.Post, $"raft/leave{(force ? "?force=true" : "")}", null, DaemonJson.Default.RaftChange, cancellationToken);
+
     /// <summary>Asks the daemon to stop its pipelines and then itself.</summary>
     public Task StopDaemonAsync(CancellationToken cancellationToken = default) =>
         SendAsync(HttpMethod.Post, "stop", null, cancellationToken);

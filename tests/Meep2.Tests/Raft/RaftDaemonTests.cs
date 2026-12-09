@@ -1,0 +1,214 @@
+using System.Security.Cryptography.X509Certificates;
+using Meep2.Daemon;
+using Meep2.Security;
+using Meep2.Tests.Support;
+
+namespace Meep2.Tests.Raft;
+
+/// <summary>
+/// Three daemons in this process, each with a listen address and a peer identity, trusting each other's authorities,
+/// made into a Raft group over meep://, as on the Pis (raft.md, "How it's tested").
+/// </summary>
+[NotInParallel(nameof(RaftDaemonTests))]
+public sealed class RaftDaemonTests
+{
+    private static readonly TimeSpan s_within = TimeSpan.FromSeconds(30);
+
+    [Test]
+    public async Task Three_daemons_make_a_group_that_carries_on_when_its_leader_stops()
+    {
+        Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
+        await using var group = await Trio.StartAsync();
+        var (a, b, c) = (group.Labs[0], group.Labs[1], group.Labs[2]);
+
+        var made = await a.Client.RaftInitAsync(new RaftInitRequest($"meep://127.0.0.1:{group.Ports[0]}", 100, 600), group.Token);
+        await Assert.That(made.InGroup).IsTrue();
+        await Until(async () => (await a.Client.RaftStatusAsync(group.Token)).Leader == a.Daemon.Id, () => a.Log.ToString());
+
+        var addB = await a.Client.RaftAddAsync(new RaftAddRequest($"127.0.0.1:{group.Ports[1]}", Witness: false), group.Token);
+        await Assert.That(string.Join("\n", addB.Steps)).Contains("is a voter").Because(group.Logs());
+        var addC = await a.Client.RaftAddAsync(new RaftAddRequest($"meep://127.0.0.1:{group.Ports[2]}", Witness: true), group.Token);
+        await Assert.That(string.Join("\n", addC.Steps)).Contains("is a witness").Because(group.Logs());
+
+        var first = await b.Client.RaftNoteAsync("written on b, a follower", group.Token);
+        var notes = await c.Client.RaftNotesAsync(group.Token);
+        await Assert.That(notes.Notes.Select(n => n.Text)).Contains("written on b, a follower");
+        await Assert.That(notes.Index).IsGreaterThanOrEqualTo(first.Index);
+
+        // Every member sees the others' clocks once frames have gone both ways.
+        await Until(async () => (await a.Client.RaftStatusAsync(group.Token)).Members.Count(m => !m.Self && m.RoundTripMs is not null) == 2, group.Logs);
+        var status = await a.Client.RaftStatusAsync(group.Token);
+        await Assert.That(status.Members.Select(m => m.Role)).IsEquivalentTo(["voter", "voter", "witness"]);
+        await Assert.That(status.Members.Where(m => !m.Self).All(m => Math.Abs(m.OffsetMs!.Value) < 1000)).IsTrue().Because("all three share this machine's clock");
+
+        // The leader stops: b, the only other voter, leads, with the witness's vote; or the witness leads just long
+        // enough to hand over.
+        await a.Daemon.StopAsync();
+        await Until(async () => (await b.Client.RaftStatusAsync(group.Token)).Leader == b.Daemon.Id, group.Logs);
+        var second = await c.Client.RaftNoteAsync("written after a stopped", group.Token);
+        var after = await b.Client.RaftNotesAsync(group.Token);
+        await Assert.That(after.Notes.Select(n => n.Text)).IsEquivalentTo(["written on b, a follower", "written after a stopped"]);
+        await Assert.That(second.Index).IsGreaterThan(first.Index);
+    }
+
+    [Test]
+    public async Task A_daemon_that_refuses_invitations_isnt_added()
+    {
+        Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
+        await using var group = await Trio.StartAsync(count: 2, refuse: 1);
+        var (a, b) = (group.Labs[0], group.Labs[1]);
+        await a.Client.RaftInitAsync(new RaftInitRequest($"meep://127.0.0.1:{group.Ports[0]}", 100, 600), group.Token);
+        await Until(async () => (await a.Client.RaftStatusAsync(group.Token)).Leader == a.Daemon.Id, () => a.Log.ToString());
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        try
+        {
+            await a.Client.RaftAddAsync(new RaftAddRequest($"127.0.0.1:{group.Ports[1]}", Witness: false), timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            // It waits for b to catch up, which it never does.
+        }
+        await Until(() => Task.FromResult(b.Log.ToString().Contains("refused an invitation", StringComparison.Ordinal)), group.Logs);
+        await Assert.That((await b.Client.RaftStatusAsync(group.Token)).InGroup).IsFalse();
+    }
+
+    [Test]
+    public async Task A_member_leaves_and_the_group_goes_on_without_it()
+    {
+        Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
+        await using var group = await Trio.StartAsync(count: 2);
+        var (a, b) = (group.Labs[0], group.Labs[1]);
+        await a.Client.RaftInitAsync(new RaftInitRequest($"meep://127.0.0.1:{group.Ports[0]}", 100, 600), group.Token);
+        await Until(async () => (await a.Client.RaftStatusAsync(group.Token)).Leader == a.Daemon.Id, () => a.Log.ToString());
+        await a.Client.RaftAddAsync(new RaftAddRequest($"127.0.0.1:{group.Ports[1]}", Witness: false), group.Token);
+        await Assert.That(b.Log.ToString()).DoesNotContain("was removed").Because("applying the configurations from before it joined isn't a removal");
+
+        var left = await b.Client.RaftLeaveAsync(force: false, group.Token);
+        await Assert.That(string.Join("\n", left.Steps)).Contains("removed this daemon");
+        await Assert.That((await b.Client.RaftStatusAsync(group.Token)).InGroup).IsFalse();
+        await Assert.That(Directory.Exists(b.Options.RaftFolder)).IsFalse();
+        var status = await a.Client.RaftStatusAsync(group.Token);
+        await Assert.That(status.Members.Select(m => m.Id)).IsEquivalentTo([a.Daemon.Id]);
+        await a.Client.RaftNoteAsync("alone again", group.Token);
+    }
+
+    [Test]
+    public async Task The_leader_hands_leadership_to_another_voter()
+    {
+        Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
+        await using var group = await Trio.StartAsync(count: 2);
+        var (a, b) = (group.Labs[0], group.Labs[1]);
+        await a.Client.RaftInitAsync(new RaftInitRequest($"meep://127.0.0.1:{group.Ports[0]}", 100, 600), group.Token);
+        await Until(async () => (await a.Client.RaftStatusAsync(group.Token)).Leader == a.Daemon.Id, () => a.Log.ToString());
+        await a.Client.RaftAddAsync(new RaftAddRequest($"127.0.0.1:{group.Ports[1]}", Witness: false), group.Token);
+
+        var refused = await Assert.ThrowsAsync<DaemonException>(() => b.Client.RaftLeadAsync(b.Daemon.Id, group.Token));
+        await Assert.That(refused!.Message).Contains("Only the leader can hand leadership on");
+
+        var led = await a.Client.RaftLeadAsync(b.Daemon.Id[..8], group.Token);
+        await Assert.That(string.Join("\n", led.Steps)).Contains($"{b.Daemon.Id} leads, after").Because(group.Logs());
+        await Assert.That((await b.Client.RaftStatusAsync(group.Token)).Leader).IsEqualTo(b.Daemon.Id);
+        var already = await b.Client.RaftLeadAsync(b.Daemon.Id, group.Token);
+        await Assert.That(string.Join("\n", already.Steps)).Contains("leads already");
+        await a.Client.RaftNoteAsync("written under b", group.Token);
+
+        // The new leader takes the old one out, which hears so.
+        await b.Client.RaftRemoveAsync(a.Daemon.Id, group.Token);
+        await Until(() => Task.FromResult(a.Log.ToString().Contains("this daemon was removed", StringComparison.Ordinal)), group.Logs);
+    }
+
+    private static async Task Until(Func<Task<bool>> condition, Func<string> because)
+    {
+        var deadline = DateTime.UtcNow + s_within;
+        while (true)
+        {
+            try
+            {
+                if (await condition())
+                    return;
+            }
+            catch (DaemonException)
+            {
+                // Not yet.
+            }
+            if (DateTime.UtcNow > deadline)
+                throw new TimeoutException($"The condition never came true.\n{because()}");
+            await Task.Delay(50);
+        }
+    }
+
+    // Daemons on ports of their own, each trusting the others' authorities, with peer identities.
+    private sealed class Trio : IAsyncDisposable
+    {
+        private readonly TestPki _pki = new("CN=Raft daemons");
+        private readonly TemporaryFolder _files = new();
+
+        public List<DaemonLab> Labs { get; } = [];
+
+        public List<int> Ports { get; } = [];
+
+        private readonly CancellationTokenSource _within = new(TimeSpan.FromSeconds(90));
+
+        /// <summary>Cancelled after 90 seconds, so a test that hangs ends with the daemons' logs.</summary>
+        public CancellationToken Token => _within.Token;
+
+        public static async Task<Trio> StartAsync(int count = 3, int? refuse = null)
+        {
+            var trio = new Trio();
+            for (var i = 0; i < count; i++)
+            {
+                var port = TestServer.FreePort();
+                using var certificate = trio._pki.IssueWithKey("CN=localhost", i + 1, server: true);
+                var pem = WritePem(certificate, Path.Combine(trio._files.Path, $"server{i}.pem"));
+                trio.Ports.Add(port);
+                trio.Labs.Add(DaemonLab.Create(options => options with { Remote = new RemoteAccess($"https://127.0.0.1:{port}", pem), RaftJoin = refuse != i }));
+            }
+            foreach (var (lab, i) in trio.Labs.Select((lab, i) => (lab, i)))
+            {
+                await Cli(lab, "trust", "init", "--name", $"daemon{i}");
+                await Cli(lab, "trust", "peer");
+            }
+            foreach (var (lab, i) in trio.Labs.Select((lab, i) => (lab, i)))
+            {
+                foreach (var (other, j) in trio.Labs.Select((other, j) => (other, j)))
+                {
+                    if (i != j)
+                        await Cli(lab, "trust", "add-authority", $"daemon{j}", TrustFolder.In(other.Home).AuthorityPublicKey);
+                }
+            }
+            foreach (var lab in trio.Labs)
+                await lab.Daemon.StartAsync();
+            return trio;
+        }
+
+        public string Logs() => string.Join("\n", Labs.Select((lab, i) => $"── daemon{i} ({lab.Daemon.Id}) ──\n{lab.Log}"));
+
+        public async ValueTask DisposeAsync()
+        {
+            if (Environment.GetEnvironmentVariable("RAFT_LOGS") is { Length: > 0 } logs)
+                File.WriteAllText(logs, Logs());
+            _within.Dispose();
+            foreach (var lab in Labs)
+                await lab.DisposeAsync();
+            _pki.Dispose();
+            _files.Dispose();
+        }
+    }
+
+    private static async Task Cli(DaemonLab lab, params string[] args)
+    {
+        var output = new SharedText();
+        var error = new SharedText();
+        var code = await Meep2.Cli.MeepCommand.RunAsync(args, output, error, lab.Options.Plugins, CancellationToken.None);
+        if (code != 0)
+            throw new InvalidOperationException($"meep {string.Join(" ", args)} failed ({code}): {error}{output}");
+    }
+
+    private static string WritePem(X509Certificate2 certificate, string file)
+    {
+        using var key = certificate.GetECDsaPrivateKey()!;
+        File.WriteAllText(file, certificate.ExportCertificatePem() + "\n" + key.ExportPkcs8PrivateKeyPem());
+        return file;
+    }
+}

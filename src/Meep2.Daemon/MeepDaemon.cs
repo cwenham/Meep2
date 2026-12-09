@@ -1,6 +1,7 @@
 using Meep2.SDK.Modules;
 using System.Collections.Concurrent;
 using System.Reflection;
+using Meep2.Daemon.Raft;
 using Meep2.Daemon.Subscriptions;
 using Meep2.Meeplang.Loading;
 using Meep2.Modules;
@@ -61,6 +62,7 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
     private HostInfo? _identity;
     private IDisposable? _meepHosts;
     private IDisposable? _inboxes;
+    private RaftHost? _raft;
     private Task _pruning = Task.CompletedTask;
 
     private readonly DaemonOptions _options;
@@ -82,6 +84,22 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
         _options = options;
         _trust = TrustStoreSource.Watching(TrustFolder.In(options.Plugins.Home), Log);
         Access = new DaemonAccess(new ClientGate(_trust, options.MeepNames), Log);
+    }
+
+    /// <summary>This daemon's member of its Raft group (raft.md).</summary>
+    internal RaftHost Raft => _raft ?? throw new DaemonException(503, "The daemon hasn't started yet.");
+
+    // The fingerprint of this daemon's peer identity's key, which other members know it by (Q513), or null if it has none.
+    private string? PeerKey()
+    {
+        try
+        {
+            return Meep2.SDK.Security.Credential.Parse(File.ReadAllText(TrustFolder.In(_options.Plugins.Home).PeerCredential).Trim()).KeyFingerprint;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or FormatException)
+        {
+            return null;
+        }
     }
 
     /// <summary>The control socket's path.</summary>
@@ -162,6 +180,10 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
         // With a listen address, its pipelines' Listen "meep:///Inbox" take other daemons' messages there.
         if (_options.Remote is { } listening)
             _inboxes = Meep2.Modules.MeepInboxes.Host(_identity.Id, new Uri(listening.Url).Authority);
+        // Its Raft group, if it's in one; with a listen address, other members reach it at its @raft inbox (raft.md).
+        _raft = new RaftHost(new RaftHostOptions(_options.RaftFolder, _identity.Id, Meep2.Runtime.Verifying.PeerTrusts.Of(_trust, _options.MeepNames), PeerKey,
+            _options.Remote?.Url, Log) { Join = _options.RaftJoin });
+        _raft.Start(Meep2.Modules.MeepInboxes.Of(_identity.Id));
         _control = new ControlSocket(Access, new DaemonApi(this).RouteAsync, _stopping.Token) { MeepHost = _identity.Id };
         await _control.StartAsync(socket, _options.Remote, cancellationToken).ConfigureAwait(false);
         if (group is { } groupId && !OperatingSystem.IsWindows())
@@ -218,6 +240,8 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
         await _stopping.CancelAsync().ConfigureAwait(false);
         await Task.WhenAll(_pipelines.Values.Select(hosted => hosted.Finished)).ConfigureAwait(false);
         await _pruning.ConfigureAwait(false);
+        if (_raft is not null)
+            await _raft.DisposeAsync().ConfigureAwait(false);
         if (_control is not null)
             await _control.DisposeAsync().ConfigureAwait(false);
         _inboxes?.Dispose();

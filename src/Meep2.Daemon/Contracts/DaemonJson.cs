@@ -17,5 +17,13 @@ namespace Meep2.Daemon;
 [JsonSerializable(typeof(StateCleared))]
 [JsonSerializable(typeof(PipelineGraph))]
 [JsonSerializable(typeof(GraphNotice))]
+[JsonSerializable(typeof(RaftStatus))]
+[JsonSerializable(typeof(RaftInitRequest))]
+[JsonSerializable(typeof(RaftAddRequest))]
+[JsonSerializable(typeof(RaftChange))]
+[JsonSerializable(typeof(RaftLeadRequest))]
+[JsonSerializable(typeof(RaftNoteRequest))]
+[JsonSerializable(typeof(RaftNote))]
+[JsonSerializable(typeof(RaftNotes))]
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 internal sealed partial class DaemonJson : JsonSerializerContext;

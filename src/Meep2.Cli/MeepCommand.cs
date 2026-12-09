@@ -120,6 +120,15 @@ public static class MeepCommand
           meep state clear <pipeline> [--module <number or verb>]
                                                 Forget a pipeline's saved state, or one module's. A pipeline the
                                                 daemon is running is stopped, cleared and started again.
+          meep raft init [--address <meep://host:port>] [--heartbeat <200ms>] [--election <2s>]
+                                                Make a Raft group of one: this daemon
+          meep raft add <host> [--witness]      Add the daemon on <host> as a learner, then a voter or witness
+          meep raft remove <member>             Take a member out of the group
+          meep raft lead <member>               Hand leadership to a voter; run it on the leader
+          meep raft status [--json]             Show the group, its leader, and each member's log and clock
+          meep raft members                     List the members
+          meep raft note <text>                 Write a note to the group's log; meep raft notes shows them
+          meep raft leave [--force]             Leave the group; --force forgets it without asking
           meep replay <file.meeprec>            Show what a recording made by Record holds
           meep replay --print [--from <time>] [--to <time>] <file.meeprec>
                                                 Write its messages as JSON, one a line, for reading or for jq
@@ -192,6 +201,7 @@ public static class MeepCommand
                 await KeysCommands.SignAsync(rest, keyPath: null, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
             ["pin", .. var rest] when rest.Length > 0 => await Pinning.PinAsync(rest, output, error).ConfigureAwait(false),
             ["state", .. var rest] => await StateCommands.RunAsync(rest, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
+            ["raft", .. var rest] => await RaftCommands.RunAsync(rest, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
             ["replay", .. var rest] => await ReplayCommands.RunAsync(rest, context.Options().Home, output, error).ConfigureAwait(false),
             ["lsp"] => await LspAsync(context).ConfigureAwait(false),
             [] => await WriteAsync(error, Usage, 2).ConfigureAwait(false),
