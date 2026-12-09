@@ -170,8 +170,10 @@ internal sealed class RaftDisk : IDisposable
             blocks.Add(StateFile.Block(HardBlock, RaftWire.WriteHardState(state)));
         if (blocks.Count == 0)
             return;
-        _log.Add(blocks);
-        Syncs++;
+        // A change of commit index alone needn't be synced: a member that loses it learns it again from the leader.
+        _log.Add(blocks, ready.MustSync);
+        if (ready.MustSync)
+            Syncs++;
     }
 
     /// <summary>

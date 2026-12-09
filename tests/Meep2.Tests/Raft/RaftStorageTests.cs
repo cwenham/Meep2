@@ -79,6 +79,23 @@ public sealed class RaftStorageTests
     }
 
     [Test]
+    public async Task A_change_of_commit_alone_is_written_without_a_sync()
+    {
+        using var folder = new TemporaryFolder();
+        var path = Path.Combine(folder.Path, "raft");
+        using (var disk = RaftDisk.Create(path, RaftStart.New(s_three), sync: true))
+        {
+            var before = disk.Syncs;
+            disk.Save(new Ready { HardState = new HardState(2, "a", 0), MustSync = true, Entries = [Note(2, 1, "one"), Note(2, 2, "two")] });
+            await Assert.That(disk.Syncs).IsEqualTo(before + 1);
+            disk.Save(new Ready { HardState = new HardState(2, "a", 2) });
+            await Assert.That(disk.Syncs).IsEqualTo(before + 1);
+        }
+        using var again = RaftDisk.Open(path, sync: true);
+        await Assert.That(again.Start.HardState).IsEqualTo(new HardState(2, "a", 2));
+    }
+
+    [Test]
     public async Task A_write_cut_short_at_the_end_is_dropped_and_the_rest_kept()
     {
         using var folder = new TemporaryFolder();

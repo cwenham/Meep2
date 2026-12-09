@@ -71,8 +71,11 @@ internal sealed class RaftPeers(string selfId, PeerTrust trust, TimeProvider clo
         peer.Address = address;
     }
 
-    /// <summary>Queues a frame for a member; false if it was dropped.</summary>
-    public bool Send(string id, RaftFrame frame) => _peers.TryGetValue(id, out var peer) && peer.Queue.Writer.TryWrite(frame);
+    /// <summary>
+    /// Queues a frame for a member, made by <paramref name="frame"/> on the member's own connection; false if it was
+    /// dropped.
+    /// </summary>
+    public bool Send(string id, Func<RaftFrame> frame) => _peers.TryGetValue(id, out var peer) && peer.Queue.Writer.TryWrite(frame);
 
     /// <summary>Stops every connection.</summary>
     public void Clear()
@@ -116,11 +119,11 @@ internal sealed class RaftPeers(string selfId, PeerTrust trust, TimeProvider clo
             _peers = peers;
             _id = id;
             _stop = CancellationTokenSource.CreateLinkedTokenSource(peers._stopping.Token);
-            Queue = Channel.CreateBounded<RaftFrame>(new BoundedChannelOptions(RaftPeers.Queue) { FullMode = BoundedChannelFullMode.DropWrite, SingleReader = true });
+            Queue = Channel.CreateBounded<Func<RaftFrame>>(new BoundedChannelOptions(RaftPeers.Queue) { FullMode = BoundedChannelFullMode.DropWrite, SingleReader = true });
             _ = Task.Run(RunAsync);
         }
 
-        public Channel<RaftFrame> Queue { get; }
+        public Channel<Func<RaftFrame>> Queue { get; }
 
         public volatile string Address = "";
 
@@ -226,7 +229,7 @@ internal sealed class RaftPeers(string selfId, PeerTrust trust, TimeProvider clo
                 {
                     batch.Clear();
                     while (batch.Count < 64 && Queue.Reader.TryRead(out var frame))
-                        batch.Add(frame);
+                        batch.Add(frame());
                     await link.SendAsync(batch, ending.Token).ConfigureAwait(false);
                 }
             }
