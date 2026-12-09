@@ -52,6 +52,10 @@ The plan for a store of module state, saved and shared between daemons, is in `C
 
 - **A `Renamed` event (Q473 in `Chat/watch.md`).** A rename is reported as a `Deleted` and a `Created`. A `Renamed` event with `OldPath` could come later, for following a file by identity; the system's rename events don't pair reliably across folders, or at all on some file systems, so it would need a fallback, such as matching a deleted and a created file's size and time. Left for later, 7 December 2026.
 
+## Memory
+
+- **ReadyToRun on a Pi Zero 2 W (`Chat/memory.md`).** .NET 11 runs no precompiled code on Linux arm64 without ARMv8.1's LSE atomics, so on the Zero's Cortex-A53 every method is jitted: 8,900 at idle against the Mac's 1,500. This is so with the 11.0.1 runtime, and with Meep's assemblies compiled by crossgen2 for `armv8-a`. Try again with each servicing release, and find out whether it's meant to apply to code compiled for `armv8-a`. Precompiled code there would save about 7–10 MB, and much of the 4.5 s start. Noted 9 December 2026.
+
 ## Verbs to come
 
 - **`Analyse` (alias `Analyze`): what's in an image.** Asked for 5 December 2026, for the camera in idea 7 (`Chat/ideas.md`, "A camera"). It takes an `Image` and emits what a detector such as YOLO finds: each object's class, confidence and box, with the image's size, so `Where` can ask for a `train` inside a region drawn round a platform. To settle when it's designed:

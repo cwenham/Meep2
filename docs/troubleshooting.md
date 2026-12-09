@@ -383,3 +383,11 @@ An inbox without a port uses the daemon's `listen` address, so it needs a daemon
 
 **Starting a pipeline afresh.** `meep state clear <pipeline>` forgets its state, or one module's with `--module <number or verb>`. `meep state show <pipeline>` lists what's saved first, and `--json` gives every entry's value, with each saved message whole.
 
+
+## Memory
+
+**What the daemon takes.** On a Raspberry Pi Zero 2 W, an idle daemon's RSS is about 60 MB, and about 90–100 MB with a couple of small pipelines that are busy. Much of that is code: .NET 11 can't run precompiled code on the Zero's Cortex-A53, so it compiles every method as it's first used. Assemblies and libraries mapped from disk are a third or more of the RSS, and the system takes those pages back when memory is short. On a Mac, the same daemon takes about 40 MB idle. `docs/Design/Chat/memory.md` has the measurements.
+
+**Settings for a small machine.** On a machine with less than 1 GiB, `meep daemon install` starts the service with `DOTNET_TieredPGO=0`, `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` and `MALLOC_ARENA_MAX=2`, and says so. With Meep's other savings, they take a busy daemon on a Zero from about 108 MB to 91. The first makes a pipeline that's as busy as it can be about 10–15% slower. To keep the speed, run `DOTNET_TieredPGO=1 meep daemon install`: a variable already set is kept, so the same works for the others. A daemon started by hand in a terminal doesn't get them, since .NET reads them before Meep runs: set them before `meep daemon` to save the same.
+
+**Text sorts by character code on a small machine.** With `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`, .NET doesn't load ICU, the library that sorts and compares text by language. Meeplang never uses it, but a plugin that sorts with the default string comparer gets an ordinal order there, with every capital before every lower-case letter, and a different order from a larger machine. Sort with `StringComparer.Ordinal` or `OrdinalIgnoreCase`, or your own comparer, for the same order everywhere. To load ICU on a small machine, run `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=0 meep daemon install`.
