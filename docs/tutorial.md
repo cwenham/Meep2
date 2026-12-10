@@ -506,4 +506,5 @@ And when something goes wrong:
 - [verbs.md](verbs.md) lists every verb and its parameters, among them `Batch` and `Zip` for grouping and pairing messages, and `Distribute` for sharing work out.
 - [expressions.md](expressions.md) covers everything you can write in a value or a `{…}` hole.
 - [writing-verbs.md](writing-verbs.md) shows how to add verbs of your own in C#, when the built-in ones don't do what you need.
+- [writing-plugins.md](writing-plugins.md) shows how to package those verbs as a plugin, sign it, and share it.
 - [troubleshooting.md](troubleshooting.md) explains Meep's error messages, especially about permissions and security.

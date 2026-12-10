@@ -563,6 +563,8 @@ The project treats warnings as errors. It writes its XML documentation beside th
 
 ### In a plugin
 
+[writing-plugins.md](writing-plugins.md) covers plugins in full: the project, developing with `--dev`, signing, and sharing on GitHub or NuGet. In short:
+
 A plugin is a class library that references `Meep2.SDK`, and nothing else from Meep unless it needs the core message types. The host provides the SDK, so don't copy it beside the plugin:
 
 ```xml
