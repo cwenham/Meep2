@@ -29,6 +29,13 @@ public class ModuleState
     /// </summary>
     public virtual Task ClockReady => Task.CompletedTask;
 
+    /// <summary>
+    /// Until when, in UTC, a module holds reports that something didn't come: for <c>standby-grace</c> under
+    /// <c>defaults</c>, after a standby pipeline takes over on another daemon, which took a few seconds in which nothing
+    /// could be seen (standby.md, Q576). Null when there's no such grace.
+    /// </summary>
+    public virtual DateTime? QuietUntil => null;
+
     /// <summary>The most its state may take to write, from <c>state-memory</c> under <c>defaults</c> (Q503).</summary>
     public virtual long Limit => long.MaxValue;
 

@@ -43,6 +43,9 @@ internal sealed class PipelineStore : IAsyncDisposable
     /// <summary>Completes once restored times can be believed (Q419).</summary>
     public Task ClockReady => _clockReady.Task;
 
+    /// <summary>Until when modules hold reports that something didn't come, after a standby takeover (<c>standby-grace</c>, Q576).</summary>
+    public DateTime? QuietUntil { get; internal set; }
+
     /// <summary>How saved messages are made again.</summary>
     public BuildOptions BuildOptions { get; }
 
@@ -365,6 +368,8 @@ internal sealed class SavedModuleState(PipelineStore store, Node node, string? i
     public override Task ClockReady => store.ClockReady;
 
     public override long Limit => store.Settings.ModuleLimit;
+
+    public override DateTime? QuietUntil => store.QuietUntil;
 
     /// <summary>Its containers' changes, or all of them, as chunks for a frame or a snapshot.</summary>
     public IEnumerable<byte[]> Collect(bool all, DateTime now, WriteOptions options)

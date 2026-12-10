@@ -209,7 +209,14 @@ public sealed class Expect(ExpectParameters parameters) : AInflection<Message>, 
             var watch = ticket.Watch;
             ticket.Gone = true;
             watch.Ticket = null;
-            if (watch.NextMissing <= ticket.Due)
+            if (watch.NextMissing <= ticket.Due && context.State.QuietUntil is { } quiet && quiet > context.Time.GetUtcNow().UtcDateTime)
+            {
+                // Just after a standby takeover (standby-grace, Q576): looked at again when the grace ends, and reported
+                // as due when it was, unless it's seen first.
+                watch.Ticket = new Ticket(watch, DueQueue<Ticket>.At(context, quiet));
+                _due.Add(watch.Ticket, context);
+            }
+            else if (watch.NextMissing <= ticket.Due)
             {
                 Report(watch, context);
                 Schedule(watch, context);

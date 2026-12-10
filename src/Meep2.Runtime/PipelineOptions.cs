@@ -185,6 +185,13 @@ public sealed record PipelineOptions
     /// </summary>
     public bool Standby { get; init; }
 
+    /// <summary>
+    /// For a standby pipeline, how long after it starts running on a member of a group modules such as <c>Expect</c>
+    /// hold reports that something didn't come (<c>standby-grace</c> under <c>defaults</c>, Q576): a failover takes a
+    /// few seconds in which nothing could be seen. Zero, the default, holds nothing.
+    /// </summary>
+    public TimeSpan StandbyGrace { get; init; }
+
     /// <summary>The daemon's Raft group, which says when a standby pipeline runs here. The daemon sets it.</summary>
     public IStandbyGroup? StandbyGroup { get; init; }
 

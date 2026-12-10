@@ -475,6 +475,8 @@ The first. State holds message content, which `observe` doesn't otherwise give a
 
 **Answer:** First option, new `meep.state.read` and `meep.state.write` permissions.
 
+*Note, 10 December 2026 (standby.md, Q579):* a standby follower doesn't need `meep.state.read`. Membership of the Raft group is what lets a daemon follow, checked by the key it proves itself with: a member already sees every machine's state through the log, and someone with control of the group made it a member. `meep.state.read` and `.write` still guard `meep state show` and `clear` through the daemon's API.
+
 **Q418.** How is a module's state matched to the module, across edits and between daemons?
 
 - **By `ModuleMatcher`:** a snapshot carries the text of the pipeline it came from, and the receiver matches modules as a live change does, then keeps the state only where the verb and the parameters that shape the state (`by=`, the number of `Distribute` copies) are unchanged. A module named `as X` always matches.

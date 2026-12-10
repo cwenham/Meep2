@@ -105,6 +105,7 @@ The clocks agreed to within 25 ms, so times weren't moved; `StandbyStateTests` c
 - **A deposed leader can emit until it hears of the new term.** On the Pis that was 2 items, both queued while it was frozen, and it stopped 19 ms after waking, as Raft told it. A leader cut off but running would go on until CheckQuorum steps it down, an election timeout (2 s) after it last heard from a majority, and only its own outlets would see what it did: the followers would refuse its frames. A lease from the witnesses' votes would close that window; it's the same question as Q584's, of how much a failover may cost.
 - **A Raft bug: a member can be left ignoring its leader for good.** `RaftNode.Step` drops messages from daemons that aren't in the member's configuration, unless the sender is the leader it knows. A member that was away while another joined, and that comes back after the newcomer has been elected, knows of no leader, so it drops the new leader's appends, and never learns the configuration that would let it hear them. It stays a pre-candidate, out of the group, and the group carries on without it, since a majority still commits, which is all Raft's liveness check asks. With standby on, seeds 286 and 368 (of 1,000) end that way, three voters in all, and so can't follow. The standby check leaves such members out, and counts them. A fix: let appends, heartbeats and snapshots through from any sender of a term at least the member's own, and drop only election messages from strangers. It belongs to raft.md (step 4), so I didn't make it here. Fixed since, as raft.md's "A member left out for good" says (Q586): the standby check now counts on every voter following, and finds none stuck.
 - **`Interval`'s `missed=one`** gives one tick at once after a takeover (`tick 50` and `tick 51` 27 ms apart on strawberry), as Q420 decided.
+- **Answers (10 December).** All as recommended, except Q576, which takes the third option: `standby-grace` under `defaults` (none unless set) holds `Expect`'s `Missing` reports for that long after a standby pipeline starts on a member of a group. A due report waits for the end of the grace, and a key seen meanwhile isn't reported. It's carried by `ModuleState.QuietUntil`, so another verb that reports what didn't come can use it too. Q573's second option, syncing less often than frames are sent, is in ToDo.md; the advice meanwhile is SSDs for standby. Q579's change to Q417 is noted beside it in state.md.
 - **Each `meep list` line names the leader by its host,** from the address it has in the group. Members that share a host (the in-process tests) all show as `127.0.0.1`.
 
 ## Questions
@@ -117,7 +118,7 @@ The clocks agreed to within 25 ms, so times weren't moved; `StandbyStateTests` c
 
 The first. It's where a pipeline's other settings already go (Q509), a pipeline that should run on every daemon (a local file watcher, a metrics exporter) stays as it is, and the text says what it does. `standby = on` in `meep run`, or a daemon in no group, runs the pipeline as usual (Q578).
 
-**Answer:**
+**Answer:** The first.
 
 **Q567.** Which daemon runs a standby pipeline.
 
@@ -126,7 +127,7 @@ The first. It's where a pipeline's other settings already go (Q509), a pipeline 
 
 The first, as state.md planned. The second is how pipelines could be spread over a group later, with step 7's owners, but it's a lease per pipeline to keep and fence. The notice makes the first's trap visible.
 
-**Answer:**
+**Answer:** The first.
 
 **Q568.** What a follower does while it follows.
 
@@ -135,7 +136,7 @@ The first, as state.md planned. The second is how pipelines could be spread over
 
 The first. A restart is already tested for every verb that keeps state, and this makes failover one. It also costs a follower no more memory than the state itself, which on a Pi Zero matters more than a second at failover.
 
-**Answer:**
+**Answer:** The first.
 
 **Q569.** When a new leader starts its standby pipelines.
 
@@ -145,7 +146,7 @@ The first. A restart is already tested for every verb that keeps state, and this
 
 The first. Before the no-op, a leader doesn't know what's committed and could be deposed at once; after it, a majority has the new term. Waiting longer only stretches failover: the old leader, if it's still running, is fenced by the followers either way, and stops when it's told (Q570) or when CheckQuorum makes it step down. For pipelines whose sources must never run twice at once (an `Interval` that sends invoices), the second could come later as `standby-wait`.
 
-**Answer:**
+**Answer:** The first.
 
 **Q570.** The fence.
 
@@ -154,7 +155,7 @@ The first. Before the no-op, a leader doesn't know what's committed and could be
 
 The first. Telling it costs one frame, and stops a deposed leader's sources seconds sooner than CheckQuorum would.
 
-**Answer:**
+**Answer:** The first.
 
 **Q571.** Catching a follower up, and gaps.
 
@@ -164,7 +165,7 @@ The first. Telling it costs one frame, and stops a deposed leader's sources seco
 
 The first. The files are already there and already the leader's whole state; reading them takes no module's turn and no memory beyond the moment. Every failover sends each follower a snapshot, since the new leader's frames are of a new term; that's a few MB at most for the state I've measured, and it's simple to be sure of.
 
-**Answer:**
+**Answer:** The first.
 
 **Q572.** The connection.
 
@@ -174,7 +175,7 @@ The first. The files are already there and already the leader's whole state; rea
 
 The first. A snapshot of a few MB on Wi-Fi would hold up Raft's heartbeats behind it on a shared connection, and that's what starts elections. The follower pulls, as state.md's "Security" said, so the leader needs no permission on the follower.
 
-**Answer:**
+**Answer:** The first.
 
 **Q573.** How often frames go to followers.
 
@@ -184,7 +185,7 @@ The first. A snapshot of a few MB on Wi-Fi would hold up Raft's heartbeats behin
 
 The first, for now: `state-flush = 1s` (or `100ms`) in a standby pipeline's `defaults` says it plainly, and docs/verbs.md suggests it. The second is the better default once the store can sync less often than it writes; it's a small change to `StateLog`, which I'd make if you'd like it.
 
-**Answer:**
+**Answer:** Okay, the first for now and the second later. Pis running on SD cards makes up a large part of our test environment, but the recommendation for standby would be machines with an SSD.
 
 **Q574.** Times in frames, and clocks that disagree.
 
@@ -194,7 +195,7 @@ The first, for now: `state-flush = 1s` (or `100ms`) in a standby pipeline's `def
 
 The first. It honours "a follower never depends on clocks agreeing", with the better of the two measurements, and leaves a frame untouched in the usual case of clocks within a few milliseconds. Times are found by their CBOR tag, so it works for every verb without the verb knowing. A message's own times are left alone: they're what the message says, not when something is due.
 
-**Answer:**
+**Answer:** The first.
 
 **Q575.** Messages in flight and held messages at failover.
 
@@ -203,7 +204,7 @@ The first. It honours "a follower never depends on clocks agreeing", with the be
 
 The first. It's what a restart already does, and a failover is a restart elsewhere.
 
-**Answer:**
+**Answer:** The first.
 
 **Q576.** `Interval` and `Expect` after a takeover.
 
@@ -213,7 +214,7 @@ The first. It's what a restart already does, and a failover is a restart elsewhe
 
 The first. A failover takes 2 to 4 seconds, and an `Expect every=1s` would report each key it watches as missing once. That's what happened, and the second would hide a real outage that began during the failover. If it's noise in practice, the third is a few lines.
 
-**Answer:**
+**Answer:** The third option: a setting.
 
 **Q577.** Witnesses.
 
@@ -222,7 +223,7 @@ The first. A failover takes 2 to 4 seconds, and an `Expect every=1s` would repor
 
 The first. A witness leads only to hand leadership to a voter, and that voter has the state. Following would cost a Pi Zero the memory and the SD card's wear for nothing.
 
-**Answer:**
+**Answer:** The first.
 
 **Q578.** A standby pipeline on a daemon in no group.
 
@@ -231,7 +232,7 @@ The first. A witness leads only to hand leadership to a voter, and that voter ha
 
 The first: a pipeline that's moved to a single machine, or a test with `meep run`, still runs.
 
-**Answer:**
+**Answer:** The first.
 
 **Q579.** Permissions.
 
@@ -240,7 +241,7 @@ The first: a pipeline that's moved to a single machine, or a test with `meep run
 
 The first. It changes what Q417 planned for standby, so I'm asking. A member already sees every machine's state through the log, and has been made a member by someone with control of the group; a second grant on every Pi's peer identity would be a step that's easy to forget and adds nothing a stranger could get past.
 
-**Answer:**
+**Answer:** Okay, the first. Please add a note on Q417 about the change.
 
 **Q580.** Modules that say `@state=local`.
 
@@ -249,7 +250,7 @@ The first. It changes what Q417 planned for standby, so I'm asking. A member alr
 
 The first. That's what `@state=local` was given for (Q423): saved here, never sent to another daemon.
 
-**Answer:**
+**Answer:** The first.
 
 **Q581.** Planned handover: `meep raft lead` and stopping the leader's daemon.
 
@@ -258,7 +259,7 @@ The first. That's what `@state=local` was given for (Q423): saved here, never se
 
 The first. A handover is what `meep raft lead` is for (raft.md: before taking a machine down), and it should cost nothing. 5 seconds covers a slow Pi Zero on Wi-Fi; past that it hands over anyway, with a notice.
 
-**Answer:**
+**Answer:** The first.
 
 **Q582.** What the status commands say.
 
@@ -267,7 +268,7 @@ The first. A handover is what `meep raft lead` is for (raft.md: before taking a 
 
 The first: it's where someone looking for it would look.
 
-**Answer:**
+**Answer:** The first.
 
 **Q583.** `meep stop` on a standby pipeline.
 
@@ -276,7 +277,7 @@ The first: it's where someone looking for it would look.
 
 The first. Stop means stop; moving it is `meep raft lead`.
 
-**Answer:**
+**Answer:** The first.
 
 **Q584.** A new leader that has less of the state than another follower.
 
@@ -285,7 +286,7 @@ The first. Stop means stop; moving it is `meep raft lead`.
 
 Not now. It's the next step if a pipeline needs it, and the wire has room for it (`follow` works both ways).
 
-**Answer:**
+**Answer:** Not now.
 
 **Q585.** Members that load different texts of a pipeline.
 
@@ -294,6 +295,6 @@ Not now. It's the next step if a pipeline needs it, and the wire has room for it
 
 The first. It makes a rolling upgrade work: edit the pipeline on each member in turn.
 
-**Answer:**
+**Answer:** The first.
 
 The next new question is Q586.

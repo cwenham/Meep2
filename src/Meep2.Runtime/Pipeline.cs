@@ -780,6 +780,8 @@ public sealed class Pipeline : IAsyncDisposable
             if (lease is not null && Store is not null)
             {
                 lease.Serve(Store.Feed);
+                if (lease.Term is not null && Options.StandbyGrace > TimeSpan.Zero)
+                    Store.QuietUntil = Options.Time.GetUtcNow().UtcDateTime + Options.StandbyGrace;
                 lost = lease.Lost.Register(static state =>
                 {
                     var (pipeline, lease) = ((Pipeline, StandbyLease))state!;

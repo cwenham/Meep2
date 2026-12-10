@@ -314,14 +314,70 @@ public class ExpectTests
     }
 
     // A pipeline running under a fake clock, with what Expect has emitted.
+    [Test]
+    public async Task After_a_standby_takeover_standby_grace_holds_what_fell_due_and_reports_only_what_still_doesnt_come()
+    {
+        // Q576: the pipeline runs here as a group's leader, in term 3; for 5 minutes, a key due is held, not reported.
+        using var folder = new TemporaryFolder();
+        var state = new StateSettings { Folder = folder.Path, Sync = false, ClockSynchronised = () => true };
+        await using var run = await Watching.Begin("""
+            defaults
+                standby = on
+                standby-grace = 5m
+            Interval 1d
+                Where false
+                    Expect by msg.Payload every=2m
+                        Sink
+            """, timers: 1, state, new Leading(3));
+        await run.Send("Expect", Beat("bed-1"));
+        await run.Send("Expect", Beat("bed-2"));
+
+        await run.Advance(3 * Minute);
+        await run.Settle();
+        await Assert.That(run.Missing).IsEmpty().Because("both fell due in the grace");
+        await run.Advance(1.5 * Minute);
+        await run.Send("Expect", Beat("bed-1")); // at 4.5 minutes: in time, so not reported
+
+        await run.Advance(Minute);
+        var missing = await run.WaitForMissing(1);
+        await Assert.That(missing.Select(m => m.Key)).IsEquivalentTo(["bed-2"]);
+        await Assert.That(missing[0].Due).IsEqualTo(FakeTime.Start.UtcDateTime + 2 * Minute).Because("it says when it was due");
+    }
+
+    // A group that this daemon leads, in a term: the pipeline runs at once.
+    private sealed class Leading(long term) : IStandbyGroup
+    {
+        public Task<StandbyLease> ActiveAsync(string pipeline, StateSettings settings, CancellationToken cancellationToken) =>
+            Task.FromResult<StandbyLease>(new Held(term));
+
+        public string? Describe(string pipeline) => null;
+
+        private sealed class Held(long term) : StandbyLease
+        {
+            public override long? Term => term;
+
+            public override CancellationToken Lost => CancellationToken.None;
+
+            public override string? LostBecause => null;
+
+            public override void Serve(StateFeed feed)
+            {
+            }
+
+            public override void Dispose()
+            {
+            }
+        }
+    }
+
     private sealed class Watching(FakeTime time, TestRun run, Pipeline pipeline, IAsyncDisposable? running = null) : IAsyncDisposable
     {
         private long _reachedExpect;
 
-        public static async Task<Watching> Begin(string text, int timers)
+        public static async Task<Watching> Begin(string text, int timers, StateSettings? state = null, IStandbyGroup? standby = null)
         {
             var time = new FakeTime();
-            var running = TestRun.Begin(text, time: time);
+            var running = TestRun.Begin(text, time: time, state: state, standby: standby);
             var watching = new Watching(time, running.Run, running.Pipeline, running);
             await watching.WaitForTimers(timers);
             return watching;
