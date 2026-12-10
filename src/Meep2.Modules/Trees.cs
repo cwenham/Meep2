@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Meep2.SDK.State;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
 using Meep2.SDK.Security;
@@ -41,6 +42,8 @@ internal static class Trees
     {
         if (hold is not null)
             return hold.Tree;
+        if (context.State is { Merges: true, Pipeline: { } shared })
+            return Merged(ref hold, name, file, shared, context);
         var path = PathOf(name, file, context);
         try
         {
@@ -51,5 +54,52 @@ internal static class Trees
             context.EmitError($"Couldn't load tree \"{name}\" from {path}: {exception.Message}", exception);
             return null;
         }
+    }
+
+    /// <summary>
+    /// Opens the module's tree as it starts, in a merged pipeline, so what other daemons learned is merged into it from
+    /// the start (merging.md, Q597). Elsewhere, and for a tree it can't merge, the first message opens it.
+    /// </summary>
+    public static ValueTask OpenAtStart(ref BayesTree.TreeHold? hold, string name, string? file, ModuleContext context)
+    {
+        if (hold is null && context.State is { Merges: true, Pipeline: { } shared } && file is null && !name.StartsWith(BayesTree.SharedPrefix, StringComparison.Ordinal))
+            Merged(ref hold, name, file, shared, context);
+        return ValueTask.CompletedTask;
+    }
+
+    // In a merged pipeline, the tree is kept in the pipeline's state as counters, which merge with the other daemons'
+    // (merging.md, Q597). A tree file from before is taken in once, as this daemon's own counts.
+    private static BayesTree? Merged(ref BayesTree.TreeHold? hold, string name, string? file, ModuleState shared, ModuleContext context)
+    {
+        if (name.StartsWith(BayesTree.SharedPrefix, StringComparison.Ordinal) || file is not null)
+        {
+            context.EmitError($"Tree \"{name}\" can't be {(file is not null ? "kept in a file of its own (file=)" : "shared with other pipelines (shared:)")} in a pipeline that says merge = on: its counts are kept in the pipeline's state, which merges with the other daemons'. Name it without {(file is not null ? "file=" : "shared:")}.");
+            return null;
+        }
+        var counts = shared.Counters<string>("tree:" + name);
+        var tree = BayesTree.Merged(counts, name);
+        if (counts.Count == 0 && !counts.IsRestored && File.Exists(BayesTree.PathFor(context.PipelineName, name)) && FirstTime(counts))
+        {
+            var path = BayesTree.PathFor(context.PipelineName, name);
+            try
+            {
+                var documents = tree.TakeIn(BayesTree.LoadFrom(path));
+                context.Notice($"Tree \"{name}\" took in the {documents:N0} documents learned in {path} as this daemon's own counts, which now merge with the other daemons'. The file is left as it was; a copy of it taken in on another daemon too would count twice.");
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+            {
+                context.EmitError($"Couldn't take in tree \"{name}\" from {path}: {exception.Message}", exception);
+            }
+        }
+        return (hold = new BayesTree.TreeHold(tree)).Tree;
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<StateCounters<string>, object> s_takenIn = [];
+
+    // Whether these counters are being filled from a file for the first time, so it's done once.
+    private static bool FirstTime(StateCounters<string> counts)
+    {
+        lock (s_takenIn)
+            return s_takenIn.TryAdd(counts, new object());
     }
 }

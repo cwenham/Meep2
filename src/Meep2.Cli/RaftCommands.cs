@@ -150,6 +150,20 @@ internal static class RaftCommands
         return line.ToString();
     }
 
+    /// <summary>A merged pipeline, as <c>meep raft status</c> lists it: the members it merges with, and when each was last heard from (Q601).</summary>
+    internal static string DescribeMerging(MergeStatus merging)
+    {
+        var line = new StringBuilder(string.Create(CultureInfo.InvariantCulture, $"  {merging.Pipeline}: {(merging.Peers.Count == 0 ? merging.Note ?? "merging with nothing" : $"merged, {merging.Serving} {(merging.Serving == 1 ? "member pulls" : "members pull")} from here")}"));
+        foreach (var peer in merging.Peers)
+        {
+            line.Append(CultureInfo.InvariantCulture, $"\n    {peer.Name}{(peer.Owner ? "" : " (witness, owns no keys)")}: ");
+            line.Append(peer.Connected
+                ? string.Create(CultureInfo.InvariantCulture, $"merging, heard {(peer.HeardMsAgo ?? 0) / 1000.0:0.#} s ago, {peer.Merged:N0} {(peer.Merged == 1 ? "entry" : "entries")} merged")
+                : $"not merging{(peer.Problem is { } why ? $": {why}" : "")}");
+        }
+        return line.ToString();
+    }
+
     /// <summary>The group, as <c>meep raft status</c> shows it.</summary>
     internal static string Describe(RaftStatus status)
     {
@@ -197,6 +211,13 @@ internal static class RaftCommands
             text.AppendLine("Standby pipelines:");
             foreach (var standby in status.Standby)
                 text.AppendLine(DescribeStandby(standby));
+        }
+        if (status.Merging.Count > 0)
+        {
+            text.AppendLine();
+            text.AppendLine("Merged pipelines:");
+            foreach (var merging in status.Merging)
+                text.AppendLine(DescribeMerging(merging));
         }
         return text.ToString().TrimEnd();
     }

@@ -15,7 +15,7 @@ namespace Meep2.SDK.State;
 /// </remarks>
 /// <typeparam name="TKey">The key: text, a whole number or a GUID.</typeparam>
 /// <typeparam name="TValue">The value: a type <see cref="StateWriter.Write{T}"/> knows.</typeparam>
-public sealed class StateMap<TKey, TValue> : StateContainer, IReadOnlyDictionary<TKey, TValue>
+public sealed class StateMap<TKey, TValue> : StateContainer, IStateMap<TKey, TValue>
     where TKey : notnull
 {
     private readonly Dictionary<TKey, Slot> _slots = [];
@@ -26,8 +26,7 @@ public sealed class StateMap<TKey, TValue> : StateContainer, IReadOnlyDictionary
     internal StateMap(ModuleState owner, string name, StateOptions options)
         : base(owner, name, options)
     {
-        if (typeof(TKey) != typeof(string) && typeof(TKey) != typeof(long) && typeof(TKey) != typeof(int) && typeof(TKey) != typeof(Guid))
-            throw new NotSupportedException($"A state map's key is text, a whole number or a GUID, not {typeof(TKey).Name}.");
+        CheckKey(typeof(TKey));
         if (StateCodec<TValue>.WhyNot is { } why)
             throw new NotSupportedException(why);
     }
@@ -52,6 +51,8 @@ public sealed class StateMap<TKey, TValue> : StateContainer, IReadOnlyDictionary
     public IEnumerable<TValue> Values => _slots.Values.Select(slot => slot.Value);
 
     internal override bool HasChanges => _changed.Count > 0;
+
+    private protected override IEnumerable<object> EntryKeys() => _slots.Keys.Select(k => (object)k);
 
     internal override Type ValueType => typeof(TValue);
 

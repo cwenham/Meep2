@@ -73,6 +73,44 @@ public abstract class StateContainer
     /// <summary>Removes the entries not written for longer than <see cref="StateOptions.Ttl"/>, telling the module.</summary>
     internal abstract void Expire();
 
+    /// <summary>Whether its entries merge with other daemons' (merging.md, Q588): counters and latest values do.</summary>
+    public virtual bool Merges => false;
+
+    /// <summary>What kind of container it is, for people: <c>map</c>, <c>value</c>, <c>counters</c> or <c>latest</c>.</summary>
+    public virtual string Kind => "map";
+
+    /// <summary>How many daemons have written to it, for one that merges.</summary>
+    public virtual int Writers => 0;
+
+    /// <summary>Its keys, as they are now, for reports.</summary>
+    public IReadOnlyList<object> KeysNow()
+    {
+        lock (Owner.Sync)
+            return [.. EntryKeys()];
+    }
+
+    // Its keys, under the module's state lock.
+    private protected virtual IEnumerable<object> EntryKeys() => [];
+
+    /// <summary>How many removals it holds as tombstones (Q596).</summary>
+    public virtual int Tombstones => 0;
+
+    /// <summary>Merges one entry another daemon wrote, counting it as a change if it changed anything.</summary>
+    internal virtual void MergeEntry(StateReader reader) =>
+        throw new NotSupportedException($"{Name} doesn't merge with other daemons' state.");
+
+    /// <summary>After taking another daemon's whole state, which held <paramref name="seen"/>: forgets what's too old to have a tombstone there (Q596).</summary>
+    internal virtual void ForgetUnseen(IReadOnlySet<object> seen)
+    {
+    }
+
+    // Refuses keys state can't keep.
+    private protected static void CheckKey(Type key)
+    {
+        if (key != typeof(string) && key != typeof(long) && key != typeof(int) && key != typeof(Guid))
+            throw new NotSupportedException($"A state container's key is text, a whole number or a GUID, not {key.Name}.");
+    }
+
     // Notes that something changed, telling the module's state the first time since it was last written.
     private protected void NoteChange()
     {

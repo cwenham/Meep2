@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using Meep2.SDK.State;
 
 namespace Meep2.Modules;
 
@@ -44,6 +45,112 @@ public sealed class BayesTree
     private int _unsaved;
 
     private BayesTree(string path) => Path = path;
+
+    // In a merged pipeline, the counts this tree is kept in, in the pipeline's state (merging.md, Q597): one counter for
+    // each word in each class, and one for each class's documents. Null for a tree kept in its file.
+    private StateCounters<string>? _counts;
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<StateCounters<string>, BayesTree> s_backed = [];
+
+    // Between a class and a word in a counter's key; a class's documents are counted under the class and this alone.
+    private const char Between = '\u001F';
+
+    /// <summary>Whether it's kept as merged counters in a pipeline's state, rather than in its file.</summary>
+    public bool IsMerged => _counts is not null;
+
+    /// <summary>
+    /// The tree kept in <paramref name="counts"/>, a merged pipeline's counters (merging.md, Q597): made from them the
+    /// first time, and the same tree after that. What other daemons learned is merged into it as it comes.
+    /// </summary>
+    /// <param name="counts">The counters, from the pipeline's shared state.</param>
+    /// <param name="name">How the tree is known, for messages.</param>
+    public static BayesTree Merged(StateCounters<string> counts, string name)
+    {
+        ArgumentNullException.ThrowIfNull(counts);
+        lock (s_backed)
+        {
+            if (s_backed.TryGetValue(counts, out var made))
+                return made;
+            var tree = new BayesTree(name) { _counts = counts };
+            foreach (var (key, value) in counts)
+                tree.Apply(key, value);
+            counts.Merged = (key, before, after) => tree.Apply(key, after - before);
+            s_backed.Add(counts, tree);
+            return tree;
+        }
+    }
+
+    /// <summary>
+    /// Takes in what a tree saved in a file had learned, as this daemon's own counts, for a merged tree that has none
+    /// yet (Q597). Returns how many documents it took.
+    /// </summary>
+    internal long TakeIn(BayesTree saved)
+    {
+        if (_counts is not { } counts)
+            throw new InvalidOperationException("Only a merged tree takes in a file's counts.");
+        long documents = 0;
+        List<(string Class, long Documents, List<KeyValuePair<string, long>> Words)> classes;
+        lock (saved._lock)
+            classes = [.. saved._classes.Select(c => (c.Key, c.Value.Documents, c.Value.Words.ToList()))];
+        foreach (var (name, docs, words) in classes)
+        {
+            Count(counts, name, "", docs);
+            foreach (var (word, count) in words)
+                Count(counts, name, word, count);
+            documents += docs;
+        }
+        return documents;
+    }
+
+    // Adds to a merged tree's counter, then to its totals, without holding the tree's lock while the counters' is taken.
+    private void Count(StateCounters<string> counts, string @class, string word, long amount)
+    {
+        if (amount == 0)
+            return;
+        counts.Add(@class + Between + word, amount);
+        Apply(@class + Between + word, amount);
+    }
+
+    // A merged tree's counter changed by delta: its class's totals follow.
+    private void Apply(string key, long delta)
+    {
+        if (delta == 0)
+            return;
+        var at = key.IndexOf(Between, StringComparison.Ordinal);
+        if (at <= 0)
+            return;
+        var @class = key[..at];
+        var word = key[(at + 1)..];
+        lock (_lock)
+        {
+            if (!_classes.TryGetValue(@class, out var counts))
+                _classes.Add(@class, counts = new ClassCounts());
+            if (word.Length == 0)
+            {
+                counts.Documents += delta;
+            }
+            else
+            {
+                var before = counts.Words.GetValueOrDefault(word);
+                var after = before + delta;
+                counts.TotalWords += delta;
+                if (after == 0)
+                {
+                    counts.Words.Remove(word);
+                    if (before != 0 && --_vocabulary[word] == 0)
+                        _vocabulary.Remove(word);
+                }
+                else
+                {
+                    if (before == 0)
+                        _vocabulary[word] = _vocabulary.GetValueOrDefault(word) + 1;
+                    counts.Words[word] = after;
+                }
+            }
+            if (counts.Documents == 0 && counts.Words.Count == 0)
+                _classes.Remove(@class);
+        }
+    }
 
     /// <summary>The file the tree is saved in, which is also how it's known.</summary>
     public string Path { get; }
@@ -146,6 +253,14 @@ public sealed class BayesTree
         if (words.Count == 0)
             return false;
 
+        if (_counts is { } merged)
+        {
+            Count(merged, @class, "", 1);
+            foreach (var (word, count) in words)
+                Count(merged, @class, word, count);
+            return true;
+        }
+
         lock (_lock)
         {
             if (!_classes.TryGetValue(@class, out var counts))
@@ -162,6 +277,21 @@ public sealed class BayesTree
     /// <returns>False if there was nothing to forget.</returns>
     public bool Forget(string? @class = null)
     {
+        if (_counts is { } merged)
+        {
+            // What this daemon has seen of the class is taken away; what another learned meanwhile stays (Q597).
+            List<string> keys;
+            lock (_lock)
+            {
+                var classes = @class is null ? [.. _classes.Keys] : _classes.ContainsKey(@class) ? [@class] : new List<string>();
+                keys = [.. classes.SelectMany(c => _classes[c].Words.Keys.Select(w => c + Between + w).Prepend(c + Between))];
+            }
+            if (keys.Count == 0)
+                return false;
+            foreach (var key in keys)
+                Apply(key, -merged.Reset(key));
+            return true;
+        }
         lock (_lock)
         {
             if (@class is null)
@@ -257,6 +387,8 @@ public sealed class BayesTree
     /// </summary>
     public async Task SaveAsync(CancellationToken cancellationToken = default)
     {
+        if (_counts is not null)
+            return; // the pipeline's state saves it
         await _saving.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {

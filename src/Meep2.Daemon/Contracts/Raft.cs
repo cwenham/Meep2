@@ -55,6 +55,9 @@ public sealed record RaftStatus(string Daemon, bool InGroup)
 
     /// <summary>The standby pipelines this daemon has: those it runs, and those it follows (standby.md, Q582).</summary>
     public IReadOnlyList<StandbyStatus> Standby { get; init; } = [];
+
+    /// <summary>The merged pipelines running here, and whom each merges with (merging.md, Q601).</summary>
+    public IReadOnlyList<MergeStatus> Merging { get; init; } = [];
 }
 
 /// <summary>One member of the group.</summary>
@@ -173,4 +176,39 @@ public sealed record StandbyFollowerStatus(string Member, string Name)
 
     /// <summary>How long ago it last acknowledged, in milliseconds.</summary>
     public long AckedMsAgo { get; init; }
+}
+
+/// <summary>A merged pipeline running here, as <c>meep raft status</c> reports it (merging.md, Q601).</summary>
+/// <param name="Pipeline">The pipeline.</param>
+public sealed record MergeStatus(string Pipeline)
+{
+    /// <summary>Whom it merges with, for people.</summary>
+    public string? Note { get; init; }
+
+    /// <summary>How many members are pulling its state from this daemon now.</summary>
+    public int Serving { get; init; }
+
+    /// <summary>The members it pulls from.</summary>
+    public IReadOnlyList<MergePeerStatus> Peers { get; init; } = [];
+}
+
+/// <summary>A member a merged pipeline pulls state from.</summary>
+/// <param name="Member">The member's ID.</param>
+/// <param name="Name">The member, by its host.</param>
+public sealed record MergePeerStatus(string Member, string Name)
+{
+    /// <summary>Whether it's connected and has taken the member's whole state.</summary>
+    public bool Connected { get; init; }
+
+    /// <summary>How long ago the member was last heard from, in milliseconds.</summary>
+    public long? HeardMsAgo { get; init; }
+
+    /// <summary>How many of its entries have been merged here since the daemon started.</summary>
+    public long Merged { get; init; }
+
+    /// <summary>Why it isn't merging, for people.</summary>
+    public string? Problem { get; init; }
+
+    /// <summary>Whether it owns keys: it's a voter (Q592, Q602).</summary>
+    public bool Owner { get; init; }
 }

@@ -15,6 +15,7 @@ namespace Meep2.Modules;
 /// that reached its <c>count</c> stays finished (Q508).
 /// </remarks>
 [Verb("Interval")]
+[StateMerges(false)]
 [Emits(typeof(Tick))]
 public sealed class Interval(IntervalParameters parameters) : ASource, IReconfigurable<IntervalParameters>
 {

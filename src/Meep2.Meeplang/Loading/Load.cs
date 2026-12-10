@@ -57,6 +57,8 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
             _verbs.Bind(node, scope, scripts);
             node.Options = _options.For(node);
         }
+        if (options.Merge)
+            CheckMerging(options);
         if (diagnostics.HasErrors)
             return false;
         NoteTemplatesFam(templates);
@@ -81,6 +83,26 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
             State = options.State is { } state ? Editing.StateMatching.For(state, syntax) : null,
         };
         return true;
+    }
+
+    // A merged pipeline (merging.md): not standby too, and no verb whose state can't merge unless it says where its
+    // state stays (Q598).
+    private void CheckMerging(PipelineOptions options)
+    {
+        if (options.Standby)
+        {
+            var first = _ordered.FirstOrDefault();
+            diagnostics.Error("merge = on and standby = on can't go together: a merged pipeline runs on every member of the group, a standby one on the leader alone.",
+                first is null ? default : first.Syntax.VerbSpan);
+        }
+        foreach (var node in _ordered)
+        {
+            if (node.Options.State != StateKeeping.Saved || node.Registrations.All(r => r.StateMerges))
+                continue;
+            var verb = node.Registration.Verb;
+            diagnostics.Error($"{verb} keeps state that can't merge with other daemons', and this pipeline says merge = on. Give it @state=local to keep its state on each daemon (each one runs its own {verb}), or @state=none to keep none.",
+                node.Syntax.NameSpan ?? node.Syntax.VerbSpan);
+        }
     }
 
     /// <summary>

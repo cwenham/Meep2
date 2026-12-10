@@ -437,6 +437,36 @@ During `meep raft lead`, or as the leading daemon stopped, the member taking ove
 
 What changed after the last write before the leader failed is lost, and the new leader does it again (verbs.md, "Standby"). A shorter `state-flush` makes the window smaller. A planned move with `meep raft lead` loses nothing.
 
+## Merging
+
+### "… keeps state that can't merge with other daemons', and this pipeline says merge = on"
+
+`Batch`, `Zip`, `Interval` and `Enumerate` remember things that mean "this one daemon is doing this", which can't be added up or overwritten by another daemon. Give the module `@state=local` to let each member keep its own (each `Interval` then ticks on every member), or `@state=none`.
+
+### "merge = on and standby = on can't go together"
+
+A pipeline either runs on the leader alone, with the others standing by, or on every member at once. Choose one; two pipelines can do both.
+
+### "not merging with …: this daemon runs another text of …"
+
+The two members have different texts of the pipeline, so they don't merge until they're the same. Load the same text on both. Nothing is lost meanwhile: each takes the other's whole state when they match again.
+
+### "not merging with …: this daemon doesn't run … merged now"
+
+The other member hasn't loaded the pipeline, or it stopped there. Every member that should merge needs it loaded. Its keys are acted on by the next member in line meanwhile.
+
+### Classify gives different answers on two members
+
+Their changes haven't merged yet, or one isn't merging. `meep raft status` on each says whom each merged pipeline merges with and when each was last heard from; `meep state show <pipeline>` says how many daemons wrote to the tree's counters.
+
+### A key was reported missing twice
+
+The key's owner and the member standing in for it couldn't reach each other for at least 5 seconds, so each reported it. That's as designed: at least once rather than never during a partition (verbs.md, "Merging").
+
+### "a member's clock stamp … is more than a day ahead"
+
+A member's clock is wrong by more than a day. Its writes still merge, but don't drag this daemon's clock forward. Fix the clock on that machine; `meep raft status` shows each member's clock offset.
+
 ## State machines
 
 ### `Change` says "… was changed by …, so this one's model isn't the one in use"

@@ -23,6 +23,7 @@ public sealed class ModuleRegistration
         Emits = [.. emits.Select(a => a.MessageType)];
         _emitsWhen = [.. emits.Select(a => (a.MessageType, a.When is null ? null : SwitchFor(moduleType, parametersType, a)))];
         EmitsInput = moduleType.IsDefined(typeof(EmitsInputAttribute), inherit: false);
+        StateMerges = moduleType.GetCustomAttribute<StateMergesAttribute>(inherit: false)?.Merges ?? true;
         Untrusted = moduleType.IsDefined(typeof(UntrustedAttribute), inherit: false);
         BringsFamily = moduleType.IsDefined(typeof(BringsFamilyAttribute), inherit: false);
         Lossless = moduleType.IsDefined(typeof(LosslessAttribute), inherit: false);
@@ -119,6 +120,9 @@ public sealed class ModuleRegistration
 
     /// <summary>Whether it passes on the messages it receives.</summary>
     public bool EmitsInput { get; }
+
+    /// <summary>Whether its state can merge with other daemons' in a pipeline that says <c>merge = on</c> (<see cref="StateMergesAttribute"/>).</summary>
+    public bool StateMerges { get; }
 
     /// <summary>
     /// Whether it brings in text from outside the pipeline (<see cref="UntrustedAttribute"/>), so what it makes is

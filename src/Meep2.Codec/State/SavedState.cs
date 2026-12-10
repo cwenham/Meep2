@@ -165,6 +165,33 @@ public sealed class SavedContainer
         }
     }
 
+    /// <summary>
+    /// Merges what another daemon wrote into a running container that merges (merging.md), counting what changed as
+    /// changes. With <paramref name="whole"/>, these are that daemon's whole state, so what's too old to have a tombstone
+    /// there and isn't here is forgotten (Q596).
+    /// </summary>
+    /// <returns>How many entries it took.</returns>
+    /// <exception cref="RecordingFormatException">An entry can't be read as the container's type.</exception>
+    public int MergeInto(StateContainer container, bool whole)
+    {
+        ArgumentNullException.ThrowIfNull(container);
+        try
+        {
+            foreach (var entry in Entries.Values)
+            {
+                var reader = new CborReader(entry, CborConformanceMode.Lax);
+                container.MergeEntry(new CborStateReader(reader, Messages));
+            }
+        }
+        catch (Exception exception) when (exception is CborContentException or InvalidOperationException or InvalidCastException or OverflowException or FormatException or NotSupportedException)
+        {
+            throw new RecordingFormatException($"another daemon's entries can't be merged as {container.ValueType.Name}: {exception.Message}", exception);
+        }
+        if (whole)
+            container.ForgetUnseen(Entries.Keys.ToHashSet());
+        return Entries.Count;
+    }
+
     /// <summary>A container as a chunk holds it whole, as <see cref="StateChunks.Write"/> made it.</summary>
     /// <exception cref="RecordingFormatException">The chunk can't be read.</exception>
     public static SavedContainer Read(byte[] chunk, BuildOptions build, CodecLimits? limits = null)
@@ -245,7 +272,9 @@ public sealed class SavedState
         var renumbered = new Dictionary<ContainerId, SavedContainer>();
         foreach (var (id, container) in Containers)
         {
-            if (numbers.TryGetValue(id.Number, out var number))
+            if (id.Number == 0)
+                renumbered[id] = container; // the state the pipeline's modules share, which has no module
+            else if (numbers.TryGetValue(id.Number, out var number))
                 renumbered[id with { Number = number }] = container;
             else
                 Note($"{id.Verb} #{id.Number}'s saved {id.Name} was dropped: the pipeline has no module that matches it now");

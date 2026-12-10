@@ -677,7 +677,7 @@ What's saved:
 - `Batch`: the messages in a part-filled batch that carry no lease, as from an `Interval` or a `Fetch`. After a restart they start the batch again, which goes out `within` after the restart.
 - `Zip`: the messages waiting for a partner that carry no lease, with their keys. After a restart they wait again, their `within` counted from the restart. A changed `by` starts afresh.
 
-A message with a lease, as from a queue or an HTTP request, isn't saved by `Batch` or `Zip`: whoever gave the lease sends it again, as a queue redelivers what wasn't acknowledged. This is at least once, not exactly once: a crash or power cut after a batch or pair goes out, and before the next write, sends its saved messages again. When the pipeline is stopped, as when the daemon restarts, a part-filled batch isn't sent and nothing `Zip` holds becomes an error: they're kept for the restart, and what has a lease is let go for its source to send again. A pipeline that finishes, as a `meep run` whose sources have run out, still sends a part-filled batch and gives up on what `Zip` holds, as do both when the state isn't saved. `Learn` and `Classify` keep their own files.
+A message with a lease, as from a queue or an HTTP request, isn't saved by `Batch` or `Zip`: whoever gave the lease sends it again, as a queue redelivers what wasn't acknowledged. This is at least once, not exactly once: a crash or power cut after a batch or pair goes out, and before the next write, sends its saved messages again. When the pipeline is stopped, as when the daemon restarts, a part-filled batch isn't sent and nothing `Zip` holds becomes an error: they're kept for the restart, and what has a lease is let go for its source to send again. A pipeline that finishes, as a `meep run` whose sources have run out, still sends a part-filled batch and gives up on what `Zip` holds, as do both when the state isn't saved. `Learn` and `Classify` keep their own files, except in a merged pipeline (see "Merging").
 
 State follows its module when the pipeline's text changes: a module added above it, or a module renamed, doesn't lose it, as for a live change. A module whose parameters change what its state means, such as Expect's `by`, starts afresh, with a notice. A module in a branch that `Distribute` copies keeps its state only while the number of copies is the same.
 
@@ -715,6 +715,26 @@ defaults
 - Only members of the group can follow, each proving who it is with its peer identity (`meep trust peer`), at the daemon's `@standby` inbox. A follower that falls more than 4,096 changes or 64 MB behind is cut off and starts again from a copy of the whole state, as one may after a failover, when it had changes the new leader didn't.
 - `meep raft status` lists the standby pipelines: those running here, with how far behind each follower is, and those followed here. `meep state show <pipeline>` says the same for one.
 - `meep run` doesn't stand by: it isn't in a group, so the pipeline just runs.
+
+### Merging
+
+A pipeline can also run on every member of a Raft group at once, each writing the same state, which merges. Load it on every member, with this under `defaults`:
+
+```
+defaults
+    merge = on
+    state-flush = 1s
+```
+
+- Every member that loads it runs it, witnesses included. Each connects to the others' `@merge` inbox, takes a copy of their merged state, and then each change as it's written. What it takes is merged into its own state and written to its own `~/.meep/state/<pipeline>`, so it also passes on what it heard to a member that can't reach the first.
+- Only state made to merge does: counters, which each daemon adds to, and latest values, where the latest write wins. Each write is stamped with a hybrid clock, the wall clock moved past anything already seen from another daemon, and the daemon's ID. A removal is kept for 7 days (`merge-tombstones` under `defaults`), so it beats the writes before it; a member away for longer drops what it had from before that.
+- `Learn`, `Classify` and `Forget` keep their trees in the pipeline's state as counters, one for each word in each class and one for each class's documents, instead of in files. What every member learns adds up, so `Classify` gives the same answer on each once their changes have merged: learn everywhere, classify anywhere. The first time a tree is opened this way, a tree file from before is taken in once as this daemon's own counts, and left where it was; a copy of the same file taken in on two members counts twice. `Forget` takes away what this daemon has seen of a class, so what another member learned meanwhile stays. A tree named `shared:`, or kept in a file of its own with `file=`, can't be used in a merged pipeline, and `save-every` does nothing there.
+- `Expect` keeps the last sighting of each key as a latest value, so a key seen on any member counts as seen on all. Each key has an owner among the group's voters, chosen by rendezvous hashing of the key and the voters' IDs, and only the owner reports it `Missing` or `Late`: once, not once per member. A member that joins or leaves takes or gives up only its own share of the keys. An owner not heard from for 5 seconds is stood in for by the next in line, so during a partition both sides may report a key: at least once, never not at all. So is a member that doesn't run the pipeline yet, 5 seconds after this one started: start a merged pipeline on every member at about the same time, or the first stands in for the rest until they do. `standby-grace` holds reports for that long after the pipeline starts here, as for standby.
+- `Batch`, `Zip`, `Interval` and `Enumerate` can't merge: in a merged pipeline each must say `@state=local`, so each member keeps its own (each member's `Interval` ticks), or `@state=none`. A plugin's verb that keeps state that doesn't merge keeps it on each member, and says so once.
+- Members merge only while they run the same text of the pipeline. While a rolling upgrade is under way, `meep raft status` says which don't, and they catch up in full when the texts match again.
+- Only members of the group can merge, each proving who it is with its peer identity. Merging needs no grant beyond that; `meep.state.read` and `.write` still guard `meep state show` and `clear`.
+- `meep raft status` lists merged pipelines, each with the members it merges with, when each was last heard from, and how many entries came from each. `meep state show <pipeline>` marks containers `counters` or `latest`, with how many daemons wrote to them, how many removals they hold, and how many of their keys this daemon owns. `meep list` gives whom a merged pipeline merges with as its reason.
+- A daemon in no group, and `meep run`, run a merged pipeline alone, owning every key.
 
 ## Not counted here
 

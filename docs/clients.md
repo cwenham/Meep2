@@ -136,7 +136,7 @@ client: MEEP-PROOF 1 <address> <credential base64> <signature base64>
 
 ## A group of daemons (Raft)
 
-Daemons can form a Raft group, which agrees on one log of entries and one leader. The log holds notes, there to try it with, and state machines. The leader also runs the group's standby pipelines, whose state the other voters follow, so another daemon takes over a pipeline when one fails (verbs.md, "Standby").
+Daemons can form a Raft group, which agrees on one log of entries and one leader. The log holds notes, there to try it with, and state machines. The leader also runs the group's standby pipelines, whose state the other voters follow, so another daemon takes over a pipeline when one fails (verbs.md, "Standby"). Merged pipelines run on every member at once, and their counters and latest values merge (verbs.md, "Merging").
 
 ```
 meep raft init [--address <meep://host:port>] [--heartbeat <200ms>] [--election <2s>]
@@ -154,7 +154,7 @@ meep raft leave [--force]
 - `add` sets the other daemon up as a learner, copies the log to it, and makes it a voter once it has caught up, or a witness with `--witness`. Run it on any member. Each daemon must trust the other's authority, as `meep peer add` sets up.
 - A witness votes and keeps the log, but leads only long enough to hand over to a voter. A small machine, such as a Pi Zero, makes a good one.
 - `lead` hands leadership to another voter in about 50 ms, where an election after a leader fails takes 2 to 4 seconds. Run it on the leader before taking its machine down. Its standby pipelines stop first, and move with leadership once the new leader has their last changes, which can take up to 5 seconds more.
-- `status` shows the term, the leader, how far the log has come, and each member's role, progress, clock offset and round trip, and how many moves of state machines this daemon has asked the leader to make, or made for others, and the standby pipelines: where each runs, and how far behind its followers are. A member that's gone quiet for longer than usual is marked "suspect".
+- `status` shows the term, the leader, how far the log has come, and each member's role, progress, clock offset and round trip, and how many moves of state machines this daemon has asked the leader to make, or made for others, the standby pipelines: where each runs, and how far behind its followers are; and the merged pipelines: whom each merges with, and when each was last heard from. A member that's gone quiet for longer than usual is marked "suspect".
 - `note` writes a note to the log; `notes` reads them back, after checking with the leader that nothing newer has been committed.
 - `leave` asks the group to remove this daemon. `--force` forgets the group without asking, for a daemon whose group is gone or whose log is damaged.
 - The daemon's setting `raft-join = "refuse"` stops it from joining when another daemon's `meep raft add` invites it. It's `accept` unless set.

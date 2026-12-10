@@ -194,6 +194,92 @@ public sealed class Pipeline : IAsyncDisposable
         }
     }
 
+    /// <summary>Whether it merges its state with the same pipeline on the other members of its group (merging.md, Q587).</summary>
+    public bool RunsMerged => Options is { Merge: true, MergeGroup: not null, State: not null, Dry: DryRun.Off } && !RunsAsStandby;
+
+    /// <summary>Whom it merges with, for people, or null.</summary>
+    public string? MergeNote => RunsMerged ? Options.MergeGroup!.Describe(Name) : null;
+
+    /// <summary>
+    /// Merges chunks another member of its group wrote into the running containers, each on its module's turn; holds
+    /// those for containers not opened yet (merging.md).
+    /// </summary>
+    internal async Task<int> MergeAsync(IReadOnlyList<ReadOnlyMemory<byte>> chunks, bool whole)
+    {
+        if (Store is not { } store || store.Merge is null)
+            return 0;
+        var merged = 0;
+        foreach (var memory in chunks)
+        {
+            var chunk = memory.ToArray();
+            Meep2.Codec.State.ContainerId id;
+            try
+            {
+                id = Meep2.Codec.State.StateFrames.IdOf(chunk);
+            }
+            catch (Meep2.Codec.RecordingFormatException)
+            {
+                continue;
+            }
+            if (id.Number == State.SavedModuleState.SharedNumber)
+            {
+                var shared = store.SharedState;
+                if (shared.Find(id.Name) is { Merges: true } held)
+                    merged += shared.MergeChunk(held, chunk, whole);
+                else
+                    store.Hold(id, chunk, whole);
+                continue;
+            }
+            var node = _nodes.FirstOrDefault(n => n.Info.Number == id.Number && string.Equals(n.Info.Verb, id.Verb, StringComparison.Ordinal));
+            if (node is null || node.Spec.Options.State != StateKeeping.Saved)
+                continue;
+            var state = node.SavedStates().FirstOrDefault(s => s.Inflection == id.Inflection);
+            if (state?.Find(id.Name) is not { } container)
+            {
+                store.Hold(id, chunk, whole);
+                continue;
+            }
+            if (!container.Merges)
+                continue;
+            if (node is InflectionNode inflection && Volatile.Read(ref _state) == Running && TryHold())
+            {
+                try
+                {
+                    await inflection.OnTurnAsync(() =>
+                    {
+                        merged += state.MergeChunk(container, chunk, whole);
+                        return ValueTask.CompletedTask;
+                    }).ConfigureAwait(false);
+                }
+                finally
+                {
+                    ReleaseHold();
+                }
+            }
+            else
+            {
+                merged += state.MergeChunk(container, chunk, whole);
+            }
+        }
+        return merged;
+    }
+
+    /// <summary>The containers of its state, as they are while it runs, for reports (merging.md, Q601).</summary>
+    public IReadOnlyList<LiveContainer> LiveContainers()
+    {
+        if (Store is not { } store)
+            return [];
+        var live = new List<LiveContainer>();
+        if (store.SharedIfMade is { } shared)
+            live.AddRange(shared.Containers.Select(c => new LiveContainer(State.SavedModuleState.SharedNumber, "Pipeline", null, c, shared.Owners, shared.Merges && c.Merges)));
+        foreach (var node in _nodes)
+        {
+            foreach (var state in node.SavedStates())
+                live.AddRange(state.Containers.Select(c => new LiveContainer(node.Info.Number, node.Info.Verb, state.Inflection, c, state.Owners, state.Merges && c.Merges)));
+        }
+        return live;
+    }
+
     /// <summary>The pipelines running in this process now.</summary>
     internal static ICollection<Pipeline> AllRunning => s_running.Keys;
 
@@ -741,6 +827,7 @@ public sealed class Pipeline : IAsyncDisposable
     {
         Meep2.Security.TrustStoreSource? trust = null;
         StandbyLease? lease = null;
+        MergeMembership? merge = null;
         CancellationTokenRegistration lost = default;
         try
         {
@@ -793,6 +880,20 @@ public sealed class Pipeline : IAsyncDisposable
                     pipeline.Stop();
                 }, (this, lease));
             }
+            if (Store is not null && Options is { Merge: true } && !RunsAsStandby)
+            {
+                if (RunsMerged)
+                {
+                    merge = Options.MergeGroup!.Join(new MergedPipeline(this, Store));
+                    Store.Merge = merge;
+                    if (Options.StandbyGrace > TimeSpan.Zero)
+                        Store.QuietUntil = Options.Time.GetUtcNow().UtcDateTime + Options.StandbyGrace;
+                }
+                else
+                {
+                    Notify("Merges with nothing: this daemon has no group to merge it with, so it runs as it would alone.");
+                }
+            }
             foreach (var node in _nodes)
                 node.CreateModule();
             s_running.TryAdd(this, 0);
@@ -843,6 +944,7 @@ public sealed class Pipeline : IAsyncDisposable
             s_running.TryRemove(this, out _);
             foreach (var node in _nodes)
                 node.Taps.CloseAll();
+            merge?.Dispose();
             if (Store is { } store)
             {
                 // A last snapshot, so a restart reads one file (Q499).

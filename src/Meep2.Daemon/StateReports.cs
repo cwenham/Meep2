@@ -59,4 +59,27 @@ public static class StateReports
             _ => throw new DaemonException(400, $"More than one module is {module}: say which by number, one of {string.Join(", ", numbers)}."),
         };
     }
+
+    /// <summary>
+    /// A container's report with what the running pipeline knows of it: its kind, and for one that merges, how many
+    /// daemons wrote to it, its tombstones, and how many of its keys this daemon owns (merging.md, Q601).
+    /// </summary>
+    public static StateContainerDetail WithLive(StateContainerDetail detail, IReadOnlyList<Meep2.Runtime.LiveContainer> live)
+    {
+        ArgumentNullException.ThrowIfNull(detail);
+        ArgumentNullException.ThrowIfNull(live);
+        var match = live.FirstOrDefault(l => l.Module == detail.Module && l.Verb == detail.Verb && l.Inflection == detail.Inflection && l.Container.Name == detail.Name);
+        if (match is null)
+            return detail;
+        var container = match.Container;
+        if (!match.Merges)
+            return detail with { Kind = container.Kind };
+        return detail with
+        {
+            Kind = container.Kind,
+            Writers = container.Writers,
+            Tombstones = container.Kind == "latest" ? container.Tombstones : null,
+            OwnedHere = container.KeysNow().Count(key => match.Owners.Owns(key)),
+        };
+    }
 }

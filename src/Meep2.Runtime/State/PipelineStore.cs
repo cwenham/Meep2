@@ -58,8 +58,75 @@ internal sealed class PipelineStore : IAsyncDisposable
     /// <summary>The settings it was opened with.</summary>
     public StateSettings Settings => _settings;
 
+    /// <summary>How long tombstones are kept in a merged pipeline's latest values (<c>merge-tombstones</c>, Q596).</summary>
+    public TimeSpan Tombstones => _pipeline.Options.MergeTombstones;
+
+    /// <summary>Says something in the pipeline's notices.</summary>
+    public void Notify(string text) => _pipeline.Notify(text);
+
+    private readonly HashSet<ContainerId> _told = [];
+
+    /// <summary>Whether a container is mentioned for the first time, so a notice about it is given once.</summary>
+    public bool FirstTime(ContainerId id)
+    {
+        lock (_told)
+            return _told.Add(id);
+    }
+
     /// <summary>The epoch it writes frames in.</summary>
     public long Epoch => _folder.Epoch;
+
+    /// <summary>The pipeline's place in its group, when it merges (merging.md); null otherwise.</summary>
+    public MergeMembership? Merge { get; set; }
+
+    /// <summary>The pipeline's own name, for the state its modules share.</summary>
+    public string PipelineName => _pipeline.Name;
+
+    private SavedModuleState? _shared;
+
+    /// <summary>State the pipeline's modules share, such as a merged pipeline's Bayes trees (Q597), made as it's first asked for.</summary>
+    public SavedModuleState SharedState
+    {
+        get
+        {
+            lock (_unclaimed)
+                return _shared ??= new SavedModuleState(this, null, null, _pipeline.Options.Time);
+        }
+    }
+
+    /// <summary>The shared state, if it has been made.</summary>
+    internal SavedModuleState? SharedIfMade
+    {
+        get
+        {
+            lock (_unclaimed)
+                return _shared;
+        }
+    }
+
+    // Chunks from other members for containers not opened yet, merged into them when they are.
+    private readonly Dictionary<ContainerId, List<(byte[] Chunk, bool Whole)>> _pendingMerges = [];
+
+    /// <summary>Keeps a chunk from another member until its container is opened. At most 64 chunks a container are kept.</summary>
+    public void Hold(ContainerId id, byte[] chunk, bool whole)
+    {
+        lock (_unclaimed)
+        {
+            if (!_pendingMerges.TryGetValue(id, out var held))
+                _pendingMerges[id] = held = [];
+            if (whole)
+                held.RemoveAll(h => h.Whole);
+            if (held.Count < 64)
+                held.Add((chunk, whole));
+        }
+    }
+
+    /// <summary>Takes the chunks held for a container as it's opened.</summary>
+    public List<(byte[] Chunk, bool Whole)>? TakeHeld(ContainerId id)
+    {
+        lock (_unclaimed)
+            return _pendingMerges.Remove(id, out var held) ? held : null;
+    }
 
     /// <summary>The sequence number of the last frame it wrote.</summary>
     public long Sequence => _folder.Sequence;
@@ -274,6 +341,8 @@ internal sealed class PipelineStore : IAsyncDisposable
         var chunks = new List<byte[]>();
         var now = _pipeline.Options.Time.GetUtcNow().UtcDateTime;
         var write = WriteOptions;
+        if (SharedIfMade is { } shared && (all || shared.HasChanges))
+            chunks.AddRange(shared.Collect(all, now, write));
         foreach (var node in nodes)
         {
             var states = node.SavedStates();
@@ -358,8 +427,26 @@ internal sealed class PipelineStore : IAsyncDisposable
 /// A module's state when its pipeline's state is saved: containers are filled from what was saved as they're opened,
 /// and handed over to the store at each flush.
 /// </summary>
-internal sealed class SavedModuleState(PipelineStore store, Node node, string? inflection, TimeProvider time) : ModuleState(time)
+internal sealed class SavedModuleState(PipelineStore store, Node? node, string? inflection, TimeProvider time) : ModuleState(time)
 {
+    /// <summary>The inflection whose state it is, or null.</summary>
+    public string? Inflection => inflection;
+
+    /// <summary>The module number of the state a pipeline's modules share.</summary>
+    public const int SharedNumber = 0;
+
+    public override bool Merges => store.Merge is not null && node?.Spec.Options.State != StateKeeping.Local;
+
+    public override string Replica => Merges ? store.Merge!.Replica : base.Replica;
+
+    public override StateOwners Owners => Merges ? store.Merge!.Owners : base.Owners;
+
+    public override HybridClock Clock => store.Merge?.Clock ?? base.Clock;
+
+    public override TimeSpan TombstonesKept => store.Tombstones;
+
+    public override ModuleState? Pipeline => node is null ? this : store.SharedState;
+
     /// <summary>Whether any container was filled from saved state.</summary>
     public bool Restored { get; private set; }
 
@@ -403,29 +490,63 @@ internal sealed class SavedModuleState(PipelineStore store, Node node, string? i
             }
             return;
         }
-        if (store.Take(id) is not { } saved)
-            return;
-        if (!string.Equals(saved.Shape, container.Shape, StringComparison.Ordinal))
+        if (store.Take(id) is { } saved)
         {
-            Notice($"dropped its saved {container.Name}, which was for {saved.Shape ?? "no shape"}, as it's now for {container.Shape ?? "no shape"}");
-            container.Version = saved.Version;
-            return;
+            if (!string.Equals(saved.Shape, container.Shape, StringComparison.Ordinal))
+            {
+                Notice($"dropped its saved {container.Name}, which was for {saved.Shape ?? "no shape"}, as it's now for {container.Shape ?? "no shape"}");
+                container.Version = saved.Version;
+            }
+            else
+            {
+                try
+                {
+                    saved.RestoreInto(container);
+                    Restored = true;
+                }
+                catch (RecordingFormatException exception)
+                {
+                    Notice($"dropped its saved {container.Name}: {exception.Message}");
+                    container.RemoveAll();
+                    container.Version = saved.Version;
+                }
+            }
         }
-        try
+
+        // What other members sent before it was opened (merging.md).
+        if (store.TakeHeld(id) is { } held && container.Merges)
         {
-            saved.RestoreInto(container);
-            Restored = true;
+            foreach (var (chunk, whole) in held)
+                MergeChunk(container, chunk, whole);
         }
-        catch (RecordingFormatException exception)
+        else if (Merges && !container.Merges && node is not null && node.Spec.Options.State == StateKeeping.Saved && store.FirstTime(id))
         {
-            Notice($"dropped its saved {container.Name}: {exception.Message}");
-            container.RemoveAll();
-            container.Version = saved.Version;
+            Notice($"keeps its {container.Name} on this daemon: it's a {container.Kind}, which doesn't merge with other daemons' (merging.md, Q588)");
         }
     }
 
-    internal override void Notice(string text) => node.Pipeline.Notify($"{node.Info} {text}.");
+    /// <summary>The container called <paramref name="name"/>, if it has been opened.</summary>
+    public StateContainer? Find(string name) => Containers.FirstOrDefault(c => c.Name == name);
+
+    /// <summary>Merges a chunk another member wrote into one of its containers. Returns how many entries it took.</summary>
+    public int MergeChunk(StateContainer container, byte[] chunk, bool whole)
+    {
+        try
+        {
+            var saved = SavedContainer.Read(chunk, store.BuildOptions);
+            if (!string.Equals(saved.Shape, container.Shape, StringComparison.Ordinal))
+                return 0; // another shape there: its parameters differ, which a different text would show (Q599)
+            return saved.MergeInto(container, whole);
+        }
+        catch (RecordingFormatException exception)
+        {
+            Notice($"couldn't merge another daemon's {container.Name}: {exception.Message}");
+            return 0;
+        }
+    }
+
+    internal override void Notice(string text) => store.Notify(node is null ? $"The pipeline's shared state {text}." : $"{node.Info} {text}.");
 
     // The container's identity now: the module's number may have changed with a live change.
-    private ContainerId Id(string name) => new(node.Info.Number, node.Info.Verb, inflection, name);
+    private ContainerId Id(string name) => node is null ? new(SharedNumber, "Pipeline", null, name) : new(node.Info.Number, node.Info.Verb, inflection, name);
 }

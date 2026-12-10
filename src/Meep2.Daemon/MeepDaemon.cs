@@ -65,6 +65,7 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
     private RaftHost? _raft;
     private DaemonMachines? _machines;
     private Standby.StandbyHost? _standby;
+    private Merge.MergeHost? _merge;
     private Task _pruning = Task.CompletedTask;
 
     private readonly DaemonOptions _options;
@@ -95,6 +96,8 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
     internal DaemonMachines Machines => _machines ?? throw new DaemonException(503, "The daemon hasn't started yet.");
 
     internal Standby.StandbyHost StandbyHost => _standby ?? throw new DaemonException(503, "The daemon hasn't started yet.");
+
+    internal Merge.MergeHost MergeHost => _merge ?? throw new DaemonException(503, "The daemon hasn't started yet.");
 
     // The fingerprint of this daemon's peer identity's key, which other members know it by (Q513), or null if it has none.
     private string? PeerKey()
@@ -196,6 +199,9 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
         // Its standby pipelines: run here while it leads the group, followed here while another member does (standby.md).
         _standby = new Standby.StandbyHost(_raft, new Standby.StandbyHostOptions(_identity.Id, Meep2.Runtime.Verifying.PeerTrusts.Of(_trust, _options.MeepNames), Log));
         _standby.Start(Meep2.Modules.MeepInboxes.Of(_identity.Id));
+        // Its merged pipelines: run on every member that loads them, each pulling the others' state (merging.md).
+        _merge = new Merge.MergeHost(_raft, new Merge.MergeHostOptions(_identity.Id, Meep2.Runtime.Verifying.PeerTrusts.Of(_trust, _options.MeepNames), Log));
+        _merge.Start(Meep2.Modules.MeepInboxes.Of(_identity.Id));
         _control = new ControlSocket(Access, new DaemonApi(this).RouteAsync, _stopping.Token) { MeepHost = _identity.Id };
         await _control.StartAsync(socket, _options.Remote, cancellationToken).ConfigureAwait(false);
         if (group is { } groupId && !OperatingSystem.IsWindows())
@@ -257,6 +263,8 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
         await _pruning.ConfigureAwait(false);
         if (_standby is not null)
             await _standby.DisposeAsync().ConfigureAwait(false);
+        if (_merge is not null)
+            await _merge.DisposeAsync().ConfigureAwait(false);
         if (_raft is not null)
             await _raft.DisposeAsync().ConfigureAwait(false);
         _machines?.Dispose();
@@ -332,7 +340,7 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
             throw new DaemonException(400, $"Only a file on this machine can be watched, and {address} isn't one.");
         var hosted = Reserve(name ?? address.Name, address, developerMode);
         hosted.Starter = starter;
-        var bootstrap = new PipelineBootstrap(hosted, Log, _trust, _options, Machines, StandbyHost);
+        var bootstrap = new PipelineBootstrap(hosted, Log, _trust, _options, Machines, StandbyHost, MergeHost);
         var pipeline = bootstrap.Build(text, _options.Catalog, ((ISubscriptionHost)this).Identity.Id);
         hosted.Bootstrap = pipeline;
         hosted.Finished = Task.Run(() => RunBootstrapAsync(hosted, bootstrap, pipeline), CancellationToken.None);
