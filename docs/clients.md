@@ -154,7 +154,7 @@ meep raft leave [--force]
 - `add` sets the other daemon up as a learner, copies the log to it, and makes it a voter once it has caught up, or a witness with `--witness`. Run it on any member. Each daemon must trust the other's authority, as `meep peer add` sets up.
 - A witness votes and keeps the log, but leads only long enough to hand over to a voter. A small machine, such as a Pi Zero, makes a good one.
 - `lead` hands leadership to another voter in about 50 ms, where an election after a leader fails takes 2 to 4 seconds. Run it on the leader before taking its machine down.
-- `status` shows the term, the leader, how far the log has come, and each member's role, progress, clock offset and round trip. A member that's gone quiet for longer than usual is marked "suspect".
+- `status` shows the term, the leader, how far the log has come, and each member's role, progress, clock offset and round trip, and how many moves of state machines this daemon has asked the leader to make, or made for others. A member that's gone quiet for longer than usual is marked "suspect".
 - `note` writes a note to the log; `notes` reads them back, after checking with the leader that nothing newer has been committed.
 - `leave` asks the group to remove this daemon. `--force` forgets the group without asking, for a daemon whose group is gone or whose log is damaged.
 - The daemon's setting `raft-join = "refuse"` stops it from joining when another daemon's `meep raft add` invites it. It's `accept` unless set.
@@ -162,3 +162,4 @@ meep raft leave [--force]
 - Each note waits for a majority to save it, so it's as fast as the slowest member of the fastest majority. More members give more to lose before the group stops, not more speed: on Raspberry Pis, three members wrote about 970 notes a second and nine about 480 (`Chat/raft.md`, "Group sizes"). Put the leader on the fastest machine, on a wire if it can be.
 - Over the daemon's API, `GET /raft` and `GET /raft/notes` need `meep.daemon.observe`. `POST /raft/init`, `POST /raft/members`, `DELETE /raft/members/{id}`, `POST /raft/leader`, `POST /raft/notes` and `POST /raft/leave` need `meep.daemon.control`.
 - Raft's files are in `~/.meep/raft`. Every change is synced to the disk before it's acknowledged, SD card or not. `meep state clear` doesn't touch them.
+- A group keeps its state machines in its log (verbs.md, "State machines"). `meep machines` lists them on any member, and `meep machines forget` forgets them on all. Over the API, `GET /machines` needs `meep.state.read:machines`, and `DELETE /machines/{model}` and `DELETE /machines/{model}/{name}` need `meep.state.write:machines`.

@@ -500,6 +500,12 @@ public abstract class ModuleContext
     public virtual string? HostId => null;
 
     /// <summary>
+    /// Where <c>Change</c> and <c>Check</c> keep machines (change-check.md): this daemon's disk, its Raft group's log
+    /// when it's in one, or, for <c>meep run</c> and tests, memory shared by the whole process.
+    /// </summary>
+    public virtual Meep2.SDK.Machines.IMachineStore Machines => Meep2.SDK.Machines.MemoryMachines.Shared;
+
+    /// <summary>
     /// Where messages the module sends come from, for another Meep host to count them by (<see cref="Peers"/>): its
     /// host's ID, its pipeline and its key, each escaped as in a URL. Null when the module has no key, as in a pipeline
     /// built without Meeplang, or its host has no ID.

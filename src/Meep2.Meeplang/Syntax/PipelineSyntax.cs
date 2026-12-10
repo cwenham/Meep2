@@ -65,6 +65,9 @@ public sealed class PipelineSyntax
     /// <summary>The <c>library</c> blocks, in order.</summary>
     public IReadOnlyList<LibraryBlock> Libraries { get; init; } = [];
 
+    /// <summary>The <c>machine</c> blocks, in order: state machines' models, for <c>Change</c> and <c>Check</c>.</summary>
+    public IReadOnlyList<MachineBlock> Machines { get; init; } = [];
+
     /// <summary>The files <c>#include</c> brought in, and those they brought in, parsed, in the order they were met.</summary>
     public IReadOnlyList<PipelineSyntax> Included => _included;
 
@@ -88,7 +91,7 @@ public sealed class PipelineSyntax
     /// </summary>
     internal PipelineSyntax WithModules(IReadOnlyList<ModuleSyntax> modules)
     {
-        var copy = new PipelineSyntax(Source, Defaults, Constants, Plugins, modules, [], Templates, Includes) { Permissions = Permissions, Holds = Holds, Scripts = Scripts, Libraries = Libraries };
+        var copy = new PipelineSyntax(Source, Defaults, Constants, Plugins, modules, [], Templates, Includes) { Permissions = Permissions, Holds = Holds, Scripts = Scripts, Libraries = Libraries, Machines = Machines };
         copy._diagnostics.AddRange(_diagnostics);
         copy._included.AddRange(_included);
         return copy;
@@ -101,6 +104,7 @@ public sealed class PipelineSyntax
     public IReadOnlySet<int> ScriptLines()
     {
         var bodies = Scripts.Where(s => !s.IsModule).Select(s => s.Body)
+            .Concat(Machines.Select(m => m.Body))
             .Concat(InlineScripts().Where(s => s.Body.FirstCovered != s.Span.Line).Select(s => s.Body))
             .Where(b => b.File is null);
         return bodies.SelectMany(b => Enumerable.Range(b.FirstCovered, b.LastCovered - b.FirstCovered + 1)).ToHashSet();

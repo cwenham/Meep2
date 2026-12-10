@@ -138,8 +138,8 @@ local VIEW = {
     __metatable = "message",
 }
 
-local function environment(msg)
-    local env = setmetatable({ msg = msg }, GLOBALS)
+local function environment(msg, state)
+    local env = setmetatable({ msg = msg, state = state }, GLOBALS)
     env._G = env
     return env
 end
@@ -154,8 +154,8 @@ end
 
 -- Runs a script for one message: a chunk whose code is the script, or with a function's name, a module's chunk
 -- that returns a table of functions, and then that function (Q346). Each run starts afresh (Q344).
-local function run(chunk, msg, name)
-    setupvalue(chunk, 1, environment(msg))
+local function run(chunk, msg, name, state)
+    setupvalue(chunk, 1, environment(msg, state))
     sethook(check, "", COUNT)
     if name == nil then
         return chunk(msg)

@@ -51,6 +51,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         var scope = Scope(constants);
         var templates = new TemplateCatalog(syntax, constants, ownersAlone: options.Credential.Vouch == Meep2.SDK.Security.PipelineVouch.Owner);
         var scripts = _scripts = new ScriptCatalog(syntax, diagnostics, options.ScriptLimits, options.ScriptCeiling, templates);
+        scripts.Machines = new MachineCatalog(syntax, diagnostics, scope, scripts);
         foreach (var node in _ordered)
         {
             _verbs.Bind(node, scope, scripts);

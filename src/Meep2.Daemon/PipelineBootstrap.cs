@@ -18,7 +18,7 @@ namespace Meep2.Daemon;
 /// <param name="hosted">The pipeline it loads, which also says where from, with which verbs and plugins.</param>
 /// <param name="log">Writes a line to the daemon's log.</param>
 /// <param name="trust">The daemon's trust store, which the pipeline's Verify modules check against.</param>
-internal sealed class PipelineBootstrap(HostedPipeline hosted, Action<string> log, TrustStoreSource trust, DaemonOptions daemon)
+internal sealed class PipelineBootstrap(HostedPipeline hosted, Action<string> log, TrustStoreSource trust, DaemonOptions daemon, Meep2.SDK.Machines.IMachineStore machines)
 {
     private readonly ConcurrentQueue<string> _problems = new();
     private readonly TaskCompletionSource<bool> _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -76,6 +76,7 @@ internal sealed class PipelineBootstrap(HostedPipeline hosted, Action<string> lo
             Starter = hosted.Starter,
             MeepFolder = hosted.Plugins.Home,
             State = new StateSettings { Folder = StateFolder.For(hosted.Plugins.Home, name) },
+            Machines = machines,
             // A file read here earns its credential now; one from elsewhere gets what Build finds on its PipelineText.
             Credential = hosted.Address.IsFile ? PipelineSources.CredentialForFile(hosted.Address.Location) : PipelineCredential.None("it came from somewhere that didn't say who vouches for it"),
             UnhandledError = e => log(e.AnsweredBy is { } answerer

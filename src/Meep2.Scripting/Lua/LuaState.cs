@@ -91,7 +91,7 @@ internal sealed unsafe class LuaState : IDisposable
     /// <summary>Runs the script for a message, or for none, and gives back what it returned.</summary>
     /// <exception cref="ScriptException">It raised an error, ran out of time or memory, or returned something Meep can't use.</exception>
     /// <exception cref="PermissionDeniedException">One of the script's checks refused it, and it didn't catch the refusal.</exception>
-    public object? Run(Message? message, ModuleContext? context, Attenuation holds)
+    public object? Run(Message? message, ModuleContext? context, Attenuation holds, object? extra = null)
     {
         ObjectDisposedException.ThrowIf(_state == 0, this);
         (_message, _context, _holds, _denied) = (message, context, holds, null);
@@ -106,9 +106,10 @@ internal sealed unsafe class LuaState : IDisposable
             lua_pushnil(_state);
         else
             PushString(_state, _function);
+        Push(_state, extra);
         try
         {
-            Call(3);
+            Call(4);
             return Read(_state, -1, depth: 0);
         }
         finally

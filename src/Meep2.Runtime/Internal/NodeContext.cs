@@ -88,6 +88,8 @@ internal abstract class NodeContext<TNode>(TNode node) : ModuleContext, IPipelin
 
     public override string? HostId => node.Pipeline.Options.HostId;
 
+    public override Meep2.SDK.Machines.IMachineStore Machines => node.Pipeline.Options.Machines ?? base.Machines;
+
     public override string? Origin => node.Origin;
 
     public override Tally Arrival(string from) => node.PeerCounts.ArrivalFrom(from);

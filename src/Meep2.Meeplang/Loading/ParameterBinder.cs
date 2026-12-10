@@ -222,6 +222,12 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
         if (type == typeof(Template))
             return scripts.ResolveTemplate(syntax, text => (Computed<string>)Convert(text, typeof(Computed<string>), name, result)!, _label, _scriptSettings);
 
+        if (type == typeof(Meep2.SDK.Machines.MachineChoice))
+        {
+            var machines = scripts.Machines ?? throw new BindException($"{name} needs a machine, and this pipeline's machines haven't been read.", syntax.Span);
+            return machines.Choose(syntax, scope, pipeline.TextOf(syntax.Span), result.Scripts);
+        }
+
         if (type == typeof(EmbeddedScript))
         {
             var use = scripts.Resolve(syntax, name, _label, _scriptSettings);

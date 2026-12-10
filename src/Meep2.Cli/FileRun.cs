@@ -4,6 +4,7 @@ using Meep2.Meeplang.Loading;
 using Meep2.Modules;
 using Meep2.Plugins;
 using Meep2.Runtime;
+using Meep2.Runtime.Machines;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
 using Meep2.SDK.Security;
@@ -25,6 +26,7 @@ internal sealed class FileRun(CommandContext context, string file, bool watch, s
     private readonly ModuleRegistry _registry = new ModuleRegistry().AddAssembly(CoreModules.Assembly).AddAssembly(RuntimeModules.Assembly);
     private PipelineWatcher? _watcher;
     private TrustStoreSource? _trust;
+    private LocalMachinesWhenUsed? _machines;
     private ReplayRun? _replay;
     private int _exitCode;
 
@@ -80,6 +82,7 @@ internal sealed class FileRun(CommandContext context, string file, bool watch, s
         {
             _watcher?.Dispose();
             _trust?.Dispose();
+            _machines?.Dispose();
         }
     }
 
@@ -140,6 +143,8 @@ internal sealed class FileRun(CommandContext context, string file, bool watch, s
         HostId = hostId,
         MeepFolder = context.Plugins.Home,
         State = SaveState ? new StateSettings { Home = context.Plugins.Home } : null,
+        // With --state, machines are kept where a daemon on this Meep folder keeps its own (change-check.md, Q557).
+        Machines = SaveState ? _machines ??= new LocalMachinesWhenUsed(LocalMachines.For(context.Plugins.Home)) : null,
         // A file read here earns its credential now; one from elsewhere gets what Build finds on its PipelineText.
         Credential = address.IsFile ? PipelineSources.CredentialForFile(file) : PipelineCredential.None("it came from somewhere that didn't say who vouches for it"),
         Trust = _trust ??= TrustStoreSource.Watching(TrustFolder.In(context.Plugins.Home), Log),

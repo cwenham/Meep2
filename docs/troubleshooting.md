@@ -407,6 +407,32 @@ A member on Wi-Fi with power saving on can take 300 ms or more to answer, now an
 
 A majority of the voters and witnesses must be able to reach each other. With two of three members down, the last one can't elect itself. Start one of the others, or, if they're gone for good, `meep raft leave --force` on the last and `meep raft init` a new group.
 
+## State machines
+
+### `Change` says "… was changed by …, so this one's model isn't the one in use"
+
+Another pipeline loaded a different model with the same name after this one did, and the last to load is the one in use (change-check.md, Q550). Load this pipeline again with the same machine block, or give one of the models another name. `Check` still works.
+
+### `Change` says "… kept being moved by others before this message's move could be saved"
+
+Other pipelines or daemons moved the machine every time this one tried, 10 times. In a Raft group, a follower whose moves keep losing hands them to the leader after two tries (Q558), so this means the leader couldn't take them: it runs no pipeline with the same model, or the group has no leader. Run the pipeline on the leader too, or move the machine from one place.
+
+### `Change` says "… has no state called …" or "… can't move to …"
+
+A script picked a state the machine doesn't have, or one its state may not move to: a script may pick only the states its own `on` lines move to, and those its `to` line lists. Add the state to `to`, or `to *` for any.
+
+### `Check` with `consistency=leader` says "the group has no leader that can confirm it still leads"
+
+The group has no leader, or this daemon can't reach it, so it can't tell whether its own copy is up to date. `meep raft status` says which. Without `consistency=leader`, `Check` reads this daemon's copy, which may be behind.
+
+### `Change` or `Check` says "the machines in … couldn't be opened"
+
+Another process has them: a daemon on the same Meep folder, and `meep run --state`, keep their machines in the same place, and only one can have them open at a time (Q557). Run the pipeline in the daemon, or without `--state`. `meep machines` with no daemon running opens them too, for as long as it takes to list them.
+
+### Starting a machine afresh
+
+`meep machines forget <model> <name>` forgets one machine, so its next `Change` starts it at its start; with no name, every machine of the model. `meep machines` lists them first.
+
 ## A pipeline's saved state
 
 **"State: … is damaged".** A state file in `~/.meep/state/<pipeline>` didn't read whole, as after a disk fault or a file edited by hand. Meep keeps what came before the damage, sets the rest aside beside it as `….damaged-<time>`, and carries on. If a snapshot is damaged, it reads the one before it. Nothing else is needed; the set-aside file can be deleted.

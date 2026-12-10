@@ -348,6 +348,8 @@ public class GraphTests
         await Assert.That(roles).IsEquivalentTo(new Dictionary<string, VerbRole>
         {
             ["Batch"] = VerbRole.Step,
+            ["Change"] = VerbRole.Step,
+            ["Check"] = VerbRole.Step,
             ["Classify"] = VerbRole.Step,
             ["Distribute"] = VerbRole.Router,
             ["Enumerate"] = VerbRole.Step,

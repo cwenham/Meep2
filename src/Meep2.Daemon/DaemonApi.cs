@@ -52,6 +52,9 @@ internal sealed class DaemonApi(MeepDaemon daemon)
             ("DELETE", ["pipelines", var name, "state"]) => await StateAllowedAsync(request, MeepPermissions.StateWrite, name, () => ClearStateAsync(name, request)).ConfigureAwait(false),
             ("POST", ["pipelines", var name, "reload"]) => await AllowedAsync(request, Capabilities.Control, () => ReloadAsync(name, request)).ConfigureAwait(false),
             ("POST", ["pipelines", var name, "edits"]) => await AllowedAsync(request, Capabilities.Control, () => EditAsync(daemon.Find(name), request)).ConfigureAwait(false),
+            ("GET", ["machines"]) => await StateAllowedAsync(request, MeepPermissions.StateRead, MachinesScope, () => ListMachinesAsync(request)).ConfigureAwait(false),
+            ("DELETE", ["machines", var model]) => await StateAllowedAsync(request, MeepPermissions.StateWrite, MachinesScope, () => ForgetMachinesAsync(model, null, request)).ConfigureAwait(false),
+            ("DELETE", ["machines", var model, var machine]) => await StateAllowedAsync(request, MeepPermissions.StateWrite, MachinesScope, () => ForgetMachinesAsync(model, machine, request)).ConfigureAwait(false),
             ("GET", ["raft"]) => await AllowedAsync(request, Capabilities.Observe, async () => Answer.Json(200, await daemon.Raft.StatusAsync().ConfigureAwait(false), DaemonJson.Default.RaftStatus)).ConfigureAwait(false),
             ("GET", ["raft", "notes"]) => await AllowedAsync(request, Capabilities.Observe, async () => Answer.Json(200, await daemon.Raft.NotesAsync(request.Aborted).ConfigureAwait(false), DaemonJson.Default.RaftNotes)).ConfigureAwait(false),
             ("POST", ["raft", "init"]) => await AllowedAsync(request, Capabilities.Control, async () =>
@@ -142,6 +145,56 @@ internal sealed class DaemonApi(MeepDaemon daemon)
         if (request.Access.Client is { } client && daemon.Access.Gate.WhyNot(client, $"{permission}:{name}") is { } why)
             throw new DaemonException(403, $"That needs {permission} for {name}. {why}");
         return await handler().ConfigureAwait(false);
+    }
+
+    // What a client's meep.state.read or .write must be scoped to for the daemon's machines, as in
+    // meep.state.read:machines, since they belong to no one pipeline (Q561).
+    internal const string MachinesScope = "machines";
+
+    // GET /machines: the daemon's machines, where it keeps them now; ?model=<name> lists one model's (Q561).
+    private async Task<Answer> ListMachinesAsync(ApiRequest request)
+    {
+        var store = daemon.Machines;
+        var members = (await daemon.Raft.StatusAsync().ConfigureAwait(false)).Members;
+        var model = request.Query.GetValueOrDefault("model");
+        var machines = store.All()
+            .Where(m => model is null || m.Key.Model == model)
+            .Select(m => new MachineDetail(m.Key.Model, m.Key.Name, m.Value.Value, m.Value.Version, m.Value.Changed, m.Value.Transition))
+            .ToList();
+        var models = store.Models()
+            .Where(m => model is null || m.Key == model)
+            .Select(m => new MachineModelDetail(m.Key, m.Value.Hash, ByHost(m.Value.By, members)))
+            .ToList();
+        return Answer.Json(200, new MachineList(store.Describe, models, machines), DaemonJson.Default.MachineList);
+    }
+
+    // "flip on 69242ed7-…" becomes "flip on strawberry.local", the host in that member's Raft address, as people know it.
+    private static string ByHost(string by, IReadOnlyList<RaftMemberStatus> members)
+    {
+        var at = by.LastIndexOf(" on ", StringComparison.Ordinal);
+        if (at < 0)
+            return by;
+        var id = by[(at + 4)..];
+        return members.FirstOrDefault(m => m.Id == id) is { } member && Uri.TryCreate(member.Address, UriKind.Absolute, out var address) && address.Host.Length > 0
+            ? $"{by[..at]} on {address.Host}"
+            : by;
+    }
+
+    // DELETE /machines/<model>[/<name>]: forgets one machine, or every machine of a model (Q561).
+    private async Task<Answer> ForgetMachinesAsync(string model, string? name, ApiRequest request)
+    {
+        var store = daemon.Machines;
+        int forgotten;
+        try
+        {
+            forgotten = await store.ForgetAsync(model, name, request.Aborted).ConfigureAwait(false);
+        }
+        catch (Meep2.SDK.Machines.MachineStoreException exception)
+        {
+            throw new DaemonException(409, exception.Message);
+        }
+        daemon.Log($"[machines] forgot {(name is null ? $"every {model}" : $"{model} {name}")} ({forgotten}), by {request.Access.Who}");
+        return Answer.Json(200, new MachinesForgotten(store.Describe, model, name, forgotten), DaemonJson.Default.MachinesForgotten);
     }
 
     // GET /pipelines/<name>/state: what its state folder holds, written first if it's running. ?entries=true lists entries.

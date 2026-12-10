@@ -94,6 +94,35 @@ public class RaftSimulationTests
         await Assert.That(run.ReadsChecked).IsGreaterThan(3);
         await Assert.That(run.Elections).IsGreaterThan(1);
     }
+    [Test]
+    public async Task Machines_move_by_compare_and_set_through_every_kind_of_trouble()
+    {
+        // change-check.md, Q539: movers read where a member has each machine, perhaps behind, and propose moves that
+        // take only if the machine is still there; every member must agree on each result, and no two moves may be
+        // committed from the same version.
+        var committed = 0;
+        var conflicts = 0;
+        var failures = new List<string>();
+        for (var seed = First; seed < First + Seeds(60); seed++)
+        {
+            try
+            {
+                var run = new RaftSimulation(seed, new SimulationOptions { Clients = 1, Movers = 4 }).Run();
+                committed += run.Moves.Committed;
+                conflicts += run.Moves.Conflicts;
+            }
+            catch (SimulationFailure failure)
+            {
+                failures.Add(failure.Message);
+                if (failures.Count >= 5)
+                    break;
+            }
+        }
+        await Assert.That(failures).IsEmpty().Because(string.Join("\n\n", failures));
+        await Assert.That(committed).IsGreaterThan(600);
+        await Assert.That(conflicts).IsGreaterThan(10);
+        Console.WriteLine($"{committed} moves committed, {conflicts} found stale and worked out again");
+    }
 }
 
 /// <summary>Shows the simulation can fail: hosts and nodes broken on purpose must be caught within a few hundred seeds.</summary>
@@ -123,4 +152,5 @@ public class RaftSimulationCatchesTests
         await Assert.That(failure).IsNotNull();
         Console.WriteLine(failure);
     }
+
 }

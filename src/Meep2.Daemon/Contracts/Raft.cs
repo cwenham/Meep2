@@ -44,6 +44,12 @@ public sealed record RaftStatus(string Daemon, bool InGroup)
     /// <summary>The average time a save took, sync included, in milliseconds.</summary>
     public double? SaveMs { get; init; }
 
+    /// <summary>How many moves of state machines this daemon asked the leader to make since it started (change-check.md, Q558).</summary>
+    public long MovesAsked { get; init; }
+
+    /// <summary>How many moves this daemon made for other members that asked it, as their leader, since it started.</summary>
+    public long MovesForOthers { get; init; }
+
     /// <summary>Why Raft isn't running here, such as a damaged log.</summary>
     public string? Problem { get; init; }
 }

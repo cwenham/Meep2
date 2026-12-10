@@ -1,6 +1,6 @@
 # Pipeline state: one store, saved and shared
 
-Written 4 December 2026, on the branch `pipeline-state` from `main` at b65c57b. Questions are numbered from Q409. Nothing is built yet: this is the research and a plan to answer. Please answer inline. Revised on 5 December 2026 with a new order of work, and notes on Raft and on `Change` and `Check`.
+Written 4 December 2026, on the branch `pipeline-state` from `main` at b65c57b. Questions are numbered from Q409. Nothing is built yet: this is the research and a plan to answer. Please answer inline. Revised on 5 December 2026 with a new order of work, and notes on Raft and on `Change` and `Check`. Revised on 9 December 2026 with substates and entry and exit actions for `Change` and `Check`, and questions Q534–Q546.
 
 ## The problem
 
@@ -173,6 +173,8 @@ Raft is two things: an election, so every daemon agrees which one leads, and a l
 
 ## Change and Check
 
+Built on 9 December 2026 to the answers below: see [change-check.md](change-check.md), which has the questions that came up while building it, from Q547.
+
 From your notes:
 
 - Scriptable finite state machines.
@@ -186,7 +188,199 @@ And from your answer on 5 December: `Check` (and its first inflection) queries t
 
 What I take from it, to check when it gets its own design: the *model* is the definition (`Microwave`, with its states and the moves allowed between them), and the *name* is one machine of that model (the kitchen's microwave, or an order's ID), so a pipeline can track thousands of machines of one model. Each machine's current state is an entry in the store (a `StateMap` from name to state, for each model). A `Check` in *another pipeline* means machines are shared beyond the pipeline that changes them, so they belong to a scope wider than one module's state, as the Bayes trees do (Q425); Raft would make that scope span daemons too.
 
-With Raft, every daemon agrees on every machine's state. The leader runs the script and puts the *result* in the log ("order 1234: Paid → Shipped"), not the message, so followers apply it without running the script. Scripts then don't have to give the same answer twice: Lua's clock and random numbers are fine.
+With Raft, every daemon agrees on every machine's state. The *result* goes in the log ("order 1234: Paid → Shipped"), not the message, so followers apply it without running the script. Scripts then don't have to give the same answer twice: Lua's clock and random numbers are fine. Which daemon runs the script changed with substates and actions: see Q539.
+
+### Substates, entry and exit
+
+From your notes of 9 December 2026:
+
+- A state can hold states of its own: substates.
+- `Change` emits a `State` message, or an error for a transition that isn't allowed. A substate's value is the chain of state names from the root, joined by colons. A radio and CD player says `radio:station2` or `cd:track2` after a "next" message.
+- A state can have any number of `entry` and `exit` actions. Each is a message, emitted apart from the `State` message, which is always emitted. For example, the message that tells the tuner to change station, or the CD player to go to the next track. Authors would usually handle them with `Tap`.
+- `Check` takes the model and the name, and emits the same type of message as `Change`, with the same value for the current state.
+
+A sketch, only to have something to point at. The syntax isn't settled, and a script could pick the next state where this uses `on`:
+
+```
+Machine RadioCD
+    start radio
+    radio
+        start station1
+        remember                          // coming back to radio returns to the last station (Q534)
+        on "mode" -> cd                   // from radio or any station in it (Q535)
+        station1
+            entry Tune frequency=88.1     // an Action message, emitted on entering (Q546)
+            on "next" -> station2
+        station2
+            entry Tune frequency=94.3
+            on "next" -> station1
+    cd
+        start track1
+        on "mode" -> radio
+        track1
+            entry Skip track=1
+            on "next" -> track2
+        track2
+            entry Skip track=2
+            on "next" -> track1
+
+Listen "meep:///Buttons"
+    Change "RadioCD" name=msg.Device as Radio
+        Where msg is State
+            WriteLine "{msg.Name} is now {msg.Value}"
+
+Tap Radio
+    Where msg is Action and msg.Name == "Tune"
+        Send "serial:///dev/ttyUSB0" text="tune {msg.frequency}"
+```
+
+"next" in `radio:station2` emits an `Action` named `Tune` and then `State` `radio:station1`. "mode" from there exits `station1` and `radio`, enters `cd` and `track1`, emits `Skip`, then `State` `cd:track1`. "mode" again returns to `radio:station1`, because `radio` remembers.
+
+### What substates and actions bring with them
+
+They're well-trodden: they're Harel's statecharts, as in UML and W3C's SCXML. Those settle most of the questions below, and I've followed them where they fit. What changes for Meep:
+
+- **A machine holds more than one name.** With `remember`, a machine keeps the last substate of each state that remembers, as well as where it is. That's a small map in the store's entry, and in the log entry for each transition.
+- **Entering a state that has substates** needs a rule for which one (Q534).
+- **A message can be handled at more than one level.** "mode" belongs to `radio`, "next" to each station. The innermost state that handles it wins (Q535). Its scripts run in turn, so a deep machine runs more script for a message than a flat one.
+- **A message nothing handles** isn't an invalid transition: `State` comes out unchanged (Q536). An invalid transition is a script picking a state the model doesn't allow.
+- **One transition can exit and enter several states,** each with its actions, in an order the author can rely on (Q537, Q538).
+- **`Change` now emits several messages for one,** and they have to come out together or not at all. If an action can't be made, nothing is emitted and the state doesn't move (Q538).
+- **Actions are side effects, and Raft repeats things.** Followers apply transitions without emitting anything, or the tuner would be told once per daemon. Which daemon emits, and what happens when it dies between saving a transition and emitting its actions, is Q539. This is the biggest change from the 5 December note: the daemon that got the message, not the leader, should run the script.
+- **Editing the model** can leave a machine in a state that no longer exists (Q540). Daemons in a Raft group must agree on which model they run.
+- **`Check` emits `State` and never actions,** so a `Tap` under `Check` sees no tuning. A machine no message has reached yet needs an answer (Q541). `Check` reads the daemon's own copy, which can lag the leader by a commit; a `consistency=leader` option can come with ReadIndex, which Raft has now.
+- **Matching a state by its prefix** needs a helper: `radio` should match `radio:station2` but not `radiohead` (Q542).
+- **Left out:** parallel regions, where a statechart is in two states at once (Q543); states named by data, such as 100 presets (Q544); and actions that feed back into the machine (Q545).
+
+### Questions on substates and actions
+
+Numbered from Q534. Please answer inline.
+
+**Q534.** Entering a state that has substates: which substate?
+
+- **Its `start` substate, always.** Simple, but switching back to the radio forgets the station.
+- **Its `start` substate, unless the state says `remember`,** in which case the one it was last in (shallow history). One level only: `remember` on each state that wants it.
+- **Remember all the way down** (deep history) as well, with `remember=all`.
+
+The second. The radio example wants it, and it's one name per state that remembers. Deep history can come when a model wants it. A move can always name a substate outright (`-> radio:station2`).
+
+**Answer:** Second option.
+
+**Q535.** A message that more than one level could handle: which one does?
+
+- **The innermost first.** The current leaf's script or moves are tried; if they pick nothing, its parent's are, and so on to the root.
+- **The leaf only.** Every station would have to repeat "mode".
+- **The outermost first,** so a parent can override its children.
+
+The first, as in UML and SCXML. Parents hold what's common, like "mode" and "power", and a substate can still handle a message differently from its parent.
+
+**Answer:** The first.
+
+**Q536.** A message that no state picks a move for?
+
+- **`State` comes out unchanged,** with `Changed` false, and no actions.
+- **An `InvalidTransition` error.**
+- **Nothing comes out.**
+
+The first. You said `State` is always emitted, and a button pressed at a moment it means nothing ("next" while off) isn't a fault. `InvalidTransition` is kept for a script that picks a state the model doesn't allow, or one that doesn't exist. A model that wants an error for an unhandled message can say so on its root.
+
+**Answer:** The first.
+
+**Q537.** Which states a move exits and enters, and what a move to itself does.
+
+- **Exit up to the nearest state the two have in common, then enter down to the target,** without exiting or entering that common state. `radio:station1` → `radio:station2` exits and enters only the stations; → `cd:track1` exits `station1` and `radio`, then enters `cd` and `track1`. A move from a state to itself exits and enters it, so its actions run again.
+- **The same, but a move to itself does nothing.**
+- **Always exit and enter from the root.** Simple, but every move retunes everything.
+
+The first, as UML's local transitions do. A move to itself running its actions is how "play this track again" works; a script that wants nothing to happen picks no move.
+
+**Answer:** The first.
+
+**Q538.** The order of what comes out, and when.
+
+- **Exits innermost first, then entries outermost first, then `State` last, all after the transition is saved.** If any action can't be made, nothing comes out, the state doesn't move, and an error says why.
+- **`State` first, then the actions.**
+- **Each message as soon as it's made.**
+
+The first. `State` last means "it's done": whatever acts on the actions has had them first. Saving first means no one acts on a transition that's lost in a crash.
+
+**Answer:** The first.
+
+**Q539.** With Raft, which daemon runs the script, which emits, and what if it dies between the two?
+
+- **The daemon that got the message.** It runs the script against its copy of the machine and asks the leader to commit "from `radio:station2` to `radio:station1`, under this model". The leader commits it only if the machine is still in `radio:station2`; otherwise the daemon runs the script again on the new state. Once committed, that daemon emits the actions and `State`. Others apply the move and emit nothing. If it dies after the commit and before emitting, the actions are lost: at most once.
+- **The same, but at least once:** a new leader emits actions whose daemon didn't confirm them. The tuner may be told twice.
+- **The leader runs the script,** as the 5 December note said, and sends the results back to the daemon that asked.
+
+The first. The script runs where the message is, the leader needs no Lua and no model, and Raft's log stays small, as Kafka's KRaft keeps its own. Every action carries the transition's ID, so an outlet that must not repeat can drop a second copy if at-least-once is added later. Many messages for one machine at once can make a daemon try again; that's fine for buttons and orders, and a hot machine is better kept on one daemon.
+
+**Answer:** The first.
+
+**Q540.** The model is edited while a machine is in a state the new model doesn't have.
+
+- **Move it to the nearest state that still exists, entering its `start` substate, and say so** with a `ModelChanged` notice and a `State`. No exit actions run, since the old states are gone.
+- **Refuse to load the new model** while any machine is in a removed state.
+- **Leave it there** until a message moves it.
+
+The first. It keeps a live edit live, and the notice says which machines moved. Remembered substates that no longer exist are forgotten. Daemons in a Raft group check that they run the same model, by its hash, and a commit under another model is refused.
+
+**Answer:** The first.
+
+**Q541.** `Check` on a machine no message has reached.
+
+- **The `start` state, with `Changed` never set.** It's where the machine would be.
+- **An `UnknownMachine` error.**
+- **Nothing.**
+
+The first. Machines of a model exist from the moment they're named, as rows of a table do with a default. A pipeline that needs to know can test whether `Changed` is set.
+
+**Answer:** The first.
+
+**Q542.** Reading a state's value.
+
+- **`msg.Value` is the whole chain, `msg.Path` its names as a list, and `msg.In("radio")` tests by whole names,** so it's true for `radio:station2` and false for `radiohead`. State names can't contain colons.
+- **The string alone.**
+
+The first. A string compared by prefix would be wrong in the way that's hardest to notice.
+
+**Answer:** The first.
+
+**Q543.** Parallel regions, where a statechart is in two states at once (playing the radio while an alarm is set)?
+
+- **Not now.** Two machines with the same name and different models do the same job, and each keeps a single chain.
+- **Now.** `State` would carry several chains.
+
+Not now. One chain per machine is what your colon form needs.
+
+**Answer:** Not now and probably not ever. Those scenarios would be handled by separate machines.
+
+**Q544.** States named by data, such as 100 radio presets?
+
+- **Not now: every state is declared.** A parent's script can still pick `station{n}`, as long as `station{n}` is declared.
+- **A declared pattern of substates,** such as `station{1..100}`, sharing one set of actions that read the number.
+- **Extended state:** values kept with the machine (a station number, a volume), as UML allows.
+
+Not now. The second is the likely next step, and needs only a rule for naming. Extended state would bring back what Q424 took out, a script keeping state of its own.
+
+**Answer:** Not now.
+
+**Q545.** Can an action move the machine again, as a statechart's completion transitions do?
+
+- **No. Actions only go out.** A pipeline that wants to feed one back writes that into the Meeplang, where it can be seen.
+- **Yes,** with a limit on how many moves one message can make.
+
+No. One message, at most one move, which keeps each commit simple and a loop impossible.
+
+**Answer:** No.
+
+**Q546.** What an action is.
+
+- **An `Action` message,** with its `Name`, the state it came from, whether it was entry or exit, the transition's ID, and fields written as a module's parameters are (`entry Tune frequency=94.3`), with holes for the message (`{msg.Station}`). Its parent is the message that caused the move.
+- **Any message type the model names,** made as `Render` or a script would make it.
+
+The first. One type that `Where` and `Tap` can sort by name, which a model can write without code. A script can still make a richer message from it below the `Tap`.
+
+**Answer:** The first, the rest of the pipeline would change the type.
 
 ## Questions
 
