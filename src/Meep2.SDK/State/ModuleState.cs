@@ -36,6 +36,35 @@ public class ModuleState
     /// </summary>
     public virtual DateTime? QuietUntil => null;
 
+    /// <summary>
+    /// Whether its pipeline merges its state with the same pipeline on other daemons (<c>merge = on</c>, merging.md):
+    /// its <see cref="Counters{TKey}"/> and <see cref="Latest{TKey, TValue}"/> then merge with theirs, and
+    /// <see cref="Owners"/> says which daemon acts on each key.
+    /// </summary>
+    public virtual bool Merges => false;
+
+    /// <summary>This daemon's ID, which its writes to merging containers are made under: "here" when nothing merges.</summary>
+    public virtual string Replica => "here";
+
+    /// <summary>Which daemon acts on each key (merging.md, Q592): this one, for every key, unless the pipeline merges.</summary>
+    public virtual StateOwners Owners => _alone ??= StateOwners.Alone(Replica);
+
+    private StateOwners? _alone;
+
+    /// <summary>The hybrid clock that stamps writes to its latest values (Q589).</summary>
+    public virtual HybridClock Clock => _clock ??= new HybridClock(Time);
+
+    private HybridClock? _clock;
+
+    /// <summary>How long a removal from a latest value is kept as a tombstone (<c>merge-tombstones</c>, Q596).</summary>
+    public virtual TimeSpan TombstonesKept => TimeSpan.FromDays(7);
+
+    /// <summary>
+    /// State that the pipeline's modules share, kept with the pipeline's own, such as a merged pipeline's Bayes trees
+    /// (merging.md, Q597); null when the pipeline's state isn't saved.
+    /// </summary>
+    public virtual ModuleState? Pipeline => null;
+
     /// <summary>The most its state may take to write, from <c>state-memory</c> under <c>defaults</c> (Q503).</summary>
     public virtual long Limit => long.MaxValue;
 
@@ -84,6 +113,24 @@ public class ModuleState
     /// <exception cref="NotSupportedException">The value is of a type state can't keep.</exception>
     public StateValue<T> Value<T>(string name, StateOptions? options = null) =>
         Open(name, options ?? StateOptions.Default, o => new StateValue<T>(this, name, o));
+
+    /// <summary>
+    /// The counters called <paramref name="name"/>, a counter for each key, which merge with other daemons' when the
+    /// pipeline merges (merging.md, Q588).
+    /// </summary>
+    /// <exception cref="NotSupportedException">The key is of a type state can't keep.</exception>
+    public StateCounters<TKey> Counters<TKey>(string name, StateOptions? options = null)
+        where TKey : notnull =>
+        Open(name, options ?? StateOptions.Default, o => new StateCounters<TKey>(this, name, o));
+
+    /// <summary>
+    /// The latest values called <paramref name="name"/>, a value for each key where the latest write wins, which merge
+    /// with other daemons' when the pipeline merges (merging.md, Q588).
+    /// </summary>
+    /// <exception cref="NotSupportedException">The key or value is of a type state can't keep.</exception>
+    public StateLatest<TKey, TValue> Latest<TKey, TValue>(string name, StateOptions? options = null)
+        where TKey : notnull =>
+        Open(name, options ?? StateOptions.Default, o => new StateLatest<TKey, TValue>(this, name, o));
 
     /// <summary>Removes every entry of every container, as when its state is cleared.</summary>
     public void Clear()

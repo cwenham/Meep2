@@ -30,6 +30,10 @@ public sealed class Learn(LearnParameters parameters) : AInflection<Message>, IA
     private BayesTree.TreeHold? _tree;
 
     /// <inheritdoc/>
+    protected override ValueTask StartAsync(ModuleContext context, CancellationToken cancellationToken) =>
+        Trees.OpenAtStart(ref _tree, parameters.Tree, parameters.File, context);
+
+    /// <inheritdoc/>
     protected override async ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
     {
         // Errors aren't text to learn from, so they carry on to whatever handles them.

@@ -222,3 +222,17 @@ public sealed class LibraryBookAttribute(string name) : Attribute
 /// <param name="Name">The book's name as the library spells it, which a pipeline can write in any case.</param>
 /// <param name="Items">The book's items, never empty.</param>
 public sealed record Book(string Name, IReadOnlyList<string> Items);
+
+/// <summary>
+/// Says whether a verb's state can merge with the same verb's on other daemons, in a pipeline that says
+/// <c>merge = on</c> (merging.md, Q598). A verb that says <c>[StateMerges(false)]</c>, such as <c>Batch</c> or
+/// <c>Interval</c>, is refused in a merged pipeline unless it's given <c>@state=local</c> or <c>@state=none</c>.
+/// Verbs that don't say are taken to merge what can, and keep the rest on each daemon.
+/// </summary>
+/// <param name="merges">Whether its state merges.</param>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class StateMergesAttribute(bool merges) : Attribute
+{
+    /// <summary>Whether its state merges.</summary>
+    public bool Merges { get; } = merges;
+}

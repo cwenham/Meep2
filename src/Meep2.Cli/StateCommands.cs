@@ -118,6 +118,8 @@ internal static class StateCommands
         text.AppendLine();
         if (detail.Standby is { } standby)
             text.AppendLine(RaftCommands.DescribeStandby(standby).TrimStart());
+        if (detail.Merging is { } merging)
+            text.AppendLine(RaftCommands.DescribeMerging(merging).TrimStart());
         foreach (var notice in detail.Notices)
             text.AppendLine(CultureInfo.InvariantCulture, $"  {notice}");
         if (detail.Containers.Count == 0)
@@ -125,7 +127,22 @@ internal static class StateCommands
         foreach (var c in detail.Containers)
         {
             var module = $"{c.Verb}{(c.Inflection is null ? "" : "." + c.Inflection)} #{c.Module}";
-            text.AppendLine(CultureInfo.InvariantCulture, $"  {module,-24} {c.Name,-12} {c.Count,8:N0} {(c.Count == 1 ? "entry" : "entries"),-7} {Size(c.Bytes),10}  v{c.Version}  changed {c.Changed:yyyy-MM-dd HH:mm:ss}Z");
+            text.Append(CultureInfo.InvariantCulture, $"  {module,-24} {c.Name,-12} {c.Count,8:N0} {(c.Count == 1 ? "entry" : "entries"),-7} {Size(c.Bytes),10}  v{c.Version}  changed {c.Changed:yyyy-MM-dd HH:mm:ss}Z");
+            if (c.Kind is "counters" or "latest")
+            {
+                text.Append(CultureInfo.InvariantCulture, $"  {c.Kind}");
+                if (c.Writers is { } writers)
+                    text.Append(CultureInfo.InvariantCulture, $", {writers} {(writers == 1 ? "daemon" : "daemons")} wrote");
+                if (c.Tombstones is > 0)
+                    text.Append(CultureInfo.InvariantCulture, $", {c.Tombstones:N0} removed");
+                if (c.OwnedHere is { } owned)
+                    text.Append(CultureInfo.InvariantCulture, $", {owned:N0} owned here");
+            }
+            else if (c.Kind is not null && detail.Merging is not null)
+            {
+                text.Append(CultureInfo.InvariantCulture, $"  {c.Kind}, kept here");
+            }
+            text.AppendLine();
         }
         return text.ToString().TrimEnd();
     }

@@ -71,6 +71,9 @@ internal sealed record SimulationOptions
 
     /// <summary>Followers that take frames from any term, with no fence, for counting what the fence refuses.</summary>
     public bool UnsafeNoFence { get; init; }
+
+    /// <summary>Runs a merged pipeline on every member, each merging the others' state (merging.md).</summary>
+    public bool Merge { get; init; }
 }
 
 /// <summary>A safety property broken, with the seed that breaks it.</summary>
@@ -141,6 +144,9 @@ internal sealed class RaftSimulation
     /// <summary>The standby pipeline, when <see cref="SimulationOptions.Standby"/>.</summary>
     internal SimStandby? Standby { get; private set; }
 
+    /// <summary>The merged pipeline, when <see cref="SimulationOptions.Merge"/>.</summary>
+    internal SimMerge? Merge { get; private set; }
+
     /// <summary>Runs, throwing <see cref="SimulationFailure"/> naming the seed if a property breaks.</summary>
     public RaftSimulation Run()
     {
@@ -152,6 +158,8 @@ internal sealed class RaftSimulation
                 CheckLiveness();
             if (Standby is not null && _options.CheckLiveness)
                 Standby.CheckConverged();
+            if (Merge is not null && _options.CheckLiveness)
+                Merge.CheckConverged();
             return this;
         }
         catch (SimulationFailure failure)
@@ -200,6 +208,11 @@ internal sealed class RaftSimulation
         {
             Standby = new SimStandby(this);
             At(_random.Next(100), Standby.Tick);
+        }
+        if (_options.Merge)
+        {
+            Merge = new SimMerge(this);
+            At(_random.Next(100), Merge.Tick);
         }
         if (_options.Crashes || _options.Partitions || _options.MembershipChanges)
             At(_random.Next(_options.TroubleEveryMs), Trouble);

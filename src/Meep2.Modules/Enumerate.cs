@@ -28,6 +28,7 @@ namespace Meep2.Modules;
 /// </para>
 /// </remarks>
 [Verb("Enumerate")]
+[StateMerges(false)]
 [Emits(typeof(BookItem))]
 public sealed class Enumerate(EnumerateParameters parameters)
     : AInflection<Message>, IChosenByParameters<EnumerateParameters>, IEmitsAtOnce<EnumerateParameters>

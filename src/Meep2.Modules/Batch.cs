@@ -27,6 +27,7 @@ namespace Meep2.Modules;
 /// </para>
 /// </remarks>
 [Verb("Batch")]
+[StateMerges(false)]
 [Emits(typeof(Batched))]
 public sealed class Batch(BatchParameters parameters) : AInflection<Message>, IChosenByParameters<BatchParameters>
 {

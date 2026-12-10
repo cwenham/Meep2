@@ -15,6 +15,9 @@ public sealed record StateDetail(string Pipeline, string Folder, bool Running, I
 
     /// <summary>For a standby pipeline: whether it runs here or follows another member, and how far along (standby.md, Q582).</summary>
     public StandbyStatus? Standby { get; init; }
+
+    /// <summary>For a merged pipeline running here: whom it merges with (merging.md, Q601).</summary>
+    public MergeStatus? Merging { get; init; }
 }
 
 /// <summary>One container of a module's state.</summary>
@@ -30,6 +33,21 @@ public sealed record StateContainerDetail(int Module, string Verb, string? Infle
 {
     /// <summary>What decides whether its entries still fit the module's parameters, if it says.</summary>
     public string? Shape { get; init; }
+
+    /// <summary>
+    /// What kind of container it is, while the pipeline runs here: <c>map</c> or <c>value</c>, which stay on this
+    /// daemon, or <c>counters</c> or <c>latest</c>, which merge (merging.md, Q601).
+    /// </summary>
+    public string? Kind { get; init; }
+
+    /// <summary>For one that merges: how many daemons have written to it.</summary>
+    public int? Writers { get; init; }
+
+    /// <summary>For latest values: how many removals it holds as tombstones (Q596).</summary>
+    public int? Tombstones { get; init; }
+
+    /// <summary>For one that merges, in a merged pipeline: how many of its keys this daemon owns (Q592).</summary>
+    public int? OwnedHere { get; init; }
 
     /// <summary>Its entries, when asked for (<c>--json</c>).</summary>
     public IReadOnlyList<StateEntryDetail>? Entries { get; init; }

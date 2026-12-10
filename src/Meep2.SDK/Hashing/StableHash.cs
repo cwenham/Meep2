@@ -99,6 +99,23 @@ public static class StableHash
         return (int)bucket;
     }
 
+    /// <summary>
+    /// A member's score for a key, for rendezvous (highest random weight) hashing (Thaler and Ravishankar, 1998): the
+    /// member with the highest score owns the key (merging.md, Q592). <paramref name="key"/> is the key's hash, as
+    /// <see cref="OfKey"/> gives it, and <paramref name="member"/> the member's, as <see cref="Of(string)"/> gives it of
+    /// its ID. Taking a member away moves only the keys it owned, each to the member that scored next.
+    /// </summary>
+    public static ulong Rendezvous(ulong key, ulong member) => Mix(key ^ Mix(member));
+
+    // SplitMix64's finaliser (Steele, Lea and Flood, 2014): every bit of the input changes about half of the output's.
+    private static ulong Mix(ulong z)
+    {
+        z = unchecked(z + 0x9E3779B97F4A7C15UL);
+        z = unchecked((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL);
+        z = unchecked((z ^ (z >> 27)) * 0x94D049BB133111EBUL);
+        return z ^ (z >> 31);
+    }
+
     // Equal numbers can differ in trailing zeros, which their text would keep.
     private static string Trimmed(BigDecimal number)
     {

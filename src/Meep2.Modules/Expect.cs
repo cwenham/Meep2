@@ -32,15 +32,19 @@ public sealed class Expect(ExpectParameters parameters) : AInflection<Message>, 
     // The key of every message when there's no by=.
     private const string OneKey = "";
 
+    // How soon a daemon that doesn't own a key looks again at one that's due, in a merged pipeline.
+    private static readonly TimeSpan LookAgain = TimeSpan.FromSeconds(1);
+
     private readonly Dictionary<string, Watch> _keys = new(StringComparer.Ordinal);
     private readonly DueQueue<Ticket> _due = new();
+    private readonly List<Late> _announcing = [];
     private ExpectParameters _parameters = parameters;
 
     // The context, once Expect has been started or given a message, for re-timing its keys when its parameters change.
     private ModuleContext? _context;
 
     // The keys as saved with the pipeline's state, and whether the ones saved before a restart wait to be taken back.
-    private StateMap<string, ExpectedKey>? _saved;
+    private IStateMap<string, ExpectedKey>? _saved;
     private bool _restoring;
 
     // Keys whose saved form is out of date, written into _saved once a flush rather than at every message.
@@ -58,15 +62,68 @@ public sealed class Expect(ExpectParameters parameters) : AInflection<Message>, 
         return ValueTask.CompletedTask;
     }
 
-    // The keys as saved, opened with a shape that changes when a new by=, after= or form would start afresh.
-    private StateMap<string, ExpectedKey> Saved(ModuleContext context)
+    // The keys as saved, opened with a shape that changes when a new by=, after= or form would start afresh. In a
+    // merged pipeline, they're latest values, ranked by the last thing that happened to each key, so they merge with
+    // other daemons' (merging.md, Q595): when it was seen, or reported missing. A key only expected so far ranks lowest,
+    // so a daemon that starts later, expecting it afresh, doesn't undo another's report and have it reported again.
+    private IStateMap<string, ExpectedKey> Saved(ModuleContext context)
     {
         if (_saved is null)
         {
-            _saved = context.State.Map<string, ExpectedKey>("keys", new StateOptions { Shape = _parameters.Shape });
+            if (context.State.Merges)
+            {
+                var latest = context.State.Latest<string, ExpectedKey>("keys", new StateOptions { Shape = _parameters.Shape + "; merged" });
+                latest.Rank = static key => Math.Max(key.Seen?.Ticks ?? 0, key.ReportedAt?.Ticks ?? 0);
+                latest.Merged = key => MergedIn(key, context);
+                _saved = latest;
+            }
+            else
+            {
+                _saved = context.State.Map<string, ExpectedKey>("keys", new StateOptions { Shape = _parameters.Shape });
+            }
             context.State.Writing = () => WriteUnsaved(context);
         }
         return _saved;
+    }
+
+    // Another daemon's record of a key won (merging.md, Q595): take it, and time the key from it. A key that's back
+    // after this daemon reported it missing is said to be late here, where its Missing went.
+    private void MergedIn(string key, ModuleContext context)
+    {
+        _keys.TryGetValue(key, out var watch);
+        if (_saved is null || !_saved.TryGetValue(key, out var record))
+        {
+            if (watch is null)
+                return;
+            var came = watch.Times > 0 && _parameters.Every is null && context.State.Owners.Owns(key) ? LateFor(watch) : null;
+            ForgetHere(watch);
+            if (watch.Listed && _parameters.Every is not null)
+                ExpectFromTheStart(context); // a listed key is never forgotten
+            if (came is not null)
+                Announce(came, context); // the follow-up came, elsewhere; last, so no later FlushAfter replaces its flush
+            return;
+        }
+        if (watch?.Unsaved == true)
+            return; // changed here since: the next flush writes it, and the later of the two wins
+        var late = watch is { Times: > 0 } && record.Times == 0 && context.State.Owners.Owns(key) ? LateFor(watch) : null;
+        if (watch is null)
+        {
+            watch = new Watch(key);
+            _keys[key] = watch;
+        }
+        var listed = _parameters.ListedKeys().Contains(key, StringComparer.Ordinal);
+        watch.Last = null;
+        watch.Saved = record.Last;
+        watch.SeenUtc = record.Seen;
+        watch.SeenAt = record.Seen is { } seen ? DueQueue<Ticket>.At(context, seen) : null;
+        watch.Since = DueQueue<Ticket>.At(context, record.Since);
+        watch.Listed = record.Listed && listed;
+        watch.Times = record.Times;
+        watch.ReportedAt = record.ReportedAt is { } reported ? DueQueue<Ticket>.At(context, reported) : 0;
+        watch.MissingSince = record.MissingSince;
+        Schedule(watch, context);
+        if (late is not null)
+            Announce(late with { LastSeen = record.Seen }, context);
     }
 
     // Takes back the keys saved before a restart, once the clock can be believed, timing each from when it was last seen.
@@ -189,16 +246,28 @@ public sealed class Expect(ExpectParameters parameters) : AInflection<Message>, 
         else if (watch is not null)
         {
             // The follow-up came.
-            if (watch.Times > 0)
+            if (watch.Times > 0 && context.State.Owners.Owns(key))
                 context.Emit(LateFor(watch));
             Forget(watch);
         }
         return ValueTask.CompletedTask;
     }
 
+    // A Late found while merging another daemon's keys, which happens on the module's turn but not while it handles a
+    // message, so it's emitted at a flush asked for at once.
+    private void Announce(Late late, ModuleContext context)
+    {
+        _announcing.Add(late);
+        context.FlushAfter(TimeSpan.Zero);
+    }
+
     /// <inheritdoc/>
     protected override ValueTask FlushAsync(ModuleContext context, CancellationToken cancellationToken)
     {
+        foreach (var late in _announcing)
+            context.Emit(late);
+        _announcing.Clear();
+
         // A pipeline that's finishing had no chance to see what didn't come (Q385).
         if (context.Finishing)
             return ValueTask.CompletedTask;
@@ -214,6 +283,13 @@ public sealed class Expect(ExpectParameters parameters) : AInflection<Message>, 
                 // Just after a standby takeover (standby-grace, Q576): looked at again when the grace ends, and reported
                 // as due when it was, unless it's seen first.
                 watch.Ticket = new Ticket(watch, DueQueue<Ticket>.At(context, quiet));
+                _due.Add(watch.Ticket, context);
+            }
+            else if (watch.NextMissing <= ticket.Due && !context.State.Owners.Owns(watch.Key))
+            {
+                // Another daemon owns it, and reports it (merging.md, Q595): looked at again shortly, in case that
+                // daemon can't be reached by then, when this one stands in (Q593).
+                watch.Ticket = new Ticket(watch, DueQueue<Ticket>.After(context, DueQueue<Ticket>.Now(context), LookAgain));
                 _due.Add(watch.Ticket, context);
             }
             else if (watch.NextMissing <= ticket.Due)
@@ -311,7 +387,7 @@ public sealed class Expect(ExpectParameters parameters) : AInflection<Message>, 
             watch = new Watch(key);
             _keys[key] = watch;
         }
-        else if (watch.Times > 0)
+        else if (watch.Times > 0 && context.State.Owners.Owns(key))
         {
             context.Emit(LateFor(watch));
         }
@@ -406,11 +482,18 @@ public sealed class Expect(ExpectParameters parameters) : AInflection<Message>, 
 
     private void Forget(Watch watch)
     {
-        _keys.Remove(watch.Key);
         _saved?.Remove(watch.Key);
+        ForgetHere(watch);
+    }
+
+    // Forgets a key without saving that it's gone: it's gone from the saved keys already.
+    private void ForgetHere(Watch watch)
+    {
+        _keys.Remove(watch.Key);
         if (watch.Ticket is { } ticket)
             ticket.Gone = true;
         watch.Ticket = null;
+        watch.Unsaved = false;
     }
 
     // What Expect knows about one key.

@@ -57,6 +57,8 @@ public sealed class StateValue<T> : StateContainer
 
     internal override Type ValueType => typeof(T);
 
+    public override string Kind => "value";
+
     /// <summary>Marks a value that changed in place as changed, so the store writes it again.</summary>
     public void Changed()
     {

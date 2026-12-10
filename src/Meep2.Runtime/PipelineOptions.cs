@@ -196,6 +196,20 @@ public sealed record PipelineOptions
     public IStandbyGroup? StandbyGroup { get; init; }
 
     /// <summary>
+    /// Whether the pipeline merges its state with the same pipeline on the other members of the daemon's group
+    /// (<c>merge = on</c> under <c>defaults</c>, merging.md, Q587): every member that loads it runs it, and their
+    /// counters and latest values merge. It needs <see cref="MergeGroup"/> and <see cref="State"/>; without them it runs
+    /// as usual, merging with nothing (Q603).
+    /// </summary>
+    public bool Merge { get; init; }
+
+    /// <summary>How long a removal from a merged pipeline's latest values is kept as a tombstone (<c>merge-tombstones</c>, Q596).</summary>
+    public TimeSpan MergeTombstones { get; init; } = TimeSpan.FromDays(7);
+
+    /// <summary>The daemon's Raft group, which a pipeline that says <c>merge = on</c> merges with. The daemon sets it.</summary>
+    public IMergeGroup? MergeGroup { get; init; }
+
+    /// <summary>
     /// How many keys a module that remembers something for each key may hold, as Expect does, unless the module says
     /// otherwise (<see cref="ModuleContext.KeyLimit"/>). Meeplang's <c>key-limit</c> default (expect.md, Q384).
     /// </summary>

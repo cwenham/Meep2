@@ -230,3 +230,43 @@ public class StandbySimulationTests
         return null;
     }
 }
+
+/// <summary>
+/// Merging over the simulation (merging.md): every member writes counters and latest values and sends the others what
+/// changed, through crashes, partitions, members joining and leaving, and handovers; once it's over, every member has
+/// the same state, nothing counted is lost, and each key has one owner.
+/// </summary>
+public class MergeSimulationTests
+{
+    private static int Seeds(int usual) =>
+        int.TryParse(Environment.GetEnvironmentVariable("RAFT_SEEDS"), out var seeds) && seeds > 0 ? seeds : usual;
+
+    [Test]
+    public async Task Members_converge_through_joins_leaves_crashes_and_partitions()
+    {
+        var failures = new List<string>();
+        long writes = 0, merges = 0, moved = 0;
+        int changes = 0, configurations = 0;
+        var first = int.TryParse(Environment.GetEnvironmentVariable("RAFT_FIRST_SEED"), out var from) ? from : 1;
+        for (var seed = first; seed < first + Seeds(150); seed++)
+        {
+            try
+            {
+                var run = new RaftSimulation(seed, new SimulationOptions { Merge = true, Clients = 1, Witness = seed % 3 == 0, Members = seed % 2 == 0 ? 5 : 3 }).Run();
+                var merge = run.Merge!;
+                (writes, merges, moved, changes, configurations) =
+                    (writes + merge.Writes, merges + merge.Merges, moved + merge.KeysMoved, changes + merge.OwnerChanges, configurations + run.ConfigurationsCommitted);
+            }
+            catch (SimulationFailure failure)
+            {
+                failures.Add(failure.Message);
+                if (failures.Count >= 5)
+                    break;
+            }
+        }
+        await Assert.That(failures).IsEmpty().Because(string.Join("\n\n", failures));
+        Console.WriteLine($"{writes} writes, {merges} deltas merged, {configurations} configurations committed, {changes} changes of voters seen by members, {moved} keys moved in them");
+        await Assert.That(changes).IsGreaterThan(100).Because("members join and leave");
+        await Assert.That(moved).IsGreaterThan(1000);
+    }
+}

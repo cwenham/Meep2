@@ -19,6 +19,10 @@ public sealed class Forget(ForgetParameters parameters) : AInflection<Message>, 
 {
     private BayesTree.TreeHold? _tree;
 
+    /// <inheritdoc/>
+    protected override ValueTask StartAsync(ModuleContext context, CancellationToken cancellationToken) =>
+        Trees.OpenAtStart(ref _tree, parameters.Tree, parameters.File, context);
+
     /// <summary>Lets go of the tree, so it leaves memory once nothing else holds it (M2).</summary>
     public ValueTask DisposeAsync() => _tree?.DisposeAsync() ?? ValueTask.CompletedTask;
 

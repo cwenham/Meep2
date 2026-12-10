@@ -132,7 +132,9 @@ public sealed class HostedPipeline
     private (string State, string? Reason) Now() =>
         _state == PipelineStates.Running && _built?.Pipeline is { IsStandingBy: true } pipeline
             ? (PipelineStates.Standby, pipeline.StandbyNote)
-            : (_state, _reason);
+            : _state == PipelineStates.Running && _built?.Pipeline is { RunsMerged: true } merged && _reason is null
+                ? (_state, merged.MergeNote)
+                : (_state, _reason);
 
     /// <summary>Warnings from loading it.</summary>
     public IReadOnlyList<string> Warnings
