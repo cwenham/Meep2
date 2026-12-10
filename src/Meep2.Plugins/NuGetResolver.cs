@@ -24,25 +24,30 @@ internal sealed class NuGetResolver : IDisposable
 {
     private readonly PluginInstaller _installer;
     private readonly IReadOnlyList<FindPackageByIdResource> _feeds;
+    private readonly IReadOnlyList<string> _sources;
     private readonly SourceCacheContext _cache = new() { NoCache = true, DirectDownload = true };
 
-    private NuGetResolver(PluginInstaller installer, IReadOnlyList<FindPackageByIdResource> feeds)
+    private NuGetResolver(PluginInstaller installer, IReadOnlyList<FindPackageByIdResource> feeds, IReadOnlyList<string> sources)
     {
         _installer = installer;
         _feeds = feeds;
+        _sources = sources;
     }
 
     /// <summary>Connects to each feed the installer's settings name.</summary>
-    /// <exception cref="PluginException">A source isn't a NuGet feed.</exception>
+    /// <exception cref="PluginException">A source isn't a NuGet feed, or the list of feeds can't be read.</exception>
     public static async Task<NuGetResolver> ConnectAsync(PluginInstaller installer, CancellationToken cancellationToken)
     {
+        var sources = installer.Options.NuGetFeeds();
+        if (sources.Count == 0)
+            throw new PluginException($"There are no NuGet feeds to install from: add one with meep feeds add, such as meep feeds add nuget.org.");
         var feeds = new List<FindPackageByIdResource>();
-        foreach (var source in installer.Options.NuGetSources)
+        foreach (var source in sources)
         {
             feeds.Add(await Repository.Factory.GetCoreV3(source).GetResourceAsync<FindPackageByIdResource>(cancellationToken).ConfigureAwait(false)
                 ?? throw new PluginException($"{source} isn't a NuGet feed Meep can read."));
         }
-        return new NuGetResolver(installer, feeds);
+        return new NuGetResolver(installer, feeds, sources);
     }
 
     /// <summary>The package <paramref name="id"/> at exactly <paramref name="version"/>, and every package it needs, by ID.</summary>
@@ -75,7 +80,7 @@ internal sealed class NuGetResolver : IDisposable
     /// <inheritdoc/>
     public void Dispose() => _cache.Dispose();
 
-    private string Sources => string.Join(" or ", _installer.Options.NuGetSources);
+    private string Sources => string.Join(" or ", _sources);
 
     // The first feed with a version that fits, and that version.
     private async Task<FeedMatch?> FindAsync(PackageDependency wanted, CancellationToken cancellationToken)

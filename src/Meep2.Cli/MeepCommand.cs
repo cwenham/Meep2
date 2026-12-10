@@ -81,6 +81,13 @@ public static class MeepCommand
           meep keys trust <name> <file.pub>       as their .pub file has it,
           meep keys trust github:<user>           or as their GitHub account has it
           meep keys list                        Show the keys you trust
+          meep feeds add <https:// address or folder>
+                                                Install #plugin nuget: lines from this NuGet feed too, searched
+                                                before nuget.org
+          meep feeds remove <feed>              Stop using a NuGet feed; nuget.org is one too
+          meep feeds list                       Show the NuGet feeds, in the order they're searched.
+                                                MEEP_NUGET_FEEDS, feeds separated by ;, is used in their place
+                                                while it's set
           meep trust init [--name <name>]        Set up the trust store, ~/.meep/trust, with this machine's own
                                                 authority key, which issues credentials and signs grants
                                                 and recordings
@@ -182,6 +189,10 @@ public static class MeepCommand
             ["keys", "trust", .. var key] when key.Length > 0 => await KeysCommands.TrustAsync(key, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
             ["keys", "trust"] => await WriteAsync(error, KeysCommands.TrustUsage, 2).ConfigureAwait(false),
             ["keys", "list"] => await KeysCommands.ListAsync(context.Options(), output, error).ConfigureAwait(false),
+            ["feeds", "add", var feed] => await FeedsCommands.AddAsync(feed, context.Options(), output, error).ConfigureAwait(false),
+            ["feeds", "remove", var feed] => await FeedsCommands.RemoveAsync(feed, context.Options(), output, error).ConfigureAwait(false),
+            ["feeds", "list"] => await FeedsCommands.ListAsync(context.Options(), output, error).ConfigureAwait(false),
+            ["feeds", ..] => await WriteAsync(error, FeedsCommands.Usage, 2).ConfigureAwait(false),
             ["trust", "init"] => await TrustCommands.InitAsync(null, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
             ["trust", "init", "--name", var name] => await TrustCommands.InitAsync(name, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
             ["trust", "add-authority", .. var rest] when rest.Length > 0 =>

@@ -67,3 +67,11 @@ The plan for a store of module state, saved and shared between daemons, is in `C
   - **Speed.** A nano-sized model on a Pi Zero 2 W is likely to take a second or more a frame (to be measured). So the Zero sends frames over `meep://` to a daemon on a faster machine, which analyses them and sends the results back or acts on them itself: two pipelines, written out in Meeplang (idea 9 in `Chat/ideas.md`). Decided 5 December 2026; it waits for the message codec from `Record` and `Replay`.
   - **Classes of your own.** `train` is in COCO, the dataset most detectors are trained on, so detecting a train works out of the box. Telling an aggregate wagon from a passenger carriage needs fine-tuning on frames from the camera itself, and `Record` can collect them.
   - **Trust.** What it emits is still outside input (`[Untrusted]`): a label is chosen by whatever stands in front of the camera.
+
+## Plugins
+
+From `docs/Design/Chat/nuget-feeds.md`, 10 December 2026.
+
+- **Feeds that need signing in (Q624).** `meep feeds` takes `https://` feeds and folders, without credentials, so GitHub Packages or Azure Artifacts can only be used by syncing them into a folder. Decide where Meep keeps secrets such as feed tokens once, then read them for feeds that need them.
+- **A feed on the `#plugin` line (Q623).** Not built: a machine's feeds are its own. Revisit if pipelines shared between machines need to say where their plugins come from.
+- **Project and item templates for plugins.** A `dotnet new meep-plugin` template (project, sample pipeline, signing and packing set up, tests) and a `meep-verb` item template for each role. Needs `Meep2.SDK` published as a package first, and a `Meep2.Testing` package for `TestRun`; `meep new plugin` could run it and set up signing. Discussed 10 December 2026, left for later.
