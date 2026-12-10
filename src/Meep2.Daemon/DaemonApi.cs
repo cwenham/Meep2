@@ -52,7 +52,7 @@ internal sealed class DaemonApi(MeepDaemon daemon)
             ("DELETE", ["pipelines", var name, "state"]) => await StateAllowedAsync(request, MeepPermissions.StateWrite, name, () => ClearStateAsync(name, request)).ConfigureAwait(false),
             ("POST", ["pipelines", var name, "reload"]) => await AllowedAsync(request, Capabilities.Control, () => ReloadAsync(name, request)).ConfigureAwait(false),
             ("POST", ["pipelines", var name, "edits"]) => await AllowedAsync(request, Capabilities.Control, () => EditAsync(daemon.Find(name), request)).ConfigureAwait(false),
-            ("GET", ["machines"]) => await StateAllowedAsync(request, MeepPermissions.StateRead, MachinesScope, () => Task.FromResult(ListMachines(request))).ConfigureAwait(false),
+            ("GET", ["machines"]) => await StateAllowedAsync(request, MeepPermissions.StateRead, MachinesScope, () => ListMachinesAsync(request)).ConfigureAwait(false),
             ("DELETE", ["machines", var model]) => await StateAllowedAsync(request, MeepPermissions.StateWrite, MachinesScope, () => ForgetMachinesAsync(model, null, request)).ConfigureAwait(false),
             ("DELETE", ["machines", var model, var machine]) => await StateAllowedAsync(request, MeepPermissions.StateWrite, MachinesScope, () => ForgetMachinesAsync(model, machine, request)).ConfigureAwait(false),
             ("GET", ["raft"]) => await AllowedAsync(request, Capabilities.Observe, async () => Answer.Json(200, await daemon.Raft.StatusAsync().ConfigureAwait(false), DaemonJson.Default.RaftStatus)).ConfigureAwait(false),
@@ -152,9 +152,10 @@ internal sealed class DaemonApi(MeepDaemon daemon)
     internal const string MachinesScope = "machines";
 
     // GET /machines: the daemon's machines, where it keeps them now; ?model=<name> lists one model's (Q561).
-    private Answer ListMachines(ApiRequest request)
+    private async Task<Answer> ListMachinesAsync(ApiRequest request)
     {
         var store = daemon.Machines;
+        var members = (await daemon.Raft.StatusAsync().ConfigureAwait(false)).Members;
         var model = request.Query.GetValueOrDefault("model");
         var machines = store.All()
             .Where(m => model is null || m.Key.Model == model)
@@ -162,9 +163,21 @@ internal sealed class DaemonApi(MeepDaemon daemon)
             .ToList();
         var models = store.Models()
             .Where(m => model is null || m.Key == model)
-            .Select(m => new MachineModelDetail(m.Key, m.Value.Hash, m.Value.By))
+            .Select(m => new MachineModelDetail(m.Key, m.Value.Hash, ByHost(m.Value.By, members)))
             .ToList();
         return Answer.Json(200, new MachineList(store.Describe, models, machines), DaemonJson.Default.MachineList);
+    }
+
+    // "flip on 69242ed7-…" becomes "flip on strawberry.local", the host in that member's Raft address, as people know it.
+    private static string ByHost(string by, IReadOnlyList<RaftMemberStatus> members)
+    {
+        var at = by.LastIndexOf(" on ", StringComparison.Ordinal);
+        if (at < 0)
+            return by;
+        var id = by[(at + 4)..];
+        return members.FirstOrDefault(m => m.Id == id) is { } member && Uri.TryCreate(member.Address, UriKind.Absolute, out var address) && address.Host.Length > 0
+            ? $"{by[..at]} on {address.Host}"
+            : by;
     }
 
     // DELETE /machines/<model>[/<name>]: forgets one machine, or every machine of a model (Q561).

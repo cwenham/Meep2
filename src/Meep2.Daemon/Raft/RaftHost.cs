@@ -876,9 +876,6 @@ internal sealed class RaftHost : IAsyncDisposable
     /// <summary>How long a member waits for the leader's answer before it carries on itself.</summary>
     public static readonly TimeSpan AskWithin = TimeSpan.FromSeconds(5);
 
-    /// <summary>How many moves this daemon has made as leader for other members, and asked another to make, since it started.</summary>
-    public (long MovedForOthers, long Asked) AskCounts => (Interlocked.Read(ref _movedForOthers), Interlocked.Read(ref _asked));
-
     private long _movedForOthers;
     private long _asked;
 
@@ -1158,6 +1155,8 @@ internal sealed class RaftHost : IAsyncDisposable
             Members = members,
             Syncs = _disk?.Syncs ?? 0,
             SaveMs = _saves == 0 ? null : Math.Round(_saveTicks * 1000.0 / Stopwatch.Frequency / _saves, 3),
+            MovesAsked = Interlocked.Read(ref _asked),
+            MovesForOthers = Interlocked.Read(ref _movedForOthers),
         };
     }
 

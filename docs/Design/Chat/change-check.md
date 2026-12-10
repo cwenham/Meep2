@@ -6,6 +6,8 @@ Written 9 December 2026, on the branch `claude/change-check-build` from `main` a
 
 **Since your answers to Q562–Q565** (10 December): all four as built, so nothing changed in the code. A leader that doesn't run the model leaves the move to the follower, and won't be sent the model, now or later: a daemon that runs a pipeline the others don't does so on purpose.
 
+**Tested on the Pis** (10 December): see "On the Pis" under "How it's tested". It all held. Two small changes came of it: `meep raft status` now counts the moves a daemon asked the leader to make and made for others, and `meep machines` names the daemon that loaded a model by its host, not its ID.
+
 ## What it does
 
 A pipeline defines machines in `machine` blocks, beside its modules, or in a file it includes. `Change` moves a machine by a message; `Check` says where one is.
@@ -91,6 +93,12 @@ machine Order
 - **The machine block** (`MachineSyntaxTests`): each mistake and what it says.
 - **The simulation** (`RaftSimulationTests`): four movers move two machines through every kind of trouble the simulation makes, crashes, partitions, lost and repeated messages and members changing included, each reading a machine where some member has it, perhaps behind. Every member must give each move the same result, no two moves may be committed from one version, and a move found stale must really be. 60 seeds: about 11,000 moves committed, and 6,000 found stale and worked out again.
 - **Two daemons** (`RaftDaemonTests`): in a group over meep://, each runs a pipeline that flips one machine 40 times, 2 ms apart, at once, and a `Check` on each then says it's back where it started, after 80 moves. The first version found Q558; now the follower hands a couple of its flips to the leader each run, and none fails. Another test asks the leader directly and checks what it worked out and what the follower makes of it, that a model the leader doesn't run is left to the follower, a `Check consistency=leader` on the follower, and `meep machines` listing and forgetting the group's machine on either member.
+- **On the Pis** (10 December): a group of strawberry (Pi 4, on Ethernet, leading), cloudberry (Pi Zero 2 W, a voter) and lingonberry (Pi Zero 2 W, a witness), over Wi-Fi to the Zeros, each running the same pipeline that flips one machine. Four rounds, with no errors in any daemon's log:
+  - **All three at once,** 100 flips each, 5 ms apart: the machine moved 300 times, and a `Check consistency=leader` on each member said `dark after 300`. The followers asked the leader 33 times (cloudberry 19, lingonberry 14). A second run of the same round had made all 300 moves within 3 seconds of starting.
+  - **Leadership handed to cloudberry, and back to strawberry while moves were coming** (`meep raft lead`, 25–84 ms): 1,200 moves in all, the same on every member. Asks and moves made for others balanced, 134 each, both leaders having made some.
+  - **The leader killed (`kill -9`) while cloudberry and lingonberry were flipping:** cloudberry led within a few seconds, and both finished all 300 of their flips with no errors. Both said `dark after 2100`; strawberry, started again, caught up as a follower and said the same.
+  - **`meep machines forget` on the witness** forgot the machine on every member.
+  - Each test daemon took 128 MB (strawberry) to 143–154 MB (the Zeros), as Raft's did there on 8 December. Everything was removed afterwards, and the installed daemons were left alone.
 - **Asking the leader, alone** (`ChangeTests`): a store whose moves are always stale, with a leader that moves at once: `Change` asks after two tries and emits what the leader worked out. And the codec reads back a request and an answer, and `meep machines` lists and forgets with no daemon running.
 
 ## Questions
@@ -293,10 +301,11 @@ The first. A follower's own try costs one commit and usually wins when there's n
 - **`Meep2.Modules` has a `MeepSend` that uses `System.Action`,** so the `Action` message is in `Meep2.Modules.Machines`, and code that uses both writes `using Action = Meep2.Modules.Machines.Action;`.
 
 - **A daemon of an older build closes the `@raft` connection a `MachineFrame` comes on,** as it does any frame kind it doesn't know, and it's opened again at once, losing only frames queued on it. So a group should run one build; until the first release, that's no change.
+- **On the Pis, `meep machines` said a model was "loaded by flip1 on 69242ed7-…",** the daemon's ID, where people know daemons by their machines. It now gives the host in that member's Raft address (`flip1 on strawberry.local`), and the ID when the daemon isn't in the group.
+- **There was no way to see that asking the leader happened,** short of a test reading the counts. `meep raft status` now says how many moves this daemon asked the leader to make, and made for others, since it started (`MovesAsked` and `MovesForOthers` in `--json`).
 - **The leader keeps a small lock for each machine it has moved for others,** for as long as it runs. That's one small object per contended machine, which is fine for devices and orders, but not for millions of machines.
 
 ## Not done
 
 - Batching syncs (Q559): as you answered, left until it's needed.
 - The simulation doesn't ask the leader: its movers are its own small statechart, not pipelines, so it tests the compare-and-set under trouble, and the daemon tests test asking.
-- A test on the Pis: the two-daemon tests run over meep:// in one process, and the simulation covers trouble a real network can't be made to show on demand.

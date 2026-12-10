@@ -153,6 +153,8 @@ internal static class RaftCommands
         text.AppendLine(CultureInfo.InvariantCulture, $"Log: committed {status.Commit}, applied {status.Applied}, last {status.LastIndex}, snapshot {status.SnapshotIndex}. Heartbeat {status.HeartbeatMs} ms, election after {status.ElectionMs} ms.");
         if (status.SaveMs is { } save)
             text.AppendLine(CultureInfo.InvariantCulture, $"Saves: {status.Syncs:N0}, {save:0.###} ms each with the sync.");
+        if (status.MovesAsked + status.MovesForOthers > 0)
+            text.AppendLine(CultureInfo.InvariantCulture, $"State machines: asked the leader to make {status.MovesAsked:N0} moves, made {status.MovesForOthers:N0} for other members.");
         if (status.Problem is { } trouble)
             text.AppendLine(trouble);
         var rows = status.Members.Select(m => new[]

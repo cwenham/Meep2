@@ -154,7 +154,7 @@ meep raft leave [--force]
 - `add` sets the other daemon up as a learner, copies the log to it, and makes it a voter once it has caught up, or a witness with `--witness`. Run it on any member. Each daemon must trust the other's authority, as `meep peer add` sets up.
 - A witness votes and keeps the log, but leads only long enough to hand over to a voter. A small machine, such as a Pi Zero, makes a good one.
 - `lead` hands leadership to another voter in about 50 ms, where an election after a leader fails takes 2 to 4 seconds. Run it on the leader before taking its machine down.
-- `status` shows the term, the leader, how far the log has come, and each member's role, progress, clock offset and round trip. A member that's gone quiet for longer than usual is marked "suspect".
+- `status` shows the term, the leader, how far the log has come, and each member's role, progress, clock offset and round trip, and how many moves of state machines this daemon has asked the leader to make, or made for others. A member that's gone quiet for longer than usual is marked "suspect".
 - `note` writes a note to the log; `notes` reads them back, after checking with the leader that nothing newer has been committed.
 - `leave` asks the group to remove this daemon. `--force` forgets the group without asking, for a daemon whose group is gone or whose log is damaged.
 - The daemon's setting `raft-join = "refuse"` stops it from joining when another daemon's `meep raft add` invites it. It's `accept` unless set.

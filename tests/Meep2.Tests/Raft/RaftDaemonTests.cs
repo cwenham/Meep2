@@ -204,8 +204,8 @@ public sealed class RaftDaemonTests
         await Assert.That(outcome).IsNotNull().Because(group.Logs());
         await Assert.That(outcome!.Kind).IsEqualTo(Meep2.SDK.Machines.MachineOutcomeKind.Moved);
         await Assert.That(outcome.After!.Version).IsEqualTo(3);
-        await Assert.That(a.Daemon.Raft.AskCounts.MovedForOthers).IsEqualTo(1);
-        await Assert.That(b.Daemon.Raft.AskCounts.Asked).IsEqualTo(1);
+        await Assert.That((await a.Client.RaftStatusAsync(group.Token)).MovesForOthers).IsEqualTo(1);
+        await Assert.That((await b.Client.RaftStatusAsync(group.Token)).MovesAsked).IsEqualTo(1);
         var emitted = Meep2.Modules.Machines.MachineMover.Messages(model, key, outcome, message);
         await Assert.That(((Meep2.Modules.Machines.State)emitted[^1]).Value).IsEqualTo("lit");
         var on = emitted.OfType<Meep2.Modules.Machines.Action>().ToList();
@@ -229,6 +229,7 @@ public sealed class RaftDaemonTests
         await Assert.That(listed.Store).StartsWith("group ");
         await Assert.That(listed.Machines.Single().Value).IsEqualTo("lit");
         await Assert.That(listed.Models.Single().Name).IsEqualTo("Light");
+        await Assert.That(listed.Models.Single().By).EndsWith(" on 127.0.0.1");
         var forgotten = await b.Client.ForgetMachinesAsync("Light", "hall", group.Token);
         await Assert.That(forgotten.Forgotten).IsEqualTo(1);
         await Until(async () => (await a.Client.MachinesAsync("Light", group.Token)).Machines.Count == 0, group.Logs);
