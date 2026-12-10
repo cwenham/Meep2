@@ -426,11 +426,19 @@ internal sealed class RaftSimulation
         var deadline = Now + 30_000;
         var marker = ++_nextValue;
         long? proposedAt = null;
+        var why = "no leader committed";
         while (Now < deadline)
         {
             RunUntil(Now + 250);
             if (_checker.ValueCommitted(marker))
-                return;
+            {
+                // A majority committing isn't enough: every up member of the leader's committed configuration must
+                // know the leader, or one can be left out of the group for good while the rest carry on.
+                if (Unaware() is not { } unaware)
+                    return;
+                why = $"members that don't know the leader: {unaware}";
+                continue;
+            }
             if (proposedAt is { } at && Now - at < 3000)
                 continue;
             var leader = _members.Values.FirstOrDefault(m => m.Node is { Role: RaftRole.Leader, CommittedInTerm: true });
@@ -441,7 +449,21 @@ internal sealed class RaftSimulation
             }
         }
         var states = string.Join("; ", _members.Values.Select(m => m.Describe()));
-        throw new SimulationFailure($"no leader committed within 30 s of healing: {states}");
+        throw new SimulationFailure($"{why} within 30 s of healing: {states}");
+    }
+
+    /// <summary>The up members of the leader's committed configuration that don't know it as their leader, or null.</summary>
+    private string? Unaware()
+    {
+        var leaders = _members.Values.Where(m => m.Node is { Role: RaftRole.Leader, CommittedInTerm: true }).ToList();
+        if (leaders.Count != 1)
+            return $"{leaders.Count} leaders";
+        var node = leaders[0].Node!;
+        var unaware = SimMember.ConfigurationAt(node, node.Committed).Members
+            .Where(m => m.Id != node.Id && Machine(m.Id) is { IsUp: true, Node: { } other } && other.Leader != node.Id)
+            .Select(m => m.Id)
+            .ToList();
+        return unaware.Count == 0 ? null : string.Join(", ", unaware);
     }
 
     internal long NewValue() => ++_nextValue;
@@ -786,7 +808,7 @@ internal sealed class SimMember(RaftSimulation sim, string id, Configuration con
         sim.Snapshotted();
     }
 
-    private static Configuration ConfigurationAt(RaftNode node, long index)
+    internal static Configuration ConfigurationAt(RaftNode node, long index)
     {
         foreach (var entry in node.Entries(node.FirstIndex, index).Reverse())
         {

@@ -390,14 +390,13 @@ internal sealed class SimStandby(RaftSimulation sim)
             var leader = active[0];
             var node = sim.Machine(leader.Id)!.Node!;
             var last = leader.Folder.Last;
-            // Only voters whose Raft has heard from the leader: one that was away while the leader joined can be left
-            // ignoring it, which is Raft's to mend (RaftNode.Step drops messages from members it doesn't know of).
+            // Every up voter, including one that was away while the leader joined: Raft's liveness check has already
+            // made sure each knows the leader. RaftStuck counts any that still don't, which should be none.
             var voters = node.Configuration.Members
                 .Where(m => m.Role == MemberRole.Voter && m.Id != leader.Id && sim.Machine(m.Id) is { IsUp: true })
                 .ToList();
             RaftStuck = voters.Count(m => sim.Machine(m.Id)!.Node!.Leader != leader.Id);
             var behind = voters
-                .Where(m => sim.Machine(m.Id)!.Node!.Leader == leader.Id)
                 .Select(m => SideOf(m.Id))
                 .Where(s => s.Folder.Last.Epoch != last.Epoch || last.Sequence - s.Folder.Last.Sequence > 3)
                 .Select(s => $"{s.Id} at {s.Folder.Last.Epoch}/{s.Folder.Last.Sequence} (fence {s.Fence.Seen}; {(s.Following is { } f ? $"link to {f.Leader}, {(f.Open ? "open" : "closed")}" : "no link")})")

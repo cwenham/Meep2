@@ -161,9 +161,13 @@ public sealed class RaftNode
         // Messages from daemons that aren't members are dropped, which keeps a removed member that doesn't know it from
         // disturbing the group. A member that isn't in its own configuration, as one just invited is, hears anyone.
         // Its own leader is heard even so: a leader removing itself leads until the change commits, then hands over. So
-        // are a departing member's answers to what the leader still sends it, so it learns it was removed.
+        // are a departing member's answers to what the leader still sends it, so it learns it was removed. And so is
+        // any leader of this member's term or a later one: there is one leader a term, so it speaks for the group, and
+        // this member may simply not know its configuration yet, having been away while the leader joined. Dropping it
+        // would leave this member out for good, never hearing the configuration that names the leader.
         if (Configuration.Contains(Id) && !Configuration.Contains(message.From) && message.From != Leader
-            && !(_departing.ContainsKey(message.From) && message.Kind is MessageKind.AppendResponse or MessageKind.HeartbeatResponse or MessageKind.SnapshotResponse))
+            && !(_departing.ContainsKey(message.From) && message.Kind is MessageKind.AppendResponse or MessageKind.HeartbeatResponse or MessageKind.SnapshotResponse)
+            && !(message.Term >= Term && message.Kind is MessageKind.Append or MessageKind.Heartbeat or MessageKind.Snapshot))
         {
             return;
         }
