@@ -37,8 +37,24 @@ public sealed record PluginOptions
     /// </summary>
     public Uri GitHub { get; init; } = new("https://github.com/");
 
-    /// <summary>The NuGet feeds to look in, in order: URLs of v3 feeds, or folders of packages.</summary>
-    public IReadOnlyList<string> NuGetSources { get; init; } = ["https://api.nuget.org/v3/index.json"];
+    /// <summary>
+    /// The file listing the NuGet feeds to install from, in order (Q620), which <c>meep feeds</c> changes. Without
+    /// it, nuget.org alone.
+    /// </summary>
+    public string NuGetFeedsFile => Path.Combine(Home, "nuget-feeds");
+
+    /// <summary>
+    /// The NuGet feeds to look in, in order: URLs of v3 feeds, or folders of packages. Null means those in
+    /// <see cref="NuGetFeedsVariable"/>, or failing that in <see cref="NuGetFeedsFile"/>, read each time they're
+    /// needed, so a feed added while Meep runs is used.
+    /// </summary>
+    public IReadOnlyList<string>? NuGetSources { get; init; }
+
+    /// <summary>
+    /// The <c>MEEP_NUGET_FEEDS</c> environment variable, as <see cref="ForUser"/> reads it: feeds separated by
+    /// <c>;</c>, in place of those in <see cref="NuGetFeedsFile"/> (Q620). Null or empty if it isn't set.
+    /// </summary>
+    public string? NuGetFeedsVariable { get; init; }
 
     /// <summary>The keys whose plugins you trust. Null means the ones in <see cref="TrustedKeysFile"/>.</summary>
     public TrustedKeys? Trusted { get; init; }
@@ -57,7 +73,17 @@ public sealed record PluginOptions
             ? home
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".meep"),
         DeveloperMode = developerMode,
+        NuGetFeedsVariable = Environment.GetEnvironmentVariable(Plugins.NuGetFeeds.Variable),
     };
+
+    /// <summary>
+    /// The NuGet feeds to look in: <see cref="NuGetSources"/>, those in <see cref="NuGetFeedsVariable"/>, or those in
+    /// <see cref="NuGetFeedsFile"/>. Throws <see cref="PluginException"/> if one of them isn't a feed.
+    /// </summary>
+    public IReadOnlyList<string> NuGetFeeds() =>
+        NuGetSources
+        ?? (string.IsNullOrWhiteSpace(NuGetFeedsVariable) ? null : Plugins.NuGetFeeds.FromVariable(NuGetFeedsVariable, Directory.GetCurrentDirectory()))
+        ?? Plugins.NuGetFeeds.Load(NuGetFeedsFile).Feeds;
 
     /// <summary>
     /// The keys you trust: <see cref="Trusted"/>, or those in <see cref="TrustedKeysFile"/>. Throws
