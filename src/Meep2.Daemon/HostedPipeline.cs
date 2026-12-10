@@ -114,19 +114,25 @@ public sealed class HostedPipeline
         get
         {
             lock (_lock)
-                return _state;
+                return Now().State;
         }
     }
 
-    /// <summary>Why it stopped, once it has ended, or why it's being restarted.</summary>
+    /// <summary>Why it stopped, once it has ended, why it's being restarted, or what it does while it stands by.</summary>
     public string? Reason
     {
         get
         {
             lock (_lock)
-                return _reason;
+                return Now().Reason;
         }
     }
+
+    // Its state and reason: a running standby pipeline that waits for this daemon to lead stands by (standby.md).
+    private (string State, string? Reason) Now() =>
+        _state == PipelineStates.Running && _built?.Pipeline is { IsStandingBy: true } pipeline
+            ? (PipelineStates.Standby, pipeline.StandbyNote)
+            : (_state, _reason);
 
     /// <summary>Warnings from loading it.</summary>
     public IReadOnlyList<string> Warnings
@@ -481,7 +487,7 @@ public sealed class HostedPipeline
     internal PipelineSummary Summary()
     {
         lock (_lock)
-            return new(Name, Path, _state, Started, Warnings) { Ended = Ended, Reason = _reason, Restarts = Restarts, Watching = Watching, GraphVersion = GraphVersion };
+            return new(Name, Path, Now().State, Started, Warnings) { Ended = Ended, Reason = Now().Reason, Restarts = Restarts, Watching = Watching, GraphVersion = GraphVersion };
     }
 
     internal PipelineDetail Detail()
@@ -504,14 +510,14 @@ public sealed class HostedPipeline
             return new PipelineDetail(
                 Name,
                 Path,
-                _state,
+                Now().State,
                 Started,
                 pipeline is not null
                     ? [.. pipeline.Modules.Select(module => new ModuleDetail(module.Number, module.ToString(), module.Verb, module.Name, pipeline.GetStats(module)))]
                     : [])
             {
                 Ended = Ended,
-                Reason = _reason,
+                Reason = Now().Reason,
                 Restarts = Restarts,
                 GraphVersion = GraphVersion,
                 Links = links,

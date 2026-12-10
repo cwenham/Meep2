@@ -62,6 +62,15 @@ internal sealed record SimulationOptions
 
     /// <summary>Keeps a trace of the last events, to print with a failure.</summary>
     public bool Trace { get; init; }
+
+    /// <summary>Runs a standby pipeline on the leader, followed by the other voters (standby.md).</summary>
+    public bool Standby { get; init; }
+
+    /// <summary>A leader that catches followers up by sequence number alone, ignoring the epoch, which the checks must catch.</summary>
+    public bool UnsafeCatchUpBySequence { get; init; }
+
+    /// <summary>Followers that take frames from any term, with no fence, for counting what the fence refuses.</summary>
+    public bool UnsafeNoFence { get; init; }
 }
 
 /// <summary>A safety property broken, with the seed that breaks it.</summary>
@@ -129,6 +138,9 @@ internal sealed class RaftSimulation
 
     public int SnapshotsInstalled { get; private set; }
 
+    /// <summary>The standby pipeline, when <see cref="SimulationOptions.Standby"/>.</summary>
+    internal SimStandby? Standby { get; private set; }
+
     /// <summary>Runs, throwing <see cref="SimulationFailure"/> naming the seed if a property breaks.</summary>
     public RaftSimulation Run()
     {
@@ -138,6 +150,8 @@ internal sealed class RaftSimulation
             RunUntil(_options.Duration);
             if (_options.CheckLiveness)
                 CheckLiveness();
+            if (Standby is not null && _options.CheckLiveness)
+                Standby.CheckConverged();
             return this;
         }
         catch (SimulationFailure failure)
@@ -181,6 +195,11 @@ internal sealed class RaftSimulation
             var mover = new SimMover(this, Guid(_random));
             _movers.Add(mover);
             At(_random.Next(500, 1500), mover.Act);
+        }
+        if (_options.Standby)
+        {
+            Standby = new SimStandby(this);
+            At(_random.Next(100), Standby.Tick);
         }
         if (_options.Crashes || _options.Partitions || _options.MembershipChanges)
             At(_random.Next(_options.TroubleEveryMs), Trouble);
@@ -231,6 +250,15 @@ internal sealed class RaftSimulation
     // ───── Time ─────
 
     internal void At(long delay, Action action) => _events.Enqueue(action, (Now + Math.Max(0, delay), ++_seq));
+
+    /// <summary>Runs on for <paramref name="ms"/>.</summary>
+    internal void RunFor(long ms) => RunUntil(Now + ms);
+
+    /// <summary>Whether the network between two members is cut.</summary>
+    internal bool Cut(string from, string to) => _cut.Contains((from, to));
+
+    /// <summary>Whether the trouble is over, and the network no longer drops anything.</summary>
+    internal bool TroubleOver => _troubleOver;
 
     private void RunUntil(long end)
     {
@@ -591,6 +619,7 @@ internal sealed class SimMember(RaftSimulation sim, string id, Configuration con
         _state.Restore(start.Snapshot);
         Node = new RaftNode(sim.OptionsFor(id), start);
         sim.Checker.Started(this);
+        sim.Standby?.Booted(id);
         sim.Note($"{id} boots at {start.HardState} snapshot {start.Snapshot.Meta.Index}@{start.Snapshot.Meta.Term} log {start.Entries.Count} [{start.Snapshot.Meta.Configuration}]");
         var incarnation = _incarnation;
         sim.At(sim.Random.Next(sim.TickInterval), () => TickLoop(incarnation));
@@ -608,6 +637,7 @@ internal sealed class SimMember(RaftSimulation sim, string id, Configuration con
         _leaseReadsBefore += Node!.LeaseReads;
         sim.Note($"{id} crashes");
         Node = null;
+        sim.Standby?.Crashed(id);
         _incarnation++;
         _busy = false;
         _waiting.Clear();

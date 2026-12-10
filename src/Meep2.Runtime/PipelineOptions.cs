@@ -179,6 +179,16 @@ public sealed record PipelineOptions
     public StateSettings? State { get; init; }
 
     /// <summary>
+    /// Whether the pipeline runs as standby (<c>standby = on</c> under <c>defaults</c>, standby.md, Q566): only the
+    /// daemon that leads its Raft group runs it, and the others follow its state and take over when it's gone. It needs
+    /// <see cref="StandbyGroup"/> and <see cref="State"/>; without them it runs as usual.
+    /// </summary>
+    public bool Standby { get; init; }
+
+    /// <summary>The daemon's Raft group, which says when a standby pipeline runs here. The daemon sets it.</summary>
+    public IStandbyGroup? StandbyGroup { get; init; }
+
+    /// <summary>
     /// How many keys a module that remembers something for each key may hold, as Expect does, unless the module says
     /// otherwise (<see cref="ModuleContext.KeyLimit"/>). Meeplang's <c>key-limit</c> default (expect.md, Q384).
     /// </summary>

@@ -55,7 +55,7 @@ internal sealed class DaemonApi(MeepDaemon daemon)
             ("GET", ["machines"]) => await StateAllowedAsync(request, MeepPermissions.StateRead, MachinesScope, () => ListMachinesAsync(request)).ConfigureAwait(false),
             ("DELETE", ["machines", var model]) => await StateAllowedAsync(request, MeepPermissions.StateWrite, MachinesScope, () => ForgetMachinesAsync(model, null, request)).ConfigureAwait(false),
             ("DELETE", ["machines", var model, var machine]) => await StateAllowedAsync(request, MeepPermissions.StateWrite, MachinesScope, () => ForgetMachinesAsync(model, machine, request)).ConfigureAwait(false),
-            ("GET", ["raft"]) => await AllowedAsync(request, Capabilities.Observe, async () => Answer.Json(200, await daemon.Raft.StatusAsync().ConfigureAwait(false), DaemonJson.Default.RaftStatus)).ConfigureAwait(false),
+            ("GET", ["raft"]) => await AllowedAsync(request, Capabilities.Observe, async () => Answer.Json(200, await daemon.Raft.StatusAsync().ConfigureAwait(false) with { Standby = daemon.StandbyHost.Status() }, DaemonJson.Default.RaftStatus)).ConfigureAwait(false),
             ("GET", ["raft", "notes"]) => await AllowedAsync(request, Capabilities.Observe, async () => Answer.Json(200, await daemon.Raft.NotesAsync(request.Aborted).ConfigureAwait(false), DaemonJson.Default.RaftNotes)).ConfigureAwait(false),
             ("POST", ["raft", "init"]) => await AllowedAsync(request, Capabilities.Control, async () =>
                 Answer.Json(201, await daemon.Raft.InitAsync(Body(request, DaemonJson.Default.RaftInitRequest) ?? new RaftInitRequest(null, null, null)).ConfigureAwait(false), DaemonJson.Default.RaftStatus)).ConfigureAwait(false),
@@ -207,7 +207,8 @@ internal sealed class DaemonApi(MeepDaemon daemon)
         if (running is null && !Directory.Exists(folder))
             throw new DaemonException(404, $"There's no saved state for a pipeline called {name}.");
         var entries = request.Query.GetValueOrDefault("entries") is "true" or "1";
-        return Answer.Json(200, StateReports.Read(folder, name, running is not null, entries), DaemonJson.Default.StateDetail);
+        var standby = daemon.StandbyHost.Status().FirstOrDefault(s => s.Pipeline == name);
+        return Answer.Json(200, StateReports.Read(folder, name, running is not null, entries) with { Standby = standby }, DaemonJson.Default.StateDetail);
     }
 
     // DELETE /pipelines/<name>/state: forgets its state, or ?module=<number or verb>'s. One running is stopped, cleared

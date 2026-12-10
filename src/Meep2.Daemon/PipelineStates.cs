@@ -12,6 +12,9 @@ public static class PipelineStates
     /// <summary>Failed, and waiting to start again, as its error policy says.</summary>
     public const string Restarting = "restarting";
 
+    /// <summary>A standby pipeline that runs on another member of the group, whose state this daemon follows (standby.md).</summary>
+    public const string Standby = "standby";
+
     /// <summary>Asked to stop, and letting its messages finish.</summary>
     public const string Stopping = "stopping";
 

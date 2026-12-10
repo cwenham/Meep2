@@ -12,6 +12,9 @@ public sealed record StateDetail(string Pipeline, string Folder, bool Running, I
 
     /// <summary>What reading it found to say, such as a damaged file kept aside.</summary>
     public IReadOnlyList<string> Notices { get; init; } = [];
+
+    /// <summary>For a standby pipeline: whether it runs here or follows another member, and how far along (standby.md, Q582).</summary>
+    public StandbyStatus? Standby { get; init; }
 }
 
 /// <summary>One container of a module's state.</summary>

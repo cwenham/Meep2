@@ -694,6 +694,27 @@ On a module, `@state=none` keeps its state in memory only, forgotten on a restar
 
 `meep state show <pipeline>` lists what's saved; with `--json`, every entry too, its value as JSON: times in UTC, durations as Meeplang writes them, bytes in base64, a verb's own records as a list of their fields, and each saved message whole, as a tap shows it. `meep state clear <pipeline>` forgets it, or one module's with `--module`. It doesn't touch the daemon's Raft log, which is in `~/.meep/raft` (see `clients.md`). Through the daemon, these need `meep.state.read` and `meep.state.write` for the pipeline, as in `meep.state.read:greenhouse`. A pipeline the daemon is running is stopped, cleared and started again.
 
+### Standby
+
+In a Raft group (`clients.md`, "A group of daemons"), a pipeline can run on one daemon while the others keep its state, ready to take over. Load it on every member, with this under `defaults`:
+
+```
+defaults
+    standby = on
+    state-flush = 1s
+```
+
+- The group's leader runs it. Each other voter builds it but starts none of its modules: it connects to the leader and follows the pipeline's state into its own `~/.meep/state/<pipeline>`. `meep list` there says `standby`, and why, as in "following strawberry.local, at frame 1204 of term 3".
+- When the leader goes, the member elected in its place starts the pipeline from the state it followed, and the others follow it instead. Election takes 2 to 4 seconds after a leader fails. A witness never runs or follows a standby pipeline, and neither does a daemon in no group, which runs it as it would any other.
+- The leader sends what changed each time it writes it, so `state-flush` sets how much a failover can lose: what changed since the last write. As with a restart, that's at least once: whatever the lost changes recorded happens again on the new leader, such as items `Enumerate` had already emitted. A shorter `state-flush` loses less. On an SD card it's 5 seconds unless set; the followers write every change too.
+- A planned move loses nothing. `meep raft lead <member>`, and stopping the daemon that leads, stop its standby pipelines first and wait up to 5 seconds for the member taking over to have their last changes, then hand leadership over. A stopping daemon hands it to the voter furthest along.
+- Each change carries the leader's term. A follower refuses changes from a term older than one it knows of, and tells the daemon that sent them, which stops the pipeline: a leader cut off from the group can't overwrite what the new one has done.
+- Times in the state, such as when an `Interval` was last due, are moved by the difference between the leader's clock and the follower's when it's 50 ms or more, as Raft measures it. Times in held messages are left as they were.
+- A module with `@state=local` keeps its state on the daemon that runs it, and starts afresh on another.
+- Only members of the group can follow, each proving who it is with its peer identity (`meep trust peer`), at the daemon's `@standby` inbox. A follower that falls more than 4,096 changes or 64 MB behind is cut off and starts again from a copy of the whole state, as it does after every failover.
+- `meep raft status` lists the standby pipelines: those running here, with how far behind each follower is, and those followed here. `meep state show <pipeline>` says the same for one.
+- `meep run` doesn't stand by: it isn't in a group, so the pipeline just runs.
+
 ## Not counted here
 
 - `Parse`, `Build` and `Host` in `src/Meep2.Meeplang/Hosting/HostingModules.cs` are modules the host uses to run pipelines, not verbs written in Meeplang.

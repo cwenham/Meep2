@@ -407,6 +407,36 @@ A member on Wi-Fi with power saving on can take 300 ms or more to answer, now an
 
 A majority of the voters and witnesses must be able to reach each other. With two of three members down, the last one can't elect itself. Start one of the others, or, if they're gone for good, `meep raft leave --force` on the last and `meep raft init` a new group.
 
+## Standby
+
+### A standby pipeline says `standby` and never runs
+
+Only the group's leader runs it. `meep list` gives the reason. "following …" is as it should be: the pipeline runs there, and starts here if this daemon becomes the leader. "this daemon is a witness" won't change: witnesses never run or follow standby pipelines. "the group has no leader yet" means a majority can't reach each other (see "A group has no leader"). "this daemon isn't a member of its group yet" clears once `meep raft add` has finished. To run it here, `meep raft lead` this daemon from the one that leads.
+
+### "can't follow …"
+
+The follower couldn't connect to the leader's `@standby` inbox, at the address the leader has in the group, which is the same as Raft's. If Raft works between the two, the rest of the message says what's wrong. It tries again, waiting up to 5 seconds between tries.
+
+### "… isn't serving it: this daemon doesn't run …"
+
+The leader doesn't have the pipeline loaded, so it runs nowhere. Load it on the leader too: every member should have every standby pipeline.
+
+### "cut … off: it fell more than 4,096 frames or 64 MB behind"
+
+A follower was too slow to keep up, as a Pi Zero on Wi-Fi can be with a pipeline that changes a lot. It connects again and starts from a copy of the whole state. If it keeps happening, a longer `state-flush` sends fewer, larger changes.
+
+### "refused …'s frames: its term, …, is older than …"
+
+A daemon that had been the leader sent changes after the group elected another, as one cut off from the others for a while can. The follower refused them, and that daemon stops the pipeline. Nothing needs doing.
+
+### "… hadn't acknowledged the last frames of … within 5 seconds"
+
+During `meep raft lead`, or as the leading daemon stopped, the member taking over didn't confirm it had the last changes, and leadership moved anyway. Changes since its last confirmation may be lost, as in a failover. Check the connection between the two in `meep raft status`.
+
+### A standby pipeline did something twice after a failover
+
+What changed after the last write before the leader failed is lost, and the new leader does it again (verbs.md, "Standby"). A shorter `state-flush` makes the window smaller. A planned move with `meep raft lead` loses nothing.
+
 ## State machines
 
 ### `Change` says "… was changed by …, so this one's model isn't the one in use"

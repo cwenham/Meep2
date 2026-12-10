@@ -18,7 +18,7 @@ namespace Meep2.Daemon;
 /// <param name="hosted">The pipeline it loads, which also says where from, with which verbs and plugins.</param>
 /// <param name="log">Writes a line to the daemon's log.</param>
 /// <param name="trust">The daemon's trust store, which the pipeline's Verify modules check against.</param>
-internal sealed class PipelineBootstrap(HostedPipeline hosted, Action<string> log, TrustStoreSource trust, DaemonOptions daemon, Meep2.SDK.Machines.IMachineStore machines)
+internal sealed class PipelineBootstrap(HostedPipeline hosted, Action<string> log, TrustStoreSource trust, DaemonOptions daemon, Meep2.SDK.Machines.IMachineStore machines, IStandbyGroup? standby = null)
 {
     private readonly ConcurrentQueue<string> _problems = new();
     private readonly TaskCompletionSource<bool> _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -49,7 +49,8 @@ internal sealed class PipelineBootstrap(HostedPipeline hosted, Action<string> lo
                 running: built =>
                 {
                     hosted.Running(built);
-                    if (!_ready.TrySetResult(true))
+                    // A standby pipeline built again to stand by says so itself, as it starts or stands by.
+                    if (!_ready.TrySetResult(true) && !built.Pipeline.RunsAsStandby)
                         log($"[{hosted.Name}] is running again");
                 },
                 restarting: restart =>
@@ -77,6 +78,7 @@ internal sealed class PipelineBootstrap(HostedPipeline hosted, Action<string> lo
             MeepFolder = hosted.Plugins.Home,
             State = new StateSettings { Folder = StateFolder.For(hosted.Plugins.Home, name) },
             Machines = machines,
+            StandbyGroup = standby,
             // A file read here earns its credential now; one from elsewhere gets what Build finds on its PipelineText.
             Credential = hosted.Address.IsFile ? PipelineSources.CredentialForFile(hosted.Address.Location) : PipelineCredential.None("it came from somewhere that didn't say who vouches for it"),
             UnhandledError = e => log(e.AnsweredBy is { } answerer

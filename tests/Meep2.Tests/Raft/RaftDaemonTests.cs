@@ -237,7 +237,7 @@ public sealed class RaftDaemonTests
 
     private static int Flips(DaemonLab lab) => lab.Output.ToString().Split('\n').Count(line => line.StartsWith("flipped ", StringComparison.Ordinal));
 
-    private static async Task Until(Func<Task<bool>> condition, Func<string> because)
+    internal static async Task Until(Func<Task<bool>> condition, Func<string> because)
     {
         var deadline = DateTime.UtcNow + s_within;
         while (true)
@@ -258,7 +258,7 @@ public sealed class RaftDaemonTests
     }
 
     // Daemons on ports of their own, each trusting the others' authorities, with peer identities.
-    private sealed class Trio : IAsyncDisposable
+    internal sealed class Trio : IAsyncDisposable
     {
         private readonly TestPki _pki = new("CN=Raft daemons");
         private readonly TemporaryFolder _files = new();

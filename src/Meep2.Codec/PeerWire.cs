@@ -20,6 +20,7 @@ public abstract record PeerFrame
     private protected const int CloseKind = 5;
     private protected const int RaftKind = 6;
     private protected const int MachineKind = 7;
+    private protected const int StandbyKind = 8;
 
     /// <summary>Writes the frame as CBOR.</summary>
     public abstract void WriteTo(CborWriter writer);
@@ -40,6 +41,7 @@ public abstract record PeerFrame
                 (CloseKind, 2) => new CloseFrame(reader.ReadTextString()),
                 (RaftKind, 7) => new RaftFrame(reader.ReadTextString(), reader.ReadInt64(), reader.ReadInt64(), reader.ReadInt64(), reader.ReadByteString(), reader.ReadTextString()),
                 (MachineKind, 3) => new MachineFrame(reader.ReadTextString(), reader.ReadByteString()),
+                (StandbyKind, 6) => new StandbyFrame(reader.ReadTextString(), reader.ReadTextString(), reader.ReadInt64(), (StandbyFrameKind)reader.ReadInt32(), reader.ReadByteString()),
                 _ => throw new RecordingFormatException($"A frame of kind {kind}, with {count} items, isn't one this version of Meep knows."),
             };
             reader.ReadEndArray();
@@ -323,6 +325,53 @@ public sealed record MachineFrame(string Group, ReadOnlyMemory<byte> Body) : Pee
         ArgumentNullException.ThrowIfNull(writer);
         Start(writer, MachineKind, 3);
         writer.WriteTextString(Group);
+        writer.WriteByteString(Body.Span);
+        writer.WriteEndArray();
+    }
+}
+
+/// <summary>What a <see cref="StandbyFrame"/> is for (standby.md, "What a frame is on the wire").</summary>
+public enum StandbyFrameKind
+{
+    /// <summary>From a follower: the pipeline it follows, and where it's up to.</summary>
+    Follow = 1,
+
+    /// <summary>From the leader: part of a snapshot, its header first.</summary>
+    Snapshot = 2,
+
+    /// <summary>From the leader: a frame of the pipeline's state, as its log holds it.</summary>
+    Frame = 3,
+
+    /// <summary>From a follower: the last frame it has applied.</summary>
+    Ack = 4,
+
+    /// <summary>From a follower: it knows of a newer term than the leader's, so it refuses the leader's frames (Q570).</summary>
+    Fenced = 5,
+
+    /// <summary>From the daemon followed: it can't be followed now, and why.</summary>
+    NotActive = 6,
+}
+
+/// <summary>
+/// A pipeline's state between a standby leader and a follower (standby.md), on a connection to the leader's
+/// <c>@standby</c>. Every frame carries the sender's term, which is the fence (Q570).
+/// </summary>
+/// <param name="Group">The Raft group's ID, so a daemon drops what's meant for another group.</param>
+/// <param name="Pipeline">The pipeline whose state it is.</param>
+/// <param name="Term">The sender's term, as Raft has it.</param>
+/// <param name="Kind">What it is.</param>
+/// <param name="Body">Its body, in CBOR, as the daemon's standby writes it.</param>
+public sealed record StandbyFrame(string Group, string Pipeline, long Term, StandbyFrameKind Kind, ReadOnlyMemory<byte> Body) : PeerFrame
+{
+    /// <inheritdoc/>
+    public override void WriteTo(CborWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        Start(writer, StandbyKind, 6);
+        writer.WriteTextString(Group);
+        writer.WriteTextString(Pipeline);
+        writer.WriteInt64(Term);
+        writer.WriteInt32((int)Kind);
         writer.WriteByteString(Body.Span);
         writer.WriteEndArray();
     }

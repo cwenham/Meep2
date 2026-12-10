@@ -116,6 +116,8 @@ internal static class StateCommands
         if (detail.Snapshot is { } snapshot)
             text.Append(CultureInfo.InvariantCulture, $", snapshot {snapshot:yyyy-MM-dd HH:mm:ss}Z");
         text.AppendLine();
+        if (detail.Standby is { } standby)
+            text.AppendLine(RaftCommands.DescribeStandby(standby).TrimStart());
         foreach (var notice in detail.Notices)
             text.AppendLine(CultureInfo.InvariantCulture, $"  {notice}");
         if (detail.Containers.Count == 0)

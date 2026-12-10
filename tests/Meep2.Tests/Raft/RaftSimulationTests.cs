@@ -154,3 +154,77 @@ public class RaftSimulationCatchesTests
     }
 
 }
+
+/// <summary>
+/// Standby over the simulation (standby.md): the leader runs the pipeline and streams frames stamped with its term; the
+/// other voters follow, fence off deposed leaders, and catch up from the log or a snapshot, through crashes, partitions,
+/// membership changes and handovers.
+/// </summary>
+public class StandbySimulationTests
+{
+    private static int Seeds(int usual) =>
+        int.TryParse(Environment.GetEnvironmentVariable("RAFT_SEEDS"), out var seeds) && seeds > 0 ? seeds : usual;
+
+    [Test]
+    public async Task Standby_fails_over_and_fences_through_every_kind_of_trouble()
+    {
+        var failures = new List<string>();
+        long written = 0, applied = 0;
+        int snapshots = 0, fenced = 0, stopped = 0, terms = 0;
+        for (var seed = 1; seed <= Seeds(150); seed++)
+        {
+            try
+            {
+                var run = new RaftSimulation(seed, new SimulationOptions { Standby = true, Clients = 1, Witness = seed % 3 == 0, Members = seed % 2 == 0 ? 5 : 3 }).Run();
+                var standby = run.Standby!;
+                (written, applied, snapshots, fenced, stopped, terms) =
+                    (written + standby.Written, applied + standby.Applied, snapshots + standby.Snapshots, fenced + standby.Fenced, stopped + standby.StoppedByFence, terms + standby.Terms);
+            }
+            catch (SimulationFailure failure)
+            {
+                failures.Add(failure.Message);
+                if (failures.Count >= 5)
+                    break;
+            }
+        }
+        await Assert.That(failures).IsEmpty().Because(string.Join("\n\n", failures));
+        Console.WriteLine($"{written} frames written, {applied} applied by followers, {snapshots} snapshots, {terms} terms run in, {fenced} frames fenced off, {stopped} leaders stopped by the fence");
+        await Assert.That(terms).IsGreaterThan(300).Because("it fails over many times");
+        await Assert.That(snapshots).IsGreaterThan(50);
+        await Assert.That(fenced).IsGreaterThan(0).Because("deposed leaders' frames reach followers that know of a newer term");
+    }
+
+    [Test]
+    public async Task A_follower_without_the_fence_is_caught()
+    {
+        var failure = await FirstFailure(300, new SimulationOptions { Standby = true, UnsafeNoFence = true, Clients = 1 });
+        await Assert.That(failure).IsNotNull();
+        await Assert.That(failure!).Contains("when its own Raft was in term");
+    }
+
+    [Test]
+    public async Task A_leader_that_catches_up_by_sequence_number_alone_is_caught()
+    {
+        var failure = await FirstFailure(300, new SimulationOptions { Standby = true, UnsafeCatchUpBySequence = true, Clients = 1 });
+        await Assert.That(failure).IsNotNull();
+        await Assert.That(failure!).Contains("standby:");
+    }
+
+    private static async Task<string?> FirstFailure(int seeds, SimulationOptions options)
+    {
+        for (var seed = 1; seed <= seeds; seed++)
+        {
+            try
+            {
+                new RaftSimulation(seed, options).Run();
+            }
+            catch (SimulationFailure failure)
+            {
+                Console.WriteLine($"caught at seed {seed}");
+                return failure.Message;
+            }
+        }
+        await Task.CompletedTask;
+        return null;
+    }
+}

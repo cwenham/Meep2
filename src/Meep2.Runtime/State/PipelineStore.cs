@@ -55,12 +55,61 @@ internal sealed class PipelineStore : IAsyncDisposable
     /// <summary>The settings it was opened with.</summary>
     public StateSettings Settings => _settings;
 
+    /// <summary>The epoch it writes frames in.</summary>
+    public long Epoch => _folder.Epoch;
+
+    /// <summary>The sequence number of the last frame it wrote.</summary>
+    public long Sequence => _folder.Sequence;
+
+    private StateFeed? _feed;
+
+    /// <summary>
+    /// The frames it writes, for a standby's followers (standby.md), made the first time it's asked for. Once there is
+    /// one, every snapshot is written after a frame of what changed, so a follower never misses a change folded into one.
+    /// </summary>
+    public StateFeed Feed
+    {
+        get
+        {
+            lock (_unclaimed)
+                return _feed ??= new StateFeed(this, _pipeline.Name);
+        }
+    }
+
+    // Whether a container's changes may go to another daemon: not those of a module that says @state=local (Q580).
+    private bool Shared(ContainerId id) =>
+        !_pipeline.Nodes.Any(n => n.Info.Number == id.Number && n.Spec.Options.State == StateKeeping.Local);
+
+    /// <summary>
+    /// Joins a follower at the frame <paramref name="sequence"/> of <paramref name="epoch"/> (standby.md, Q571), with the
+    /// flush held so nothing is written meanwhile: frames from the newest log if it's in it, or the newest snapshot and
+    /// its log if not; then every frame written after.
+    /// </summary>
+    internal async Task<StateFeedReader> JoinAsync(StateFeed feed, long epoch, long sequence, CancellationToken cancellationToken)
+    {
+        await _cycle.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (_closing.IsCancellationRequested)
+                throw new InvalidOperationException($"{_pipeline.Name} isn't running here now.");
+            var newest = _folder.ReadNewest(Shared);
+            return newest.After(epoch, sequence) is { } after ? feed.Add(null, after) : feed.Add(newest, newest.Frames);
+        }
+        finally
+        {
+            _cycle.Release();
+        }
+    }
+
     /// <summary>
     /// Opens a pipeline's store: takes its folder, reads what's saved, and maps it to the running text's modules.
     /// </summary>
     /// <exception cref="StateFolderLockedException">Another process has the pipeline's state open.</exception>
     /// <exception cref="StateDamagedException">Its saved state is damaged, and <c>state-damaged = stop</c>.</exception>
-    public static PipelineStore Open(Pipeline pipeline, StateSettings settings)
+    /// <param name="pipeline">The pipeline.</param>
+    /// <param name="settings">Where and how its state is saved.</param>
+    /// <param name="epoch">The epoch to write frames in, as a standby leader's term (standby.md); or null for one more than the folder's last.</param>
+    public static PipelineStore Open(Pipeline pipeline, StateSettings settings, long? epoch = null)
     {
         var options = new StateFolderOptions
         {
@@ -69,6 +118,8 @@ internal sealed class PipelineStore : IAsyncDisposable
             Build = new BuildOptions { Clock = pipeline.Options.Time, Root = pipeline.Credential, Vouched = true },
             About = About(pipeline, settings),
             Damaged = settings.Damaged,
+            Epoch = epoch,
+            CompactAt = settings.SnapshotBytes,
         };
         var folder = StateFolder.Open(settings.FolderFor(pipeline.Name), options);
         try
@@ -158,32 +209,15 @@ internal sealed class PipelineStore : IAsyncDisposable
             if (_closing.IsCancellationRequested)
                 return;
             var snapshot = final || _needSnapshot || (_folder.LogBytes > Math.Max(_folder.SnapshotBytes, _settings.SnapshotBytes));
-            var chunks = new List<byte[]>();
-            var now = _pipeline.Options.Time.GetUtcNow().UtcDateTime;
-            var write = WriteOptions;
-            foreach (var node in nodes)
+            if (snapshot && _feed is not null)
             {
-                var states = node.SavedStates();
-                if (states.Count == 0 || (!snapshot && !states.Any(s => s.HasChanges)))
-                    continue;
-                void Collect()
-                {
-                    foreach (var state in states)
-                        chunks.AddRange(state.Collect(snapshot, now, write));
-                }
-                if (!final && node is InflectionNode inflection)
-                {
-                    await inflection.OnTurnAsync(() =>
-                    {
-                        Collect();
-                        return ValueTask.CompletedTask;
-                    }).ConfigureAwait(false);
-                }
-                else
-                {
-                    Collect();
-                }
+                // A follower gets frames, not snapshots: what changed goes in a frame first, or it would only be in the
+                // snapshot, and never reach the followers (standby.md).
+                var changes = await CollectAsync(nodes, all: false, final).ConfigureAwait(false);
+                if (changes.Count > 0 || _folder.Pending > 0)
+                    Publish(_folder.Append(changes));
             }
+            var chunks = await CollectAsync(nodes, snapshot, final).ConfigureAwait(false);
             if (snapshot)
             {
                 // What's saved and not yet taken is carried over, since a module may open it later, as a source does
@@ -208,7 +242,7 @@ internal sealed class PipelineStore : IAsyncDisposable
             }
             else if (chunks.Count > 0 || _folder.Pending > 0)
             {
-                _folder.Append(chunks);
+                Publish(_folder.Append(chunks));
             }
             if (_failing)
             {
@@ -231,10 +265,51 @@ internal sealed class PipelineStore : IAsyncDisposable
         }
     }
 
+    // Each module's changes, or everything, as chunks: on the module's own turn, unless it has stopped.
+    private async Task<List<byte[]>> CollectAsync(IReadOnlyList<Node> nodes, bool all, bool final)
+    {
+        var chunks = new List<byte[]>();
+        var now = _pipeline.Options.Time.GetUtcNow().UtcDateTime;
+        var write = WriteOptions;
+        foreach (var node in nodes)
+        {
+            var states = node.SavedStates();
+            if (states.Count == 0 || (!all && !states.Any(s => s.HasChanges)))
+                continue;
+            void Collect()
+            {
+                foreach (var state in states)
+                    chunks.AddRange(state.Collect(all, now, write));
+            }
+            if (!final && node is InflectionNode inflection)
+            {
+                await inflection.OnTurnAsync(() =>
+                {
+                    Collect();
+                    return ValueTask.CompletedTask;
+                }).ConfigureAwait(false);
+            }
+            else
+            {
+                Collect();
+            }
+        }
+        return chunks;
+    }
+
+    // Hands frames just written to the followers, without the changes that mustn't leave the daemon.
+    private void Publish(IReadOnlyList<byte[]> written)
+    {
+        if (_feed is not { } feed || written.Count == 0)
+            return;
+        feed.Publish([.. written.Select(frame => StateFrames.Keeping(frame, Shared))]);
+    }
+
     /// <summary>Stops the flush. The pipeline writes a last snapshot first, at a clean stop.</summary>
     public async ValueTask DisposeAsync()
     {
         _timer?.Dispose();
+        _feed?.Close();
         await _cycle.WaitAsync().ConfigureAwait(false);
         _closing.Cancel();
         _folder.Dispose();

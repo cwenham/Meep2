@@ -136,6 +136,20 @@ internal static class RaftCommands
         return (int)Math.Round(value * scale);
     }
 
+    /// <summary>A standby pipeline, as <c>meep raft status</c> lists it: where it runs, and how far behind its followers are.</summary>
+    internal static string DescribeStandby(StandbyStatus standby)
+    {
+        var at = standby.Sequence is { } sequence ? string.Create(CultureInfo.InvariantCulture, $" at frame {sequence:N0} of term {standby.Epoch}") : "";
+        if (standby.State != "active")
+            return $"  {standby.Pipeline}: {standby.Note ?? standby.State}";
+        var line = new StringBuilder(string.Create(CultureInfo.InvariantCulture, $"  {standby.Pipeline}: runs here{(standby.Term is { } term ? $" in term {term}" : "")}{at}"));
+        if (standby.Followers.Count == 0)
+            line.Append(", with no followers connected");
+        foreach (var follower in standby.Followers)
+            line.Append(CultureInfo.InvariantCulture, $"\n    {follower.Name}: {(follower.Behind is { } behind ? behind == 0 ? "up to date" : $"{behind:N0} frames behind" : $"at frame {follower.Sequence:N0} of term {follower.Epoch}")}, acknowledged {follower.AckedMsAgo / 1000.0:0.#} s ago");
+        return line.ToString();
+    }
+
     /// <summary>The group, as <c>meep raft status</c> shows it.</summary>
     internal static string Describe(RaftStatus status)
     {
@@ -177,6 +191,13 @@ internal static class RaftCommands
         Row(head);
         foreach (var row in rows)
             Row(row);
+        if (status.Standby.Count > 0)
+        {
+            text.AppendLine();
+            text.AppendLine("Standby pipelines:");
+            foreach (var standby in status.Standby)
+                text.AppendLine(DescribeStandby(standby));
+        }
         return text.ToString().TrimEnd();
     }
 }
