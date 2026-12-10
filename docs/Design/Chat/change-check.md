@@ -4,6 +4,8 @@ Written 9 December 2026, on the branch `claude/change-check-build` from `main` a
 
 **Since your answers to Q547–Q561** (later on 9 December): Q558, Q560 and Q561 are built as you answered, and the rest were already as built. Building them raised Q562–Q565, at the end, each built to its recommendation.
 
+**Since your answers to Q562–Q565** (10 December): all four as built, so nothing changed in the code. A leader that doesn't run the model leaves the move to the follower, and won't be sent the model, now or later: a daemon that runs a pipeline the others don't does so on purpose.
+
 ## What it does
 
 A pipeline defines machines in `machine` blocks, beside its modules, or in a file it includes. `Change` moves a machine by a message; `Check` says where one is.
@@ -78,7 +80,7 @@ machine Order
 - **The daemon** keeps its machines in its group's log while it's in a group (`change` topic, `RaftMachinesTopic`), and on its own disk otherwise (`DaemonMachines`). Every pipeline on a daemon shares them. `meep run` keeps them in memory, or with `--state` where the daemon keeps its own (Q557).
 - **The machine block** is parsed by `MachineParser`, from lines kept raw as a script's are, so it has its own small grammar (Q547). Conditions on `on` lines are expressions, compiled once; a quoted string alone is matched against the message's text.
 - **Change and Check** are in `src/Meep2.Modules/Machines`, with the messages they emit: `State`, `Action`, `InvalidTransition` (an error) and `ModelChanged`. What `Change` does for one message is `MachineMover`: `TryAsync` works a move out and commits it, giving a `MachineOutcome` (moved, stayed, invalid, failed or stale, with a move made first for an edited model), and `Messages` makes what's emitted from an outcome, wherever it was worked out.
-- **Asking the leader** (Q558): a follower whose move is found stale twice sends the leader a `MachineFrame` (a new meep:// frame, kind 7, on the connections Raft already has) holding the model's name and hash, the machine's name and the message. The leader runs the move with the model and context of its own pipeline that has the same hash, one move of a machine at a time, and answers with the outcome; the follower makes the actions and `State` from it. A leader that runs no such model says so, and the follower carries on itself, as does one that gets no answer in 5 seconds.
+- **Asking the leader** (Q558): a follower whose move is found stale twice sends the leader a `MachineFrame` (a new meep:// frame, kind 7, on the connections Raft already has) holding the model's name and hash, the machine's name and the message. The leader runs the move with the model and context of its own pipeline that has the same hash, one move of a machine at a time, and answers with the outcome; the follower makes the actions and `State` from it. A leader that runs no such model says so, and the follower carries on itself, as does one that gets no answer in 5 seconds. The leader is never sent the model (Q562): a daemon that runs a pipeline the others don't does so on purpose.
 - **`Check consistency=leader`** (Q560) asks the leader for the index a read must wait for (ReadIndex, as `meep raft notes` does), waits until it's applied here, and reads.
 - **`meep machines`** (Q561) lists a daemon's machines (`GET /machines`, `--model`, `--json`) and forgets them (`DELETE /machines/{model}[/{name}]`), through the group's log in a group, so every member forgets alike. With no daemon running, it opens `~/.meep/machines` itself.
 
@@ -254,7 +256,7 @@ The leader needs the model to run its scripts and conditions, and has it only if
 
 The first for now. The second is the full fix, but compiling another daemon's text on the leader is a bigger step, and a `Change` contended across daemons usually runs the same pipeline on each. Step 6's standby may settle it, if pipelines come to move between members.
 
-**Answer:**
+**Answer:** As built. While the point of having a Raft cluster is precisely so another daemon can take over when one fails, it is also likely that some will be running a second or third pipeline that is unique, and this is normal. So I don't think the second case should be supported now or in the future. If a daemon isn't running the same pipeline, then it's deliberate.
 
 **Q563.** What a script the leader runs for a follower may do.
 
@@ -263,7 +265,7 @@ The first for now. The second is the full fix, but compiling another daemon's te
 
 The first. A model's scripts should only compute, and most will, but one that can't do on the leader what it does on its own daemon would fail in a way that's hard to see. The docs say scripts may run on the leader.
 
-**Answer:**
+**Answer:** The first.
 
 **Q564.** The permissions for `meep machines`.
 
@@ -273,7 +275,7 @@ The first. A model's scripts should only compute, and most will, but one that ca
 
 The first. It's one more scope on the permissions you named, and models are few enough per daemon that one scope will do. A pipeline called `machines` would share it, which is the one catch.
 
-**Answer:**
+**Answer:** The first, as built.
 
 **Q565.** When a follower asks the leader.
 
@@ -283,7 +285,7 @@ The first. It's one more scope on the permissions you named, and models are few 
 
 The first. A follower's own try costs one commit and usually wins when there's no contention; asking costs a round trip to the leader as well, and runs the scripts away from the message. Two stale tries in a row is a fair sign of a race it will keep losing. In the two-daemon test, the follower asked twice in 40 flips.
 
-**Answer:**
+**Answer:** The first, as built.
 
 ## Found along the way
 
@@ -296,6 +298,5 @@ The first. A follower's own try costs one commit and usually wins when there's n
 ## Not done
 
 - Batching syncs (Q559): as you answered, left until it's needed.
-- Sending a model to a leader that doesn't run it (Q562).
 - The simulation doesn't ask the leader: its movers are its own small statechart, not pipelines, so it tests the compare-and-set under trouble, and the daemon tests test asking.
 - A test on the Pis: the two-daemon tests run over meep:// in one process, and the simulation covers trouble a real network can't be made to show on demand.
