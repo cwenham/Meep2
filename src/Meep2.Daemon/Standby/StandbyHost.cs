@@ -137,7 +137,7 @@ internal sealed class StandbyHost : IStandbyGroup, IAsyncDisposable
             return true;
         if (leadership.Self == MemberRole.Witness)
         {
-            why = "this daemon is a witness, which never runs standby pipelines (Q577)";
+            why = "this daemon is a witness, which never runs standby pipelines";
             return false;
         }
         if (leadership.Self is null)
@@ -325,7 +325,7 @@ internal sealed class StandbyHost : IStandbyGroup, IAsyncDisposable
         if (entry is null || lease?.Feed is not { IsClosed: false } feed)
         {
             await NotActiveAsync(leadership.Leader != _options.DaemonId ? "this daemon doesn't lead the group"
-                : entry is null ? $"this daemon doesn't run {follow.Pipeline}, so it runs nowhere (Q567)"
+                : entry is null ? $"this daemon doesn't run {follow.Pipeline}, so it runs nowhere"
                 : $"{follow.Pipeline} isn't running here now").ConfigureAwait(false);
             return;
         }

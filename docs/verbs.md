@@ -711,7 +711,7 @@ defaults
 - Each change carries the leader's term. A follower refuses changes from a term older than one it knows of, and tells the daemon that sent them, which stops the pipeline: a leader cut off from the group can't overwrite what the new one has done.
 - Times in the state, such as when an `Interval` was last due, are moved by the difference between the leader's clock and the follower's when it's 50 ms or more, as Raft measures it. Times in held messages are left as they were.
 - A module with `@state=local` keeps its state on the daemon that runs it, and starts afresh on another.
-- Only members of the group can follow, each proving who it is with its peer identity (`meep trust peer`), at the daemon's `@standby` inbox. A follower that falls more than 4,096 changes or 64 MB behind is cut off and starts again from a copy of the whole state, as it does after every failover.
+- Only members of the group can follow, each proving who it is with its peer identity (`meep trust peer`), at the daemon's `@standby` inbox. A follower that falls more than 4,096 changes or 64 MB behind is cut off and starts again from a copy of the whole state, as one may after a failover, when it had changes the new leader didn't.
 - `meep raft status` lists the standby pipelines: those running here, with how far behind each follower is, and those followed here. `meep state show <pipeline>` says the same for one.
 - `meep run` doesn't stand by: it isn't in a group, so the pipeline just runs.
 

@@ -170,8 +170,9 @@ public class StandbySimulationTests
     {
         var failures = new List<string>();
         long written = 0, applied = 0;
-        int snapshots = 0, fenced = 0, stopped = 0, terms = 0;
-        for (var seed = 1; seed <= Seeds(150); seed++)
+        int snapshots = 0, fenced = 0, stopped = 0, terms = 0, stuck = 0;
+        var first = int.TryParse(Environment.GetEnvironmentVariable("RAFT_FIRST_SEED"), out var from) ? from : 1;
+        for (var seed = first; seed < first + Seeds(150); seed++)
         {
             try
             {
@@ -179,6 +180,7 @@ public class StandbySimulationTests
                 var standby = run.Standby!;
                 (written, applied, snapshots, fenced, stopped, terms) =
                     (written + standby.Written, applied + standby.Applied, snapshots + standby.Snapshots, fenced + standby.Fenced, stopped + standby.StoppedByFence, terms + standby.Terms);
+                stuck += standby.RaftStuck;
             }
             catch (SimulationFailure failure)
             {
@@ -188,7 +190,7 @@ public class StandbySimulationTests
             }
         }
         await Assert.That(failures).IsEmpty().Because(string.Join("\n\n", failures));
-        Console.WriteLine($"{written} frames written, {applied} applied by followers, {snapshots} snapshots, {terms} terms run in, {fenced} frames fenced off, {stopped} leaders stopped by the fence");
+        Console.WriteLine($"{written} frames written, {applied} applied by followers, {snapshots} snapshots, {terms} terms run in, {fenced} frames fenced off, {stopped} leaders stopped by the fence, {stuck} voters left ignoring a leader they didn't know of");
         await Assert.That(terms).IsGreaterThan(300).Because("it fails over many times");
         await Assert.That(snapshots).IsGreaterThan(50);
         await Assert.That(fenced).IsGreaterThan(0).Because("deposed leaders' frames reach followers that know of a newer term");

@@ -346,7 +346,9 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
             Log($"[{hosted.Name}] {warning}");
         if (watch)
             hosted.Watch(Log);
-        Log($"[{hosted.Name}] is running, from {address}{(watch ? ", and reloads when it changes" : "")}");
+        // A standby pipeline runs only where the group's leader is; it says which as it starts or stands by.
+        var what = hosted.Pipeline?.RunsAsStandby == true ? "is loaded, as a standby pipeline," : "is running,";
+        Log($"[{hosted.Name}] {what} from {address}{(watch ? ", and reloads when it changes" : "")}");
         return hosted;
     }
 

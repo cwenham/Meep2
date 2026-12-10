@@ -146,7 +146,7 @@ internal static class RaftCommands
         if (standby.Followers.Count == 0)
             line.Append(", with no followers connected");
         foreach (var follower in standby.Followers)
-            line.Append(CultureInfo.InvariantCulture, $"\n    {follower.Name}: {(follower.Behind is { } behind ? behind == 0 ? "up to date" : $"{behind:N0} frames behind" : $"at frame {follower.Sequence:N0} of term {follower.Epoch}")}, acknowledged {follower.AckedMsAgo / 1000.0:0.#} s ago");
+            line.Append(CultureInfo.InvariantCulture, $"\n    {follower.Name}: {(follower.Behind is { } behind ? behind == 0 ? "up to date" : behind == 1 ? "1 frame behind" : $"{behind:N0} frames behind" : $"at frame {follower.Sequence:N0} of term {follower.Epoch}")}, acknowledged {follower.AckedMsAgo / 1000.0:0.#} s ago");
         return line.ToString();
     }
 

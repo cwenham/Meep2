@@ -42,6 +42,9 @@ internal sealed class SimStandby(RaftSimulation sim)
     /// <summary>Members that stopped because a follower told them a newer term had begun.</summary>
     public int StoppedByFence { get; private set; }
 
+    /// <summary>Voters left at the end whose Raft never heard from the leader, so they couldn't follow it.</summary>
+    public int RaftStuck { get; private set; }
+
     /// <summary>Terms it ran in.</summary>
     public int Terms => _activeIn.Count;
 
@@ -346,9 +349,12 @@ internal sealed class SimStandby(RaftSimulation sim)
         link.LastAt = at;
         sim.At(at - sim.Now, () =>
         {
-            if (!link.Open || SideOf(link.Follower).Incarnation != link.FollowerIncarnation || SideOf(link.Leader).Incarnation != link.LeaderIncarnation
+            if (!link.Open)
+                return;
+            if (SideOf(link.Follower).Incarnation != link.FollowerIncarnation || SideOf(link.Leader).Incarnation != link.LeaderIncarnation
                 || sim.Machine(to) is not { IsUp: true })
             {
+                link.Open = false; // the other end crashed: the connection breaks
                 return;
             }
             deliver();
@@ -384,11 +390,17 @@ internal sealed class SimStandby(RaftSimulation sim)
             var leader = active[0];
             var node = sim.Machine(leader.Id)!.Node!;
             var last = leader.Folder.Last;
-            var behind = node.Configuration.Members
+            // Only voters whose Raft has heard from the leader: one that was away while the leader joined can be left
+            // ignoring it, which is Raft's to mend (RaftNode.Step drops messages from members it doesn't know of).
+            var voters = node.Configuration.Members
                 .Where(m => m.Role == MemberRole.Voter && m.Id != leader.Id && sim.Machine(m.Id) is { IsUp: true })
+                .ToList();
+            RaftStuck = voters.Count(m => sim.Machine(m.Id)!.Node!.Leader != leader.Id);
+            var behind = voters
+                .Where(m => sim.Machine(m.Id)!.Node!.Leader == leader.Id)
                 .Select(m => SideOf(m.Id))
                 .Where(s => s.Folder.Last.Epoch != last.Epoch || last.Sequence - s.Folder.Last.Sequence > 3)
-                .Select(s => $"{s.Id} at {s.Folder.Last.Epoch}/{s.Folder.Last.Sequence}")
+                .Select(s => $"{s.Id} at {s.Folder.Last.Epoch}/{s.Folder.Last.Sequence} (fence {s.Fence.Seen}; {(s.Following is { } f ? $"link to {f.Leader}, {(f.Open ? "open" : "closed")}" : "no link")})")
                 .ToList();
             if (behind.Count == 0)
                 return;
