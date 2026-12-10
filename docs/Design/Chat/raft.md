@@ -479,3 +479,20 @@ The first. It isn't a pipeline's state, and `meep state clear` shouldn't be able
 ## After your answers
 
 Every answer took the recommendation, as built, so nothing changed for them. The group-size tests that followed are under "Group sizes" above.
+
+## A member left out for good (found in step 6)
+
+Standby's simulation, at 1,000 seeds, found members that never rejoined their group. `RaftNode.Step` dropped every message from a daemon outside the member's own configuration, unless it was the leader the member knew, so that a removed member couldn't disturb the group. But a member that was away while a newcomer joined, and that came back after the newcomer had been elected, knew of no leader, so it dropped the new leader's appends too. It never learned the configuration that named the leader, and stayed a pre-candidate for good, while the leader kept it in probe at match 0. The liveness check didn't notice, since a majority still committed (seeds 286 and 368 with `Standby` on).
+
+- **The fix:** appends, heartbeats and snapshots now get through from any sender whose term is at least the member's own. There's one leader a term, so such a sender speaks for the group, whatever the member's configuration says. Election messages (PreVote and Vote) from strangers are still dropped, which is what the filter is for, and so is everything from a stranger of an older term.
+- **The liveness check is stricter:** after healing, once a value commits, every up member of the leader's committed configuration must know the leader, within the same 30 s. Without the fix, it fails on both seeds; with it, it passes at 1,000 seeds. Standby's convergence check no longer leaves such members out, and counts none.
+
+**Q586.** Which messages a member hears from a daemon outside its configuration.
+
+- **A leader's appends, heartbeats and snapshots of its term or later,** and nothing else (election messages, answers, reads) unless it's the leader the member knows or a departing member answering. As built.
+- **Everything of its term or later,** as etcd does in effect (it has no such filter; a removed member is kept quiet by PreVote and CheckQuorum alone).
+- **Only what came before,** and have a returning member ask a seed for the configuration instead.
+
+The first. It closes the hole without letting a removed member's elections back in, which is what the filter was for. The second leans on PreVote and CheckQuorum being on, which they are by default but needn't be. The third adds a request the protocol doesn't need.
+
+**Answer:**

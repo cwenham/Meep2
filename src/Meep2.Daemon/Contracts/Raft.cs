@@ -52,6 +52,9 @@ public sealed record RaftStatus(string Daemon, bool InGroup)
 
     /// <summary>Why Raft isn't running here, such as a damaged log.</summary>
     public string? Problem { get; init; }
+
+    /// <summary>The standby pipelines this daemon has: those it runs, and those it follows (standby.md, Q582).</summary>
+    public IReadOnlyList<StandbyStatus> Standby { get; init; } = [];
 }
 
 /// <summary>One member of the group.</summary>
@@ -129,3 +132,45 @@ public sealed record RaftNote(long Index, string From, DateTime At, string Text)
 /// <param name="Notes">The last notes, oldest first.</param>
 /// <param name="Index">The index they're read as of.</param>
 public sealed record RaftNotes(IReadOnlyList<RaftNote> Notes, long Index);
+
+/// <summary>A standby pipeline, as <c>meep raft status</c> and <c>meep state show</c> report it (Q582).</summary>
+/// <param name="Pipeline">The pipeline.</param>
+/// <param name="State">active (it runs here), following, or waiting.</param>
+public sealed record StandbyStatus(string Pipeline, string State)
+{
+    /// <summary>While active: the term it runs in.</summary>
+    public long? Term { get; init; }
+
+    /// <summary>The epoch of the last frame written here (active) or applied here (following).</summary>
+    public long? Epoch { get; init; }
+
+    /// <summary>The sequence number of that frame.</summary>
+    public long? Sequence { get; init; }
+
+    /// <summary>While following: the member it follows, by its host.</summary>
+    public string? Leader { get; init; }
+
+    /// <summary>While not active: what it's doing, for people.</summary>
+    public string? Note { get; init; }
+
+    /// <summary>While active: its followers.</summary>
+    public IReadOnlyList<StandbyFollowerStatus> Followers { get; init; } = [];
+}
+
+/// <summary>A member following a standby pipeline that runs here.</summary>
+/// <param name="Member">The member's ID.</param>
+/// <param name="Name">The member, by its host.</param>
+public sealed record StandbyFollowerStatus(string Member, string Name)
+{
+    /// <summary>The epoch of the last frame it acknowledged.</summary>
+    public long Epoch { get; init; }
+
+    /// <summary>The sequence number of that frame.</summary>
+    public long Sequence { get; init; }
+
+    /// <summary>How many frames it's behind, when it's in the same epoch.</summary>
+    public long? Behind { get; init; }
+
+    /// <summary>How long ago it last acknowledged, in milliseconds.</summary>
+    public long AckedMsAgo { get; init; }
+}

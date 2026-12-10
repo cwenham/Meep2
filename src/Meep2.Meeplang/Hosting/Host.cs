@@ -31,10 +31,20 @@ public sealed class Host(TextWriter? diagnostics = null, Action<BuiltPipeline>? 
             while (true)
             {
                 var (reason, failure) = await RunOnceAsync(current, context).ConfigureAwait(false);
+                var pipeline = current.Pipeline;
+
+                // A standby pipeline this daemon no longer runs is built again, to stand by (standby.md). It isn't a
+                // failure, so it counts against no restart policy.
+                if (pipeline.StandbyLost && failure is null && !context.Stopping.IsCancellationRequested && current.Rebuild is not null)
+                {
+                    if (diagnostics is not null)
+                        await diagnostics.WriteLineAsync($"{pipeline.Name} stands by again: {reason}.").ConfigureAwait(false);
+                    current = current.Rebuilt();
+                    continue;
+                }
                 if (reason is null)
                     return; // it finished, or was asked to stop
 
-                var pipeline = current.Pipeline;
                 var policy = pipeline.Options.ErrorPolicy.RestartPipeline;
                 if (context.Stopping.IsCancellationRequested || policy is null || current.Rebuild is null || !policy.Allows(restarts, DateTimeOffset.UtcNow))
                 {

@@ -252,6 +252,24 @@ public sealed class Pipeline : IAsyncDisposable
     /// </summary>
     public string? StoppedBecause => Volatile.Read(ref _stoppedBecause);
 
+    private volatile bool _standingBy;
+    private volatile bool _standbyLost;
+
+    /// <summary>Whether it's a standby pipeline waiting to run here, following its state from the daemon that runs it (standby.md).</summary>
+    public bool IsStandingBy => _standingBy;
+
+    /// <summary>
+    /// Whether it stopped because this daemon is no longer to run it, as a standby pipeline (standby.md): its host
+    /// builds it again, to stand by.
+    /// </summary>
+    public bool StandbyLost => _standbyLost;
+
+    /// <summary>Whether it runs as standby here: it says so, and the daemon has a group to stand by in and saves its state.</summary>
+    public bool RunsAsStandby => Options is { Standby: true, StandbyGroup: not null, State: not null, Dry: DryRun.Off };
+
+    /// <summary>What it's doing as a standby pipeline, for people, or null.</summary>
+    public string? StandbyNote => RunsAsStandby ? Options.StandbyGroup!.Describe(Name) : null;
+
     /// <summary>Counts for one module since the pipeline started.</summary>
     public ModuleStats GetStats(ModuleInfo module) => NodeOf(module).GetStats();
 
@@ -510,6 +528,8 @@ public sealed class Pipeline : IAsyncDisposable
         {
             if (!IsRunning || Volatile.Read(ref _stopping) != 0)
                 throw new InvalidOperationException($"{Name} isn't running, so it can't be changed.");
+            if (_standingBy)
+                return ApplyStandingBy(change);
             _inFlight.Add(); // it can't halt while it changes
             try
             {
@@ -524,6 +544,30 @@ public sealed class Pipeline : IAsyncDisposable
         {
             _changing.Release();
         }
+    }
+
+    // A change to a standby pipeline that's standing by: no module has been made, so it's built again as the change
+    // says, as a new pipeline would be. One that no longer runs as standby is built again by its host, to run.
+    private PipelineChangeReport ApplyStandingBy(PipelineChange change)
+    {
+        var (specs, connections, options) = (change.Next.Specs, change.Next.Connections, change.Next.Options);
+        var before = _layout.Modules;
+        var nodes = new Node[specs.Length];
+        for (var i = 0; i < specs.Length; i++)
+            nodes[i] = NewNode(specs[i], options);
+        Wire(nodes, specs, connections);
+        Adopt(change.Next.Resources);
+        Credential = PipelineCredentials.Verify(options, Gates.Store);
+        Options = options;
+        Gates.OptionsChanged();
+        Install(nodes, specs, options, kept: null);
+        if (!RunsAsStandby)
+        {
+            _standbyLost = true;
+            Interlocked.CompareExchange(ref _stoppedBecause, "it no longer runs as standby", null);
+            Stop();
+        }
+        return new PipelineChangeReport([.. specs.Select(s => s.Info)], [.. before], [], [], []);
     }
 
     private async Task<PipelineChangeReport> ApplyCoreAsync(PipelineChange change)
@@ -696,12 +740,59 @@ public sealed class Pipeline : IAsyncDisposable
     private async Task RunCoreAsync(CancellationToken cancellationToken)
     {
         Meep2.Security.TrustStoreSource? trust = null;
+        StandbyLease? lease = null;
+        CancellationTokenRegistration lost = default;
         try
         {
+            // A standby pipeline waits until this daemon is to run it, following its state meanwhile (standby.md).
+            if (RunsAsStandby)
+            {
+                _standingBy = true;
+                try
+                {
+                    using var waiting = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, StoppingToken);
+                    lease = await Options.StandbyGroup!.ActiveAsync(Name, Options.State!, waiting.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return; // asked to stop while standing by
+                }
+                finally
+                {
+                    // Under the change lock, so a change made while standing by is all in before modules are made.
+                    await _changing.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+                    _standingBy = false;
+                    _changing.Release();
+                }
+                if (Volatile.Read(ref _stopping) != 0)
+                {
+                    lease.Dispose();
+                    lease = null;
+                    return; // stopped as it was handed the lease
+                }
+                Notify(lease.Term is { } term ? $"Running here, as this daemon leads its group in term {term}." : "Running here: this daemon is in no group, so nothing stands by for it.");
+            }
+
             // The state store is opened first, so modules find what was saved as they start (state-store.md). A dry
             // run saves nothing.
             if (Options.State is { } state && Options.Dry == DryRun.Off)
-                Store = State.PipelineStore.Open(this, state);
+                Store = State.PipelineStore.Open(this, state, lease?.Term);
+            if (lease is not null && Store is not null)
+            {
+                lease.Serve(Store.Feed);
+                if (lease.Term is not null && Options.StandbyGrace > TimeSpan.Zero)
+                    Store.QuietUntil = Options.Time.GetUtcNow().UtcDateTime + Options.StandbyGrace;
+                lost = lease.Lost.Register(static state =>
+                {
+                    var (pipeline, lease) = ((Pipeline, StandbyLease))state!;
+                    pipeline._standbyLost = true;
+                    var why = lease.LostBecause ?? "this daemon no longer leads its group";
+                    if (Interlocked.CompareExchange(ref pipeline._stoppedBecause, why, null) is null)
+                        pipeline.Notify($"Stopping, to stand by: {why}.");
+                    // Standby closes the feed itself, unless it's handing over, when followers get the last frames.
+                    pipeline.Stop();
+                }, (this, lease));
+            }
             foreach (var node in _nodes)
                 node.CreateModule();
             s_running.TryAdd(this, 0);
@@ -745,6 +836,7 @@ public sealed class Pipeline : IAsyncDisposable
         }
         finally
         {
+            await lost.DisposeAsync().ConfigureAwait(false);
             if (trust is not null)
                 trust.Changed -= CheckSourcesAgain;
             Volatile.Write(ref _state, Finished);
@@ -758,6 +850,7 @@ public sealed class Pipeline : IAsyncDisposable
                 await store.CycleAsync(_nodes, final: true).ConfigureAwait(false);
                 await store.DisposeAsync().ConfigureAwait(false);
             }
+            lease?.Dispose();
             foreach (var node in _nodes)
                 await node.DisposeModuleAsync().ConfigureAwait(false);
             _abort.Dispose();

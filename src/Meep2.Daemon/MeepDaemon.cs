@@ -64,6 +64,7 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
     private IDisposable? _inboxes;
     private RaftHost? _raft;
     private DaemonMachines? _machines;
+    private Standby.StandbyHost? _standby;
     private Task _pruning = Task.CompletedTask;
 
     private readonly DaemonOptions _options;
@@ -92,6 +93,8 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
 
     /// <summary>Its machines, for <c>Change</c> and <c>Check</c>.</summary>
     internal DaemonMachines Machines => _machines ?? throw new DaemonException(503, "The daemon hasn't started yet.");
+
+    internal Standby.StandbyHost StandbyHost => _standby ?? throw new DaemonException(503, "The daemon hasn't started yet.");
 
     // The fingerprint of this daemon's peer identity's key, which other members know it by (Q513), or null if it has none.
     private string? PeerKey()
@@ -190,6 +193,9 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
         _raft.Start(Meep2.Modules.MeepInboxes.Of(_identity.Id));
         // Its machines, for Change and Check: the group's while it's in one, its own otherwise (change-check.md).
         _machines = new DaemonMachines(_raft, _options.Plugins.Home);
+        // Its standby pipelines: run here while it leads the group, followed here while another member does (standby.md).
+        _standby = new Standby.StandbyHost(_raft, new Standby.StandbyHostOptions(_identity.Id, Meep2.Runtime.Verifying.PeerTrusts.Of(_trust, _options.MeepNames), Log));
+        _standby.Start(Meep2.Modules.MeepInboxes.Of(_identity.Id));
         _control = new ControlSocket(Access, new DaemonApi(this).RouteAsync, _stopping.Token) { MeepHost = _identity.Id };
         await _control.StartAsync(socket, _options.Remote, cancellationToken).ConfigureAwait(false);
         if (group is { } groupId && !OperatingSystem.IsWindows())
@@ -241,11 +247,16 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
     {
         if (Interlocked.Exchange(ref _stopped, 1) != 0)
             return;
+        // Standby pipelines that run here go to the member furthest along first, with their last frames (Q581).
+        if (_standby is not null)
+            await _standby.StopAsync().ConfigureAwait(false);
         foreach (var hosted in _pipelines.Values)
             hosted.Stop();
         await _stopping.CancelAsync().ConfigureAwait(false);
         await Task.WhenAll(_pipelines.Values.Select(hosted => hosted.Finished)).ConfigureAwait(false);
         await _pruning.ConfigureAwait(false);
+        if (_standby is not null)
+            await _standby.DisposeAsync().ConfigureAwait(false);
         if (_raft is not null)
             await _raft.DisposeAsync().ConfigureAwait(false);
         _machines?.Dispose();
@@ -321,7 +332,7 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
             throw new DaemonException(400, $"Only a file on this machine can be watched, and {address} isn't one.");
         var hosted = Reserve(name ?? address.Name, address, developerMode);
         hosted.Starter = starter;
-        var bootstrap = new PipelineBootstrap(hosted, Log, _trust, _options, Machines);
+        var bootstrap = new PipelineBootstrap(hosted, Log, _trust, _options, Machines, StandbyHost);
         var pipeline = bootstrap.Build(text, _options.Catalog, ((ISubscriptionHost)this).Identity.Id);
         hosted.Bootstrap = pipeline;
         hosted.Finished = Task.Run(() => RunBootstrapAsync(hosted, bootstrap, pipeline), CancellationToken.None);
@@ -335,7 +346,9 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
             Log($"[{hosted.Name}] {warning}");
         if (watch)
             hosted.Watch(Log);
-        Log($"[{hosted.Name}] is running, from {address}{(watch ? ", and reloads when it changes" : "")}");
+        // A standby pipeline runs only where the group's leader is; it says which as it starts or stands by.
+        var what = hosted.Pipeline?.RunsAsStandby == true ? "is loaded, as a standby pipeline," : "is running,";
+        Log($"[{hosted.Name}] {what} from {address}{(watch ? ", and reloads when it changes" : "")}");
         return hosted;
     }
 

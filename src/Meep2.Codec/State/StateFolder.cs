@@ -29,6 +29,72 @@ public sealed record StateFolderOptions
 
     /// <summary>What opening does when a snapshot or log is damaged (<c>state-damaged</c>, Q500): carries on unless set.</summary>
     public StateDamaged Damaged { get; init; } = StateDamaged.CarryOn;
+
+    /// <summary>
+    /// The epoch every frame written is stamped with, rather than one more than the folder's last: a standby leader's
+    /// term (standby.md). An epoch lower than the folder's, as after joining another group, starts a new generation.
+    /// </summary>
+    public long? Epoch { get; init; }
+
+    /// <summary>
+    /// Whether it's opened to follow a standby leader's frames (standby.md): its epoch is that of the last frame it
+    /// holds, rather than a new one, so the leader's frames of that epoch follow on.
+    /// </summary>
+    public bool Follower { get; init; }
+
+    /// <summary>How long a follower's log may grow before it writes a snapshot, once it's longer than the snapshot too (<c>state-snapshot</c>).</summary>
+    public long CompactAt { get; init; } = 1024 * 1024;
+}
+
+/// <summary>What applying a leader's frame to a follower's folder did (standby.md).</summary>
+public enum FollowResult
+{
+    /// <summary>It followed on, and is written.</summary>
+    Applied,
+
+    /// <summary>It had it already: a frame sent again.</summary>
+    Had,
+
+    /// <summary>It doesn't follow on, by its number or its containers' versions: the follower needs catching up again.</summary>
+    Gap,
+
+    /// <summary>It's from an older epoch than the folder's: a deposed leader's (Q570).</summary>
+    Stale,
+}
+
+/// <summary>A folder's newest generation, as read for a follower: its snapshot's header and containers, and the frames of its log.</summary>
+/// <param name="Header">The snapshot's header: its pipeline, text, epoch, and the last frame it holds.</param>
+/// <param name="Containers">The snapshot's containers.</param>
+/// <param name="Frames">The frames written since, in order.</param>
+public sealed record StateGeneration(StateHeader Header, IReadOnlyList<byte[]> Containers, IReadOnlyList<ReadOnlyMemory<byte>> Frames)
+{
+    /// <summary>
+    /// The frames a follower at <paramref name="epoch"/> and <paramref name="sequence"/> needs to catch up from the log
+    /// alone, or null when it needs the snapshot too: it isn't at the snapshot or any frame after it (Q571).
+    /// </summary>
+    public IReadOnlyList<ReadOnlyMemory<byte>>? After(long epoch, long sequence)
+    {
+        var skip = CatchUpFrom(Header.Epoch, Header.Through, [.. Frames.Select(f => StateFrames.Decode(f)).Select(f => (f.Epoch, f.Sequence))], epoch, sequence);
+        return skip is { } n ? [.. Frames.Skip(n)] : null;
+    }
+
+    /// <summary>
+    /// How many of a generation's frames a follower at <paramref name="epoch"/> and <paramref name="sequence"/> has
+    /// already, when it's at the snapshot (none) or at one of the frames; null when it's at neither, and needs the
+    /// snapshot. A position names one state: only one leader writes in an epoch.
+    /// </summary>
+    public static int? CatchUpFrom(long snapshotEpoch, long snapshotThrough, IReadOnlyList<(long Epoch, long Sequence)> frames, long epoch, long sequence)
+    {
+        ArgumentNullException.ThrowIfNull(frames);
+        if (epoch == snapshotEpoch && sequence == snapshotThrough)
+            return 0;
+        for (var i = 0; i < frames.Count; i++)
+        {
+            if (frames[i].Epoch == epoch && frames[i].Sequence == sequence)
+                return i + 1;
+        }
+        return null;
+    }
 }
 
 /// <summary>What opening a state folder does when a snapshot or log in it is damaged (<c>state-damaged</c>, Q500).</summary>
@@ -84,7 +150,7 @@ public sealed class StateFolder : IDisposable
     private readonly StateFolderOptions _options;
     private readonly FileStream _lock;
     private StateLog _log;
-    private readonly List<byte[]> _pending = [];
+    private readonly List<byte[]> _pending = []; // frames' payloads not yet written
 
     private StateFolder(string path, StateFolderOptions options, FileStream lockFile, StateLog log, Recovered recovered)
     {
@@ -95,7 +161,7 @@ public sealed class StateFolder : IDisposable
         Saved = recovered.Saved;
         Generation = recovered.Generation;
         SnapshotBytes = recovered.SnapshotBytes;
-        Epoch = recovered.Saved.Epoch + 1;
+        Epoch = options.Epoch ?? (options.Follower ? recovered.Saved.Epoch : recovered.Saved.Epoch + 1);
         Sequence = recovered.Saved.Sequence;
     }
 
@@ -108,8 +174,8 @@ public sealed class StateFolder : IDisposable
     /// <summary>The generation being written: its snapshot is the newest, and frames go to its log.</summary>
     public int Generation { get; private set; }
 
-    /// <summary>This opening's epoch, which every frame it writes carries.</summary>
-    public long Epoch { get; }
+    /// <summary>This opening's epoch, which every frame it writes carries; on a follower, that of the last frame applied.</summary>
+    public long Epoch { get; private set; }
 
     /// <summary>The sequence number of the last frame written.</summary>
     public long Sequence { get; private set; }
@@ -183,7 +249,22 @@ public sealed class StateFolder : IDisposable
                 if (recovered.LogWhole < StateFile.Magic.Length)
                     log.Add(StateFile.Block(HeaderBlock, new StateHeader { Generation = recovered.Generation, Epoch = recovered.Saved.Epoch + 1, Written = options.Clock.GetUtcNow().UtcDateTime, MeepVersion = options.MeepVersion }.Encode()));
             }
-            return new StateFolder(path, options, lockFile, log, recovered);
+            var folder = new StateFolder(path, options, lockFile, log, recovered);
+            if (options.Epoch is { } fixedEpoch && fixedEpoch < recovered.Saved.Epoch)
+            {
+                // Frames of a lower epoch than the log's would be refused when it's read again: a new generation, whose
+                // snapshot and log start at this one.
+                try
+                {
+                    folder.Compact();
+                }
+                catch
+                {
+                    folder.Dispose();
+                    throw;
+                }
+            }
+            return folder;
         }
         catch
         {
@@ -237,28 +318,116 @@ public sealed class StateFolder : IDisposable
     /// Writes a frame of <paramref name="chunks"/>, after any frames that couldn't be written before, and syncs it. If the
     /// write fails, as on a full disk, the frame is kept to write next time, and the log cut back to what was whole.
     /// </summary>
+    /// <returns>The payloads of the frames written, in order: this one, after any that couldn't be written before.</returns>
     /// <exception cref="IOException">It couldn't be written; it's kept.</exception>
-    public void Append(IReadOnlyList<byte[]> chunks)
+    public IReadOnlyList<byte[]> Append(IReadOnlyList<byte[]> chunks)
     {
         ArgumentNullException.ThrowIfNull(chunks);
         if (chunks.Count > 0)
-        {
-            var frame = new CborWriter(CborConformanceMode.Lax);
-            frame.WriteStartArray(4);
-            frame.WriteInt64(Epoch);
-            frame.WriteInt64(++Sequence);
-            frame.WriteInt64(_options.Clock.GetUtcNow().UtcTicks);
-            frame.WriteStartArray(chunks.Count);
-            foreach (var chunk in chunks)
-                frame.WriteEncodedValue(chunk);
-            frame.WriteEndArray();
-            frame.WriteEndArray();
-            _pending.Add(StateFile.Block(FrameBlock, frame.Encode()));
-        }
+            _pending.Add(StateFrames.Encode(Epoch, ++Sequence, _options.Clock.GetUtcNow().UtcTicks, [.. chunks.Select(c => (ReadOnlyMemory<byte>)c)]));
         if (_pending.Count == 0)
-            return;
-        _log.Add(_pending);
+            return [];
+        _log.Add([.. _pending.Select(p => StateFile.Block(FrameBlock, p))]);
+        var written = _pending.ToList();
         _pending.Clear();
+        return written;
+    }
+
+    /// <summary>
+    /// Reads the newest generation back from the files, as it's written: for a standby leader catching a follower up
+    /// (standby.md, Q571). Nothing may be written meanwhile, so the store's flush is held while it reads. Frames not
+    /// written yet aren't in it. <paramref name="keep"/> leaves out the changes of containers that mustn't leave the daemon.
+    /// </summary>
+    /// <exception cref="IOException">The files can't be read, or aren't whole.</exception>
+    public StateGeneration ReadNewest(Func<ContainerId, bool>? keep = null)
+    {
+        var snapshot = StateFile.Read(SnapshotPath(Path, Generation), _options.Limits);
+        if (snapshot.Damage is not null || snapshot.Read.Count < 2 || snapshot.Read[0].Kind != HeaderBlock)
+            throw new IOException($"The snapshot of generation {Generation} can't be read back: {snapshot.Damage ?? "it isn't whole"}.");
+        var header = StateHeader.Decode(snapshot.Read[0].Payload);
+        var containers = snapshot.Read.Where(b => b.Kind == ContainerBlock).Select(b => b.Payload)
+            .Where(chunk => keep is null || keep(StateFrames.IdOf(chunk))).ToList();
+        var frames = new List<ReadOnlyMemory<byte>>();
+        var log = StateFile.Read(LogPath(Path, Generation), _options.Limits);
+        foreach (var block in log.Read.Where(b => b.Kind == FrameBlock))
+            frames.Add(keep is null ? block.Payload : StateFrames.Keeping(block.Payload, keep));
+        return new StateGeneration(header, containers, frames);
+    }
+
+    /// <summary>
+    /// On a follower: replaces what the folder holds with a leader's snapshot, written as a new generation, so the
+    /// leader's frames after it follow on (standby.md). The header's epoch and last frame become the folder's.
+    /// </summary>
+    /// <exception cref="RecordingFormatException">A container can't be read; nothing is changed.</exception>
+    /// <exception cref="IOException">It couldn't be written.</exception>
+    public void Install(StateHeader header, IReadOnlyList<ReadOnlyMemory<byte>> containers)
+    {
+        ArgumentNullException.ThrowIfNull(header);
+        ArgumentNullException.ThrowIfNull(containers);
+        var saved = new SavedState();
+        saved.Apply(containers, whole: true, header.Written, _options.Build, _options.Limits);
+        Saved.Containers.Clear();
+        foreach (var (id, container) in saved.Containers)
+            Saved.Containers[id] = container;
+        Saved.Header = header with { Containers = containers.Count };
+        Saved.Epoch = Epoch = header.Epoch;
+        Saved.Sequence = Sequence = header.Through;
+        _pending.Clear();
+        Snapshot(header, [.. containers.Select(c => c.ToArray())]);
+    }
+
+    /// <summary>
+    /// On a follower: applies a leader's frame if it follows on, and writes it to the log as it came, with the same
+    /// code that reads the log on opening; and writes a snapshot when the log has grown past one.
+    /// </summary>
+    /// <exception cref="IOException">It couldn't be written.</exception>
+    public FollowResult Follow(ReadOnlyMemory<byte> payload)
+    {
+        StateFrame frame;
+        try
+        {
+            frame = StateFrames.Decode(payload);
+        }
+        catch (RecordingFormatException)
+        {
+            return FollowResult.Gap;
+        }
+        var placed = Place(Epoch, Sequence, frame.Epoch, frame.Sequence);
+        if (placed != FollowResult.Applied)
+            return placed;
+        try
+        {
+            Saved.Apply(frame.Changes, whole: false, new DateTime(Math.Clamp(frame.WrittenTicks, 0, DateTime.MaxValue.Ticks), DateTimeKind.Utc), _options.Build, _options.Limits);
+        }
+        catch (RecordingFormatException)
+        {
+            return FollowResult.Gap; // a container's version doesn't follow on: the second fence
+        }
+        _log.Add([StateFile.Block(FrameBlock, payload.Span)], _options.Sync);
+        Saved.Epoch = Epoch = frame.Epoch;
+        Saved.Sequence = Sequence = frame.Sequence;
+        Saved.FramesApplied++;
+        if (LogBytes > Math.Max(SnapshotBytes, _options.CompactAt))
+            Compact();
+        return FollowResult.Applied;
+    }
+
+    /// <summary>
+    /// Where a leader's frame falls for a follower at <paramref name="epoch"/> and <paramref name="sequence"/>: from an
+    /// older epoch (stale), one it has, the next (applied), or not the next (a gap, which a snapshot mends). A frame of a
+    /// newer epoch follows on when its sequence number is the next: the new leader carried on from the same frame.
+    /// </summary>
+    public static FollowResult Place(long epoch, long sequence, long frameEpoch, long frameSequence) =>
+        frameEpoch < epoch ? FollowResult.Stale
+        : frameEpoch == epoch && frameSequence <= sequence ? FollowResult.Had
+        : frameSequence != sequence + 1 ? FollowResult.Gap
+        : FollowResult.Applied;
+
+    /// <summary>Writes what the folder holds as a new generation: a follower's, or one whose epoch had to start lower.</summary>
+    public void Compact()
+    {
+        var about = Saved.Header ?? _options.About;
+        Snapshot(about, [.. Saved.Containers.Select(c => StateChunks.Rewrite(c.Key, c.Value))]);
     }
 
     /// <summary>

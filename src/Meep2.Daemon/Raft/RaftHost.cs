@@ -38,6 +38,23 @@ internal sealed record RaftHostOptions(string Folder, string DaemonId, PeerTrust
     public int TickMs { get; init; } = 50;
 }
 
+/// <summary>Who leads this daemon's group now, as standby needs to know it (standby.md, "Who is active").</summary>
+/// <param name="Group">The group's ID, or null when the daemon is in none.</param>
+/// <param name="Leader">The member that leads, if one is known.</param>
+/// <param name="Term">The term this daemon is in.</param>
+/// <param name="LeadsHere">Whether this daemon leads and has committed an entry of its term (its no-op).</param>
+/// <param name="Self">This daemon's own role in the group, if it's a member.</param>
+/// <param name="Members">The group's members.</param>
+/// <param name="Problem">Why Raft isn't running here, if it isn't.</param>
+internal sealed record RaftLeadership(string? Group, string? Leader, long Term, bool LeadsHere, MemberRole? Self, IReadOnlyList<Member> Members, string? Problem)
+{
+    /// <summary>A daemon in no group.</summary>
+    public static readonly RaftLeadership None = new(null, null, 0, false, null, [], null);
+
+    /// <summary>A member, by its ID.</summary>
+    public Member? Find(string? id) => id is null ? null : Members.FirstOrDefault(m => m.Id == id);
+}
+
 /// <summary>
 /// Runs this daemon's member of its Raft group (raft.md): ticks the node on the daemon's steady clock, saves, sends and
 /// applies what each <see cref="Ready"/> asks, in that order, takes Raft frames at the daemon's <c>@raft</c> inbox, and
@@ -102,6 +119,43 @@ internal sealed class RaftHost : IAsyncDisposable
 
     /// <summary>Raised on the loop when the leader or the term changes: for step 6's standby and its fences (Q527).</summary>
     public event Action<SoftState>? LeaderChanged;
+
+    private volatile RaftLeadership _leadership = RaftLeadership.None;
+
+    /// <summary>Who leads the group now, as this daemon knows it.</summary>
+    public RaftLeadership Leadership => _leadership;
+
+    /// <summary>Raised, on the loop, whenever <see cref="Leadership"/> changes. Handlers must be quick.</summary>
+    public event Action<RaftLeadership>? LeadershipChanged;
+
+    // Works out who leads again, and says so if it changed. Run on the loop.
+    private void UpdateLeadership()
+    {
+        RaftLeadership now = _node is { } node
+            ? new RaftLeadership(_group, _problem is null ? node.Leader : null, node.Term, _problem is null && node.CommittedInTerm,
+                node.Configuration.Find(_options.DaemonId)?.Role, node.Configuration.Members, _problem)
+            : RaftLeadership.None with { Problem = _problem };
+        var before = _leadership;
+        if (before.Group == now.Group && before.Leader == now.Leader && before.Term == now.Term && before.LeadsHere == now.LeadsHere
+            && before.Self == now.Self && before.Problem == now.Problem && before.Members.SequenceEqual(now.Members))
+            return;
+        _leadership = now;
+        LeadershipChanged?.Invoke(now);
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, double> _offsets = new(StringComparer.Ordinal);
+
+    /// <summary>How far a member's clock is ahead of this one's, in milliseconds, as last measured (Q525); null if it hasn't been.</summary>
+    public double? OffsetMs(string member) => _offsets.TryGetValue(member, out var offset) ? offset : null;
+
+    /// <summary>
+    /// Run before this daemon, as leader, hands leadership to another member (<c>meep raft lead</c>): standby stops its
+    /// pipelines and waits for the member to have their last frames (standby.md, Q581).
+    /// </summary>
+    public Func<string, CancellationToken, Task<string?>>? BeforeHandOver { get; set; }
+
+    /// <summary>Run once leadership has been handed on, or handing it on failed.</summary>
+    public Action? AfterHandOver { get; set; }
 
     /// <summary>
     /// Opens Raft's folder if it holds a group, starts the loop, and takes Raft frames at <paramref name="inboxes"/>, if
@@ -222,6 +276,7 @@ internal sealed class RaftHost : IAsyncDisposable
             Finish(ready, ready.Messages);
         }
         _peers.Update(_node.Configuration, _node.Role == RaftRole.Leader ? _node.Followers.Keys : null);
+        UpdateLeadership();
         if (_disk.WantsCompaction && _node.Applied > _node.SnapshotIndex && _state.Index == _node.Applied)
         {
             _node.Compact(_node.Applied, _state.Save());
@@ -409,6 +464,7 @@ internal sealed class RaftHost : IAsyncDisposable
         {
             if (clock.Best(now) is not { } best)
                 continue;
+            _offsets[id] = best.OffsetMs;
             var off = Math.Abs(best.OffsetMs) > RaftClock.Noticeable.TotalMilliseconds;
             if (off != clock.OffNoticed)
             {
@@ -534,6 +590,7 @@ internal sealed class RaftHost : IAsyncDisposable
         _peers.Update(_node.Configuration);
         _leader = null;
         _options.Log($"[raft] is in group {_group}, as {Describe(_node.Configuration.Find(_options.DaemonId)?.Role)}, from entry {_node.LastIndex} of term {_node.Term}");
+        UpdateLeadership();
     }
 
     private void Close()
@@ -550,7 +607,9 @@ internal sealed class RaftHost : IAsyncDisposable
         _leader = null;
         _applied = Configuration.Empty;
         _clocks.Clear();
+        _offsets.Clear();
         FailWaiters("this daemon left the group");
+        UpdateLeadership();
     }
 
     private void Fail(string why)
@@ -559,6 +618,7 @@ internal sealed class RaftHost : IAsyncDisposable
         _options.Log($"[raft] {why}");
         _peers.Clear();
         FailWaiters(why);
+        UpdateLeadership();
     }
 
     private void FailWaiters(string why)
@@ -685,6 +745,27 @@ internal sealed class RaftHost : IAsyncDisposable
     public async Task<RaftChange> LeadAsync(string member, CancellationToken cancellationToken)
     {
         var steps = new List<string>();
+        var (target, handing) = await OnLoopAsync(() =>
+        {
+            var id = MemberNamed(member);
+            return (id, _leader != id && _node is { Role: RaftRole.Leader });
+        }).ConfigureAwait(false);
+        if (!handing || BeforeHandOver is not { } before)
+            return await HandOverAsync(member, steps, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (await before(target, cancellationToken).ConfigureAwait(false) is { } step)
+                steps.Add(step);
+            return await HandOverAsync(member, steps, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            AfterHandOver?.Invoke();
+        }
+    }
+
+    private async Task<RaftChange> HandOverAsync(string member, List<string> steps, CancellationToken cancellationToken)
+    {
         var (id, within) = await OnLoopAsync(() =>
         {
             var id = MemberNamed(member);

@@ -62,6 +62,15 @@ internal sealed record SimulationOptions
 
     /// <summary>Keeps a trace of the last events, to print with a failure.</summary>
     public bool Trace { get; init; }
+
+    /// <summary>Runs a standby pipeline on the leader, followed by the other voters (standby.md).</summary>
+    public bool Standby { get; init; }
+
+    /// <summary>A leader that catches followers up by sequence number alone, ignoring the epoch, which the checks must catch.</summary>
+    public bool UnsafeCatchUpBySequence { get; init; }
+
+    /// <summary>Followers that take frames from any term, with no fence, for counting what the fence refuses.</summary>
+    public bool UnsafeNoFence { get; init; }
 }
 
 /// <summary>A safety property broken, with the seed that breaks it.</summary>
@@ -129,6 +138,9 @@ internal sealed class RaftSimulation
 
     public int SnapshotsInstalled { get; private set; }
 
+    /// <summary>The standby pipeline, when <see cref="SimulationOptions.Standby"/>.</summary>
+    internal SimStandby? Standby { get; private set; }
+
     /// <summary>Runs, throwing <see cref="SimulationFailure"/> naming the seed if a property breaks.</summary>
     public RaftSimulation Run()
     {
@@ -138,6 +150,8 @@ internal sealed class RaftSimulation
             RunUntil(_options.Duration);
             if (_options.CheckLiveness)
                 CheckLiveness();
+            if (Standby is not null && _options.CheckLiveness)
+                Standby.CheckConverged();
             return this;
         }
         catch (SimulationFailure failure)
@@ -181,6 +195,11 @@ internal sealed class RaftSimulation
             var mover = new SimMover(this, Guid(_random));
             _movers.Add(mover);
             At(_random.Next(500, 1500), mover.Act);
+        }
+        if (_options.Standby)
+        {
+            Standby = new SimStandby(this);
+            At(_random.Next(100), Standby.Tick);
         }
         if (_options.Crashes || _options.Partitions || _options.MembershipChanges)
             At(_random.Next(_options.TroubleEveryMs), Trouble);
@@ -231,6 +250,15 @@ internal sealed class RaftSimulation
     // ───── Time ─────
 
     internal void At(long delay, Action action) => _events.Enqueue(action, (Now + Math.Max(0, delay), ++_seq));
+
+    /// <summary>Runs on for <paramref name="ms"/>.</summary>
+    internal void RunFor(long ms) => RunUntil(Now + ms);
+
+    /// <summary>Whether the network between two members is cut.</summary>
+    internal bool Cut(string from, string to) => _cut.Contains((from, to));
+
+    /// <summary>Whether the trouble is over, and the network no longer drops anything.</summary>
+    internal bool TroubleOver => _troubleOver;
 
     private void RunUntil(long end)
     {
@@ -398,11 +426,19 @@ internal sealed class RaftSimulation
         var deadline = Now + 30_000;
         var marker = ++_nextValue;
         long? proposedAt = null;
+        var why = "no leader committed";
         while (Now < deadline)
         {
             RunUntil(Now + 250);
             if (_checker.ValueCommitted(marker))
-                return;
+            {
+                // A majority committing isn't enough: every up member of the leader's committed configuration must
+                // know the leader, or one can be left out of the group for good while the rest carry on.
+                if (Unaware() is not { } unaware)
+                    return;
+                why = $"members that don't know the leader: {unaware}";
+                continue;
+            }
             if (proposedAt is { } at && Now - at < 3000)
                 continue;
             var leader = _members.Values.FirstOrDefault(m => m.Node is { Role: RaftRole.Leader, CommittedInTerm: true });
@@ -413,7 +449,21 @@ internal sealed class RaftSimulation
             }
         }
         var states = string.Join("; ", _members.Values.Select(m => m.Describe()));
-        throw new SimulationFailure($"no leader committed within 30 s of healing: {states}");
+        throw new SimulationFailure($"{why} within 30 s of healing: {states}");
+    }
+
+    /// <summary>The up members of the leader's committed configuration that don't know it as their leader, or null.</summary>
+    private string? Unaware()
+    {
+        var leaders = _members.Values.Where(m => m.Node is { Role: RaftRole.Leader, CommittedInTerm: true }).ToList();
+        if (leaders.Count != 1)
+            return $"{leaders.Count} leaders";
+        var node = leaders[0].Node!;
+        var unaware = SimMember.ConfigurationAt(node, node.Committed).Members
+            .Where(m => m.Id != node.Id && Machine(m.Id) is { IsUp: true, Node: { } other } && other.Leader != node.Id)
+            .Select(m => m.Id)
+            .ToList();
+        return unaware.Count == 0 ? null : string.Join(", ", unaware);
     }
 
     internal long NewValue() => ++_nextValue;
@@ -591,6 +641,7 @@ internal sealed class SimMember(RaftSimulation sim, string id, Configuration con
         _state.Restore(start.Snapshot);
         Node = new RaftNode(sim.OptionsFor(id), start);
         sim.Checker.Started(this);
+        sim.Standby?.Booted(id);
         sim.Note($"{id} boots at {start.HardState} snapshot {start.Snapshot.Meta.Index}@{start.Snapshot.Meta.Term} log {start.Entries.Count} [{start.Snapshot.Meta.Configuration}]");
         var incarnation = _incarnation;
         sim.At(sim.Random.Next(sim.TickInterval), () => TickLoop(incarnation));
@@ -608,6 +659,7 @@ internal sealed class SimMember(RaftSimulation sim, string id, Configuration con
         _leaseReadsBefore += Node!.LeaseReads;
         sim.Note($"{id} crashes");
         Node = null;
+        sim.Standby?.Crashed(id);
         _incarnation++;
         _busy = false;
         _waiting.Clear();
@@ -756,7 +808,7 @@ internal sealed class SimMember(RaftSimulation sim, string id, Configuration con
         sim.Snapshotted();
     }
 
-    private static Configuration ConfigurationAt(RaftNode node, long index)
+    internal static Configuration ConfigurationAt(RaftNode node, long index)
     {
         foreach (var entry in node.Entries(node.FirstIndex, index).Reverse())
         {

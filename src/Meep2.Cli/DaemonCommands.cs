@@ -459,6 +459,7 @@ internal static class DaemonCommands
             PipelineStates.Restarting or PipelineStates.Failed or PipelineStates.Finished when reason is not null =>
                 $"{char.ToUpperInvariant(reason[0])}{reason[1..]}.{restarted}",
             PipelineStates.Running when restarts > 0 => restarted.Trim(),
+            PipelineStates.Standby when reason is not null => $"Standing by: {reason}.",
             _ => null,
         };
     }

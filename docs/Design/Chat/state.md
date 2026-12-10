@@ -145,7 +145,7 @@ Revised on 5 December 2026. You chose to get there through new verbs, each of wh
 3. **The store, locally** (the old phases 2 and 3). `context.State`, snapshots, the log of changed entries, `meep state show` and `clear`, times as UTC with the clock check. I've put it before Raft because Raft needs the same things for itself, a log on disk with snapshots and compaction, and because `Change` should keep its machines in the store from the start (Q426 in record-replay.md). Designed in [state-store.md](state-store.md) from Q498.
 4. **Raft, written ourselves.** Leader election and a replicated log (below). Designed in [raft.md](raft.md) from Q512.
 5. **`Change` and `Check`.** State machines whose transitions go through Raft's log (below).
-6. **Standby, built on Raft.** The old phases 4 and 5: Raft elects the active daemon; the others follow its state frames and take over when it's gone. The term is the frames' epoch.
+6. **Standby, built on Raft.** The old phases 4 and 5: Raft elects the active daemon; the others follow its state frames and take over when it's gone. The term is the frames' epoch. Designed and built in [standby.md](standby.md) from Q566.
 7. **Merging.** As before: CRDT entries for Bayes trees and `Expect`, and keys owned per daemon. A key's owner can be chosen by rendezvous hashing over `StableHash.OfKey` and each daemon's id, so a daemon that leaves moves only its own keys (stable-hash.md, Q488).
 
 ## Raft, written ourselves
@@ -474,6 +474,8 @@ I'd take the first. It's where Q276 and Q324 lead.
 The first. State holds message content, which `observe` doesn't otherwise give a whole copy of.
 
 **Answer:** First option, new `meep.state.read` and `meep.state.write` permissions.
+
+*Note, 10 December 2026 (standby.md, Q579):* a standby follower doesn't need `meep.state.read`. Membership of the Raft group is what lets a daemon follow, checked by the key it proves itself with: a member already sees every machine's state through the log, and someone with control of the group made it a member. `meep.state.read` and `.write` still guard `meep state show` and `clear` through the daemon's API.
 
 **Q418.** How is a module's state matched to the module, across edits and between daemons?
 

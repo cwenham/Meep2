@@ -41,7 +41,8 @@ public sealed record StateHeader
     /// <summary>For a snapshot, how many containers it holds, as its end block says.</summary>
     public int Containers { get; init; }
 
-    internal byte[] Encode()
+    /// <summary>The header as its block holds it.</summary>
+    public byte[] Encode()
     {
         var w = new CborWriter(CborConformanceMode.Lax);
         w.WriteStartMap(null);
@@ -76,7 +77,9 @@ public sealed record StateHeader
         return w.Encode();
     }
 
-    internal static StateHeader Decode(ReadOnlyMemory<byte> payload)
+    /// <summary>Reads a header from its block.</summary>
+    /// <exception cref="RecordingFormatException">It can't be read.</exception>
+    public static StateHeader Decode(ReadOnlyMemory<byte> payload)
     {
         var r = new CborReader(payload, CborConformanceMode.Lax);
         var header = new StateHeader();
