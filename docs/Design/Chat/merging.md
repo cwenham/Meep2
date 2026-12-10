@@ -182,7 +182,7 @@ The first, for now. It's what active–active means in state.md, it makes a chan
 
 The first. The rank makes the merge of a key's record a maximum over a total order, so it's still a join. `standby-grace` (Q576) applies to merged pipelines too, after a member starts.
 
-**Answer:** 
+**Answer:** The first.
 
 **Q596.** Tombstones.
 
@@ -192,7 +192,7 @@ The first. The rank makes the merge of a key's record a maximum over a total ord
 
 The first. `Expect` removes keys when a follow-up comes, `until=` is true or `forget=` passes, so a busy one leaves thousands. Counters have no tombstones: taking away is a part of the counter.
 
-**Answer:**
+**Answer:** The first.
 
 **Q597.** Bayes trees.
 
@@ -202,7 +202,7 @@ The first. `Expect` removes keys when a follow-up comes, `until=` is true or `fo
 
 The first. It needs nothing new to save or send: the tree is state like any other. Taking a file in once lets a daemon that learned alone join the others; copying one file to two daemons first would count it twice, which the notice says. The third is a breaking change with nothing to gain for a pipeline on one daemon.
 
-**Answer:**
+**Answer:** The first.
 
 **Q598.** Verbs whose state can't merge.
 
@@ -212,7 +212,7 @@ The first. It needs nothing new to save or send: the tree is state like any othe
 
 The first. `Interval 1m` on each Pi, each learning from its own sensor, is a good pipeline, and `@state=local` makes it say so. The third mixes standby into a merged pipeline, which is better as two pipelines.
 
-**Answer:**
+**Answer:** The first.
 
 **Q599.** Members that load different texts.
 
@@ -221,7 +221,7 @@ The first. `Interval 1m` on each Pi, each learning from its own sensor, is a goo
 
 The first, for now. Merging live into another text's modules is a mapping on every frame, both ways, for something that lasts minutes; nothing is lost meanwhile, as the whole state comes on the next connection.
 
-**Answer:**
+**Answer:** The first.
 
 **Q600.** Permissions.
 
@@ -230,7 +230,7 @@ The first, for now. Merging live into another text's modules is a mapping on eve
 
 The first, for the reasons Q579 gave. Merging also writes: a member's state can change every other's. That's what being in the group already allows through the log.
 
-**Answer:**
+**Answer:** The first.
 
 **Q601.** What the status commands say.
 
@@ -239,7 +239,7 @@ The first, for the reasons Q579 gave. Merging also writes: a member's state can 
 
 The first, as for standby (Q582).
 
-**Answer:**
+**Answer:** The first.
 
 **Q602.** Witnesses.
 
@@ -248,7 +248,7 @@ The first, as for standby (Q582).
 
 The first. Standby's reason, that a witness would only follow state it never uses, doesn't hold here: a witness running a merged pipeline uses it. One that doesn't load it isn't involved.
 
-**Answer:**
+**Answer:** The first.
 
 **Q603.** A daemon in no group, and `meep run`.
 
@@ -257,7 +257,7 @@ The first. Standby's reason, that a witness would only follow state it never use
 
 The first, as for standby (Q578).
 
-**Answer:**
+**Answer:** The first.
 
 **Q604.** Clocks and times inside merged values.
 
@@ -266,6 +266,8 @@ The first, as for standby (Q578).
 
 The first. Moving times would make merging depend on where a value came from, which breaks idempotence.
 
-**Answer:**
+**Answer:** The first.
+
+All of Q587–Q604 were answered on 10 December 2026 as recommended, so as built; Q594 added a note to `ToDo.md` on partitioned state and `Distribute` across daemons.
 
 The next new question is Q605.
