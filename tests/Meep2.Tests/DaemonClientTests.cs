@@ -1,4 +1,5 @@
 using System.Net.Sockets;
+using System.Text;
 using System.Text.Json;
 using Meep2.Daemon;
 using Meep2.Modules;
@@ -74,6 +75,31 @@ public sealed class DaemonClientTests
         await Assert.That(unsigned.Status).IsEqualTo(401);
         await Assert.That(unsigned.Body).Contains("NoProofOfPossession");
         await Assert.That(unsigned.Body).Contains("The request isn\\u0027t signed");
+    }
+
+    [Test]
+    public async Task Starting_a_pipeline_without_control_is_refused_before_its_oversized_body_is_read()
+    {
+        Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
+        var (lab, credentials) = await StartAsync();
+        await using var daemon = lab;
+        using var issuer = credentials;
+        var (_, credential) = await credentials.IssueAsync("dashboard", "meep.daemon.observe");
+
+        // Headers only: a 2 MiB Content-Length with nothing behind it, and a credential that may watch but not start
+        // a pipeline. Reading the body first would leave the daemon waiting for bytes that never come; it must answer
+        // 413 from the declared length, before the body.
+        using var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        await socket.ConnectAsync(new UnixDomainSocketEndPoint(lab.Options.Socket));
+        var head = $"POST /pipelines HTTP/1.1\r\nHost: localhost\r\nMeep-Credential: {credential.ToText()}\r\nContent-Length: {2 * 1024 * 1024}\r\nConnection: close\r\n\r\n";
+        await socket.SendAsync(Encoding.UTF8.GetBytes(head), SocketFlags.None);
+        using var within = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var buffer = new byte[8192];
+        var read = await socket.ReceiveAsync(buffer, SocketFlags.None, within.Token);
+        var response = Encoding.UTF8.GetString(buffer, 0, read);
+
+        await Assert.That(response).Contains("413").Because("a body over the ordinary limit is refused from its declared length, before it is read");
+        await Assert.That(response).Contains($"{ControlSocket.MaxBody} bytes");
     }
 
     [Test]

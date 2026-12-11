@@ -17,31 +17,40 @@ internal static class Bodies
             ? new MemoryStream(segment.Array, segment.Offset, segment.Count, writable: false)
             : new MemoryStream(body.ToArray(), writable: false);
 
-    // Reads a whole body. A body whose length is declared is read straight into an array of that size; one sent in
-    // chunks goes through a pooled buffer, so a request without a body allocates nothing.
+    // Reads a whole body. A declared length says how many bytes to read, not how much to allocate: the body grows as
+    // it arrives, so a client that declares 16 MiB and sends nothing has not made us reserve it.
     public static async Task<ReadOnlyMemory<byte>> ReadAsync(Stream stream, long declaredLength, long limit, CancellationToken cancellationToken)
     {
-        if (declaredLength > limit)
+        ArgumentNullException.ThrowIfNull(stream);
+        if (declaredLength > limit || declaredLength > int.MaxValue)
             throw new BodyTooLargeException();
         if (declaredLength == 0)
             return ReadOnlyMemory<byte>.Empty;
-        if (declaredLength > 0)
-        {
-            var body = new byte[declaredLength];
-            await stream.ReadExactlyAsync(body, cancellationToken).ConfigureAwait(false);
-            return body;
-        }
 
-        using var buffer = new MemoryStream();
+        // Only a body that's already small is given its own size up front; anything larger grows as it arrives.
+        var initial = declaredLength is > 0 and <= 64 * 1024 ? (int)declaredLength : 0;
+        using var buffer = new MemoryStream(initial);
         var chunk = ArrayPool<byte>.Shared.Rent(16 * 1024);
         try
         {
-            int read;
-            while ((read = await stream.ReadAsync(chunk, cancellationToken).ConfigureAwait(false)) > 0)
+            var remaining = declaredLength;
+            while (true)
             {
+                var want = declaredLength > 0 ? (int)Math.Min(chunk.Length, remaining) : chunk.Length;
+                if (want == 0)
+                    break;
+                var read = await stream.ReadAsync(chunk.AsMemory(0, want), cancellationToken).ConfigureAwait(false);
+                if (read == 0)
+                {
+                    if (declaredLength > 0)
+                        throw new EndOfStreamException("The body ended before its declared length.");
+                    break;
+                }
                 if (buffer.Length + read > limit)
                     throw new BodyTooLargeException();
                 buffer.Write(chunk, 0, read);
+                if (declaredLength > 0)
+                    remaining -= read;
             }
         }
         finally

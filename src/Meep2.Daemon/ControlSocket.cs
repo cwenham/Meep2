@@ -90,8 +90,8 @@ internal sealed class ControlSocket(DaemonAccess access, Func<ApiRequest, Task<A
         builder.WebHost.ConfigureKestrel(kestrel =>
         {
             kestrel.AddServerHeader = false;
-            // Bodies are read before a route's capability is checked, so they're kept small, as /ws frames are (S9).
-            // Starting a pipeline from its text, for a client allowed to, raises the limit for that request (Q236).
+            // Bodies are kept small, as /ws frames are (S9). A client whose credential says it may start a pipeline may
+            // send more, for that request; the route and signature are still checked before it is used (Q236).
             kestrel.Limits.MaxRequestBodySize = MaxBody;
             kestrel.ListenUnixSocket(socket, listen => listen.Use(next => connection =>
             {
@@ -146,11 +146,11 @@ internal sealed class ControlSocket(DaemonAccess access, Func<ApiRequest, Task<A
                 return;
             }
 
-            // Who's asking is checked as far as it can be without the body first (Q329), then the body is read, since a
-            // signature covers its digest: as much as starting a pipeline may send for a request to start one, and
-            // otherwise the usual limit.
-            access.Admit(context.Request.Headers.ToDictionary(h => h.Key, h => h.Value.ToString(), StringComparer.OrdinalIgnoreCase), IsLocal(context), PeerOf(context));
-            var body = await ReadBodyAsync(context, BodyLimit(context.Request)).ConfigureAwait(false);
+            // Who's asking is checked as far as it can be without the body first (Q329), including whether its
+            // credential says it may start a pipeline, which decides how large a body it may send. The signature,
+            // which covers the body, is checked after.
+            var mayStart = access.Admit(context.Request.Headers.ToDictionary(h => h.Key, h => h.Value.ToString(), StringComparer.OrdinalIgnoreCase), IsLocal(context), PeerOf(context));
+            var body = await ReadBodyAsync(context, BodyLimit(context.Request, mayStart)).ConfigureAwait(false);
             using var grant = access.GrantOf(AsMessage(context, body), IsLocal(context), PeerOf(context));
             // A stream or socket opened with a credential ends when it's revoked or expires, as when the client goes (Q250).
             var aborted = context.RequestAborted;
@@ -240,10 +240,11 @@ internal sealed class ControlSocket(DaemonAccess access, Func<ApiRequest, Task<A
         }
     }
 
-    // The most a request's body may be: more for starting a pipeline than for anything else. A client that may not start
-    // one is refused once it's known who it is.
-    private static int BodyLimit(HttpRequest request) =>
-        HttpMethods.IsPost(request.Method) && request.Path == "/pipelines" ? MaxStartBody : MaxBody;
+    // The most a request's body may be: more for starting a pipeline, but only for a client whose credential says it
+    // may start one. A client that may not is refused once its signature and route are checked, and must not be able
+    // to make the daemon read a larger body than any other request may have before that.
+    private static int BodyLimit(HttpRequest request, bool mayStart) =>
+        mayStart && HttpMethods.IsPost(request.Method) && request.Path == "/pipelines" ? MaxStartBody : MaxBody;
 
     // An HTTP request as the API sees it. Its body is JSON if it says so, and otherwise text.
     private static ApiRequest RequestOf(HttpContext context, string? body, AccessGrant grant)

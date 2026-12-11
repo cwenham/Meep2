@@ -207,6 +207,18 @@ public sealed class HttpListen(HttpListenParameters parameters) : ASource, IChos
         });
         try
         {
+            // A request that doesn't carry the headers a signed Listen needs is refused before its body is read: a
+            // stranger must not make the server wait for, or allocate, a body it will never accept.
+            if (parameters.Signature == RequiredSignature.Required && MissingSignature(request) is { } missing)
+            {
+                tally.Count(received: 1);
+                context.CountDenied();
+                await lease.AnswerAsync(401, Bodies.PlainText, Encoding.UTF8.GetBytes(
+                    $"This server needs requests signed with a Meep credential, and this one has no {missing}."), null, CancellationToken.None).ConfigureAwait(false);
+                await lease.CloseAsync().ConfigureAwait(false);
+                return;
+            }
+
             ArrivedBody body;
             try
             {
@@ -218,16 +230,6 @@ public sealed class HttpListen(HttpListenParameters parameters) : ASource, IChos
                 await lease.AnswerAsync(413, Bodies.PlainText, Encoding.UTF8.GetBytes("The request's body is larger than this server accepts."), null, CancellationToken.None).ConfigureAwait(false);
                 await lease.CloseAsync().ConfigureAwait(false);
                 context.EmitError($"A request to {url} sent more than {parameters.MaxSize} bytes, so it was refused with 413.");
-                return;
-            }
-
-            if (parameters.Signature == RequiredSignature.Required && MissingSignature(request) is { } missing)
-            {
-                tally.Count(received: 1);
-                context.CountDenied();
-                await lease.AnswerAsync(401, Bodies.PlainText, Encoding.UTF8.GetBytes(
-                    $"This server needs requests signed with a Meep credential, and this one has no {missing}."), null, CancellationToken.None).ConfigureAwait(false);
-                await lease.CloseAsync().ConfigureAwait(false);
                 return;
             }
 

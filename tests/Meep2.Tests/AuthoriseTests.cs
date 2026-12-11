@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Meep2.Meeplang.Loading;
@@ -604,6 +605,43 @@ public class AuthoriseTests
         var again = await AsBob(notesUrl);
         await Assert.That(again.Status).IsEqualTo(System.Net.HttpStatusCode.Forbidden);
         await Assert.That(again.Text).Contains("needs ReadNotes");
+    }
+
+    [Test]
+    public async Task A_signed_Listen_refuses_an_unsigned_request_before_reading_its_body()
+    {
+        var port = TestServer.FreePort();
+        await using var server = TestRun.Begin($$"""
+            Listen "http://127.0.0.1:{{port}}/notes/" signature=required
+                Send text="not reached"
+            """);
+        await Wait.Until(async () =>
+        {
+            try
+            {
+                using var probe = new TcpClient();
+                await probe.ConnectAsync("127.0.0.1", port);
+                return true;
+            }
+            catch (SocketException)
+            {
+                return false;
+            }
+        });
+
+        // Headers alone: a Content-Length with no body behind it. Reading the body first would leave the server
+        // waiting; the 401 must come before it.
+        using var tcp = new TcpClient();
+        await tcp.ConnectAsync("127.0.0.1", port);
+        await using var stream = tcp.GetStream();
+        var head = $"POST /notes/ HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: {16 * 1024 * 1024}\r\nConnection: close\r\n\r\n";
+        await stream.WriteAsync(Encoding.ASCII.GetBytes(head));
+        using var within = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var buffer = new byte[4096];
+        var read = await stream.ReadAsync(buffer, within.Token);
+        var response = Encoding.ASCII.GetString(buffer, 0, read);
+
+        await Assert.That(response).Contains("401").Because("an unsigned request is refused before its body is read");
     }
 
     [Test]

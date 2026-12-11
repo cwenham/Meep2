@@ -56,17 +56,32 @@ internal sealed class DaemonAccess : IDisposable
     /// request proves, one from another machine without a credential, and one without a credential over the local
     /// socket from anyone but the daemon's own user. What's left is checked in full, body and all, by <see cref="GrantOf"/>.
     /// </summary>
+    /// <returns>
+    /// Whether the client's credential says it may start a pipeline (<c>meep.daemon.control</c>), or it's the daemon's
+    /// own user. The body limit before the request's signature is checked uses it, so a client that may not start one
+    /// can't make the daemon read a larger body than any other request may have.
+    /// </returns>
     /// <exception cref="DaemonException">It's refused, saying why.</exception>
-    public void Admit(IReadOnlyDictionary<string, string> headers, bool local, uint? peer)
+    public bool Admit(IReadOnlyDictionary<string, string> headers, bool local, uint? peer)
     {
         ArgumentNullException.ThrowIfNull(headers);
         if (headers.FirstOrDefault(h => string.Equals(h.Key, "Meep-Credential", StringComparison.OrdinalIgnoreCase)).Value is { Length: > 0 } credential)
         {
             if (_gate.WhyNotAdmitted(credential) is { } why)
                 throw new DaemonException(401, "The request's credential didn't verify.", why);
-            return;
+            try
+            {
+                // The credential says what it may do; whether the request proves it holds the key is checked with the
+                // body, by GrantOf. That's enough to choose a body limit.
+                return SecurityText.Read<Credential>(credential).Permissions
+                    .Any(permission => string.Equals(permission.Name, MeepPermissions.DaemonControl, StringComparison.Ordinal));
+            }
+            catch (FormatException)
+            {
+                return false; // WhyNotAdmitted would have refused it; don't raise the limit on its word.
+            }
         }
-        Unproven(local, peer);
+        return Unproven(local, peer).Capabilities.HasFlag(Capabilities.Control);
     }
 
     /// <summary>Whether a client without a credential is the daemon's own user, over the local socket.</summary>
