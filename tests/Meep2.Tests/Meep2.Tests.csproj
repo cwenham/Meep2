@@ -7,7 +7,6 @@
     <Using Include="Meep2.Client" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="ModelContextProtocol.Core" />
     <PackageReference Include="TUnit" />
   </ItemGroup>
   <ItemGroup>
@@ -25,8 +24,6 @@
     <ProjectReference Include="..\..\src\Meep2.Scripting\Meep2.Scripting.csproj" />
     <ProjectReference Include="..\..\src\Meep2.Codec\Meep2.Codec.csproj" />
     <ProjectReference Include="..\..\src\Meep2.Raft\Meep2.Raft.csproj" />
-    <ProjectReference Include="..\..\plugins\Meep.Agents.Core\Meep.Agents.Core.csproj" />
-    <ProjectReference Include="..\..\plugins\Meep.Agents\Meep.Agents.csproj" />
     <!-- Built, but not referenced: the tests install it as a plugin. -->
     <ProjectReference Include="..\Meep2.TestPlugin\Meep2.TestPlugin.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>

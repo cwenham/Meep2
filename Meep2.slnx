@@ -19,10 +19,6 @@
     <Project Path="src/Meep2.Security/Meep2.Security.csproj" />
     <Project Path="src/Meep2.Shared/Meep2.Shared.csproj" />
   </Folder>
-  <Folder Name="/plugins/">
-    <Project Path="plugins/Meep.Agents.Core/Meep.Agents.Core.csproj" />
-    <Project Path="plugins/Meep.Agents/Meep.Agents.csproj" />
-  </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Meep2.TestPlugin.Words/Meep2.TestPlugin.Words.csproj" />
     <Project Path="tests/Meep2.TestPlugin/Meep2.TestPlugin.csproj" />
