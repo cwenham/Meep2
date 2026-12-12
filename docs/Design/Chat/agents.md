@@ -658,4 +658,4 @@ The rest of phase 1 is not built yet: `Meep2.Secrets`, `meep secrets`, and `Meep
 
 **Q650. The next step is the secrets store, not the plugin.** `Meep2.Secrets` with a macOS Keychain wrapper and a passphrase wrapper, the vault format, `meep secrets init/set/list/allow/remove/rotate/lock/doctor`, `ISecretStore` and `context.Secrets`, and the `meep.secrets.read` permission. `Prompt` can't be written honestly until it can name a secret instead of taking a key. `Meep2.Client` follows, and `Prompt` starts once the store opens.
 
-**Answer:** Approved; start there.
+**Answer:** Approved; started. The vault core and `meep secrets` are built; the macOS Keychain wrapper and `context.Secrets` wiring are next.
