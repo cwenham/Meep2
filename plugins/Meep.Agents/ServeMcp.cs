@@ -190,7 +190,19 @@ public sealed class ServeMcp(ServeMcpParameters parameters) : ASource
             timeout.CancelAfter(parameters.Timeout);
             await RpcAsync(http, body, tools, context, timeout.Token).ConfigureAwait(false);
         }
-        catch (Exception exception) when (exception is HttpListenerException or IOException or ObjectDisposedException or OperationCanceledException)
+        catch (OperationCanceledException)
+        {
+            // The body or the call timed out, or the pipeline is stopping. Don't leave the client waiting on a response.
+            try
+            {
+                http.Response.Abort();
+            }
+            catch (Exception abort) when (abort is HttpListenerException or ObjectDisposedException or InvalidOperationException)
+            {
+                // Already gone.
+            }
+        }
+        catch (Exception exception) when (exception is HttpListenerException or IOException or ObjectDisposedException)
         {
             // The client went away, or the pipeline stopped with a request still open.
         }
