@@ -8,6 +8,7 @@ using Meep2.Runtime.Machines;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
 using Meep2.SDK.Security;
+using Meep2.Secrets;
 using Meep2.Security;
 
 namespace Meep2.Cli;
@@ -27,6 +28,7 @@ internal sealed class FileRun(CommandContext context, string file, bool watch, s
     private PipelineWatcher? _watcher;
     private TrustStoreSource? _trust;
     private LocalMachinesWhenUsed? _machines;
+    private SecretStoreProvider? _secrets;
     private ReplayRun? _replay;
     private int _exitCode;
 
@@ -83,6 +85,8 @@ internal sealed class FileRun(CommandContext context, string file, bool watch, s
             _watcher?.Dispose();
             _trust?.Dispose();
             _machines?.Dispose();
+            if (_secrets is not null)
+                await _secrets.DisposeAsync().ConfigureAwait(false);
         }
     }
 
@@ -148,10 +152,22 @@ internal sealed class FileRun(CommandContext context, string file, bool watch, s
         // A file read here earns its credential now; one from elsewhere gets what Build finds on its PipelineText.
         Credential = address.IsFile ? PipelineSources.CredentialForFile(file) : PipelineCredential.None("it came from somewhere that didn't say who vouches for it"),
         Trust = _trust ??= TrustStoreSource.Watching(TrustFolder.In(context.Plugins.Home), Log),
+        SecretStore = (_secrets ??= new SecretStoreProvider(VaultOptions())).For,
         UnhandledError = e => Log(e.AnsweredBy is { } answerer
             ? $"error from {e.EmittedBy?.ToString() ?? "the pipeline"}, answered by {answerer}: {e.Error}"
             : $"error from {e.EmittedBy?.ToString() ?? "the pipeline"}: {e.Error}"),
         Notice = Log,
+    };
+
+    // The vault: opened on the first secret a module reads, with a passphrase from MEEP_VAULT_PASSPHRASE or the
+    // terminal if it needs one.
+    private SecretStoreOptions VaultOptions() => new()
+    {
+        Home = context.Plugins.Home,
+        Passphrase = _ => ValueTask.FromResult(
+            Environment.GetEnvironmentVariable("MEEP_VAULT_PASSPHRASE") is { Length: > 0 } passphrase
+                ? passphrase
+                : SecretsCommands.AskHidden("Vault passphrase: ")),
     };
 
     // The bootstrap's: why loading failed, or why the pipeline stopped, sets the exit code.

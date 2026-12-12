@@ -6,6 +6,7 @@ using Meep2.Modules;
 using Meep2.Plugins;
 using Meep2.Runtime;
 using Meep2.SDK.Security;
+using Meep2.Secrets;
 using Meep2.Security;
 
 namespace Meep2.Daemon;
@@ -22,6 +23,7 @@ internal sealed class PipelineBootstrap(HostedPipeline hosted, Action<string> lo
 {
     private readonly ConcurrentQueue<string> _problems = new();
     private readonly TaskCompletionSource<bool> _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private SecretStoreProvider? _secrets;
 
     /// <summary>Completes with true once the pipeline is running, or false if it ended before it was.</summary>
     public Task<bool> Loaded => _ready.Task;
@@ -78,6 +80,7 @@ internal sealed class PipelineBootstrap(HostedPipeline hosted, Action<string> lo
             MeepFolder = hosted.Plugins.Home,
             State = new StateSettings { Folder = StateFolder.For(hosted.Plugins.Home, name) },
             Machines = machines,
+            SecretStore = (_secrets ??= new SecretStoreProvider(SecretStoreOptions.ForDaemon(hosted.Plugins.Home))).For,
             StandbyGroup = standby,
             MergeGroup = merge,
             // A file read here earns its credential now; one from elsewhere gets what Build finds on its PipelineText.

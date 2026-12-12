@@ -1,5 +1,6 @@
 using Meep2.Runtime.Verifying;
 using Meep2.SDK.Messages;
+using Meep2.SDK.Secrets;
 using Meep2.SDK.Security;
 using Meep2.SDK.Modules;
 using Meep2.Security;
@@ -24,6 +25,13 @@ internal abstract class NodeContext<TNode>(TNode node) : ModuleContext, IPipelin
     public override CancellationToken Stopping => node.Pipeline.StoppingToken;
 
     public override string PipelineName => node.Pipeline.Name;
+
+    public override string? PluginName => node.Instances.FirstOrDefault()?.GetType().Assembly.GetName().Name;
+
+    private ISecretStore? _secrets;
+
+    public override ISecretStore Secrets => _secrets ??= Options.SecretStore?.Invoke(PipelineName, PluginName)
+        ?? throw new NotSupportedException("This pipeline has no secret store. Run it with meep run or the daemon, with a vault in ~/.meep/secrets.");
 
     public override TimeProvider Time => node.Pipeline.Options.Time;
 

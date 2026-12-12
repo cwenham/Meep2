@@ -236,7 +236,7 @@ internal static class SecretsCommands
         return first;
     }
 
-    private static string AskHidden(string prompt)
+    internal static string AskHidden(string prompt)
     {
         if (Console.IsInputRedirected)
             throw new SecretStoreException("There's no terminal to ask for the passphrase or value. Set MEEP_VAULT_PASSPHRASE and use --stdin, or run meep secrets from a terminal.");

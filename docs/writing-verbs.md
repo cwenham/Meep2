@@ -451,6 +451,7 @@ An inflection whose choice depends on the message itself, not only on its parame
 | `Time` | The pipeline's clock, a `TimeProvider`. Read the time, and make timers and delays, with it rather than with `DateTime.UtcNow` or `Stopwatch`, so tests can run the module under a fake clock. `FlushAfter` follows it. |
 | `KeyLimit` | How many keys a module that remembers something for each key may hold: `key-limit` under `defaults`, 10,000 unless it's set. |
 | `State` | Containers that are saved with the pipeline's state and restored after a restart. See [Saved state](#saved-state). |
+| `Secrets` | The vault, bound to this pipeline and plugin: `GetAsync("deepseek", cancellationToken)` returns a `SecretLease` to dispose, or throws if there's no vault or the allow-list refuses. See [Secrets](#secrets). |
 | `BufferSize` | How many messages the module's buffer holds, for a module that needs a limit on what it keeps. |
 | `Input` | Which line fed the message, counting from 1, for a module with several inputs (`Zip`). |
 | `Outlet` | Emits at any time from any thread, for a module that handles messages but also receives things of its own accord, such as on a connection it opened. Take it while handling a message. |
@@ -506,6 +507,17 @@ public sealed class CallLease : Lease, IReplyLease
 ```
 
 `Send` without an address calls it with the text, status and content type it worked out, or with null text when it should send the message itself. The lease writes its protocol's envelope, maps the status to its error shape, and decides whether a second reply is allowed. That is how a plugin makes a pipeline a server without adding a reply verb of its own. See `Meep2.SDK.Messages.IReplyLease`.
+
+### Secrets
+
+A module asks for a secret by name, where the request that needs it is made:
+
+```csharp
+using var lease = await context.Secrets.GetAsync("deepseek", cancellationToken);
+var key = lease.Text;
+```
+
+The host opens `~/.meep/secrets` on the first read and checks the secret's allow-list against the pipeline and the plugin. A pipeline with no vault, a secret that isn't there, or one the allow-list refuses throws with a message saying what to run. Dispose the lease as soon as the request is made. Never put the value in a message, a parameter, a log or an error: taps and recordings capture messages, and a copied string can't be zeroed.
 
 ## Saved state
 
