@@ -143,7 +143,8 @@ public static class MeepCommand
           meep replay --print [--from <time>] [--to <time>] <file.meeprec>
                                                 Write its messages as JSON, one a line, for reading or for jq
           meep lsp                              Run the language server for editors, over standard input and output
-          meep secrets init                     Make the vault in ~/.meep/secrets, with a passphrase
+          meep secrets init [--keychain | --passphrase]
+                                                Make the vault in ~/.meep/secrets; macOS uses the Keychain by default
           meep secrets set <name> [--provider <p>] [--allow <a,b>] [--stdin]
                                                 Store or replace a secret; the value is asked for, hidden
           meep secrets list                     Show the secrets' names, providers and allow-lists

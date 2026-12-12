@@ -31,6 +31,12 @@ public sealed class SecretStore : IAsyncDisposable
     /// <summary>The largest value a secret may hold: 64 KiB, which is far more than any token needs.</summary>
     public const int MaxSecretBytes = 64 * 1024;
 
+    /// <summary>The vault's random ID, which also names its Keychain item.</summary>
+    public string Id => _vault.Id;
+
+    /// <summary>How the master key is wrapped: <c>keychain</c>, <c>passphrase</c>, or <c>none</c> if there's no vault.</summary>
+    public string WrapperKind => _vault.Wrappers.Count > 0 ? _vault.Wrappers[0].Kind : "none";
+
     private const string PipelinePrefix = "pipeline:";
     private const string PluginPrefix = "plugin:";
     private const string LockedMessage = "The vault is locked. Open it again with meep secrets list.";
@@ -69,11 +75,11 @@ public sealed class SecretStore : IAsyncDisposable
             throw new SecretStoreException($"There's already a vault at {options.File}. Open it with meep secrets list.");
 
         var master = VaultCrypto.RandomBytes(VaultCrypto.KeySize);
+        var id = Guid.NewGuid().ToString("N");
+        VaultWrapper? wrapper = null;
         try
         {
-            var passphrase = await PassphraseAsync(options, cancellationToken).ConfigureAwait(false);
-            var id = Guid.NewGuid().ToString("N");
-            var wrapper = PassphraseWrapper.Wrap(passphrase, master, id, options.Iterations);
+            wrapper = await CreateWrapperAsync(options, master, id, cancellationToken).ConfigureAwait(false);
             var vault = new VaultFile
             {
                 Id = id,
@@ -86,13 +92,24 @@ public sealed class SecretStore : IAsyncDisposable
         }
         catch
         {
+            if (wrapper?.Kind == KeychainWrapper.Kind)
+            {
+                try
+                {
+                    KeychainWrapper.DeleteKey(id);
+                }
+                catch (SecretStoreException)
+                {
+                    // The vault wasn't made; a leftover Keychain item is harmless and doctor can show it.
+                }
+            }
             VaultCrypto.Zero(master);
             throw;
         }
     }
 
-    /// <summary>Opens the vault with its passphrase.</summary>
-    /// <exception cref="SecretStoreException">There's no vault, the passphrase is wrong, or the vault is damaged.</exception>
+    /// <summary>Opens the vault with its Keychain or passphrase wrapper.</summary>
+    /// <exception cref="SecretStoreException">There's no vault, the wrapper can't be opened, or the vault is damaged.</exception>
     public static async ValueTask<SecretStore> OpenAsync(SecretStoreOptions options, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -117,10 +134,7 @@ public sealed class SecretStore : IAsyncDisposable
         if (string.IsNullOrEmpty(vault.Id))
             throw new SecretStoreException("The vault has no ID. Run meep secrets doctor.");
 
-        var wrapper = vault.Wrappers.FirstOrDefault(one => one.Kind == PassphraseWrapper.Kind)
-            ?? throw new SecretStoreException("The vault has no wrapper this Meep can open. Run meep secrets doctor.");
-        var passphrase = await PassphraseAsync(options, cancellationToken).ConfigureAwait(false);
-        var master = PassphraseWrapper.Unwrap(wrapper, passphrase, vault.Id);
+        var master = await UnwrapAsync(vault, options, cancellationToken).ConfigureAwait(false);
         try
         {
             VerifyMetadata(vault, master);
@@ -265,19 +279,33 @@ public sealed class SecretStore : IAsyncDisposable
     }
 
     /// <summary>
-    /// Makes a new master key, re-encrypts every secret under it, and wraps it with <paramref name="passphrase"/>. The
-    /// values are unchanged.
+    /// Makes a new master key, re-encrypts every secret under it, and wraps it with each wrapper the vault already has.
+    /// The values are unchanged.
     /// </summary>
-    public async ValueTask RotateAsync(string passphrase, CancellationToken cancellationToken = default)
+    public async ValueTask RotateAsync(CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrEmpty(passphrase))
-            throw new ArgumentException("A new master key still needs the passphrase that wraps it.", nameof(passphrase));
         EnsureUnlocked();
         var oldMaster = MasterKey;
         var newMaster = VaultCrypto.RandomBytes(VaultCrypto.KeySize);
         try
         {
-            var wrapper = PassphraseWrapper.Wrap(passphrase, newMaster, _vault.Id, _options.Iterations);
+            var wrappers = new List<VaultWrapper>(_vault.Wrappers.Count);
+            foreach (var existing in _vault.Wrappers)
+            {
+                switch (existing.Kind)
+                {
+                    case KeychainWrapper.Kind:
+                        wrappers.Add(KeychainWrapper.Wrap(newMaster, _vault.Id));
+                        break;
+                    case PassphraseWrapper.Kind:
+                        var passphrase = await PassphraseAsync(_options, cancellationToken).ConfigureAwait(false);
+                        wrappers.Add(PassphraseWrapper.Wrap(passphrase, newMaster, _vault.Id, _options.Iterations));
+                        break;
+                }
+            }
+            if (wrappers.Count == 0)
+                throw new SecretStoreException("The vault has no wrapper this Meep can rotate. Run meep secrets doctor.");
+
             var secrets = new List<VaultSecret>(_vault.Secrets.Count);
             foreach (var secret in _vault.Secrets)
             {
@@ -313,7 +341,7 @@ public sealed class SecretStore : IAsyncDisposable
                 }
             }
 
-            var next = _vault with { Wrappers = [wrapper], Secrets = secrets };
+            var next = _vault with { Wrappers = wrappers, Secrets = secrets };
             await WriteVaultAsync(next, newMaster, cancellationToken).ConfigureAwait(false);
             _masterKey = newMaster;
             VaultCrypto.Zero(oldMaster);
@@ -401,6 +429,64 @@ public sealed class SecretStore : IAsyncDisposable
     {
         if (_masterKey is null)
             throw new SecretLockedException(LockedMessage);
+    }
+
+    private static async ValueTask<VaultWrapper> CreateWrapperAsync(SecretStoreOptions options, byte[] master, string id, CancellationToken cancellationToken)
+    {
+        if (options.Wrapper == SecretWrapper.Keychain)
+        {
+            if (!OperatingSystem.IsMacOS())
+                throw new SecretStoreException("The Keychain wrapper is for macOS. Use a passphrase on this machine.");
+            return KeychainWrapper.Wrap(master, id);
+        }
+        if (options.Wrapper == SecretWrapper.Auto && OperatingSystem.IsMacOS() && KeychainWrapper.IsAvailable)
+        {
+            try
+            {
+                return KeychainWrapper.Wrap(master, id);
+            }
+            catch (SecretStoreException)
+            {
+                try
+                {
+                    KeychainWrapper.DeleteKey(id);
+                }
+                catch (SecretStoreException)
+                {
+                    // Nothing was made, or the item is already gone.
+                }
+            }
+        }
+        var passphrase = await PassphraseAsync(options, cancellationToken).ConfigureAwait(false);
+        return PassphraseWrapper.Wrap(passphrase, master, id, options.Iterations);
+    }
+
+    private static async ValueTask<byte[]> UnwrapAsync(VaultFile vault, SecretStoreOptions options, CancellationToken cancellationToken)
+    {
+        var keychain = vault.Wrappers.FirstOrDefault(one => one.Kind == KeychainWrapper.Kind);
+        var passphrase = vault.Wrappers.FirstOrDefault(one => one.Kind == PassphraseWrapper.Kind);
+        if (keychain is not null)
+        {
+            if (OperatingSystem.IsMacOS())
+            {
+                try
+                {
+                    return KeychainWrapper.Unwrap(keychain, vault.Id);
+                }
+                catch (SecretStoreException) when (passphrase is not null)
+                {
+                    // The Keychain item is gone or refused: the passphrase wrapper can still open it.
+                }
+            }
+            else if (passphrase is null)
+            {
+                throw new SecretStoreException("The vault's key is in the macOS Keychain. Open it on the Mac that made it, or use a passphrase vault.");
+            }
+        }
+        if (passphrase is null)
+            throw new SecretStoreException("The vault has no wrapper this Meep can open. Run meep secrets doctor.");
+        var phrase = await PassphraseAsync(options, cancellationToken).ConfigureAwait(false);
+        return PassphraseWrapper.Unwrap(passphrase, phrase, vault.Id);
     }
 
     private static async ValueTask<string> PassphraseAsync(SecretStoreOptions options, CancellationToken cancellationToken)

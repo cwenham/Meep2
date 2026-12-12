@@ -14,6 +14,7 @@ public class SecretStoreTests
     private static SecretStoreOptions Options(TemporaryFolder folder, string? passphrase = null) => new()
     {
         Home = folder.Path,
+        Wrapper = SecretWrapper.Passphrase,
         Passphrase = _ => ValueTask.FromResult(passphrase ?? Passphrase),
         Iterations = 1_000,
     };
@@ -166,7 +167,7 @@ public class SecretStoreTests
         await store.SetAsync(new SecretName("one"), Encoding.UTF8.GetBytes("first"), new SecretMetadata { Allow = ["*"] });
         await store.SetAsync(new SecretName("two"), Encoding.UTF8.GetBytes("second"), new SecretMetadata { Allow = ["*"] });
 
-        await store.RotateAsync(Passphrase);
+        await store.RotateAsync();
 
         using (var one = await store.GetAsync(new SecretName("one"), new SecretUse()))
             await Assert.That(one.Text).IsEqualTo("first");

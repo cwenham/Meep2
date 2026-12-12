@@ -6,9 +6,12 @@ public sealed record SecretStoreOptions
     /// <summary>Meep's own folder, <c>~/.meep</c> or <c>MEEP_HOME</c>. The vault is in its <c>secrets</c> folder.</summary>
     public required string Home { get; init; }
 
+    /// <summary>How a new vault's master key is kept. <see cref="SecretWrapper.Auto"/> by default.</summary>
+    public SecretWrapper Wrapper { get; init; } = SecretWrapper.Auto;
+
     /// <summary>
-    /// Asks for the passphrase. The CLI reads it from the terminal with echo off; tests return one. Without it, a
-    /// vault can't be opened or made.
+    /// Asks for the passphrase, for a vault that uses one. The CLI reads it from the terminal with echo off; tests
+    /// return one. A passphrase vault can't be opened or made without it; a Keychain vault doesn't need it.
     /// </summary>
     public Func<CancellationToken, ValueTask<string>>? Passphrase { get; init; }
 

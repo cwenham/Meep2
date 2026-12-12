@@ -11,7 +11,8 @@ internal static class SecretsCommands
 {
     public const string Usage = """
         Usage:
-          meep secrets init                     Make the vault in ~/.meep/secrets, with a passphrase
+          meep secrets init [--keychain | --passphrase]
+                                                Make the vault in ~/.meep/secrets; macOS uses the Keychain by default
           meep secrets set <name> [--provider <p>] [--allow <a,b>] [--stdin]
                                                 Store or replace a secret; the value is asked for, hidden
           meep secrets list                     Show the secrets' names, providers and allow-lists
@@ -26,7 +27,7 @@ internal static class SecretsCommands
     public static Task<int> RunAsync(string[] args, string home, TextWriter output, TextWriter error, CancellationToken cancellationToken) =>
         args switch
         {
-            ["init"] => GuardAsync(() => InitAsync(home, output, cancellationToken), error),
+            ["init", .. var rest] => GuardAsync(() => InitAsync(rest, home, output, cancellationToken), error),
             ["set", var name, .. var rest] => GuardAsync(() => SetAsync(name, rest, home, output, cancellationToken), error),
             ["list"] => GuardAsync(() => ShowAsync(home, output, cancellationToken), error),
             ["allow", var name, .. var rest] => GuardAsync(() => AllowAsync(name, rest, home, output, cancellationToken), error),
@@ -36,11 +37,21 @@ internal static class SecretsCommands
             _ => WriteAsync(error, Usage, 2),
         };
 
-    private static async Task<int> InitAsync(string home, TextWriter output, CancellationToken cancellationToken)
+    private static async Task<int> InitAsync(string[] rest, string home, TextWriter output, CancellationToken cancellationToken)
     {
-        var options = NewVaultOptions(home);
+        CheckFlags(rest, "--keychain", "--passphrase");
+        if (rest.Contains("--keychain") && rest.Contains("--passphrase"))
+            throw new FormatException("meep secrets init takes --keychain or --passphrase, not both.");
+        var wrapper = rest.Contains("--passphrase")
+            ? SecretWrapper.Passphrase
+            : rest.Contains("--keychain")
+                ? SecretWrapper.Keychain
+                : SecretWrapper.Auto;
+        if (wrapper == SecretWrapper.Keychain && !OperatingSystem.IsMacOS())
+            throw new SecretStoreException("--keychain is for macOS. Use --passphrase on this machine.");
+        var options = NewVaultOptions(home, wrapper);
         await using var store = await SecretStore.CreateAsync(options, cancellationToken).ConfigureAwait(false);
-        await output.WriteLineAsync($"Made the vault at {options.File}. Add a secret with meep secrets set <name>.").ConfigureAwait(false);
+        await output.WriteLineAsync($"Made the vault at {options.File}, with its key in the {store.WrapperKind} wrapper. Add a secret with meep secrets set <name>.").ConfigureAwait(false);
         return 0;
     }
 
@@ -148,9 +159,9 @@ internal static class SecretsCommands
 
     private static async Task<int> RotateAsync(string home, TextWriter output, CancellationToken cancellationToken)
     {
-        var (options, passphrase) = OpenOptions(home);
+        var (options, _) = OpenOptions(home);
         await using var store = await SecretStore.OpenAsync(options, cancellationToken).ConfigureAwait(false);
-        await store.RotateAsync(passphrase(), cancellationToken).ConfigureAwait(false);
+        await store.RotateAsync(cancellationToken).ConfigureAwait(false);
         await output.WriteLineAsync("Made a new master key and re-encrypted every secret.").ConfigureAwait(false);
         return 0;
     }
@@ -167,6 +178,7 @@ internal static class SecretsCommands
         await using var store = await SecretStore.OpenAsync(options, cancellationToken).ConfigureAwait(false);
         var secrets = await store.ListAsync(cancellationToken).ConfigureAwait(false);
         await output.WriteLineAsync($"Vault: {options.File}").ConfigureAwait(false);
+        await output.WriteLineAsync($"Wrapper: {store.WrapperKind}").ConfigureAwait(false);
         await output.WriteLineAsync($"Secrets: {secrets.Count}").ConfigureAwait(false);
         var problem = false;
         if (!OperatingSystem.IsWindows())
@@ -182,11 +194,13 @@ internal static class SecretsCommands
         return problem ? 1 : 0;
     }
 
-    private static SecretStoreOptions NewVaultOptions(string home)
+    private static SecretStoreOptions NewVaultOptions(string home, SecretWrapper wrapper)
     {
         var held = Environment.GetEnvironmentVariable("MEEP_VAULT_PASSPHRASE");
-        if (string.IsNullOrEmpty(held))
+        string Get()
         {
+            if (!string.IsNullOrEmpty(held))
+                return held;
             var first = AskHidden("New vault passphrase: ");
             var again = AskHidden("Again: ");
             if (first != again)
@@ -194,8 +208,9 @@ internal static class SecretsCommands
             if (first.Length == 0)
                 throw new SecretStoreException("A vault needs a passphrase.");
             held = first;
+            return held;
         }
-        return new SecretStoreOptions { Home = home, Passphrase = _ => ValueTask.FromResult(held) };
+        return new SecretStoreOptions { Home = home, Wrapper = wrapper, Passphrase = _ => ValueTask.FromResult(Get()) };
     }
 
     private static (SecretStoreOptions Options, Func<string> Passphrase) OpenOptions(string home)
