@@ -495,6 +495,18 @@ A module whose clock should start with the pipeline, before any message comes, o
 
 A `Lease` is a live resource that travels with messages: an HTTP request waiting for its reply, an open response body, a connection. Derive from `Lease`, override `OnClosedAsync` to release the resource, and emit it with `context.Emit(message, lease)`. Messages made from that message inherit the lease. The runtime closes it once the last message carrying it has left the pipeline and nothing `Hold`s it. Override `OnFinishedAsync` to do something first, such as send a default reply.
 
+A plugin that serves a protocol of its own, such as MCP or a chat webhook, can let a pipeline answer each request with the ordinary `Send` by implementing `IReplyLease` too:
+
+```csharp
+public sealed class CallLease : Lease, IReplyLease
+{
+    public Task ReplyAsync(Message message, string? text, int status, string? contentType, CancellationToken cancellationToken) => ...;
+    protected override ValueTask OnClosedAsync() => ...;
+}
+```
+
+`Send` without an address calls it with the text, status and content type it worked out, or with null text when it should send the message itself. The lease writes its protocol's envelope, maps the status to its error shape, and decides whether a second reply is allowed. That is how a plugin makes a pipeline a server without adding a reply verb of its own. See `Meep2.SDK.Messages.IReplyLease`.
+
 ## Saved state
 
 A module that remembers something across messages, such as a count, a place or what it has seen for each key, keeps it in `context.State`, so a restart carries it over. Open each container when the module starts, in `StartAsync` or at the start of `RunAsync`, so what was saved is found:

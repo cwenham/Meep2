@@ -9,7 +9,8 @@ namespace Meep2.Modules;
 
 /// <summary>
 /// Send without an address replies to where a message came from, through its lease: an HTTP response for a request
-/// from Listen.HTTP, or a message on a connection from Listen.TCP, Listen.WebSocket or Send itself. In Meeplang:
+/// from Listen.HTTP, a message on a connection from Listen.TCP, Listen.WebSocket or Send itself, or whatever the
+/// protocol says for a plugin's own <see cref="IReplyLease"/>. In Meeplang:
 /// <c>Send text="Hello, {msg.Query['name']}"</c>, or <c>Send</c> to send the message itself back.
 /// </summary>
 /// <remarks>
@@ -31,7 +32,8 @@ namespace Meep2.Modules;
 /// </para>
 /// <para>
 /// An HTTP request can only be answered once; trying again is an error. A connection can be written to any number of
-/// times. On TCP, each write ends the way the connection's messages do (a line, or Listen's <c>end</c>) unless
+/// times, and a plugin's <see cref="IReplyLease"/> decides for itself whether a second reply is allowed, and says so
+/// by throwing. On TCP, each write ends the way the connection's messages do (a line, or Listen's <c>end</c>) unless
 /// <c>end</c> says otherwise. <c>final=true</c> closes the connection after writing. A WebSocket client that's too
 /// slow to keep up has replies dropped and logged (Q153).
 /// </para>
@@ -43,7 +45,7 @@ public sealed class SendReply(SendReplyParameters parameters) : APassthrough<Mes
     /// <inheritdoc/>
     protected override async ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
     {
-        var leases = message.Leases.Where(lease => lease is HttpRequestLease or IConnectionLease).ToList();
+        var leases = message.Leases.Where(lease => lease is HttpRequestLease or IConnectionLease or IReplyLease).ToList();
         if (leases.Count == 0)
         {
             // An error with no request behind it, such as one from Listen itself, is passed on in Send's words.
@@ -89,6 +91,9 @@ public sealed class SendReply(SendReplyParameters parameters) : APassthrough<Mes
                             context.EmitError($"The request for {http.Url} has already been answered, so Send couldn't answer it again.");
                             continue;
                         }
+                        break;
+                    case IReplyLease reply:
+                        await reply.ReplyAsync(message, text, status, contentType, cancellationToken).ConfigureAwait(false);
                         break;
                     case IConnectionLease connection:
                         await connection.ReplyAsync(message, text, parameters.End, parameters.Final, cancellationToken).ConfigureAwait(false);
