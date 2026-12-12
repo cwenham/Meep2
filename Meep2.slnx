@@ -10,6 +10,7 @@
     <Project Path="src/Meep2.Git/Meep2.Git.csproj" />
     <Project Path="src/Meep2.Meeplang/Meep2.Meeplang.csproj" />
     <Project Path="src/Meep2.Modules/Meep2.Modules.csproj" />
+    <Project Path="src/Meep2.Mcp/Meep2.Mcp.csproj" />
     <Project Path="src/Meep2.Plugins/Meep2.Plugins.csproj" />
     <Project Path="src/Meep2.Raft/Meep2.Raft.csproj" />
     <Project Path="src/Meep2.Runtime/Meep2.Runtime.csproj" />

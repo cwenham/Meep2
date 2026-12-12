@@ -15,6 +15,8 @@ var pipelines = await client.ListAsync(cancellationToken);
 
 `DaemonConnection.FromEnvironment` reads `MEEP_DAEMON`, `MEEP_CREDENTIAL`, `MEEP_IDENTITY`, `MEEP_CLIENT_CERTIFICATE`, `MEEP_CLIENT_KEY` and `MEEP_DAEMON_CA`, as `meep` does. A local client uses the socket in `daemon/meep.sock` in Meep's folder.
 
+`meep-mcp` is the control-plane MCP server built on this client; see [meep-mcp.md](meep-mcp.md) for its tools, permissions and stdio setup.
+
 ## Who needs a credential
 
 | Where the client is | Without a credential | With one |

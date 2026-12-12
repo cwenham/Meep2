@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    meep-mcp, the control-plane MCP server. It runs as a dotnet tool, talks to the daemon through Meep2.Client, and
+    is deliberately not part of the meep command or the daemon: a Pi shouldn't carry an MCP SDK to run a sensor.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>meep-mcp</AssemblyName>
+    <RootNamespace>Meep2.Mcp</RootNamespace>
+    <PackageId>Meep2.Mcp</PackageId>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>meep-mcp</ToolCommandName>
+    <IsPackable>true</IsPackable>
+    <Description>The control-plane MCP server for Meep: list, inspect and control pipelines over the daemon API.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="ModelContextProtocol" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Meep2.Client\Meep2.Client.csproj" />
+    <ProjectReference Include="..\Meep2.Shared\Meep2.Shared.csproj" />
+  </ItemGroup>
+</Project>
