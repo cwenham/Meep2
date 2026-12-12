@@ -4,6 +4,7 @@
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/Meep2.Cli/Meep2.Cli.csproj" />
+    <Project Path="src/Meep2.Client/Meep2.Client.csproj" />
     <Project Path="src/Meep2.Codec/Meep2.Codec.csproj" />
     <Project Path="src/Meep2.Daemon/Meep2.Daemon.csproj" />
     <Project Path="src/Meep2.Git/Meep2.Git.csproj" />
@@ -17,6 +18,10 @@
     <Project Path="src/Meep2.Secrets/Meep2.Secrets.csproj" />
     <Project Path="src/Meep2.Security/Meep2.Security.csproj" />
     <Project Path="src/Meep2.Shared/Meep2.Shared.csproj" />
+  </Folder>
+  <Folder Name="/plugins/">
+    <Project Path="plugins/Meep.Agents.Core/Meep.Agents.Core.csproj" />
+    <Project Path="plugins/Meep.Agents/Meep.Agents.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Meep2.TestPlugin.Words/Meep2.TestPlugin.Words.csproj" />

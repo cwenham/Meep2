@@ -1,4 +1,4 @@
-namespace Meep2.Daemon;
+namespace Meep2.Client;
 
 /// <summary>A request the daemon refused, or a call to it that failed. The message says why, for people.</summary>
 public sealed class DaemonException : Exception

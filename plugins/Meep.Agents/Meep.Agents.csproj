@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The Agents plugin Meep loads: Prompt, and later Serve.MCP. It is not part of Meep's versioning; it ships on its
+    own as a plugin package.
+  -->
+  <PropertyGroup>
+    <Version>0.1.0</Version>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The host provides the SDK, so it isn't copied beside the plugin. -->
+    <ProjectReference Include="..\..\src\Meep2.SDK\Meep2.SDK.csproj" Private="false" PrivateAssets="all" />
+    <ProjectReference Include="..\Meep.Agents.Core\Meep.Agents.Core.csproj" />
+  </ItemGroup>
+</Project>

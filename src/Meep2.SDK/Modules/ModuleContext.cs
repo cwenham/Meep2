@@ -84,6 +84,13 @@ public abstract class ModuleContext
     public virtual ISecretStore Secrets => throw new NotSupportedException("This pipeline has no secret store.");
 
     /// <summary>
+    /// Meep's own folder, <c>~/.meep</c> or <c>MEEP_HOME</c>, where the daemon's socket, the trust store, settings
+    /// and the vault live. A plugin reads its settings from <c>settings/&lt;plugin&gt;.json</c> here, rather than
+    /// guessing a path. A host that gives a pipeline no Meep folder throws.
+    /// </summary>
+    public virtual string MeepFolder => throw new NotSupportedException("This pipeline has no Meep folder.");
+
+    /// <summary>
     /// How many keys a module that remembers something for each key may hold, as set by <c>key-limit</c> under
     /// <c>defaults</c>, 10,000 unless it's set. A module can take a parameter of its own that overrides it, as Expect's
     /// <c>limit</c> does.

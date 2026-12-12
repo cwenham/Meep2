@@ -1,4 +1,4 @@
-namespace Meep2.Daemon;
+namespace Meep2.Client;
 
 /// <summary>Where a pipeline comes from (goal 7).</summary>
 public enum PipelineOrigin

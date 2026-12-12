@@ -658,4 +658,10 @@ The rest of phase 1 is not built yet: `Meep2.Secrets`, `meep secrets`, and `Meep
 
 **Q650. The next step is the secrets store, not the plugin.** `Meep2.Secrets` with a macOS Keychain wrapper and a passphrase wrapper, the vault format, `meep secrets init/set/list/allow/remove/rotate/lock/doctor`, `ISecretStore` and `context.Secrets`, and the `meep.secrets.read` permission. `Prompt` can't be written honestly until it can name a secret instead of taking a key. `Meep2.Client` follows, and `Prompt` starts once the store opens.
 
-**Answer:** Approved; started. The vault core, `meep secrets`, the macOS Keychain wrapper and `context.Secrets` are built; `Meep2.Client` is next.
+**Answer:** Approved; started. The vault core, `meep secrets`, the macOS Keychain wrapper and `context.Secrets` are built; `Meep2.Client` and `Prompt` are built; `Serve.MCP` and `meep-mcp` are next.
+
+## Built after Q650
+
+`Meep2.Client` now holds `DaemonClient`, `DaemonConnection`, the API's contracts and the WebSocket client. `meep`, the daemon and the tests use it through a global using; it references `Meep2.SDK`, `Meep2.Shared` and `Meep2.Security`, and not the daemon, runtime, Raft or Git, so a tool can control pipelines without carrying a server. The client tests and the subscription tests pass, including binary CBOR frames.
+
+`Prompt` is `plugins/Meep.Agents`, with `Meep.Agents.Core` for the settings and the two wire formats. It reads `settings/Meep.Agents.json` through `context.MeepFolder`, names a secret in the vault, checks the endpoint, streams OpenAI-compatible or Anthropic SSE, and emits `ModelReply`, `ModelDelta` when `deltas=true`, and errors that say which secret to replace. The end-to-end test runs Meeplang through the plugin registry, a fake OpenAI endpoint, the vault and a `Sink`, and asserts the answer and its usage. The tool loop, `Serve.MCP`, `meep-mcp` and the setup CLI are still to come.

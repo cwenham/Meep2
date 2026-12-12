@@ -1,4 +1,4 @@
-namespace Meep2.Daemon;
+namespace Meep2.Client;
 
 /// <summary>What the daemon says about itself, and who the asking client is and what it may do.</summary>
 /// <param name="Version">The daemon's version.</param>

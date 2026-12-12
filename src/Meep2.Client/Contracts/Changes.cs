@@ -1,4 +1,4 @@
-namespace Meep2.Daemon;
+namespace Meep2.Client;
 
 /// <summary>One edit to a running pipeline's text, as the API takes it (goal 4).</summary>
 /// <param name="Module">The module: its name, its number, or a verb only one module has. Empty for edits to the defaults block, constants and plugins.</param>

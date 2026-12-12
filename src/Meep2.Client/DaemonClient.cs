@@ -8,12 +8,12 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 
-namespace Meep2.Daemon;
+namespace Meep2.Client;
 
 /// <summary>
-/// Talks to a <see cref="MeepDaemon"/>, as the meep command does: through its local socket, or at an https:// address
-/// from another machine. With a credential (<see cref="DaemonConnection.Credential"/>), it presents it and signs every
-/// request, and a WebSocket's upgrade, with its key (phase 7).
+/// Talks to a Meep daemon, as the meep command does: through its local socket, or at an https:// address from another
+/// machine. With a credential (<see cref="DaemonConnection.Credential"/>), it presents it and signs every request, and
+/// a WebSocket's upgrade, with its key (phase 7).
 /// </summary>
 public sealed class DaemonClient : IDisposable
 {

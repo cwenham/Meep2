@@ -1,4 +1,4 @@
-namespace Meep2.Daemon;
+namespace Meep2.Client;
 
 /// <summary>
 /// A pipeline as a graph, from <c>GET /pipelines/{name}/graph</c>: its modules, where each is written, and the links

@@ -515,7 +515,7 @@ public sealed class HostedPipeline
                 Now().State,
                 Started,
                 pipeline is not null
-                    ? [.. pipeline.Modules.Select(module => new ModuleDetail(module.Number, module.ToString(), module.Verb, module.Name, pipeline.GetStats(module)))]
+                    ? [.. pipeline.Modules.Select(module => new ModuleDetail(module.Number, module.ToString(), module.Verb, module.Name, Stats(pipeline.GetStats(module))))]
                     : [])
             {
                 Ended = Ended,
@@ -527,4 +527,9 @@ public sealed class HostedPipeline
             };
         }
     }
+
+    // The API's counts are its contract's, not the runtime's: the client doesn't carry the runtime.
+    private static Meep2.Client.ModuleStats Stats(Meep2.Runtime.ModuleStats stats) => new(
+        stats.Received, stats.Handled, stats.Emitted, stats.Passed, stats.Dropped, stats.Filtered,
+        stats.Failed, stats.Restarts, stats.Expired, stats.Refused, stats.Queued, stats.Denied);
 }

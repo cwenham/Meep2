@@ -2,7 +2,7 @@ using System.Net.Security;
 using System.Security.Cryptography.X509Certificates;
 using Meep2.Security;
 
-namespace Meep2.Daemon;
+namespace Meep2.Client;
 
 /// <summary>
 /// How a client reaches the daemon and proves who it is: the local socket or an https:// address, and the credential
@@ -52,13 +52,16 @@ public sealed class DaemonConnection : IDisposable
     /// </summary>
     public static DaemonConnection FromEnvironment(string home) => new()
     {
-        Address = Variable("MEEP_DAEMON") ?? DaemonOptions.DefaultSocket(home),
+        Address = Variable("MEEP_DAEMON") ?? DefaultSocket(home),
         Credential = Variable("MEEP_CREDENTIAL"),
         Identity = Variable("MEEP_IDENTITY"),
         ClientCertificate = Variable("MEEP_CLIENT_CERTIFICATE"),
         ClientKey = Variable("MEEP_CLIENT_KEY"),
         ServerAuthority = Variable("MEEP_DAEMON_CA"),
     };
+
+    /// <summary>The usual control socket for a Meep folder: <c>daemon/meep.sock</c> inside it.</summary>
+    public static string DefaultSocket(string home) => Path.Combine(home, "daemon", "meep.sock");
 
     private static string? Variable(string name) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } value ? value : null;
 
@@ -94,7 +97,7 @@ public sealed class DaemonConnection : IDisposable
             return check is null ? errors == SslPolicyErrors.None : check(sender, presented, chain, errors);
         };
         if (ClientCertificate is { } certificate)
-            options.ClientCertificates = [Meep2.Modules.ServerCertificates.Load(Meep2.Shared.HomeFolder.Expand(certificate), ClientKey is null ? null : Meep2.Shared.HomeFolder.Expand(ClientKey))];
+            options.ClientCertificates = [TlsClientCertificates.Load(certificate, ClientKey)];
         if (ServerAuthority is { } authority)
         {
             var anchors = X509CertificateLoader.LoadCertificateFromFile(Meep2.Shared.HomeFolder.Expand(authority));

@@ -1,6 +1,4 @@
-using Meep2.Runtime;
-
-namespace Meep2.Daemon;
+namespace Meep2.Client;
 
 /// <summary>Asks the daemon to start a pipeline.</summary>
 /// <param name="Path">

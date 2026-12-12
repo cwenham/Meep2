@@ -1,4 +1,4 @@
-namespace Meep2.Daemon;
+namespace Meep2.Client;
 
 /// <summary>A daemon's state machines, as <c>meep machines</c> lists them (change-check.md, Q561).</summary>
 /// <param name="Store">Where they're kept: <c>group g1</c>, or <c>this daemon</c>.</param>

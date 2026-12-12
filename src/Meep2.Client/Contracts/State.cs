@@ -1,4 +1,4 @@
-namespace Meep2.Daemon;
+namespace Meep2.Client;
 
 /// <summary>A pipeline's saved state, as <c>meep state show</c> lists it (state-store.md), read from its files.</summary>
 /// <param name="Pipeline">The pipeline's name.</param>

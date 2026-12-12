@@ -452,6 +452,7 @@ An inflection whose choice depends on the message itself, not only on its parame
 | `KeyLimit` | How many keys a module that remembers something for each key may hold: `key-limit` under `defaults`, 10,000 unless it's set. |
 | `State` | Containers that are saved with the pipeline's state and restored after a restart. See [Saved state](#saved-state). |
 | `Secrets` | The vault, bound to this pipeline and plugin: `GetAsync("deepseek", cancellationToken)` returns a `SecretLease` to dispose, or throws if there's no vault or the allow-list refuses. See [Secrets](#secrets). |
+| `MeepFolder` | Meep's folder, `~/.meep` or `MEEP_HOME`, for a plugin's own settings. See [Secrets](#secrets) for the file rule. |
 | `BufferSize` | How many messages the module's buffer holds, for a module that needs a limit on what it keeps. |
 | `Input` | Which line fed the message, counting from 1, for a module with several inputs (`Zip`). |
 | `Outlet` | Emits at any time from any thread, for a module that handles messages but also receives things of its own accord, such as on a connection it opened. Take it while handling a message. |

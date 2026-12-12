@@ -298,7 +298,7 @@ public class MachineStoreTests
         await Assert.That(output.ToString()).Contains("RadioCD: 2 machines, loaded by radio on strawberry");
         await Assert.That(output.ToString()).Contains("kitchen  radio:station2");
         await Assert.That(output.ToString()).Contains("Forgot RadioCD kitchen, in this daemon.");
-        var list = System.Text.Json.JsonSerializer.Deserialize(json.ToString(), Meep2.Daemon.DaemonJson.Default.MachineList)!;
+        var list = System.Text.Json.JsonSerializer.Deserialize(json.ToString(), Meep2.Client.DaemonJson.Default.MachineList)!;
         await Assert.That(list.Machines.Select(m => m.Name)).IsEquivalentTo(["garage"]);
     }
 }

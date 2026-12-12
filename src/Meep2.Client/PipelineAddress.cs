@@ -1,4 +1,4 @@
-namespace Meep2.Daemon;
+namespace Meep2.Client;
 
 /// <summary>A pipeline's address, as <c>meep run</c> and <c>meep start</c> take it.</summary>
 /// <param name="Origin">Where it comes from.</param>

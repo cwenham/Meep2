@@ -2,7 +2,7 @@ using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
 
-namespace Meep2.Daemon;
+namespace Meep2.Client;
 
 /// <summary>
 /// A WebSocket to the daemon, carrying its API both ways (Q108). Send requests with <see cref="SendAsync"/> and read
@@ -99,7 +99,7 @@ public sealed class DaemonSocket : IAsyncDisposable
         while (!result.EndOfMessage);
         Last = (buffer.WrittenCount, result.MessageType == WebSocketMessageType.Binary);
         if (result.MessageType == WebSocketMessageType.Binary)
-            return Subscriptions.Envelope.ToJson(buffer.WrittenMemory);
+            return CborJson.ToJson(buffer.WrittenMemory);
         using var document = JsonDocument.Parse(buffer.WrittenMemory);
         return document.RootElement.Clone();
     }

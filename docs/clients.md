@@ -4,6 +4,17 @@ How a client, such as `meep` itself or Synesthesia, proves who it is to `meep da
 
 Written for permissions phase 7, 27 November 2026. For what each permission allows, see [verbs.md](verbs.md#the-daemons-clients).
 
+## A client library
+
+`Meep2.Client` is the public way to talk to a daemon without being one. It holds `DaemonClient`, the connection that presents and signs a credential, the API's contract records and the WebSocket client. It references `Meep2.SDK`, `Meep2.Shared` and `Meep2.Security`, and not `Meep2.Daemon`, `Meep2.Runtime`, `Meep2.Raft` or `Meep2.Git`, so a tool such as `meep-mcp` can list and control pipelines without carrying a server or ASP.NET Core.
+
+```csharp
+using var client = new DaemonClient(DaemonConnection.FromEnvironment(home));
+var pipelines = await client.ListAsync(cancellationToken);
+```
+
+`DaemonConnection.FromEnvironment` reads `MEEP_DAEMON`, `MEEP_CREDENTIAL`, `MEEP_IDENTITY`, `MEEP_CLIENT_CERTIFICATE`, `MEEP_CLIENT_KEY` and `MEEP_DAEMON_CA`, as `meep` does. A local client uses the socket in `daemon/meep.sock` in Meep's folder.
+
 ## Who needs a credential
 
 | Where the client is | Without a credential | With one |

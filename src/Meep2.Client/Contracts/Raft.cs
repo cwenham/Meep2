@@ -1,4 +1,4 @@
-namespace Meep2.Daemon;
+namespace Meep2.Client;
 
 /// <summary>The Raft group this daemon is in, as <c>meep raft status</c> shows it (raft.md, "The command line and the daemon").</summary>
 /// <param name="Daemon">This daemon's ID, which is its member ID.</param>

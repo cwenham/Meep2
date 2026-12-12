@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The public client for a Meep daemon: its API's contracts, the connection that proves who a client is, and the
+    client itself. Tools such as meep-mcp reference this rather than Meep2.Daemon, so they don't carry a server,
+    ASP.NET Core, Raft or Git.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\Meep2.SDK\Meep2.SDK.csproj" />
+    <ProjectReference Include="..\Meep2.Shared\Meep2.Shared.csproj" />
+    <!-- SSH keys and request signatures: a remote client signs every request. -->
+    <ProjectReference Include="..\Meep2.Security\Meep2.Security.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The daemon's API and the meep command use the contracts and their serializer context. -->
+    <InternalsVisibleTo Include="Meep2.Daemon" />
+    <InternalsVisibleTo Include="meep" />
+    <InternalsVisibleTo Include="Meep2.Tests" />
+    <InternalsVisibleTo Include="Meep2.Benchmarks" />
+  </ItemGroup>
+</Project>

@@ -1,4 +1,4 @@
-namespace Meep2.Daemon;
+namespace Meep2.Client;
 
 /// <summary>Why a request failed.</summary>
 /// <param name="Error">What went wrong.</param>
