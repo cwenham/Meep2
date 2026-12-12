@@ -67,9 +67,49 @@ meep secrets allow deepseek --pipeline newsletter
 
 `ModelToolCall` is defined for the tool loop that comes next; `Prompt` doesn't emit it yet.
 
+## Serve.MCP
+
+`Serve.MCP` makes a pipeline an MCP server. It binds a loopback address, advertises tools from a JSON file, and turns each `tools/call` into an `McpCall` that the pipeline answers with the ordinary `Send`.
+
+```json
+[
+  {
+    "name": "lights.on",
+    "title": "Turn the lights on",
+    "description": "Turns on the lights in one room.",
+    "inputSchema": {
+      "type": "object",
+      "properties": { "room": { "type": "string" } },
+      "required": ["room"]
+    }
+  }
+]
+```
+
+```
+Serve.MCP "http://127.0.0.1:7301/mcp/" tools="/home/you/meep/tools/lights.json" token="meep.mcp"
+    Where msg.Name == "lights.on"
+        Send text="turned on {msg.room}"
+```
+
+`msg.Name` is the tool and `msg.room` is an argument. `Send status=403` answers with an MCP result whose `isError` is true; a call nothing answers becomes a JSON-RPC `-32000` error when it leaves the pipeline.
+
+| Parameter | Default | What it does |
+|---|---|---|
+| `url` | required, positional | A loopback `http://` address; the path ends in `/`. |
+| `tools` | required | An absolute file path, a path under `root=`, or `json:` with the array inline. |
+| `root` | none | An absolute folder for a relative `tools=` path. |
+| `token` | none | A vault secret to require as a bearer token. |
+| `timeout` | `30s` | How long a call waits for the pipeline's answer. |
+| `max-in-flight` | `32` | Calls accepted at once; more get 429. |
+| `max-request-bytes` | `1 MiB` | The largest request accepted. |
+| `name` | `Meep` | The server name MCP clients see. |
+
+It speaks `initialize` (echoing the client's older protocol version), the 2026-07-28 `server/discover` probe, `ping`, `tools/list` and `tools/call`. It refuses a foreign `Host` header and any browser `Origin`, and it binds loopback `http://` only in v1: put a TLS reverse proxy in front for remote clients. The official `ModelContextProtocol.Core` client is used in the tests. Tool arguments are untrusted; a path or endpoint a tool needs must be written in the pipeline or vouched for by `Verify`.
+
 ## Limits
 
 - One message at a time, in pipeline order, as every Meep module is. Use `Distribute` or several pipelines for concurrency.
 - The secret lease stays open while the answer streams, because the request's headers hold the key. Don't reuse a lease or put `lease.Text` in a field.
 - Prompt text and answers in a `Record` are recorded. A secret is not, because it never enters a message.
-- No tool loop yet: `tools=` and `max-steps=` are not implemented. `Serve.MCP` follows.
+- No tool loop yet: `tools=` and `max-steps=` are not implemented. `meep-mcp` and the gateway follow.
