@@ -1,16 +1,38 @@
 using Meep2.Client;
-using Meep2.Shared;
 using Meep2.Mcp;
+using Meep2.Shared;
 
 if (args is ["--help"] or ["-h"])
 {
     Console.WriteLine(MeepMcpOptions.Usage);
+    Console.WriteLine();
+    Console.WriteLine(MeepMcpGatewayOptions.Usage);
     return 0;
 }
 if (args is ["--version"])
 {
-    Console.WriteLine(typeof(MeepMcpServer).Assembly.GetName().Version?.ToString(3) ?? "0.0.0");
+    Console.WriteLine(Version());
     return 0;
+}
+
+var home = Environment.GetEnvironmentVariable("MEEP_HOME") is { Length: > 0 } configured
+    ? configured
+    : Path.Combine(HomeFolder.Path, ".meep");
+
+if (args is ["pipelines", "--help"] or ["pipelines", "-h"])
+{
+    Console.WriteLine(MeepMcpGatewayOptions.Usage);
+    return 0;
+}
+if (args is ["pipelines", "--version"])
+{
+    Console.WriteLine(Version());
+    return 0;
+}
+
+if (args.Length > 0 && args[0] == "pipelines")
+{
+    return await RunGatewayAsync(args[1..], home);
 }
 
 MeepMcpOptions options;
@@ -23,10 +45,6 @@ catch (ArgumentException exception)
     Console.Error.WriteLine(exception.Message);
     return 2;
 }
-
-var home = Environment.GetEnvironmentVariable("MEEP_HOME") is { Length: > 0 } configured
-    ? configured
-    : Path.Combine(HomeFolder.Path, ".meep");
 
 using var client = new DaemonClient(DaemonConnection.FromEnvironment(home));
 try
@@ -48,3 +66,42 @@ catch (Exception exception)
     Console.Error.WriteLine($"meep-mcp stopped: {exception.Message}");
     return 1;
 }
+
+async Task<int> RunGatewayAsync(string[] gatewayArgs, string meepHome)
+{
+    string configPath;
+    MeepMcpGatewayOptions gatewayOptions;
+    try
+    {
+        configPath = MeepMcpGatewayOptions.ParseServersPath(gatewayArgs, meepHome);
+        gatewayOptions = MeepMcpGatewayOptions.Load(configPath);
+    }
+    catch (MeepMcpConfigException exception)
+    {
+        Console.Error.WriteLine(exception.Message);
+        return 2;
+    }
+
+    await using var tokens = new GatewayTokenSource(meepHome);
+    try
+    {
+        await MeepMcpGatewayServer.RunAsync(gatewayOptions, tokens.GetAsync);
+        return 0;
+    }
+    catch (OperationCanceledException)
+    {
+        return 0;
+    }
+    catch (MeepMcpConfigException exception)
+    {
+        Console.Error.WriteLine(exception.Message);
+        return 1;
+    }
+    catch (Exception exception)
+    {
+        Console.Error.WriteLine($"meep-mcp pipelines stopped: {exception.Message}");
+        return 1;
+    }
+}
+
+static string Version() => typeof(MeepMcpServer).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";

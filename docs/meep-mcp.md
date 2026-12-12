@@ -2,6 +2,8 @@
 
 `meep-mcp` is the control-plane MCP server: it lets a model or an IDE see what Meep is running and, if it's allowed, change it. It speaks MCP over stdio, so Claude Desktop or an IDE launches it, and it talks to the daemon through `Meep2.Client`, not through the `meep` command.
 
+It also has a `pipelines` mode: a gateway that aggregates the tools exposed by pipelines' `Serve.MCP` endpoints into one MCP server. The gateway is described below.
+
 It is a separate dotnet tool, not part of `meep`. A Pi that runs a sensor pipeline doesn't carry the MCP SDK or a control server.
 
 ## Build and install
@@ -66,6 +68,46 @@ meep-mcp [--allow=LIST] [--pipeline=NAME] [--root=FOLDER]
 A tool that isn't allowed isn't listed at all. The annotations are honest: observing tools are read-only, `meep_stop` is destructive, and `meep_start` is control rather than read-only. The server's `instructions` tell the client that Meep runs pipelines and that changing one needs control.
 
 `meep_tap` takes `pipeline`, `module`, an optional `limit` (10), `seconds` (5), `where` expression and `sample` fraction. It returns an array of `{ dropped, message }` objects. A tap carries request headers and message content, which is why it is opt-in.
+
+## The pipeline gateway
+
+`meep-mcp pipelines` connects to each pipeline's `Serve.MCP` endpoint and re-exposes its tools under a namespaced name such as `home.lights.on`. Use it when a model should act through the tools a pipeline defines, rather than only through the control plane.
+
+```bash
+meep-mcp pipelines --servers=$HOME/.meep/gateway.json
+```
+
+For Claude Desktop, add a second server beside the control plane:
+
+```json
+{
+  "mcpServers": {
+    "meep-pipelines": {
+      "command": "meep-mcp",
+      "args": ["pipelines", "--servers", "/Users/you/.meep/gateway.json"]
+    }
+  }
+}
+```
+
+`--servers` can also come from `MEEP_MCP_SERVERS`. The file is a list because discovery isn't in core yet:
+
+```json
+{
+  "servers": [
+    { "name": "home", "url": "http://127.0.0.1:7301/mcp/", "token": "meep.mcp" },
+    { "name": "newsletter", "url": "http://127.0.0.1:7302/mcp/", "token": "meep.mcp" }
+  ]
+}
+```
+
+`name` is the namespace; it may contain letters, digits, hyphens and underscores. `url` must be `https://`, or `http://` on loopback. `token` is a vault secret name, not a value. The gateway reads it with the `plugin:meep-mcp` identity; allow the secret to that plugin, not `*`, when you can. The token is sent as `Authorization: Bearer`. On a machine with no terminal for a passphrase, set `MEEP_VAULT_PASSPHRASE`; a Keychain vault needs nothing.
+
+The gateway connects once at startup, lists each server's tools, copies their input and output schemas and annotations, and serves the combined tool list over stdio. A tool call is forwarded unchanged to the owning pipeline; the pipeline's own `Serve.MCP` permission gates and Meep gates still decide what happens. The gateway does not grant control by itself.
+
+Server names and namespaced tool names must be unique. A malformed config, a non-loopback `http://` endpoint, an unreachable server, or a tool-name collision stops the gateway with a message on stderr; stdout belongs to MCP. The gateway never reads a token value from the config file.
+
+This version has a static server list. Asking the daemon for the pipelines that expose `Serve.MCP` is a later core change. HTTP mode for the gateway is also not built yet; use stdio for Claude Desktop and IDE clients.
 
 ## How it connects
 

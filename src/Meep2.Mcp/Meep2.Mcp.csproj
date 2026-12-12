@@ -11,7 +11,7 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>meep-mcp</ToolCommandName>
     <IsPackable>true</IsPackable>
-    <Description>The control-plane MCP server for Meep: list, inspect and control pipelines over the daemon API.</Description>
+    <Description>The control-plane and pipeline-gateway MCP server for Meep: list and control pipelines, or aggregate their Serve.MCP tools.</Description>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="ModelContextProtocol" />
@@ -19,5 +19,6 @@
   <ItemGroup>
     <ProjectReference Include="..\Meep2.Client\Meep2.Client.csproj" />
     <ProjectReference Include="..\Meep2.Shared\Meep2.Shared.csproj" />
+    <ProjectReference Include="..\Meep2.Secrets\Meep2.Secrets.csproj" />
   </ItemGroup>
 </Project>
