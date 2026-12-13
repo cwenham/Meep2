@@ -72,16 +72,43 @@ public abstract class ModuleContext
     private Meep2.SDK.State.ModuleState? _state;
 
     /// <summary>
-    /// The secrets this module may read, as its host gives them to it: the vault's values, bound to the pipeline and
-    /// plugin asking, so the vault's allow-list decides. A module names a secret; it never holds a path to the vault or
-    /// a key that opens it.
+    /// The vault as the host gives it to this module, bound to its pipeline and plugin, or null if the pipeline has
+    /// none. Modules read a secret through <see cref="ReadSecretAsync"/>, which checks <c>meep.secrets.read</c> first.
     /// </summary>
-    /// <remarks>
-    /// The host opens the vault on the first read, checks the allow-list, and gives back a <see cref="SecretLease"/>
-    /// that is disposed when the request is done. A pipeline with no vault throws. See
-    /// <see cref="ISecretStore"/>.
-    /// </remarks>
-    public virtual ISecretStore Secrets => throw new NotSupportedException("This pipeline has no secret store.");
+    internal virtual ISecretStore? SecretStore => null;
+
+    /// <summary>
+    /// Reads a secret from the vault, if <paramref name="message"/> holds <c>meep.secrets.read</c> for it and the
+    /// secret's allow-list names this pipeline or plugin. A module names a secret; it never holds a path to the vault or
+    /// a key that opens it. Dispose the lease as soon as the request that needs it is made.
+    /// </summary>
+    /// <param name="name">The secret's name, such as <c>deepseek</c>.</param>
+    /// <param name="message">The message whose credentials count, usually the one being handled, or null for the
+    /// pipeline's own credential, as a source has.</param>
+    /// <param name="writtenInFull">
+    /// Whether the pipeline, or a settings file, named the secret, so no message chose it. Then a module's <c>@trust</c>
+    /// above the message, or text from outside, doesn't narrow the check (lineage-holds.md, Q372), so a verb can use a
+    /// key the pipeline named on a message from the web. False unless set, so a name a message chose is narrowed.
+    /// </param>
+    /// <param name="cancellationToken">Cancels waiting for the vault to open.</param>
+    /// <exception cref="PermissionDeniedException">
+    /// The message doesn't hold <c>meep.secrets.read</c> for the secret, or the secret's allow-list doesn't name this
+    /// pipeline or plugin. The runtime turns it into a refusal, as with any other check.
+    /// </exception>
+    /// <exception cref="SecretUnavailableException">
+    /// There's no vault or no such secret, or the vault is locked or damaged. The runtime emits an error in place of the
+    /// message without restarting the module.
+    /// </exception>
+    public async ValueTask<SecretLease> ReadSecretAsync(SecretName name, Message? message, bool writtenInFull = false, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        var target = PermissionTarget.Of(name.Value) with { WrittenInFull = writtenInFull };
+        if (WhyNotHeld(MeepPermissions.SecretsRead, message, target) is { } why)
+            throw new PermissionDeniedException(new PermissionName(MeepPermissions.SecretsRead), why);
+        var store = SecretStore
+            ?? throw new SecretUnavailableException(name.Value, "This pipeline has no vault. Run it with meep run or the daemon, after meep secrets init.");
+        return await store.GetAsync(name, cancellationToken).ConfigureAwait(false);
+    }
 
     /// <summary>
     /// Meep's own folder, <c>~/.meep</c> or <c>MEEP_HOME</c>, where the daemon's socket, the trust store, settings

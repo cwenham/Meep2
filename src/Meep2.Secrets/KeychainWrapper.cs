@@ -206,8 +206,9 @@ internal static class KeychainWrapper
     private static IntPtr CfString(string text) =>
         CFStringCreateWithCString(IntPtr.Zero, text, Utf8);
 
+    // CFDataCreate copies the bytes, so the key is passed where it is rather than copied to an array that isn't zeroed.
     private static IntPtr CfData(ReadOnlySpan<byte> bytes) =>
-        CFDataCreate(IntPtr.Zero, bytes.ToArray(), bytes.Length);
+        CFDataCreate(IntPtr.Zero, ref System.Runtime.InteropServices.MemoryMarshal.GetReference(bytes), bytes.Length);
 
     private static IntPtr CfDictionary(IntPtr[] keys, IntPtr[] values) =>
         CFDictionaryCreate(IntPtr.Zero, keys, values, keys.Length, IntPtr.Zero, IntPtr.Zero);
@@ -269,7 +270,7 @@ internal static class KeychainWrapper
     private static extern IntPtr CFStringCreateWithCString(IntPtr allocator, [MarshalAs(UnmanagedType.LPUTF8Str)] string cStr, uint encoding);
 
     [DllImport("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")]
-    private static extern IntPtr CFDataCreate(IntPtr allocator, byte[] bytes, nint length);
+    private static extern IntPtr CFDataCreate(IntPtr allocator, ref byte bytes, nint length);
 
     [DllImport("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")]
     private static extern IntPtr CFDictionaryCreate(IntPtr allocator, IntPtr[] keys, IntPtr[] values, nint numValues, IntPtr keyCallBacks, IntPtr valueCallBacks);

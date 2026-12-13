@@ -52,7 +52,7 @@ public sealed record SecretName : IParsable<SecretName>
         if (name.Length is 0 or > 64)
             return "it's empty, or longer than 64 characters";
         if (!char.IsAsciiLetterOrDigit(name[0]))
-            return "it starts with a letter or a digit";
+            return "it must start with a letter or a digit";
         if (!name.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_'))
             return "it may only have letters, digits, ., - and _";
         return null;

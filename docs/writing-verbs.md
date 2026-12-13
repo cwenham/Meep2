@@ -515,14 +515,18 @@ public sealed class CallLease : Lease, IReplyLease
 
 ### Secrets
 
-A module asks for a secret by name, where the request that needs it is made:
+A module asks for a secret by name, for the message it's handling, where the request that needs it is made:
 
 ```csharp
-using var lease = await context.Secrets.GetAsync("deepseek", cancellationToken);
+using var lease = await context.ReadSecretAsync(new SecretName("deepseek"), message, writtenInFull: true, cancellationToken);
 var key = lease.Text;
 ```
 
-The host opens `~/.meep/secrets` on the first read and checks the secret's allow-list against the pipeline and the plugin. A pipeline with no vault, a secret that isn't there, or one the allow-list refuses throws with a message saying what to run. Dispose the lease as soon as the request is made. Never put the value in a message, a parameter, a log or an error: taps and recordings capture messages, and a copied string can't be zeroed.
+It checks `meep.secrets.read` first, scoped by the secret's name, as `DemandFile` checks a file: the message's lines must hold it, or the pipeline's own credential for a source, which passes `null`. Say `writtenInFull: true` when the pipeline or a settings file named the secret, so no message chose it; then text from outside, or a module's `@trust` above the message, doesn't narrow the check, and a verb can use the key its connection names on a message from the web (Q372). Leave it false for a name a message chose. Then the host opens `~/.meep/secrets` on the first read and checks the secret's allow-list against the pipeline and the plugin.
+
+A refusal by either is a `PermissionDeniedException`, which the runtime turns into a `PermissionDenied` error, as any other check. A pipeline with no vault, a secret that isn't there, or a vault that's locked or damaged is a `SecretUnavailableException`, whose message says what to run; the runtime emits it as an error in place of the message without restarting the module. Neither needs catching. Declare `[ChecksPermission(MeepPermissions.SecretsRead, "…")]` on the verb so the catalogue says what it reads, but not `[RequiresPermission]`, which would refuse every message from outside.
+
+Dispose the lease as soon as the request is made. Never put the value in a message, a parameter, a log or an error: taps and recordings capture messages, and a copied string can't be zeroed.
 
 ## Saved state
 
