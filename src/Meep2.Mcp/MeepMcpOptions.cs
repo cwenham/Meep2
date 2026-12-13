@@ -79,7 +79,7 @@ public sealed record MeepMcpOptions
 
         Usage:
           meep-mcp [--allow=LIST] [--pipeline=NAME] [--root=FOLDER]
-          meep-mcp pipelines --servers=FILE
+          meep-mcp pipelines [--servers=FILE] [--http[=URL] --http-token=NAME]
 
         Options:
           --allow=LIST       What it may do, comma or space separated. Default: observe.

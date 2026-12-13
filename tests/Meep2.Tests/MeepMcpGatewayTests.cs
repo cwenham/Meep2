@@ -1,6 +1,9 @@
+using System.Diagnostics;
 using System.IO.Pipelines;
 using System.Text;
 using System.Text.Json;
+using Meep2.Client;
+using Meep2.Daemon;
 using Meep2.Mcp;
 using Meep2.Secrets;
 using Meep2.SDK.Secrets;
@@ -70,8 +73,61 @@ public class MeepMcpGatewayTests
         var found = MeepMcpGatewayOptions.ParseServersPath(["--servers", path], folder.Path);
         await Assert.That(found).IsEqualTo(path);
 
-        var missing = await Assert.ThrowsAsync<MeepMcpConfigException>(() => Task.FromResult(MeepMcpGatewayOptions.ParseServersPath([], folder.Path)));
-        await Assert.That(missing!.Message).Contains("--servers");
+        var discovered = MeepMcpGatewayOptions.ParseServersPath([], folder.Path);
+        await Assert.That(discovered).IsNull();
+    }
+
+    [Test]
+    public async Task The_gateway_command_line_reads_an_http_listener()
+    {
+        using var folder = new TemporaryFolder();
+
+        var command = MeepMcpGatewayCommand.Parse(["--http", "--http-token=meep.mcp"], folder.Path);
+        await Assert.That(command.Http!.AbsoluteUri).IsEqualTo("http://127.0.0.1:7300/mcp/");
+        await Assert.That(command.HttpToken).IsEqualTo("meep.mcp");
+
+        var noToken = await Assert.ThrowsAsync<MeepMcpConfigException>(() => Task.FromResult(MeepMcpGatewayCommand.Parse(["--http"], folder.Path)));
+        await Assert.That(noToken!.Message).Contains("http-token");
+
+        var remote = await Assert.ThrowsAsync<MeepMcpConfigException>(() =>
+            Task.FromResult(MeepMcpGatewayCommand.Parse(["--http=http://example.test:7300/mcp/", "--http-token=meep.mcp"], folder.Path)));
+        await Assert.That(remote!.Message).Contains("loopback");
+    }
+
+    [Test]
+    public async Task The_daemon_registry_names_pipeline_servers_and_keeps_token_names()
+    {
+        var listens = new List<ListenInfo>
+        {
+            new("kitchen lights", "m1", "Serve.MCP #1", "http://127.0.0.1:7301/mcp/")
+            {
+                Protocol = "mcp",
+                Token = "meep.mcp",
+            },
+            new("plain", "m2", "Listen #1", "http://127.0.0.1:8080/"),
+        };
+
+        var mcp = DaemonApi.McpServers(listens);
+        await Assert.That(mcp.Select(listen => listen.Pipeline)).IsEquivalentTo(["kitchen lights"]);
+
+        var options = MeepMcpGatewayDiscovery.FromListens(mcp);
+        await Assert.That(options.Servers.Single().Name).IsEqualTo("kitchen-lights");
+        await Assert.That(options.Servers.Single().Token).IsEqualTo("meep.mcp");
+        await Assert.That(options.Servers.Single().Endpoint!.Port).IsEqualTo(7301);
+    }
+
+    [Test]
+    public async Task A_pipeline_says_what_it_serves_and_the_daemon_can_list_it()
+    {
+        await using var run = TestRun.Begin("""
+            AnnounceMcp "http://127.0.0.1:7301/mcp/" token="meep.mcp"
+            """);
+
+        await Wait.Until(() => run.Pipeline.GetListening().Count == 1);
+        var at = run.Pipeline.GetListening().Single();
+        await Assert.That(at.Address).IsEqualTo("http://127.0.0.1:7301/mcp/");
+        await Assert.That(at.Service!.Protocol).IsEqualTo("mcp");
+        await Assert.That(at.Service.Token).IsEqualTo("meep.mcp");
     }
 
     [Test]
@@ -193,6 +249,193 @@ public class MeepMcpGatewayTests
 
         await using var tokens = new GatewayTokenSource(vault);
         await Assert.That(await tokens.GetAsync("meep.mcp")).IsEqualTo("abc");
+    }
+
+    [Test]
+    public async Task A_running_pipeline_is_discovered_through_the_daemon()
+    {
+        await using var lab = await DaemonLab.StartAsync(options => options with { Plugins = options.Plugins with { DeveloperMode = true } });
+        var plugin = Path.Combine(AppContext.BaseDirectory, "plugins", "build-1.0.1", "Meep2.TestPlugin.dll");
+        await lab.Client.StartAsync(lab.Write("announce.meep", $"""
+            #plugin "{plugin}"
+            AnnounceMcp "http://127.0.0.1:7301/mcp/" token="meep.mcp"
+            """));
+
+        await Wait.Until(async () => (await lab.Client.McpAsync()).Count == 1);
+        var server = (await lab.Client.McpAsync()).Single();
+        await Assert.That(server.Pipeline).IsEqualTo("announce");
+        await Assert.That(server.Address).IsEqualTo("http://127.0.0.1:7301/mcp/");
+        await Assert.That(server.Protocol).IsEqualTo("mcp");
+        await Assert.That(server.Token).IsEqualTo("meep.mcp");
+
+        var options = await MeepMcpGatewayDiscovery.DiscoverAsync(lab.Client);
+        await Assert.That(options.Servers.Single().Name).IsEqualTo("announce");
+        await Assert.That(options.Servers.Single().Endpoint!.Port).IsEqualTo(7301);
+    }
+
+    [Test]
+    public async Task The_gateway_command_discovers_a_pipeline_from_the_daemon()
+    {
+        await using var fake = new FakeMcpServer();
+        await using var lab = await DaemonLab.StartAsync(options => options with { Plugins = options.Plugins with { DeveloperMode = true } });
+        var plugin = Path.Combine(AppContext.BaseDirectory, "plugins", "build-1.0.1", "Meep2.TestPlugin.dll");
+        await lab.Client.StartAsync(lab.Write("announce.meep", $"""
+            #plugin "{plugin}"
+            AnnounceMcp "{fake.Url}"
+            """));
+        await Wait.Until(async () => (await lab.Client.McpAsync()).Count == 1);
+
+        var executable = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "meep-mcp.exe" : "meep-mcp");
+        var transport = new StdioClientTransport(new StdioClientTransportOptions
+        {
+            Command = executable,
+            Arguments = ["pipelines"],
+            EnvironmentVariables = new Dictionary<string, string?> { ["MEEP_DAEMON"] = lab.Options.Socket },
+        });
+        await using var client = await McpClient.CreateAsync(transport);
+
+        var tools = await client.ListToolsAsync();
+        await Assert.That(tools.Select(tool => tool.Name)).Contains("announce.lights.on");
+        var result = await client.CallToolAsync(
+            "announce.lights.on",
+            new Dictionary<string, object?> { ["room"] = "study" });
+        await Assert.That(result.IsError ?? false).IsFalse();
+        await Assert.That(result.Content.OfType<TextContentBlock>().Single().Text).IsEqualTo("lit study");
+    }
+
+    [Test]
+    public async Task The_gateway_command_serves_http_when_asked()
+    {
+        await using var fake = new FakeMcpServer();
+        using var folder = new TemporaryFolder();
+        var vault = new SecretStoreOptions
+        {
+            Home = folder.Path,
+            Wrapper = SecretWrapper.Passphrase,
+            Passphrase = _ => ValueTask.FromResult("correct horse battery staple"),
+            Iterations = 1_000,
+        };
+        await using (var store = await SecretStore.CreateAsync(vault))
+        {
+            await store.SetAsync(
+                new SecretName("meep.gateway"),
+                Encoding.UTF8.GetBytes("http-secret"),
+                new SecretMetadata { Allow = ["plugin:meep-mcp"] });
+        }
+        var config = folder.Write("gateway.json", $$"""
+            { "servers": [ { "name": "home", "url": "{{fake.Url}}" } ] }
+            """);
+        var port = TestServer.FreePort();
+        var address = $"http://127.0.0.1:{port}/mcp/";
+        var executable = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "meep-mcp.exe" : "meep-mcp");
+        var start = new ProcessStartInfo(executable)
+        {
+            UseShellExecute = false,
+            RedirectStandardError = true,
+            RedirectStandardOutput = true,
+        };
+        start.ArgumentList.Add("pipelines");
+        start.ArgumentList.Add("--servers=" + config);
+        start.ArgumentList.Add("--http=" + address);
+        start.ArgumentList.Add("--http-token=meep.gateway");
+        start.Environment["MEEP_HOME"] = folder.Path;
+        start.Environment["MEEP_VAULT_PASSPHRASE"] = "correct horse battery staple";
+        using var process = Process.Start(start)!;
+
+        try
+        {
+            using var probe = new HttpClient();
+            await Wait.Until(async () =>
+            {
+                try
+                {
+                    using var response = await probe.GetAsync(address);
+                    return response.StatusCode == System.Net.HttpStatusCode.Unauthorized;
+                }
+                catch (HttpRequestException)
+                {
+                    return false;
+                }
+            });
+
+            var transport = new HttpClientTransport(new HttpClientTransportOptions
+            {
+                Endpoint = new Uri(address),
+                Name = "gateway-http-command",
+                TransportMode = HttpTransportMode.StreamableHttp,
+                AdditionalHeaders = new Dictionary<string, string> { ["Authorization"] = "Bearer http-secret" },
+            });
+            await using var client = await McpClient.CreateAsync(transport);
+            var tools = await client.ListToolsAsync();
+            await Assert.That(tools.Select(tool => tool.Name)).Contains("home.lights.on");
+            var result = await client.CallToolAsync(
+                "home.lights.on",
+                new Dictionary<string, object?> { ["room"] = "attic" });
+            await Assert.That(result.Content.OfType<TextContentBlock>().Single().Text).IsEqualTo("lit attic");
+        }
+        finally
+        {
+            if (!process.HasExited)
+                process.Kill();
+            await process.WaitForExitAsync();
+        }
+    }
+
+    [Test]
+    public async Task The_gateway_serves_namespaced_tools_over_http_with_a_token()
+    {
+        await using var upstream = new FakeUpstream();
+        await using var gateway = new MeepMcpGateway([upstream]);
+        var port = TestServer.FreePort();
+        var address = new Uri($"http://127.0.0.1:{port}/mcp/");
+        using var stopping = new CancellationTokenSource();
+        var running = Task.Run(() => MeepMcpGatewayServer.RunHttpAsync(gateway, address, "http-secret", stopping.Token));
+
+        try
+        {
+            using var probe = new HttpClient();
+            await Wait.Until(async () =>
+            {
+                try
+                {
+                    using var response = await probe.GetAsync(address);
+                    return response.StatusCode == System.Net.HttpStatusCode.Unauthorized;
+                }
+                catch (HttpRequestException)
+                {
+                    return false;
+                }
+            });
+
+            var transport = new HttpClientTransport(new HttpClientTransportOptions
+            {
+                Endpoint = address,
+                Name = "gateway-http-test",
+                TransportMode = HttpTransportMode.StreamableHttp,
+                AdditionalHeaders = new Dictionary<string, string> { ["Authorization"] = "Bearer http-secret" },
+            });
+            await using var client = await McpClient.CreateAsync(transport);
+            var tools = await client.ListToolsAsync();
+            await Assert.That(tools.Select(tool => tool.Name)).Contains("home.lights.on");
+
+            var result = await client.CallToolAsync(
+                "home.lights.on",
+                new Dictionary<string, object?> { ["room"] = "hall" });
+            await Assert.That(result.IsError ?? false).IsFalse();
+            await Assert.That(result.Content.OfType<TextContentBlock>().Single().Text).IsEqualTo("lit hall");
+        }
+        finally
+        {
+            stopping.Cancel();
+            try
+            {
+                await Wait.For(running);
+            }
+            catch (OperationCanceledException)
+            {
+                // The listener stopped when its cancellation token fired.
+            }
+        }
     }
 
     [Test]

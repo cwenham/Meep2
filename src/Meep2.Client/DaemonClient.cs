@@ -82,6 +82,10 @@ public sealed class DaemonClient : IDisposable
     public Task<DaemonInfo> InfoAsync(CancellationToken cancellationToken = default) =>
         SendAsync(HttpMethod.Get, "", null, DaemonJson.Default.DaemonInfo, cancellationToken);
 
+    /// <summary>The pipeline servers a gateway can discover, with the vault secret names that open them.</summary>
+    public Task<IReadOnlyList<ListenInfo>> McpAsync(CancellationToken cancellationToken = default) =>
+        SendAsync(HttpMethod.Get, "mcp", null, DaemonJson.Default.IReadOnlyListListenInfo, cancellationToken);
+
     /// <summary>Asks the daemon to load a pipeline file and start it. Returns once it's running.</summary>
     public Task<PipelineSummary> StartAsync(string path, bool developerMode = false, CancellationToken cancellationToken = default) =>
         StartAsync(path, developerMode, watch: false, cancellationToken);

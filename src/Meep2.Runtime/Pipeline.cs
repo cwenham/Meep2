@@ -398,15 +398,15 @@ public sealed class Pipeline : IAsyncDisposable
     /// </summary>
     public ModuleTraffic GetTraffic(ModuleInfo module) => NodeOf(module).Counters.Traffic;
 
-    /// <summary>Where the pipeline's modules are listening now, as each says it (<see cref="ModuleContext.Listening"/>).</summary>
+    /// <summary>Where the pipeline's modules are listening now, as each says it (<see cref="ModuleContext.Listening(string?)"/>).</summary>
     public IReadOnlyList<ListeningAt> GetListening()
     {
         var layout = _layout;
         var listening = new List<ListeningAt>();
         for (var i = 0; i < layout.Nodes.Length; i++)
         {
-            if (layout.Nodes[i].PeerCounts.ListeningAt is { } address)
-                listening.Add(new ListeningAt(layout.Modules[i], address));
+            if (layout.Nodes[i].PeerCounts.ListeningAt is { } at)
+                listening.Add(new ListeningAt(layout.Modules[i], at.Address, at.Service));
         }
         return listening;
     }

@@ -308,6 +308,7 @@ public sealed class TestRun
             .Add("Sink", () => new TestSink(Received))
             .Add("Boom", () => new Boom())
             .Add(typeof(NumberSource))
+            .Add(typeof(AnnounceMcp))
             .Add(typeof(LoudEcho))
             .Add(typeof(QuietEcho))
             .Add(typeof(Tally))

@@ -13,6 +13,7 @@
     <PackageVersion Include="LibGit2Sharp" Version="0.32.0" />
     <!-- The official MCP SDK for meep-mcp's stdio server. The plugin hand-rolls its subset so a Pi doesn't carry it. -->
     <PackageVersion Include="ModelContextProtocol" Version="2.4.1" />
+    <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.4.1" />
     <PackageVersion Include="NuGet.Protocol" Version="7.9.0" />
     <!-- Exports Meep's spans and metrics over OTLP, from the meep command (Q43). -->
     <PackageVersion Include="OpenTelemetry" Version="1.20.1" />

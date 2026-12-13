@@ -95,7 +95,10 @@ internal abstract class NodeContext<TNode>(TNode node) : ModuleContext, IPipelin
 
     public override void CountBytes(long received, long sent) => node.Counters.CountBytes(received, sent);
 
-    public override void Listening(string? address) => node.PeerCounts.ListeningAt = address;
+    public override void Listening(string? address) => node.PeerCounts.ListeningAt = address is null ? null : new PeerCounts.ListeningPlace(address, null);
+
+    public override void Listening(string? address, ListeningService? service) =>
+        node.PeerCounts.ListeningAt = address is null ? null : new PeerCounts.ListeningPlace(address, service);
 
     public override string? HostId => node.Pipeline.Options.HostId;
 

@@ -69,23 +69,44 @@ catch (Exception exception)
 
 async Task<int> RunGatewayAsync(string[] gatewayArgs, string meepHome)
 {
-    string configPath;
+    MeepMcpGatewayCommand command;
     MeepMcpGatewayOptions gatewayOptions;
     try
     {
-        configPath = MeepMcpGatewayOptions.ParseServersPath(gatewayArgs, meepHome);
-        gatewayOptions = MeepMcpGatewayOptions.Load(configPath);
+        command = MeepMcpGatewayCommand.Parse(gatewayArgs, meepHome);
+        if (command.ServersPath is { } configPath)
+        {
+            gatewayOptions = MeepMcpGatewayOptions.Load(configPath);
+        }
+        else
+        {
+            using var discovery = new DaemonClient(DaemonConnection.FromEnvironment(meepHome));
+            gatewayOptions = await MeepMcpGatewayDiscovery.DiscoverAsync(discovery);
+        }
     }
     catch (MeepMcpConfigException exception)
     {
         Console.Error.WriteLine(exception.Message);
         return 2;
     }
+    catch (DaemonException exception)
+    {
+        Console.Error.WriteLine(exception.Message);
+        return 1;
+    }
 
     await using var tokens = new GatewayTokenSource(meepHome);
     try
     {
-        await MeepMcpGatewayServer.RunAsync(gatewayOptions, tokens.GetAsync);
+        if (command.Http is { } http)
+        {
+            var httpToken = await tokens.GetAsync(command.HttpToken!);
+            await MeepMcpGatewayServer.RunHttpAsync(gatewayOptions, tokens.GetAsync, http, httpToken);
+        }
+        else
+        {
+            await MeepMcpGatewayServer.RunAsync(gatewayOptions, tokens.GetAsync);
+        }
         return 0;
     }
     catch (OperationCanceledException)

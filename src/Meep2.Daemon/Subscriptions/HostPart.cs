@@ -40,11 +40,15 @@ internal sealed class HostPart
         writer.StartArray(listens.Count);
         foreach (var listen in listens)
         {
-            writer.StartMap(4);
+            writer.StartMap(4 + (listen.Protocol is null ? 0 : 1) + (listen.Token is null ? 0 : 1));
             writer.Property("pipeline", listen.Pipeline);
             writer.Property("module", listen.Module);
             writer.Property("label", listen.Label);
             writer.Property("address", listen.Address);
+            if (listen.Protocol is { } protocol)
+                writer.Property("protocol", protocol);
+            if (listen.Token is { } token)
+                writer.Property("token", token);
             writer.EndMap();
         }
         writer.EndArray();

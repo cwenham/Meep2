@@ -208,7 +208,7 @@ internal sealed class SentState
     private List<ListenInfo>? ListensChanged(IReadOnlyList<HostedPipeline> listed)
     {
         var listens = DaemonApi.Listening(listed);
-        var print = string.Join('\n', listens.Select(l => $"{l.Pipeline}|{l.Module}|{l.Label}|{l.Address}"));
+        var print = string.Join('\n', listens.Select(l => $"{l.Pipeline}|{l.Module}|{l.Label}|{l.Address}|{l.Protocol}|{l.Token}"));
         if (print == _listens)
             return null;
         _listens = print;

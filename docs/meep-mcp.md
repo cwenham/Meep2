@@ -74,6 +74,10 @@ A tool that isn't allowed isn't listed at all. The annotations are honest: obser
 `meep-mcp pipelines` connects to each pipeline's `Serve.MCP` endpoint and re-exposes its tools under a namespaced name such as `home.lights.on`. Use it when a model should act through the tools a pipeline defines, rather than only through the control plane.
 
 ```bash
+# Discover the running pipelines from the daemon.
+meep-mcp pipelines
+
+# Or name the servers in a file.
 meep-mcp pipelines --servers=$HOME/.meep/gateway.json
 ```
 
@@ -84,13 +88,17 @@ For Claude Desktop, add a second server beside the control plane:
   "mcpServers": {
     "meep-pipelines": {
       "command": "meep-mcp",
-      "args": ["pipelines", "--servers", "/Users/you/.meep/gateway.json"]
+      "args": ["pipelines"]
     }
   }
 }
 ```
 
-`--servers` can also come from `MEEP_MCP_SERVERS`. The file is a list because discovery isn't in core yet:
+Discovery reads the daemon's `GET /mcp` list. A pipeline appears there when its module calls `context.Listening(address, new ListeningService("mcp", token))`; `Serve.MCP` does that when it binds. The entry carries the pipeline name, the bound loopback address and the vault secret's name, never the token's value. The gateway namespaces that pipeline's tools by its name, folding anything other than letters, digits, `-` and `_` to `-`.
+
+The daemon can be reached through the environment described below. Discovery works when the gateway runs on the same machine as the daemon, because `Serve.MCP` binds loopback. For a remote daemon, use a static file and an address the gateway can reach, or run the gateway there.
+
+`--servers` can also come from `MEEP_MCP_SERVERS`. A static file is still useful when the gateway should see only some pipelines, or when the addresses aren't discoverable:
 
 ```json
 {
@@ -103,11 +111,19 @@ For Claude Desktop, add a second server beside the control plane:
 
 `name` is the namespace; it may contain letters, digits, hyphens and underscores. `url` must be `https://`, or `http://` on loopback. `token` is a vault secret name, not a value. The gateway reads it with the `plugin:meep-mcp` identity; allow the secret to that plugin, not `*`, when you can. The token is sent as `Authorization: Bearer`. On a machine with no terminal for a passphrase, set `MEEP_VAULT_PASSPHRASE`; a Keychain vault needs nothing.
 
-The gateway connects once at startup, lists each server's tools, copies their input and output schemas and annotations, and serves the combined tool list over stdio. A tool call is forwarded unchanged to the owning pipeline; the pipeline's own `Serve.MCP` permission gates and Meep gates still decide what happens. The gateway does not grant control by itself.
+The gateway connects once at startup, lists each server's tools, copies their input and output schemas and annotations, and serves the combined tool list over stdio or Streamable HTTP. A tool call is forwarded unchanged to the owning pipeline; the pipeline's own `Serve.MCP` permission gates and Meep gates still decide what happens. The gateway does not grant control by itself.
 
-Server names and namespaced tool names must be unique. A malformed config, a non-loopback `http://` endpoint, an unreachable server, or a tool-name collision stops the gateway with a message on stderr; stdout belongs to MCP. The gateway never reads a token value from the config file.
+Server names and namespaced tool names must be unique. A malformed config, a discovery result the gateway can't use, a non-loopback `http://` endpoint, an unreachable server, or a tool-name collision stops the gateway with a message on stderr; stdout belongs to MCP. The gateway never reads a token value from the config file.
 
-This version has a static server list. Asking the daemon for the pipelines that expose `Serve.MCP` is a later core change. HTTP mode for the gateway is also not built yet; use stdio for Claude Desktop and IDE clients.
+### HTTP mode
+
+```bash
+meep-mcp pipelines --http --http-token=meep.gateway
+```
+
+This serves Streamable HTTP at `http://127.0.0.1:7300/mcp/` by default, or at `--http=http://127.0.0.1:PORT/PATH`. `--http-token` names a vault secret; HTTP clients must send it as `Authorization: Bearer`. HTTP mode refuses a request whose `Host` isn't the bound address, and refuses any browser `Origin`. It binds loopback only: for a remote client, put a TLS reverse proxy or tunnel in front and forward requests to the loopback address. Have the proxy preserve the bound `Host` (for example `proxy_set_header Host 127.0.0.1:7300;`), because that header is part of the DNS-rebinding check.
+
+HTTP mode needs the ASP.NET Core shared framework, which comes with the .NET SDK and the ASP.NET Core runtime. Stdio mode does not start it.
 
 ## How it connects
 
@@ -122,7 +138,8 @@ Without `MEEP_DAEMON`, it uses `$MEEP_HOME/daemon/meep.sock`, with `~/.meep` as 
 
 ## Limits
 
-- Stdio only in this version. HTTP mode for remote clients is not built yet; a remote `meep-mcp` needs TLS, a bearer token and OAuth before it should be shared.
+- The control-plane server is stdio only. The gateway has stdio and loopback HTTP; a remote HTTP client needs TLS, a bearer token and, before sharing, OAuth.
+- Discovery lists the running pipelines the daemon sees and their loopback addresses. A remote daemon's loopback `Serve.MCP` isn't reachable from another machine without a tunnel or a static address the gateway can reach.
 - The daemon remains the authority. A remote credential may be refused by the daemon even when `meep-mcp` was started with `--allow=control`.
 - `meep_stats` returns the current detail, not a live stream. `meep_tap` samples for its short window and then stops; it is not a long-lived subscription.
 - Tools run one daemon request at a time per call; the daemon's own concurrency rules still apply.

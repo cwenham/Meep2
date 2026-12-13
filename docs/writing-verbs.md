@@ -464,6 +464,7 @@ An inflection whose choice depends on the message itself, not only on its parame
 | `DemandFile(permission, message, path)` / `DemandEndpoint(permission, message, host, port)` | The same for a file or a network endpoint, matching scopes by a path's real form or by `host:port`. A source passes `null` for the pipeline's own credential. `writtenInFull: true` says the pipeline wrote the target in full, so `@trust` doesn't narrow the check. See [Permissions](#permissions). |
 | `ProvenByTls(peer)`, `Challenge()`, `ProveConnection(…)` | For a Listen: mark a TLS client certificate as proven, and challenge a connection to prove who opened it. See [Permissions](#permissions). |
 | `CountDenied()` | Counts something refused before it became a message, as a Listen counts the requests it answers with 401 for lack of proof, in the module's `denied` count. |
+| `Listening(address)` / `Listening(address, new ListeningService("mcp", token))` | Says where the module is bound, and what it serves there: a protocol and the vault secret a client must present. The daemon reports it, and `meep-mcp pipelines` can discover `Serve.MCP` endpoints without a config list. |
 
 ### Keeping messages and flushing
 

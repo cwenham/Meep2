@@ -11,10 +11,10 @@ internal sealed class PeerCounts
     private PeerTable? _arrivals;
     private PeerTable? _destinations;
     private volatile OriginMade? _origin;
-    private volatile string? _listening;
+    private volatile ListeningPlace? _listening;
 
-    /// <summary>Where the module says it's listening, or null (<see cref="ModuleContext.Listening"/>).</summary>
-    public string? ListeningAt
+    /// <summary>Where the module says it's listening, or null (<see cref="ModuleContext.Listening(string?)"/>).</summary>
+    public ListeningPlace? ListeningAt
     {
         get => _listening;
         set => _listening = value;
@@ -51,4 +51,9 @@ internal sealed class PeerCounts
         Interlocked.CompareExchange(ref field, made, null) ?? made;
 
     private sealed record OriginMade(string HostId, string Key, string Origin);
+
+    /// <summary>Where a module is listening, and what it serves there.</summary>
+    /// <param name="Address">The address the module reported.</param>
+    /// <param name="Service">The protocol and token secret, when the module reported a service.</param>
+    internal sealed record ListeningPlace(string Address, ListeningService? Service);
 }

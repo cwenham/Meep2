@@ -5,6 +5,7 @@ namespace Meep2.Client;
 /// <summary>The daemon API's JSON shape: camelCase, and no null properties, as the daemon and its clients read it.</summary>
 [JsonSerializable(typeof(DaemonInfo))]
 [JsonSerializable(typeof(ListenInfo))]
+[JsonSerializable(typeof(IReadOnlyList<ListenInfo>))]
 [JsonSerializable(typeof(StartRequest))]
 [JsonSerializable(typeof(PipelineSummary))]
 [JsonSerializable(typeof(IReadOnlyList<PipelineSummary>))]

@@ -35,7 +35,19 @@ public sealed record DaemonInfo(string Version, int ProcessId, string Socket, IR
 /// <param name="Module">Its key in the pipeline's graph.</param>
 /// <param name="Label">How it's shown: its name, or its verb and number.</param>
 /// <param name="Address">Where it's bound, as in <c>http://0.0.0.0:8080/hooks/</c> or <c>tcp://127.0.0.1:9000</c>.</param>
-public sealed record ListenInfo(string Pipeline, string Module, string Label, string Address);
+public sealed record ListenInfo(string Pipeline, string Module, string Label, string Address)
+{
+    /// <summary>
+    /// The protocol the module serves at this address, such as <c>mcp</c>, or null for a plain Listen.
+    /// </summary>
+    public string? Protocol { get; init; }
+
+    /// <summary>
+    /// The vault secret a client must present as a bearer token, or null when the address needs none. It's a secret's
+    /// name, never its value.
+    /// </summary>
+    public string? Token { get; init; }
+}
 
 /// <summary>Where a Fetch or Send sends, as its address says (prompt 7's declared destinations).</summary>
 /// <param name="Pipeline">Its pipeline.</param>

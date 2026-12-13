@@ -520,6 +520,14 @@ public abstract class ModuleContext
     }
 
     /// <summary>
+    /// Says where the module is listening, and what it serves there, for a protocol another program can speak. A
+    /// gateway asks the daemon for these rather than making every pipeline configure an address twice.
+    /// </summary>
+    /// <param name="address">Where it's bound, as in <c>http://127.0.0.1:7301/mcp/</c>; null when it stops.</param>
+    /// <param name="service">The protocol and the vault secret a client must present, or null for a plain listener.</param>
+    public virtual void Listening(string? address, ListeningService? service) => Listening(address);
+
+    /// <summary>
     /// The lasting ID of the Meep host the module runs in, such as the daemon's, or null if nothing has given it one.
     /// A Listen answers another Meep with it (<see cref="Peers.HostHeader"/>).
     /// </summary>
