@@ -88,6 +88,9 @@ public sealed class ModuleRegistration
     /// <summary>The verb's name.</summary>
     public string Verb { get; }
 
+    /// <summary>How the verb is written, from <see cref="VerbAttribute.Usage"/>, if the inflection says.</summary>
+    public string? Usage => ModuleType.GetCustomAttribute<VerbAttribute>(inherit: false)?.Usage;
+
     /// <summary>
     /// The verb's own name when <see cref="Verb"/> is another name for it (<see cref="VerbAttribute.Alias"/>), as
     /// <c>Authorise</c> for <c>Authorize</c>, or null.

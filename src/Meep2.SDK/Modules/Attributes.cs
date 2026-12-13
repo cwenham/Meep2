@@ -27,6 +27,13 @@ public sealed class VerbAttribute(string name) : Attribute
     /// and tools and errors use the one written. Give it on every inflection of the verb.
     /// </summary>
     public string? Alias { get; init; }
+
+    /// <summary>
+    /// How the verb is written, for a verb whose inflections have different parameters, said when a line fits none
+    /// of them equally well, rather than one inflection's complaints: written to follow the verb's name, as in "takes
+    /// one of a JSONPath, split=, regex=, xpath= or csv=, so it knows how to read the text". Give it on any inflection.
+    /// </summary>
+    public string? Usage { get; init; }
 }
 
 /// <summary>

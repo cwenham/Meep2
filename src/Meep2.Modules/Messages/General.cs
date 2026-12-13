@@ -96,7 +96,7 @@ public sealed record ClassifiedMessage(string Tree, string? Class, double Score,
 }
 
 /// <summary>
-/// A piece of JSON, as <see cref="Extract"/> emits it. In Meeplang its members are read by name for each message, as
+/// A piece of JSON, as <see cref="ExtractJson"/> emits it. In Meeplang its members are read by name for each message, as
 /// in <c>msg.minutesAway</c>.
 /// </summary>
 /// <param name="Value">The JSON value.</param>

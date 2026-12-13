@@ -6,7 +6,7 @@ using System.Text.Json;
 namespace Meep2.Modules;
 
 /// <summary>
-/// A JSONPath query (RFC 9535), as used by <see cref="Extract"/>. Supports a common subset:
+/// A JSONPath query (RFC 9535), as used by <see cref="ExtractJson"/>. Supports a common subset:
 /// <list type="bullet">
 /// <item><c>$</c>, the root</item>
 /// <item><c>.name</c> and <c>['name']</c>, a member</item>

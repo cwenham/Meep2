@@ -175,11 +175,23 @@ internal sealed class VerbResolver(ModuleRegistry registry, PipelineSyntax synta
             attempts.Add(problems);
             if (bound.Failed)
                 continue;
+            foreach (var diagnostic in problems.Items)
+                diagnostics.Add(diagnostic); // its warnings
             foreach (var registration in group)
                 node.Candidates.Add(new Candidate(registration, bound));
         }
         if (node.Candidates.Count > 0)
             return true;
+
+        // When no inflection's parameters come closest, the verb's own account of how it's written says more than
+        // any one inflection's complaints.
+        var fewest = attempts.Min(a => a.Items.Count(d => d.IsError));
+        var usage = node.Registrations.Select(r => r.Usage).FirstOrDefault(u => u is not null);
+        if (usage is not null && attempts.Count(a => a.Items.Count(d => d.IsError) == fewest) > 1)
+        {
+            diagnostics.Error($"{node.Syntax.Verb} {usage}.", node.Syntax.VerbSpan);
+            return false;
+        }
         foreach (var diagnostic in attempts.OrderBy(a => a.Items.Count(d => d.IsError)).First().Items)
             diagnostics.Add(diagnostic);
         return false;

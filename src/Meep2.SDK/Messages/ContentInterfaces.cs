@@ -7,6 +7,29 @@ public interface IHasText
     string Text { get; }
 }
 
+/// <summary>
+/// A message whose text can be read without making a string of it, as a piece <c>Extract</c> cut from a larger text,
+/// which refers to that text rather than copying it (extract.md, Q665). A module that can work on a span of characters
+/// should read <see cref="TextMemory"/>; <see cref="IHasText.Text"/> makes a string of it the first time it's read.
+/// </summary>
+/// <remarks>Implement it explicitly, so it isn't a member pipelines see, or one the codec writes.</remarks>
+public interface IHasTextMemory : IHasText
+{
+    /// <summary>The text, as characters that may belong to a larger text.</summary>
+    ReadOnlyMemory<char> TextMemory { get; }
+}
+
+/// <summary>
+/// A message whose values can be read by position as well as by name, as <c>msg[0]</c>: a CSV row's fields, or a
+/// regular expression's groups. Like <see cref="IHasDynamicMembers"/>, they're read for each message, not checked when
+/// the pipeline loads.
+/// </summary>
+public interface IHasDynamicElements
+{
+    /// <summary>Reads a value by position, counting from 0. Returns false if there's none there.</summary>
+    bool TryGetElement(int position, out object? value);
+}
+
 /// <summary>A message with a body of bytes, such as an HTTP request or response.</summary>
 /// <remarks>
 /// Bodies are read into memory by default, up to a size limit. A streamed body is left unread instead, so a large

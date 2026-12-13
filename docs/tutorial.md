@@ -471,6 +471,7 @@ meep stop 05-github
 | Read a file | `Read "~/notes.txt"` |
 | Get a web page or file for each message | `Fetch "https://example.com/{msg.Name}"` |
 | Pick values out of JSON | `Extract "$.items[*]"` |
+| Take text apart: lines, a regular expression, CSV, XML | `Extract split=lines`, `Extract regex='…'`, `Extract csv=","`, `Extract xpath="/rss/channel/item"` |
 | Keep only some messages | `Where msg.price < 20 and msg.inStock` |
 | Print a line | `WriteLine "{msg.name} costs {msg.price:N2}"` |
 | Add to a file | `Save "~/log.txt"` |

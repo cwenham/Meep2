@@ -1,0 +1,8 @@
+// Extract takes text apart: here a CSV file, by its header's names, then a date in one column, by a regular
+// expression. Each Extract reads the text one way, chosen by what its line gives: csv=, regex=, split=, xpath=, or a
+// JSONPath. from= reads a member's text rather than the whole row. Fields are text, so compare them with text.
+Read "examples/stations.csv"
+    Extract csv="," as Row
+        Where msg.Zone == "1"
+            Extract regex='^(?<year>\d{4})-(?<month>\d\d)' from=msg.Opened
+                WriteLine "{fam.Row.Name} ({fam.Row['Station code']}) opened in {msg.year}"

@@ -52,6 +52,15 @@ The plan for a store of module state, saved and shared between daemons, is in `C
   - **Narrow to the interface itself.** Breaks every module that takes `Message`, since an interface isn't one, and needs special cases in `InflectionOrder.Rank` and the binder: about half the cost of the intersection for less.
 - **Enums (Q469 in `Chat/watch.md`).** Meeplang has no enums, so a value with a fixed set of choices is text: `Watch`'s `FileEvent.Event` is `Found`, `Created`, `Changed` or `Deleted`. A typo such as `Where msg.Event == "Delted"` passes the loader and is never true. With enums, the loader could refuse a value that isn't one of the choices, and the language server could offer them. To work out: how an enum's values are written in an expression (bare, as `Deleted`, or qualified, as `FileEvent.Deleted`), how one is shown in templates and saved, and whether options such as `mode=Overwrite` share the mechanism. Asked for 7 December 2026.
 
+- **Text to numbers (Q662 in `Chat/extract.md`).** A CSV's fields, a regular expression's groups and XML's text are all text, so `msg.Price > 10` on a `CsvRow` compares text with a number. Meeplang has no conversion from text to a number in expressions. Wait until we have a better idea of how extracted values are used, then decide between a function (`number(msg.Price)`), converting where a comparison needs it, or a parameter on `Extract` that says which columns are numbers. Noted 13 December 2026.
+
+## Extract
+
+From `Chat/extract.md`, 13 December 2026.
+
+- **HTML (Q661).** HTML isn't XML, so `Extract xpath=` can't read most web pages. An `Extract css="…"` with a real HTML parser, such as AngleSharp (MIT), would read them by CSS selector, and could take XPath over the parsed page too.
+- **Our own CSV reader, when streams come (Q663).** `Extract csv=` reads RFC 4180 with a reader of its own, from text already in memory. When Meep handles stream types, so a large file or a response is read as it arrives rather than held whole, revisit it: either make our reader read from a stream, or use Sep (MIT), which does and is very fast.
+
 ## Watch
 
 - **A `Renamed` event (Q473 in `Chat/watch.md`).** A rename is reported as a `Deleted` and a `Created`. A `Renamed` event with `OldPath` could come later, for following a file by identity; the system's rename events don't pair reliably across folders, or at all on some file systems, so it would need a fallback, such as matching a deleted and a created file's size and time. Left for later, 7 December 2026.

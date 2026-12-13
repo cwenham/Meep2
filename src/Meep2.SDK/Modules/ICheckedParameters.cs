@@ -12,4 +12,11 @@ public interface ICheckedParameters
     /// Expect every=15m"; or null if they do.
     /// </summary>
     string? WhyNot();
+
+    /// <summary>
+    /// What the parameters allow but is likely a mistake, each a sentence of its own, as in "The group Text in
+    /// Extract's regex= is hidden by the match's own Text; read it as msg["Text"]." Reported when the pipeline loads,
+    /// as warnings, once <see cref="WhyNot"/> has found nothing wrong. None unless the record says.
+    /// </summary>
+    IEnumerable<string> Warnings() => [];
 }

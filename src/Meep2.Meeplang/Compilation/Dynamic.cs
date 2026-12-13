@@ -105,6 +105,13 @@ public static class Dynamic
             }
             case JsonElement { ValueKind: JsonValueKind.Object } or IHasDynamicMembers when index is string name:
                 return GetMember(target, name);
+            case IHasDynamicElements elements when Numbers.IsNumber(index):
+            {
+                var position = Position(index);
+                return elements.TryGetElement(position, out var element)
+                    ? Normalize(element)
+                    : throw new EvaluationException($"There's no element {position} in this {Describe(target)}.");
+            }
             case string text when Numbers.IsNumber(index):
             {
                 var position = Position(index);

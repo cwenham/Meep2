@@ -1,6 +1,6 @@
 # Verbs and inflections
 
-The verbs Meeplang has so far, as of 9 December 2026, from the `[Verb]` attributes in `src/Meep2.Modules`, and the security verbs `Verify`, `Parse`, `Authorise` and `Revoke`, which the runtime provides itself (`src/Meep2.Runtime/Verifying`), since only the runtime may make a verification, and the others work with the trust store beside it. A verb with more than one inflection has a class for each. The runtime picks one by the message's type or by the parameters (usually the address's scheme), and `Verb.Inflection` names one directly, as in `Fetch.HTTP`.
+The verbs Meeplang has so far, as of 13 December 2026, from the `[Verb]` attributes in `src/Meep2.Modules`, and the security verbs `Verify`, `Parse`, `Authorise` and `Revoke`, which the runtime provides itself (`src/Meep2.Runtime/Verifying`), since only the runtime may make a verification, and the others work with the trust store beside it. A verb with more than one inflection has a class for each. The runtime picks one by the message's type or by the parameters (usually the address's scheme), and `Verb.Inflection` names one directly, as in `Fetch.HTTP`.
 
 Parameters are written in kebab case (`max-size`, `save-every`). The positional parameter, written straight after the verb without a name, is shown in the Positional column.
 
@@ -14,7 +14,7 @@ Parameters are written in kebab case (`max-size`, `save-every`). The positional 
 | Listen | HTTP, Meep, TCP, WebSocket | Source | inlet (declared) |
 | Replay | — | Source | inlet (declared) |
 | Fetch | HTTP, File | Inflection | step |
-| Extract | — | Inflection | step |
+| Extract | JSON, Split, Regex, CSV, XPath | Inflection | step |
 | Enumerate | — | Inflection | step |
 | Where | — | Filter (emits its input) | filter (declared) |
 | Tap | — | Emits its input | tap (declared) |
@@ -38,7 +38,7 @@ Parameters are written in kebab case (`max-size`, `save-every`). The positional 
 | Record | — | Passthrough | outlet (declared) |
 | Send | Reply, Broadcast, HTTP, Meep, TCP, WebSocket | Passthrough | outlet (declared) |
 
-29 verbs, 45 inflections in all, counting `Authorise` and `Authorize` once.
+29 verbs, 49 inflections in all, counting `Authorise` and `Authorize` once.
 
 Verbs that touch the machine need Meep's own permissions, which every pipeline you run holds unless it starts with less: see [Meep's own permissions](#meeps-own-permissions).
 
@@ -135,10 +135,29 @@ Fetches something for each message it receives.
 - HTTP Fetches (and Sends) tell where a message comes from, or ask whether the other end is Meep, only to hosts the daemon's `meep-hosts` names, this machine, and hosts on private addresses. An API on the internet hears nothing about the pipeline calling it. Private means this machine, 10/8, 172.16/12, 192.168/16, link-local, and IPv6's unique-local range; a name is private if every address it has is. The range carriers share, 100.64/10, isn't, though Tailscale gives its machines addresses there: name those in `meep-hosts`, or for `meep run`, with `--meep-hosts`, as in `--meep-hosts studio.local,10.0.0.5:8080`.
 
 ### Extract
-Reads a message's text as JSON and emits a `JsonMessage` for each value a JSONPath query matches.
+Takes a message's text apart and emits a message for each piece it finds, in order, each descended from the message it came from. Which way it reads the text is chosen by what the line gives: a JSONPath, or `split=`, `regex=`, `xpath=` or `csv=`. Give one; to read text two ways, put one Extract under another. See [extract.md](Design/Chat/extract.md) for the design.
 
-- Positional: `path`
-- Example: `Extract "$.departures[*]"`
+| Inflection | Written | Emits, one for each |
+|---|---|---|
+| JSON | `Extract "$.departures[*]"` | `JsonMessage`: value the JSONPath matches; `$` is the whole value |
+| Split | `Extract split=lines`, `Extract split=","` | `TextPart` (`Text`, `Index`): piece between separators |
+| Regex | `Extract regex='(?<level>\w+): (?<text>.*)'` | `RegexMatch`: match, its groups as members |
+| CSV | `Extract csv=","`, `Extract csv="\t" header=false` | `CsvRow`: row after the header, its fields as members |
+| XPath | `Extract xpath="/rss/channel/item"` | `XmlNode`: node the query finds |
+
+- Parameters: `from` (all); `skip-empty` (`true`, Split); `timeout` (`1s`), `engine` (`backtracking`, Regex); `header` (`true`), `quote` (`"`, CSV); `namespaces`, `max-size` (`16MB`, XPath).
+- `from=` reads an expression's value instead of the whole message, for each message: `Extract regex='(?<year>\d{4})' from=msg.Date` under a CSV, or `Extract "$.items[*]" from=msg.body`, where JSON is read as it is. Nothing is extracted when it's null.
+- Every piece has an `Index`, counting from 0, so `Where msg.Index > 0` skips the first. `TextPart`, `RegexMatch` and `CsvRow` refer to the text they came from rather than copying it, so splitting a large text doesn't copy it.
+- Extract waits for room in the modules under it before each piece, so a text that becomes thousands of messages doesn't make a slow module drop any.
+- **JSON** reads JSON as before; a `JsonMessage` is read as it is. JSON lines are split first: `Extract split=lines`, then `Extract "$"` under it.
+- **Split.** `split=lines` splits at any line end, `\r\n`, `\n` or `\r`; any other text, of one or more characters, splits at itself (`"\t"`, `" | "`, `"\n\n"`). Empty pieces are left out unless `skip-empty=false`. A line end at the very end of the text makes no empty last piece. Pieces keep their spaces: `msg.Text.Trim()` takes them off.
+- **Regex.** Write the pattern in single quotes, so a backslash is itself, and its flags inside it: `(?i)` to ignore case, `(?m)` for `^` and `$` at each line, `(?s)` for `.` to match line ends. It emits each match in the text. Named groups are members, matched ignoring case (`msg.level`), and every group is there by number (`msg[1]`), where `msg[0]` is the whole match; .NET numbers the groups without names first. A group that didn't take part is null. `RegexMatch` also has `Text` (the match), `Position` (where it starts) and `Count` (groups). A mistake in the pattern is reported when the pipeline loads.
+- Text from outside can make a pattern that matches the same text many ways take minutes, so each message gets `timeout=`: past it, Extract emits an error for that message and goes on. `engine=linear` uses .NET's other engine, which is never slow but has no lookarounds or back-references, for patterns on text nobody vouches for.
+- **CSV.** `csv=` is the character between fields. Fields may be quoted, with a quote doubled inside one, and a quoted field may hold separators and line ends (RFC 4180). With a header, fields are members by its names, matched ignoring case (`msg.Zone`, `msg['Station code']` in a hole); without, by position only (`msg[0]`). A name used twice becomes `Name`, `Name 2`; an empty one is reached only by position. A row shorter than the header has nulls for the rest; a longer one has the rest by position. `CsvRow` also has `Text` (the row as written) and `Count`. Every field is text, so compare it with text: `msg.Zone == "1"`. Empty lines aren't rows, and a byte-order mark is skipped. A quote that's never closed is an error naming the row.
+- **XPath** reads XPath 1.0. An element's child elements are members by name (`msg.title`, the text of the first) and its attributes by `@` and name (`msg['@href']` in a hole), matched exactly. `XmlNode` also has `Text`, `Xml` (the node as XML) and `Name`. A query that gives a number, text, or true or false, such as `count(//item)`, emits one `XmlNode` with that `Value`.
+- Elements in a namespace are reached only with a prefix, which `namespaces=` gives: `Extract xpath="/a:feed/a:entry" namespaces="a=http://www.w3.org/2005/Atom"`. When a query finds nothing in a document whose elements are in a namespace without a prefix, Extract says once how to reach them.
+- XML with a DTD is refused, and nothing outside the text is fetched, so a document can't read files or grow without end; nor is one longer than `max-size=` read. HTML isn't XML, so most web pages can't be read this way.
+- Example: `Extract split=lines`, then under it `Extract regex='^(?<time>\S+) (?<level>\w+) (?<text>.*)$'`
 
 ### Enumerate
 Emits an item from a book in the library for each message it receives, as a `BookItem`, or every item with `all=true`. Without `index` it steps through the book in order; the index counts from 0 and wraps round both ways. Book names are matched ignoring case. Built-in books: Lorem Ipsum, Common Passwords, Common Last Names, Countries, ISO 3166 Countries, ISO 3166 Codes, US States, US Abbreviations, Reindeer, Encodings. Plugins add more with `[LibraryBook]`. With `all=true`, the loader warns if a module after it has too small a buffer for the book.
