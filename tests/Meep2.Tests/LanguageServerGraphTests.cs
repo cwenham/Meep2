@@ -510,7 +510,10 @@ public class LanguageServerGraphTests
         await Assert.That(shout["plugin"]!.GetValue<string>()).IsNotEmpty();
         await Assert.That(shout["parameters"]![0]!["positional"]!.GetValue<bool>()).IsTrue();
         await Assert.That(shout["emits"]!.AsArray().Select(e => e!["type"]!.GetValue<string>())).Contains("Shouted");
-        await Assert.That(withPlugin.Count).IsEqualTo(core.Count + 1);
+        // The test plugin's own verbs, and nothing else, are added to the core's.
+        static string Name(JsonNode? verb) => verb!["verb"]!.GetValue<string>();
+        await Assert.That(withPlugin.Select(Name).Except(core.Select(Name))).IsEquivalentTo(new[] { "AnnounceMcp", "Shout" });
+        await Assert.That(withPlugin.Count).IsEqualTo(core.Count + 2);
         await Assert.That(core.Any(v => v!["verb"]!.GetValue<string>() == "Shout")).IsFalse();
         await Assert.That(graph.Modules[1].Plugin).IsEqualTo(shout["plugin"]!.GetValue<string>());
     }
