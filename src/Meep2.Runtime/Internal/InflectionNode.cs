@@ -4,6 +4,7 @@ using System.Threading.Channels;
 using Meep2.Runtime.Verifying;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
+using Meep2.SDK.Secrets;
 using Meep2.SDK.Security;
 
 namespace Meep2.Runtime.Internal;
@@ -655,6 +656,14 @@ internal sealed class InflectionNode : Node
                     if (Tracing.IsOn)
                         Tracing.Denied(this, slot.Spec.Info, message, refusal, denial);
                     Pipeline.Emit(this, slot.Spec.Info, denial, defaultParent: message);
+                }
+                catch (SecretUnavailableException unavailable)
+                {
+                    // A secret it needs is missing, or the vault is locked or damaged: not the module's fault, and
+                    // restarting it wouldn't bring the secret back, so it's an error in place of the message only.
+                    failure = unavailable;
+                    Counters.Failed();
+                    _context.EmitFailure(message, unavailable);
                 }
                 catch (Exception exception)
                 {

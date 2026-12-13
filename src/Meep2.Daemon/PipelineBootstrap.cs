@@ -19,11 +19,11 @@ namespace Meep2.Daemon;
 /// <param name="hosted">The pipeline it loads, which also says where from, with which verbs and plugins.</param>
 /// <param name="log">Writes a line to the daemon's log.</param>
 /// <param name="trust">The daemon's trust store, which the pipeline's Verify modules check against.</param>
-internal sealed class PipelineBootstrap(HostedPipeline hosted, Action<string> log, TrustStoreSource trust, DaemonOptions daemon, Meep2.SDK.Machines.IMachineStore machines, IStandbyGroup? standby = null, IMergeGroup? merge = null)
+/// <param name="secrets">The daemon's vault, shared by every pipeline it hosts.</param>
+internal sealed class PipelineBootstrap(HostedPipeline hosted, Action<string> log, TrustStoreSource trust, DaemonOptions daemon, Meep2.SDK.Machines.IMachineStore machines, SecretStoreProvider secrets, IStandbyGroup? standby = null, IMergeGroup? merge = null)
 {
     private readonly ConcurrentQueue<string> _problems = new();
     private readonly TaskCompletionSource<bool> _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private SecretStoreProvider? _secrets;
 
     /// <summary>Completes with true once the pipeline is running, or false if it ended before it was.</summary>
     public Task<bool> Loaded => _ready.Task;
@@ -80,7 +80,7 @@ internal sealed class PipelineBootstrap(HostedPipeline hosted, Action<string> lo
             MeepFolder = hosted.Plugins.Home,
             State = new StateSettings { Folder = StateFolder.For(hosted.Plugins.Home, name) },
             Machines = machines,
-            SecretStore = (_secrets ??= new SecretStoreProvider(SecretStoreOptions.ForDaemon(hosted.Plugins.Home))).For,
+            SecretStore = secrets.For,
             StandbyGroup = standby,
             MergeGroup = merge,
             // A file read here earns its credential now; one from elsewhere gets what Build finds on its PipelineText.

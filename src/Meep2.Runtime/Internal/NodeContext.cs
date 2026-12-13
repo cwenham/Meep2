@@ -30,8 +30,7 @@ internal abstract class NodeContext<TNode>(TNode node) : ModuleContext, IPipelin
 
     private ISecretStore? _secrets;
 
-    public override ISecretStore Secrets => _secrets ??= Options.SecretStore?.Invoke(PipelineName, PluginName)
-        ?? throw new NotSupportedException("This pipeline has no secret store. Run it with meep run or the daemon, with a vault in ~/.meep/secrets.");
+    internal override ISecretStore? SecretStore => _secrets ??= Options.SecretStore?.Invoke(PipelineName, PluginName);
 
     public override string MeepFolder => Options.MeepFolder
         ?? throw new NotSupportedException("This pipeline has no Meep folder, so a plugin can't read its settings.");

@@ -74,6 +74,10 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
     private readonly CancellationTokenSource _stopping = new();
     private readonly TaskCompletionSource _stopRequested = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Lock _logging = new();
+
+    // The vault, opened on the first read by any pipeline and shared by all of them, so the master key is held once
+    // and zeroed when the daemon stops.
+    private readonly Meep2.Secrets.SecretStoreProvider _secrets;
     private ControlSocket? _control;
     private int _stopped;
 
@@ -86,6 +90,7 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
         ArgumentNullException.ThrowIfNull(options);
         _options = options;
         _trust = TrustStoreSource.Watching(TrustFolder.In(options.Plugins.Home), Log);
+        _secrets = new Meep2.Secrets.SecretStoreProvider(Meep2.Secrets.SecretStoreOptions.ForDaemon(options.Plugins.Home));
         Access = new DaemonAccess(new ClientGate(_trust, options.MeepNames), Log);
     }
 
@@ -261,6 +266,7 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
         await _stopping.CancelAsync().ConfigureAwait(false);
         await Task.WhenAll(_pipelines.Values.Select(hosted => hosted.Finished)).ConfigureAwait(false);
         await _pruning.ConfigureAwait(false);
+        await _secrets.DisposeAsync().ConfigureAwait(false);
         if (_standby is not null)
             await _standby.DisposeAsync().ConfigureAwait(false);
         if (_merge is not null)
@@ -340,7 +346,7 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
             throw new DaemonException(400, $"Only a file on this machine can be watched, and {address} isn't one.");
         var hosted = Reserve(name ?? address.Name, address, developerMode);
         hosted.Starter = starter;
-        var bootstrap = new PipelineBootstrap(hosted, Log, _trust, _options, Machines, StandbyHost, MergeHost);
+        var bootstrap = new PipelineBootstrap(hosted, Log, _trust, _options, Machines, _secrets, StandbyHost, MergeHost);
         var pipeline = bootstrap.Build(text, _options.Catalog, ((ISubscriptionHost)this).Identity.Id);
         hosted.Bootstrap = pipeline;
         hosted.Finished = Task.Run(() => RunBootstrapAsync(hosted, bootstrap, pipeline), CancellationToken.None);

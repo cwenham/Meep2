@@ -21,14 +21,16 @@ internal static class VaultCrypto
     /// <summary>Fresh random bytes, from the operating system's generator.</summary>
     public static byte[] RandomBytes(int length) => RandomNumberGenerator.GetBytes(length);
 
-    /// <summary>Derives a 32-byte key from <paramref name="master"/> for one purpose.</summary>
-    public static byte[] DeriveKey(ReadOnlySpan<byte> master, string info, ReadOnlySpan<byte> salt = default) =>
-        HKDF.DeriveKey(
-            HashAlgorithmName.SHA256,
-            master.ToArray(),
-            KeySize,
-            salt.IsEmpty ? null : salt.ToArray(),
-            Encoding.UTF8.GetBytes(info));
+    /// <summary>
+    /// Derives a 32-byte key from <paramref name="master"/> for one purpose. The master key is read where it is, not
+    /// copied, so the only copy to zero is the one the store holds.
+    /// </summary>
+    public static byte[] DeriveKey(ReadOnlySpan<byte> master, string info, ReadOnlySpan<byte> salt = default)
+    {
+        var key = new byte[KeySize];
+        HKDF.DeriveKey(HashAlgorithmName.SHA256, master, key, salt, Encoding.UTF8.GetBytes(info));
+        return key;
+    }
 
     /// <summary>Encrypts and authenticates <paramref name="plaintext"/> under <paramref name="key"/>.</summary>
     public static SealedBytes Seal(ReadOnlySpan<byte> key, ReadOnlySpan<byte> plaintext, ReadOnlySpan<byte> aad)

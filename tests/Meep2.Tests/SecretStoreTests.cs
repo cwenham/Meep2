@@ -229,4 +229,76 @@ public class SecretStoreTests
         await Assert.That(() => new SecretName("not a name")).Throws<FormatException>();
         await Assert.That(() => new SecretName("_leading")).Throws<FormatException>();
     }
+
+    [Test]
+    public async Task A_change_another_process_makes_reaches_a_store_already_open()
+    {
+        using var folder = new TemporaryFolder();
+        var options = Options(folder);
+        await using var daemon = await SecretStore.CreateAsync(options);
+        await daemon.SetAsync(new SecretName("deepseek"), s_value, new SecretMetadata { Allow = ["pipeline:newsletter"] });
+
+        // meep secrets allow, run while the daemon holds the vault open.
+        await using (var cli = await SecretStore.OpenAsync(options))
+            await cli.UpdateMetadataAsync(new SecretName("deepseek"), new SecretMetadata { Allow = ["pipeline:newsletter", "pipeline:digest"] });
+
+        using var lease = await daemon.GetAsync(new SecretName("deepseek"), new SecretUse("digest"));
+        await Assert.That(lease.Text).IsEqualTo("sk-test");
+        await Assert.That((await daemon.ListAsync()).Single().Allowed).IsEquivalentTo(new[] { "pipeline:newsletter", "pipeline:digest" });
+    }
+
+    [Test]
+    public async Task Two_stores_writing_keep_both_changes()
+    {
+        using var folder = new TemporaryFolder();
+        var options = Options(folder);
+        await using var first = await SecretStore.CreateAsync(options);
+        await using var second = await SecretStore.OpenAsync(options);
+
+        await first.SetAsync(new SecretName("one"), Encoding.UTF8.GetBytes("first"), new SecretMetadata { Allow = ["*"] });
+        await second.SetAsync(new SecretName("two"), Encoding.UTF8.GetBytes("second"), new SecretMetadata { Allow = ["*"] });
+
+        await using var reopened = await SecretStore.OpenAsync(options);
+        await Assert.That((await reopened.ListAsync()).Select(info => info.Name)).IsEquivalentTo(new[] { "one", "two" });
+        using var one = await second.GetAsync(new SecretName("one"), new SecretUse());
+        await Assert.That(one.Text).IsEqualTo("first");
+    }
+
+    [Test]
+    public async Task A_rotation_another_process_makes_is_followed()
+    {
+        using var folder = new TemporaryFolder();
+        var options = Options(folder);
+        await using var daemon = await SecretStore.CreateAsync(options);
+        await daemon.SetAsync(new SecretName("deepseek"), s_value, new SecretMetadata { Allow = ["*"] });
+
+        await using (var cli = await SecretStore.OpenAsync(options))
+            await cli.RotateAsync();
+
+        using var lease = await daemon.GetAsync(new SecretName("deepseek"), new SecretUse());
+        await Assert.That(lease.Text).IsEqualTo("sk-test");
+        await daemon.SetAsync(new SecretName("later"), s_value, new SecretMetadata { Allow = ["*"] });
+        await using var reopened = await SecretStore.OpenAsync(options);
+        using var later = await reopened.GetAsync(new SecretName("later"), new SecretUse());
+        await Assert.That(later.Text).IsEqualTo("sk-test");
+    }
+
+    [Test]
+    public async Task A_store_already_open_refuses_a_vault_changed_outside_meep()
+    {
+        using var folder = new TemporaryFolder();
+        var options = Options(folder);
+        await using var store = await SecretStore.CreateAsync(options);
+        await store.SetAsync(new SecretName("deepseek"), s_value, new SecretMetadata { Allow = ["pipeline:newsletter"] });
+
+        var vault = JsonNode.Parse(await File.ReadAllTextAsync(options.File))!;
+        vault["secrets"]![0]!["allow"] = new JsonArray { JsonValue.Create("*") };
+        await File.WriteAllTextAsync(options.File, vault.ToJsonString());
+
+        var error = await Assert.ThrowsAsync<SecretStoreException>(async () =>
+        {
+            using var lease = await store.GetAsync(new SecretName("deepseek"), new SecretUse("other"));
+        });
+        await Assert.That(error!.Message).Contains("changed outside Meep");
+    }
 }

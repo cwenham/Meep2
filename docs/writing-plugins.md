@@ -472,7 +472,7 @@ A few things about how Meep loads plugins are worth knowing when writing one.
 
 **Answering a request.** A plugin that serves a protocol with replies, such as MCP or a chat webhook, emits each request with a `Lease` that also implements `IReplyLease`, and the pipeline answers it with an ordinary `Send`. The lease owns the protocol's envelope; the pipeline needs no special reply verb. See [writing-verbs.md's Leases](writing-verbs.md#leases).
 
-**Secrets.** A plugin that needs an API key asks `context.Secrets.GetAsync("deepseek", cancellationToken)` and disposes the lease. The host opens `~/.meep/secrets` on the first read and checks the secret's allow-list against the pipeline and the plugin's assembly. Never put the value in a message, a parameter or a log; see [writing-verbs.md's Secrets](writing-verbs.md#secrets).
+**Secrets.** A plugin that needs an API key asks `context.ReadSecretAsync(new SecretName("deepseek"), message, writtenInFull: true, cancellationToken)` and disposes the lease. It checks `meep.secrets.read` against the message, then the host opens `~/.meep/secrets` on the first read and checks the secret's allow-list against the pipeline and the plugin's assembly. Never put the value in a message, a parameter or a log; see [writing-verbs.md's Secrets](writing-verbs.md#secrets).
 
 **Settings.** `context.MeepFolder` is Meep's folder, `~/.meep` or `MEEP_HOME`, where a plugin reads its settings from `settings/<plugin>.json`. The host decides the folder, so a plugin doesn't guess a home directory or a path rule. The file is private to the user and holds names, never secret values.
 

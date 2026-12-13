@@ -18,8 +18,11 @@ namespace Meep2.Secrets;
 /// allow-list without the master key.
 /// </para>
 /// <para>
-/// Open a store once per process, keep it while pipelines need it, and dispose it to zero the master key. Writes take
-/// an exclusive lock and replace the file atomically; a reader sees the old version or the new one.
+/// Open a store once per process, keep it while pipelines need it, and dispose it to zero the master key. A read looks
+/// at the file first and reads it again if another process has changed it, so <c>meep secrets allow</c> and
+/// <c>set</c> reach a running daemon. A write takes an exclusive lock, reads the file again under it, changes that, and
+/// replaces the file atomically, so two processes writing at once don't lose either change; a reader sees the old
+/// version or the new one.
 /// </para>
 /// <para>
 /// This protects the vault at rest: another user, a backup, a stolen disk. It does not protect against malware running
@@ -54,14 +57,22 @@ public sealed class SecretStore : IAsyncDisposable
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
     };
 
+    // How long a writer waits for another process to finish writing the vault.
+    private static readonly TimeSpan s_lockWait = TimeSpan.FromSeconds(5);
+
     private readonly SecretStoreOptions _options;
+
+    // One reader or writer at a time in this process, so a read never sees a master key being zeroed or swapped.
+    private readonly SemaphoreSlim _gate = new(1, 1);
     private VaultFile _vault;
+    private FileStamp _stamp;
     private byte[]? _masterKey;
 
-    private SecretStore(SecretStoreOptions options, VaultFile vault, byte[] masterKey)
+    private SecretStore(SecretStoreOptions options, VaultFile vault, FileStamp stamp, byte[] masterKey)
     {
         _options = options;
         _vault = vault;
+        _stamp = stamp;
         _masterKey = masterKey;
     }
 
@@ -86,8 +97,13 @@ public sealed class SecretStore : IAsyncDisposable
                 Created = options.Time.GetUtcNow(),
                 Wrappers = [wrapper],
             };
-            var store = new SecretStore(options, vault, master);
-            await store.WriteVaultAsync(vault, master, cancellationToken).ConfigureAwait(false);
+            var store = new SecretStore(options, vault, default, master);
+            using (await store.AcquireLockAsync(cancellationToken).ConfigureAwait(false))
+            {
+                if (File.Exists(options.File))
+                    throw new SecretStoreException($"There's already a vault at {options.File}. Open it with meep secrets list.");
+                await store.WriteVaultAsync(vault, master, cancellationToken).ConfigureAwait(false);
+            }
             return store;
         }
         catch
@@ -117,23 +133,7 @@ public sealed class SecretStore : IAsyncDisposable
             throw new SecretStoreException($"There's no vault at {options.File}. Run meep secrets init first.");
         PrivateFolders.Narrow(options.Folder);
 
-        VaultFile? vault;
-        try
-        {
-            await using var stream = new FileStream(options.File, FileMode.Open, FileAccess.Read, FileShare.Read);
-            vault = await JsonSerializer.DeserializeAsync<VaultFile>(stream, s_json, cancellationToken).ConfigureAwait(false);
-        }
-        catch (JsonException exception)
-        {
-            throw new SecretStoreException($"The vault at {options.File} isn't readable. Run meep secrets doctor.", exception);
-        }
-        if (vault is null)
-            throw new SecretStoreException($"The vault at {options.File} is empty. Run meep secrets doctor.");
-        if (vault.Version != 1)
-            throw new SecretStoreException($"The vault at {options.File} is version {vault.Version}, which this Meep doesn't know.");
-        if (string.IsNullOrEmpty(vault.Id))
-            throw new SecretStoreException("The vault has no ID. Run meep secrets doctor.");
-
+        var (vault, stamp) = await ReadVaultAsync(options, cancellationToken).ConfigureAwait(false);
         var master = await UnwrapAsync(vault, options, cancellationToken).ConfigureAwait(false);
         try
         {
@@ -144,21 +144,28 @@ public sealed class SecretStore : IAsyncDisposable
             VaultCrypto.Zero(master);
             throw;
         }
-        return new SecretStore(options, vault, master);
+        return new SecretStore(options, vault, stamp, master);
     }
 
     /// <summary>The vault's metadata, without values. Throws <see cref="SecretLockedException"/> if it's locked.</summary>
-    public ValueTask<IReadOnlyList<SecretInfo>> ListAsync(CancellationToken cancellationToken = default)
+    public async ValueTask<IReadOnlyList<SecretInfo>> ListAsync(CancellationToken cancellationToken = default)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        EnsureUnlocked();
-        IReadOnlyList<SecretInfo> list =
-        [
-            .. _vault.Secrets
-                .OrderBy(secret => secret.Name, StringComparer.Ordinal)
-                .Select(secret => new SecretInfo(secret.Name, secret.Provider, secret.Created, secret.Updated, [.. secret.Allow])),
-        ];
-        return ValueTask.FromResult(list);
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            EnsureUnlocked();
+            await RefreshAsync(force: false, cancellationToken).ConfigureAwait(false);
+            return
+            [
+                .. _vault.Secrets
+                    .OrderBy(secret => secret.Name, StringComparer.Ordinal)
+                    .Select(secret => new SecretInfo(secret.Name, secret.Provider, secret.Created, secret.Updated, [.. secret.Allow])),
+            ];
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     /// <summary>
@@ -168,34 +175,42 @@ public sealed class SecretStore : IAsyncDisposable
     /// <exception cref="SecretAccessDeniedException">The pipeline or plugin isn't on its allow-list.</exception>
     /// <exception cref="SecretLockedException">The vault is locked.</exception>
     /// <exception cref="SecretStoreException">The value can't be decrypted: the vault may be damaged.</exception>
-    public ValueTask<SecretLease> GetAsync(SecretName name, SecretUse use, CancellationToken cancellationToken = default)
+    public async ValueTask<SecretLease> GetAsync(SecretName name, SecretUse use, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(name);
-        cancellationToken.ThrowIfCancellationRequested();
-        EnsureUnlocked();
-        var secret = Find(name.Value)
-            ?? throw new SecretNotFoundException($"There's no secret called \"{name.Value}\". Run meep secrets set {name.Value} to add it.");
-        if (!Allows(secret, use))
-            throw new SecretAccessDeniedException(WhyDenied(secret, use));
-
-        var key = SecretKey(MasterKey, _vault.Id, secret.Name);
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var plaintext = VaultCrypto.Open(
-                key,
-                VaultCrypto.FromBase64(secret.Nonce),
-                VaultCrypto.FromBase64(secret.Ciphertext),
-                VaultCrypto.FromBase64(secret.Tag),
-                Aad(secret.Name, _vault.Id));
-            return ValueTask.FromResult<SecretLease>(new VaultSecretLease(plaintext));
-        }
-        catch (Exception exception) when (exception is CryptographicException or FormatException or ArgumentException)
-        {
-            throw new SecretStoreException($"The secret \"{secret.Name}\" couldn't be decrypted. The vault may be damaged; run meep secrets doctor.", exception);
+            EnsureUnlocked();
+            await RefreshAsync(force: false, cancellationToken).ConfigureAwait(false);
+            var secret = Find(_vault, name.Value)
+                ?? throw new SecretNotFoundException($"There's no secret called \"{name.Value}\". Run meep secrets set {name.Value} to add it.");
+            if (!Allows(secret, use))
+                throw new SecretAccessDeniedException(WhyDenied(secret, use));
+
+            var key = SecretKey(MasterKey, _vault.Id, secret.Name);
+            try
+            {
+                var plaintext = VaultCrypto.Open(
+                    key,
+                    VaultCrypto.FromBase64(secret.Nonce),
+                    VaultCrypto.FromBase64(secret.Ciphertext),
+                    VaultCrypto.FromBase64(secret.Tag),
+                    Aad(secret.Name, _vault.Id));
+                return new VaultSecretLease(plaintext);
+            }
+            catch (Exception exception) when (exception is CryptographicException or FormatException or ArgumentException)
+            {
+                throw new SecretStoreException($"The secret \"{secret.Name}\" couldn't be decrypted. The vault may be damaged; run meep secrets doctor.", exception);
+            }
+            finally
+            {
+                VaultCrypto.Zero(key);
+            }
         }
         finally
         {
-            VaultCrypto.Zero(key);
+            _gate.Release();
         }
     }
 
@@ -209,36 +224,32 @@ public sealed class SecretStore : IAsyncDisposable
         if (value.Length > MaxSecretBytes)
             throw new ArgumentException($"A secret may be at most {MaxSecretBytes} bytes; this one is {value.Length}.", nameof(value));
         ValidateAllow(metadata.Allow);
-        EnsureUnlocked();
-
-        var now = _options.Time.GetUtcNow();
-        var existing = Find(name.Value);
-        var allow = metadata.Allow;
-        var key = SecretKey(MasterKey, _vault.Id, name.Value);
-        try
+        await ChangeAsync((vault, master) =>
         {
-            var sealedBytes = VaultCrypto.Seal(key, value.Span, Aad(name.Value, _vault.Id));
-            var secret = new VaultSecret
+            var now = _options.Time.GetUtcNow();
+            var existing = Find(vault, name.Value);
+            var key = SecretKey(master, vault.Id, name.Value);
+            try
             {
-                Name = name.Value,
-                Provider = metadata.Provider,
-                Created = existing?.Created ?? now,
-                Updated = now,
-                Allow = [.. allow],
-                Nonce = VaultCrypto.Base64(sealedBytes.Nonce),
-                Ciphertext = VaultCrypto.Base64(sealedBytes.Ciphertext),
-                Tag = VaultCrypto.Base64(sealedBytes.Tag),
-            };
-            var next = _vault with
+                var sealedBytes = VaultCrypto.Seal(key, value.Span, Aad(name.Value, vault.Id));
+                var secret = new VaultSecret
+                {
+                    Name = name.Value,
+                    Provider = metadata.Provider,
+                    Created = existing?.Created ?? now,
+                    Updated = now,
+                    Allow = [.. metadata.Allow],
+                    Nonce = VaultCrypto.Base64(sealedBytes.Nonce),
+                    Ciphertext = VaultCrypto.Base64(sealedBytes.Ciphertext),
+                    Tag = VaultCrypto.Base64(sealedBytes.Tag),
+                };
+                return Replacing(vault, name.Value, secret);
+            }
+            finally
             {
-                Secrets = [.. _vault.Secrets.Where(one => !string.Equals(one.Name, name.Value, StringComparison.OrdinalIgnoreCase)), secret],
-            };
-            await WriteVaultAsync(next, MasterKey, cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            VaultCrypto.Zero(key);
-        }
+                VaultCrypto.Zero(key);
+            }
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Changes a secret's provider and allow-list without reading or replacing its value.</summary>
@@ -249,33 +260,30 @@ public sealed class SecretStore : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(metadata);
         ValidateAllow(metadata.Allow);
-        EnsureUnlocked();
-        var existing = Find(name.Value)
-            ?? throw new SecretNotFoundException($"There's no secret called \"{name.Value}\".");
-        var secret = existing with
+        await ChangeAsync((vault, _) =>
         {
-            Provider = metadata.Provider,
-            Allow = [.. metadata.Allow],
-            Updated = _options.Time.GetUtcNow(),
-        };
-        var next = _vault with
-        {
-            Secrets = [.. _vault.Secrets.Where(one => !string.Equals(one.Name, name.Value, StringComparison.OrdinalIgnoreCase)), secret],
-        };
-        await WriteVaultAsync(next, MasterKey, cancellationToken).ConfigureAwait(false);
+            var existing = Find(vault, name.Value)
+                ?? throw new SecretNotFoundException($"There's no secret called \"{name.Value}\".");
+            var secret = existing with
+            {
+                Provider = metadata.Provider,
+                Allow = [.. metadata.Allow],
+                Updated = _options.Time.GetUtcNow(),
+            };
+            return Replacing(vault, name.Value, secret);
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Removes a secret. Throws <see cref="SecretNotFoundException"/> if there's no such secret.</summary>
     public async ValueTask RemoveAsync(SecretName name, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(name);
-        EnsureUnlocked();
-        _ = Find(name.Value) ?? throw new SecretNotFoundException($"There's no secret called \"{name.Value}\".");
-        var next = _vault with
+        await ChangeAsync((vault, _) =>
         {
-            Secrets = [.. _vault.Secrets.Where(one => !string.Equals(one.Name, name.Value, StringComparison.OrdinalIgnoreCase))],
-        };
-        await WriteVaultAsync(next, MasterKey, cancellationToken).ConfigureAwait(false);
+            if (Find(vault, name.Value) is null)
+                throw new SecretNotFoundException($"There's no secret called \"{name.Value}\".");
+            return Replacing(vault, name.Value, replacement: null);
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -284,7 +292,23 @@ public sealed class SecretStore : IAsyncDisposable
     /// </summary>
     public async ValueTask RotateAsync(CancellationToken cancellationToken = default)
     {
-        EnsureUnlocked();
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            EnsureUnlocked();
+            using var held = await AcquireLockAsync(cancellationToken).ConfigureAwait(false);
+            await RefreshAsync(force: true, cancellationToken).ConfigureAwait(false);
+            await RotateLockedAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    // Rotates the master key, with the gate and the file's lock held and the vault just read.
+    private async ValueTask RotateLockedAsync(CancellationToken cancellationToken)
+    {
         var oldMaster = MasterKey;
         var newMaster = VaultCrypto.RandomBytes(VaultCrypto.KeySize);
         try
@@ -353,12 +377,22 @@ public sealed class SecretStore : IAsyncDisposable
         }
     }
 
-    /// <summary>Zeroes the master key. Reading a secret after this throws until the vault is opened again.</summary>
-    public ValueTask LockAsync()
+    /// <summary>
+    /// Zeroes the master key. Reading a secret after this throws until the vault is opened again. Waits for a read or
+    /// write in progress to finish, so it never zeroes a key in use.
+    /// </summary>
+    public async ValueTask LockAsync()
     {
-        if (Interlocked.Exchange(ref _masterKey, null) is { } key)
-            VaultCrypto.Zero(key);
-        return ValueTask.CompletedTask;
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (Interlocked.Exchange(ref _masterKey, null) is { } key)
+                VaultCrypto.Zero(key);
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     /// <inheritdoc/>
@@ -366,8 +400,100 @@ public sealed class SecretStore : IAsyncDisposable
 
     private byte[] MasterKey => _masterKey ?? throw new SecretLockedException(LockedMessage);
 
-    private VaultSecret? Find(string name) =>
-        _vault.Secrets.FirstOrDefault(secret => string.Equals(secret.Name, name, StringComparison.OrdinalIgnoreCase));
+    private static VaultSecret? Find(VaultFile vault, string name) =>
+        vault.Secrets.FirstOrDefault(secret => string.Equals(secret.Name, name, StringComparison.OrdinalIgnoreCase));
+
+    // The vault with the secret called name taken out, and replacement added if there is one.
+    private static VaultFile Replacing(VaultFile vault, string name, VaultSecret? replacement) => vault with
+    {
+        Secrets =
+        [
+            .. vault.Secrets.Where(one => !string.Equals(one.Name, name, StringComparison.OrdinalIgnoreCase)),
+            .. replacement is null ? [] : new[] { replacement },
+        ],
+    };
+
+    /// <summary>
+    /// Changes the vault as another process may have left it: takes the gate and the file's lock, reads the file again,
+    /// applies <paramref name="change"/> to what it read, and writes the result.
+    /// </summary>
+    private async ValueTask ChangeAsync(Func<VaultFile, byte[], VaultFile> change, CancellationToken cancellationToken)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            EnsureUnlocked();
+            using var held = await AcquireLockAsync(cancellationToken).ConfigureAwait(false);
+            await RefreshAsync(force: true, cancellationToken).ConfigureAwait(false);
+            var next = change(_vault, MasterKey);
+            await WriteVaultAsync(next, MasterKey, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Reads the file again if it has changed since this store last read or wrote it, or always if
+    /// <paramref name="force"/>. If another process rotated the master key, or made the vault again, its wrapper is
+    /// opened again (the Keychain asks no one; a passphrase vault asks as it did when it was opened). The metadata is
+    /// checked before anything read is used, so a file changed outside Meep is refused rather than believed.
+    /// </summary>
+    private async ValueTask RefreshAsync(bool force, CancellationToken cancellationToken)
+    {
+        if (!force && FileStamp.Of(_options.File) == _stamp)
+            return;
+        var (vault, stamp) = await ReadVaultAsync(_options, cancellationToken).ConfigureAwait(false);
+        byte[]? master = null;
+        if (vault.Id != _vault.Id || !SameWrappers(vault, _vault))
+            master = await UnwrapAsync(vault, _options, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            VerifyMetadata(vault, master ?? MasterKey);
+        }
+        catch
+        {
+            if (master is not null)
+                VaultCrypto.Zero(master);
+            throw;
+        }
+        if (master is not null && Interlocked.Exchange(ref _masterKey, master) is { } old)
+            VaultCrypto.Zero(old);
+        _vault = vault;
+        _stamp = stamp;
+    }
+
+    private static bool SameWrappers(VaultFile one, VaultFile other) =>
+        one.Wrappers.Count == other.Wrappers.Count && one.Wrappers.Zip(other.Wrappers).All(pair => pair.First == pair.Second);
+
+    /// <summary>Reads and checks the shape of the vault file, and when it was last written.</summary>
+    private static async ValueTask<(VaultFile Vault, FileStamp Stamp)> ReadVaultAsync(SecretStoreOptions options, CancellationToken cancellationToken)
+    {
+        VaultFile? vault;
+        FileStamp stamp;
+        try
+        {
+            await using var stream = new FileStream(options.File, FileMode.Open, FileAccess.Read, FileShare.Read);
+            stamp = FileStamp.Of(stream);
+            vault = await JsonSerializer.DeserializeAsync<VaultFile>(stream, s_json, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            throw new SecretStoreException($"There's no vault at {options.File}. Run meep secrets init first.", exception);
+        }
+        catch (JsonException exception)
+        {
+            throw new SecretStoreException($"The vault at {options.File} isn't readable. Run meep secrets doctor.", exception);
+        }
+        if (vault is null)
+            throw new SecretStoreException($"The vault at {options.File} is empty. Run meep secrets doctor.");
+        if (vault.Version != 1)
+            throw new SecretStoreException($"The vault at {options.File} is version {vault.Version}, which this Meep doesn't know.");
+        if (string.IsNullOrEmpty(vault.Id))
+            throw new SecretStoreException("The vault has no ID. Run meep secrets doctor.");
+        return (vault, stamp);
+    }
 
     private static bool Allows(VaultSecret secret, SecretUse use)
     {
@@ -545,10 +671,10 @@ public sealed class SecretStore : IAsyncDisposable
             throw new SecretStoreException("The vault's metadata has been changed outside Meep. Run meep secrets doctor.");
     }
 
+    // Writes the vault, with the file's lock already held.
     private async ValueTask WriteVaultAsync(VaultFile vault, byte[] masterKey, CancellationToken cancellationToken)
     {
         var withMac = vault with { MetadataMac = VaultCrypto.Base64(MetadataMac(vault, masterKey)) };
-        using var held = AcquireLock();
         var temp = _options.File + ".tmp";
         await using (var stream = new FileStream(temp, PrivateFolders.NewFile(FileMode.Create)))
         {
@@ -564,25 +690,39 @@ public sealed class SecretStore : IAsyncDisposable
         File.Move(temp, _options.File, overwrite: true);
         Narrow(_options.File);
         _vault = withMac;
+        _stamp = FileStamp.Of(_options.File);
     }
 
-    private FileStream AcquireLock()
+    // The vault's lock file, held exclusively, waiting a few seconds for another process that's writing.
+    private async ValueTask<FileStream> AcquireLockAsync(CancellationToken cancellationToken)
     {
-        try
+        var options = new FileStreamOptions
         {
-            var options = new FileStreamOptions
+            Mode = FileMode.OpenOrCreate,
+            Access = FileAccess.ReadWrite,
+            Share = FileShare.None,
+        };
+        if (!OperatingSystem.IsWindows())
+            options.UnixCreateMode = PrivateFolders.File;
+        var started = _options.Time.GetTimestamp();
+        while (true)
+        {
+            try
             {
-                Mode = FileMode.OpenOrCreate,
-                Access = FileAccess.ReadWrite,
-                Share = FileShare.None,
-            };
-            if (!OperatingSystem.IsWindows())
-                options.UnixCreateMode = PrivateFolders.File;
-            return new FileStream(_options.Lock, options);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            throw new SecretStoreException("Another meep process is writing the vault, or its folder isn't writable. Try again.", exception);
+                return new FileStream(_options.Lock, options);
+            }
+            catch (UnauthorizedAccessException exception)
+            {
+                throw new SecretStoreException($"The vault's folder, {_options.Folder}, isn't writable.", exception);
+            }
+            catch (IOException exception) when (_options.Time.GetElapsedTime(started) >= s_lockWait)
+            {
+                throw new SecretStoreException("Another meep process has been writing the vault for a while. Try again.", exception);
+            }
+            catch (IOException)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(50), cancellationToken).ConfigureAwait(false);
+            }
         }
     }
 
@@ -591,4 +731,18 @@ public sealed class SecretStore : IAsyncDisposable
         if (!OperatingSystem.IsWindows() && File.Exists(path))
             File.SetUnixFileMode(path, PrivateFolders.File);
     }
+}
+
+/// <summary>When a file was last written, and how long it is: enough to tell that another process replaced it.</summary>
+internal readonly record struct FileStamp(DateTime Written, long Length)
+{
+    /// <summary>The stamp of the file at <paramref name="path"/>, or the empty stamp if there's none.</summary>
+    public static FileStamp Of(string path)
+    {
+        var info = new FileInfo(path);
+        return info.Exists ? new FileStamp(info.LastWriteTimeUtc, info.Length) : default;
+    }
+
+    /// <summary>The stamp of the file <paramref name="stream"/> has open, which a rename can't change under it.</summary>
+    public static FileStamp Of(FileStream stream) => new(File.GetLastWriteTimeUtc(stream.SafeFileHandle), stream.Length);
 }

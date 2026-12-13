@@ -138,7 +138,7 @@ Clients reach it through `src/Meep2.Client` (`DaemonClient.cs`; request and repl
 
 - **Plugins:** `src/Meep2.Plugins`. `PluginInstaller.cs` fetches and checks; `PluginCatalog.cs` finds installed ones; `PluginLoadContext.cs` isolates each; `NuGetResolver.cs` and `NuGetFeeds.cs` for NuGet; `PluginLock.cs` for the lock file; `Signatures/` for `meep-files.txt`. Guide: [writing-plugins.md](writing-plugins.md).
 - **Credentials, certificates, permissions:** the types are in `src/Meep2.SDK/Security`; checking them is `src/Meep2.Runtime/Verifying`; keys and the trust store are `src/Meep2.Security`. Design: `docs/Design/Chat/permissions/`.
-- **Secrets:** `src/Meep2.Secrets`; the interface modules use is `src/Meep2.SDK/Secrets/ISecretStore.cs`.
+- **Secrets:** `src/Meep2.Secrets` (the vault; `PipelineSecretStore.cs` turns its exceptions into the SDK's). Modules read one through `ModuleContext.ReadSecretAsync`, which checks `meep.secrets.read` and calls the host's `src/Meep2.SDK/Secrets/ISecretStore.cs`; `SecretUnavailableException` is the SDK's error for a missing secret or a locked vault, which `InflectionNode` emits without restarting the module. The daemon opens one vault for all its pipelines (`MeepDaemon`'s `_secrets`).
 
 ## Tests
 
