@@ -583,7 +583,7 @@ A verb can take a book as a parameter by giving it a property of type `Book`.
 
 ### In the core modules
 
-Put the class in `src/Meep2.Modules`, in the namespace `Meep2.Modules`. Every public class there with a `[Verb]` attribute is registered automatically, since the CLI, daemon and language server all call `AddAssembly(CoreModules.Assembly)`. Put message types in `Messages.cs` or beside the verb, as `Combining.cs` does with `Batched` and `Zipped`.
+Put the class in `src/Meep2.Modules`, in the namespace `Meep2.Modules`. Every public class there with a `[Verb]` attribute is registered automatically, since the CLI, daemon and language server all call `AddAssembly(CoreModules.Assembly)`. Put message types in a file in `Messages/` or beside the verb, as `Messages/Combined.cs` does with `Batched` and `Zipped`.
 
 The project treats warnings as errors. It writes its XML documentation beside the assembly, so a public member without a doc comment fails the build, and `meep lsp`'s verb catalogue (`meep/verbs`) shows each class's and parameter's summary from it.
 
@@ -630,7 +630,7 @@ dotnet publish -c Release -o publish
 meep sign publish --key ~/.ssh/id_ed25519
 ```
 
-This writes `meep-files.txt` and its signature into the folder. Share it as a GitHub release (users pin it with `#plugin github.com/owner/repo 1.2.0 sha256:…`), a NuGet package (`#plugin nuget:Package.Id 1.2.0`), or a folder. See `docs/Design/Chat/step-6.md` for how trust works.
+This writes `meep-files.txt` and its signature into the folder. Share it as a GitHub release (users pin it with `#plugin github.com/owner/repo 1.2.0 sha256:…`), a NuGet package (`#plugin nuget:Package.Id 1.2.0`), or a folder. See `docs/Design/Chat/initial-implementation/step-6.md` for how trust works.
 
 A plugin runs in Meep's own process, so it's trusted code: that's why it has to be signed or pinned by its SHA. The types in `Meep2.SDK.Security` keep pipelines and the outside world from forging a verification (only the runtime can make a `VerifiedMessage` or a genuine `ConnectionProof`, or mark a `Certificate` as proven by TLS, and only a Listen may ask it to), but a plugin could get round that with reflection. Don't; a plugin may read credentials, certificates and verifications, and make `Credential`s, `Certificate`s, `Grant`s, `Permission`s and `AuthorityKey`s for `Verify` and `Authorise` to check, but its own verbs can't vouch for anything. A `PipelineCredential` it makes describes a credential and gives nothing: only the host that builds a pipeline, through its options, decides what the pipeline holds. See `docs/Design/Chat/permissions.md`.
 
