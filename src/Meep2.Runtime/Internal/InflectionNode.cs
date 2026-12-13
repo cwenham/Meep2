@@ -433,6 +433,21 @@ internal sealed class InflectionNode : Node
         }
     }
 
+    /// <summary>
+    /// For a module that emits many messages for one, as Extract does: waits until each module below has room for a
+    /// few more, so emitting doesn't drop the oldest (extract.md, Q665). One that leads back here is left out, as it
+    /// would wait for this one in turn.
+    /// </summary>
+    public async ValueTask WaitForRoomAsync(CancellationToken cancellationToken)
+    {
+        // Waits on the real clock, as a replay's doesn't move while the pipeline is busy.
+        while (Downstream.Any(below => below.NearlyFull && !below.Reaches(this)))
+            await Task.Delay(TimeSpan.FromMilliseconds(1), TimeProvider.System, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Whether its buffer has room for less than a quarter more, so a burst from above should wait.</summary>
+    internal bool NearlyFull => Queued >= Math.Max(1, Capacity - Math.Max(1, Capacity / 4));
+
     // Whether a message from this module can come back to target, through the modules below it.
     private bool Reaches(InflectionNode target)
     {

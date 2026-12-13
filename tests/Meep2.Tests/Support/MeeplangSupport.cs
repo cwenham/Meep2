@@ -80,6 +80,44 @@ public sealed record SaySourceParameters
     public string Device { get; init; } = "kitchen";
 }
 
+/// <summary>
+/// Emits a text once, as a TextMessage, for verbs that read text: one held by <see cref="Texts"/> under a name, so a
+/// test can give any text without writing it in Meeplang's quotes.
+/// </summary>
+[Verb("Prose")]
+[Emits(typeof(TextMessage))]
+public sealed class ProseSource(ProseSourceParameters parameters) : ASource
+{
+    /// <summary>Texts by name, for <c>Prose "name"</c>; a name not here is the text itself.</summary>
+    public static ConcurrentDictionary<string, string> Texts { get; } = new();
+
+    /// <summary>Holds a text under a new name, and returns the name.</summary>
+    public static string Hold(string text)
+    {
+        var name = "text-" + Guid.NewGuid().ToString("N");
+        Texts[name] = text;
+        return name;
+    }
+
+    protected override async Task RunAsync(ModuleContext context, CancellationToken cancellationToken)
+    {
+        var text = Texts.TryGetValue(parameters.Text, out var held) ? held : parameters.Text;
+        for (var i = 0; i < parameters.Times; i++)
+            await context.EmitTracked(new TextMessage(text));
+    }
+}
+
+/// <summary>Parameters for <see cref="ProseSource"/>.</summary>
+public sealed record ProseSourceParameters
+{
+    /// <summary>The text, or the name of one held in <see cref="ProseSource.Texts"/>.</summary>
+    [Positional]
+    public required string Text { get; init; }
+
+    /// <summary>How many times to emit it.</summary>
+    public int Times { get; init; } = 1;
+}
+
 /// <summary>A word said on a device: text, as a button's name.</summary>
 public sealed record Said(string Text, string Device) : Message, IHasText;
 
@@ -325,6 +363,7 @@ public sealed class TestRun
             .AddMessageType(typeof(Number))
             .Add(typeof(ShapeSource))
             .Add(typeof(SaySource))
+            .Add(typeof(ProseSource))
             .Add(typeof(OutlineSource))
             .Add(typeof(Area))
             .Add(typeof(CornerCount))

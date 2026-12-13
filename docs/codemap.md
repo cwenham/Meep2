@@ -78,7 +78,7 @@ Every public class with `[Verb]` in `src/Meep2.Modules` is registered automatica
 | Listen | HTTP, TCP, WebSocket, Meep | `src/Meep2.Modules/HttpListen.cs`, `TcpListen.cs`, `WebSocketListen.cs`, `MeepListen.cs` (+ `Listens.cs`, `HttpServer.cs`) |
 | Replay | — | `src/Meep2.Modules/Replay.cs` (+ `ReplaySession.cs`, `ReplayClock.cs`) |
 | Fetch | HTTP, File | `src/Meep2.Modules/Fetch.cs` |
-| Extract | — | `src/Meep2.Modules/Extract.cs` (+ `JsonPath.cs`) |
+| Extract | JSON, Split, Regex, CSV, XPath | `src/Meep2.Modules/Extract/` (`ExtractJson.cs` + `JsonPath.cs`, `ExtractSplit.cs`, `ExtractRegex.cs`, `ExtractCsv.cs`, `ExtractXml.cs`; shared `ExtractText.cs`; messages in `Messages/Extracted.cs`) |
 | Enumerate | — | `src/Meep2.Modules/Enumerate.cs` (+ `Library.cs`, `Library/*.txt`) |
 | Where | — | `src/Meep2.Modules/Where.cs` |
 | Tap | — | `src/Meep2.Modules/Tap.cs` |

@@ -126,8 +126,16 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
                 module.VerbSpan);
         }
 
-        if (!result.Failed && instance is ICheckedParameters checkedParameters && checkedParameters.WhyNot() is { } why)
-            Error(result, $"{module.Verb} {why}.", module.VerbSpan);
+        if (!result.Failed && instance is ICheckedParameters checkedParameters)
+        {
+            if (checkedParameters.WhyNot() is { } why)
+                Error(result, $"{module.Verb} {why}.", module.VerbSpan);
+            else
+            {
+                foreach (var warning in checkedParameters.Warnings())
+                    diagnostics.Warning(warning, module.VerbSpan);
+            }
+        }
 
         result.Value = instance;
         return result;

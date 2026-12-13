@@ -39,6 +39,8 @@ internal sealed class InflectionContext(InflectionNode node) : NodeContext<Infle
 
     public override int BufferSize => Node.Capacity;
 
+    public override ValueTask WaitForRoomAsync(CancellationToken cancellationToken) => Node.WaitForRoomAsync(cancellationToken);
+
     public int KeptCount
     {
         get

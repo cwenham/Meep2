@@ -201,9 +201,10 @@ public abstract class ModuleContext
     public virtual bool Finishing => false;
 
     /// <summary>
-    /// For a source that can emit faster than the modules under it take messages, as <c>Replay speed=max</c> can:
-    /// waits until each of those modules has room in its buffer, so emitting doesn't drop the oldest. Completes at
-    /// once when they have room, and for a module that isn't a source.
+    /// For a module that can emit faster than the modules under it take messages: a source such as
+    /// <c>Replay speed=max</c>, or an inflection that emits many messages for one, as <c>Extract</c> does. Waits until
+    /// each of those modules has room in its buffer, so emitting doesn't drop the oldest. Completes at once when they
+    /// have room.
     /// </summary>
     public virtual ValueTask WaitForRoomAsync(CancellationToken cancellationToken) => ValueTask.CompletedTask;
 

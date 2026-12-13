@@ -23,6 +23,8 @@ public class CodecTests
         nameof(MessageStub), nameof(RecordedMessage), "StandIn",
         // The bootstrap pipeline's own messages hold a running pipeline or its registry: see the test below.
         nameof(BuiltPipeline), nameof(ParsedPipeline),
+        // Made from what Extract read, and tested in ExtractTests.
+        nameof(RegexMatch), nameof(CsvRow), nameof(XmlNode),
     ];
 
     [Test]

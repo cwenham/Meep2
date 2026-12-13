@@ -255,7 +255,7 @@ public required TimeSpan Period
 
 Write the message for the person writing the pipeline. The loader strips .NET's ` (Parameter 'name')` suffix.
 
-Checks that need several parameters together belong in `ICheckedParameters`, on the parameters record: the loader calls its `WhyNot()` once every parameter is set, and reports what it returns after the verb's name, as Expect says "Expect takes every= for a key that goes quiet, or after= and within= for a follow-up, not both". `IChosenByParameters` (below) is for choosing between inflections, and only checks when the pipeline loads if no parameter reads the message.
+Checks that need several parameters together belong in `ICheckedParameters`, on the parameters record: the loader calls its `WhyNot()` once every parameter is set, and reports what it returns after the verb's name, as Expect says "Expect takes every= for a key that goes quiet, or after= and within= for a follow-up, not both". `IChosenByParameters` (below) is for choosing between inflections, and only checks when the pipeline loads if no parameter reads the message. `ICheckedParameters.Warnings()` can also say what's allowed but likely a mistake, each a sentence of its own, reported as warnings when the pipeline loads, as Extract warns about a regular expression's group that its own `Text` hides.
 
 ### The `by` keyword
 
@@ -286,7 +286,9 @@ Implement the content interfaces where they fit, so other verbs can take your me
 | `IHasBody` | It has a body of bytes, possibly streamed. | `Send` |
 | `IHttpRequest` | It's an HTTP request: its method, address and headers, as well as its body. | `Verify`, to check a signature over the request |
 | `IHasPath` | It's about a file. | |
-| `IHasDynamicMembers` | Its members are only known when it arrives, as JSON's are. Expressions read them by name for each message instead of checking them at load. | `JsonMessage` |
+| `IHasDynamicMembers` | Its members are only known when it arrives, as JSON's are. Expressions read them by name for each message instead of checking them at load. | `JsonMessage`, `CsvRow`, `RegexMatch`, `XmlNode` |
+| `IHasDynamicElements` | Its values can be read by position too, as `msg[0]`, for each message. | `CsvRow`, `RegexMatch` |
+| `IHasTextMemory` | Its text is part of a larger text, readable as `ReadOnlyMemory<char>` without making a string of it. Implement it explicitly, so it isn't a member pipelines see or the codec writes. A verb that works on characters should read `TextMemory` when a message has it. | `TextPart`, `RegexMatch`, `CsvRow` |
 
 Messages don't change once made. To change one, copy it with `with`: the copy is a new message, with its own `Id`, whose parent is the original. Two messages are equal only when they have the same `Id`.
 
@@ -411,7 +413,7 @@ Rules:
 
 - A verb's inflections must agree on whether they're sources, on whether they're passthrough modules, and on their [role](#roles). The registry refuses one that doesn't.
 - Two classes can't give the same verb the same inflection name.
-- They can share a parameters record, as `HttpFetch` and `FileFetch` share `FetchParameters`, or have their own.
+- They can share a parameters record, as `HttpFetch` and `FileFetch` share `FetchParameters`, or have their own. With records of their own, a line is bound to each and only the inflections whose record it fits are kept, so a required parameter that only one record has chooses that inflection: Extract's `split=`, `regex=`, `xpath=` and `csv=` do this. Give `Usage` on one inflection's `[Verb]` to say how the verb is written when a line fits none of them, or two equally badly, rather than one inflection's complaints: "Extract takes one of a JSONPath, split=, regex=, xpath= or csv=, …".
 
 ### How the runtime chooses
 
@@ -447,6 +449,7 @@ An inflection whose choice depends on the message itself, not only on its parame
 | `EmitLater(message)` | Emits a message made from messages that have already finished, as Expect's `Missing` is made from the last message seen for a key. It descends from them, so its family and what it's trusted with are theirs, but it doesn't inherit their leases or deadlines. It works while handling a message or flushing. |
 | `Keep(message)` / `LetGo(message)` | Keeps a message in flight, leases and all, after `HandleAsync` returns, as `Batch` and `Zip` do while they wait for the messages that go with it. |
 | `FlushAfter(delay)` | Asks for `FlushAsync` to be called after a while, between messages. A later request replaces an earlier one. |
+| `WaitForRoomAsync()` | Waits until the modules below have room for a few more messages. For a source that can emit faster than they take them, as `Replay speed=max` can, or an inflection that emits many messages for one, as `Extract` does: await it before each, so a burst doesn't make a slow module drop the oldest. |
 | `Finishing` | During `FlushAsync`, true when this is the last chance to emit what the module keeps. |
 | `Time` | The pipeline's clock, a `TimeProvider`. Read the time, and make timers and delays, with it rather than with `DateTime.UtcNow` or `Stopwatch`, so tests can run the module under a fake clock. `FlushAfter` follows it. |
 | `KeyLimit` | How many keys a module that remembers something for each key may hold: `key-limit` under `defaults`, 10,000 unless it's set. |
