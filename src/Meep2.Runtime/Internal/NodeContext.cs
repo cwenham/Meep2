@@ -1,5 +1,6 @@
 using Meep2.Runtime.Verifying;
 using Meep2.SDK.Messages;
+using Meep2.SDK.Secrets;
 using Meep2.SDK.Security;
 using Meep2.SDK.Modules;
 using Meep2.Security;
@@ -24,6 +25,16 @@ internal abstract class NodeContext<TNode>(TNode node) : ModuleContext, IPipelin
     public override CancellationToken Stopping => node.Pipeline.StoppingToken;
 
     public override string PipelineName => node.Pipeline.Name;
+
+    public override string? PluginName => node.Instances.FirstOrDefault()?.GetType().Assembly.GetName().Name;
+
+    private ISecretStore? _secrets;
+
+    public override ISecretStore Secrets => _secrets ??= Options.SecretStore?.Invoke(PipelineName, PluginName)
+        ?? throw new NotSupportedException("This pipeline has no secret store. Run it with meep run or the daemon, with a vault in ~/.meep/secrets.");
+
+    public override string MeepFolder => Options.MeepFolder
+        ?? throw new NotSupportedException("This pipeline has no Meep folder, so a plugin can't read its settings.");
 
     public override TimeProvider Time => node.Pipeline.Options.Time;
 
@@ -84,7 +95,10 @@ internal abstract class NodeContext<TNode>(TNode node) : ModuleContext, IPipelin
 
     public override void CountBytes(long received, long sent) => node.Counters.CountBytes(received, sent);
 
-    public override void Listening(string? address) => node.PeerCounts.ListeningAt = address;
+    public override void Listening(string? address) => node.PeerCounts.ListeningAt = address is null ? null : new PeerCounts.ListeningPlace(address, null);
+
+    public override void Listening(string? address, ListeningService? service) =>
+        node.PeerCounts.ListeningAt = address is null ? null : new PeerCounts.ListeningPlace(address, service);
 
     public override string? HostId => node.Pipeline.Options.HostId;
 

@@ -451,6 +451,8 @@ An inflection whose choice depends on the message itself, not only on its parame
 | `Time` | The pipeline's clock, a `TimeProvider`. Read the time, and make timers and delays, with it rather than with `DateTime.UtcNow` or `Stopwatch`, so tests can run the module under a fake clock. `FlushAfter` follows it. |
 | `KeyLimit` | How many keys a module that remembers something for each key may hold: `key-limit` under `defaults`, 10,000 unless it's set. |
 | `State` | Containers that are saved with the pipeline's state and restored after a restart. See [Saved state](#saved-state). |
+| `Secrets` | The vault, bound to this pipeline and plugin: `GetAsync("deepseek", cancellationToken)` returns a `SecretLease` to dispose, or throws if there's no vault or the allow-list refuses. See [Secrets](#secrets). |
+| `MeepFolder` | Meep's folder, `~/.meep` or `MEEP_HOME`, for a plugin's own settings. See [Secrets](#secrets) for the file rule. |
 | `BufferSize` | How many messages the module's buffer holds, for a module that needs a limit on what it keeps. |
 | `Input` | Which line fed the message, counting from 1, for a module with several inputs (`Zip`). |
 | `Outlet` | Emits at any time from any thread, for a module that handles messages but also receives things of its own accord, such as on a connection it opened. Take it while handling a message. |
@@ -462,6 +464,7 @@ An inflection whose choice depends on the message itself, not only on its parame
 | `DemandFile(permission, message, path)` / `DemandEndpoint(permission, message, host, port)` | The same for a file or a network endpoint, matching scopes by a path's real form or by `host:port`. A source passes `null` for the pipeline's own credential. `writtenInFull: true` says the pipeline wrote the target in full, so `@trust` doesn't narrow the check. See [Permissions](#permissions). |
 | `ProvenByTls(peer)`, `Challenge()`, `ProveConnection(…)` | For a Listen: mark a TLS client certificate as proven, and challenge a connection to prove who opened it. See [Permissions](#permissions). |
 | `CountDenied()` | Counts something refused before it became a message, as a Listen counts the requests it answers with 401 for lack of proof, in the module's `denied` count. |
+| `Listening(address)` / `Listening(address, new ListeningService("mcp", token))` | Says where the module is bound, and what it serves there: a protocol and the vault secret a client must present. The daemon reports it, and `meep-mcp pipelines` can discover `Serve.MCP` endpoints without a config list. |
 
 ### Keeping messages and flushing
 
@@ -494,6 +497,29 @@ A module whose clock should start with the pipeline, before any message comes, o
 ### Leases
 
 A `Lease` is a live resource that travels with messages: an HTTP request waiting for its reply, an open response body, a connection. Derive from `Lease`, override `OnClosedAsync` to release the resource, and emit it with `context.Emit(message, lease)`. Messages made from that message inherit the lease. The runtime closes it once the last message carrying it has left the pipeline and nothing `Hold`s it. Override `OnFinishedAsync` to do something first, such as send a default reply.
+
+A plugin that serves a protocol of its own, such as MCP or a chat webhook, can let a pipeline answer each request with the ordinary `Send` by implementing `IReplyLease` too:
+
+```csharp
+public sealed class CallLease : Lease, IReplyLease
+{
+    public Task ReplyAsync(Message message, string? text, int status, string? contentType, CancellationToken cancellationToken) => ...;
+    protected override ValueTask OnClosedAsync() => ...;
+}
+```
+
+`Send` without an address calls it with the text, status and content type it worked out, or with null text when it should send the message itself. The lease writes its protocol's envelope, maps the status to its error shape, and decides whether a second reply is allowed. That is how a plugin makes a pipeline a server without adding a reply verb of its own. See `Meep2.SDK.Messages.IReplyLease`.
+
+### Secrets
+
+A module asks for a secret by name, where the request that needs it is made:
+
+```csharp
+using var lease = await context.Secrets.GetAsync("deepseek", cancellationToken);
+var key = lease.Text;
+```
+
+The host opens `~/.meep/secrets` on the first read and checks the secret's allow-list against the pipeline and the plugin. A pipeline with no vault, a secret that isn't there, or one the allow-list refuses throws with a message saying what to run. Dispose the lease as soon as the request is made. Never put the value in a message, a parameter, a log or an error: taps and recordings capture messages, and a copied string can't be zeroed.
 
 ## Saved state
 

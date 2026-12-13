@@ -46,7 +46,8 @@ public readonly record struct ModuleReading(Meep2.SDK.Modules.ModuleInfo Module,
 /// <summary>Where a module is listening (<see cref="Pipeline.GetListening"/>).</summary>
 /// <param name="Module">The module.</param>
 /// <param name="Address">Where, as the module says it: <c>http://0.0.0.0:8080/hooks/</c>, <c>tcp://127.0.0.1:9000</c>.</param>
-public readonly record struct ListeningAt(Meep2.SDK.Modules.ModuleInfo Module, string Address);
+/// <param name="Service">The protocol and token secret the module serves, if it named them.</param>
+public readonly record struct ListeningAt(Meep2.SDK.Modules.ModuleInfo Module, string Address, Meep2.SDK.Modules.ListeningService? Service = null);
 
 /// <summary>
 /// A module's counts for one place at the other end of its connections (<see cref="Pipeline.GetArrivals"/>,

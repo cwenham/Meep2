@@ -1,4 +1,5 @@
 using Meep2.SDK.Messages;
+using Meep2.SDK.Secrets;
 using Meep2.SDK.Security;
 
 namespace Meep2.SDK.Modules;
@@ -28,6 +29,12 @@ public abstract class ModuleContext
     /// tell pipelines apart.
     /// </summary>
     public virtual string PipelineName => "Pipeline";
+
+    /// <summary>
+    /// The name of the plugin the module came from, such as <c>Meep.Agents</c>, or null when it isn't known or the
+    /// module is Meep's own. The vault's allow-list can name a plugin as well as a pipeline.
+    /// </summary>
+    public virtual string? PluginName => null;
 
     /// <summary>
     /// The pipeline's clock. Read the time from it, and make timers and delays with it, rather than from
@@ -63,6 +70,25 @@ public abstract class ModuleContext
     public virtual Meep2.SDK.State.ModuleState State => _state ??= Meep2.SDK.State.ModuleState.InMemory(Time);
 
     private Meep2.SDK.State.ModuleState? _state;
+
+    /// <summary>
+    /// The secrets this module may read, as its host gives them to it: the vault's values, bound to the pipeline and
+    /// plugin asking, so the vault's allow-list decides. A module names a secret; it never holds a path to the vault or
+    /// a key that opens it.
+    /// </summary>
+    /// <remarks>
+    /// The host opens the vault on the first read, checks the allow-list, and gives back a <see cref="SecretLease"/>
+    /// that is disposed when the request is done. A pipeline with no vault throws. See
+    /// <see cref="ISecretStore"/>.
+    /// </remarks>
+    public virtual ISecretStore Secrets => throw new NotSupportedException("This pipeline has no secret store.");
+
+    /// <summary>
+    /// Meep's own folder, <c>~/.meep</c> or <c>MEEP_HOME</c>, where the daemon's socket, the trust store, settings
+    /// and the vault live. A plugin reads its settings from <c>settings/&lt;plugin&gt;.json</c> here, rather than
+    /// guessing a path. A host that gives a pipeline no Meep folder throws.
+    /// </summary>
+    public virtual string MeepFolder => throw new NotSupportedException("This pipeline has no Meep folder.");
 
     /// <summary>
     /// How many keys a module that remembers something for each key may hold, as set by <c>key-limit</c> under
@@ -492,6 +518,14 @@ public abstract class ModuleContext
     public virtual void Listening(string? address)
     {
     }
+
+    /// <summary>
+    /// Says where the module is listening, and what it serves there, for a protocol another program can speak. A
+    /// gateway asks the daemon for these rather than making every pipeline configure an address twice.
+    /// </summary>
+    /// <param name="address">Where it's bound, as in <c>http://127.0.0.1:7301/mcp/</c>; null when it stops.</param>
+    /// <param name="service">The protocol and the vault secret a client must present, or null for a plain listener.</param>
+    public virtual void Listening(string? address, ListeningService? service) => Listening(address);
 
     /// <summary>
     /// The lasting ID of the Meep host the module runs in, such as the daemon's, or null if nothing has given it one.

@@ -37,6 +37,7 @@ internal sealed class DaemonApi(MeepDaemon daemon)
         return (request.Method, request.Parts) switch
         {
             ("GET", []) => Allowed(request, Capabilities.None, () => About(request.Access)),
+            ("GET", ["mcp"]) => Allowed(request, Capabilities.Observe, Mcp),
             ("POST", ["subscribe"]) => Allowed(request, Capabilities.Observe, () => Subscribe(request)),
             ("POST", ["stop"]) => Allowed(request, Capabilities.Control, Stop),
             ("GET", ["pipelines"]) => Allowed(request, Capabilities.Observe, List),
@@ -73,6 +74,16 @@ internal sealed class DaemonApi(MeepDaemon daemon)
         };
     }
 
+    /// <summary>
+    /// The running pipelines' MCP servers: addresses a gateway can connect to, with the vault secret that opens each.
+    /// A module names itself with <see cref="Meep2.SDK.Modules.ListeningService"/>; the daemon reports it here.
+    /// </summary>
+    internal static List<ListenInfo> McpServers(IEnumerable<HostedPipeline> pipelines) =>
+        McpServers(Listening(pipelines));
+
+    internal static List<ListenInfo> McpServers(IEnumerable<ListenInfo> listens) =>
+        [.. listens.Where(listen => listen.Protocol == "mcp")];
+
     /// <summary>Where the running pipelines' Listens are bound now.</summary>
     internal static List<ListenInfo> Listening(IEnumerable<HostedPipeline> pipelines)
     {
@@ -83,7 +94,13 @@ internal sealed class DaemonApi(MeepDaemon daemon)
                 continue;
             var keys = live.ModuleKeys();
             foreach (var at in pipeline.GetListening())
-                listening.Add(new ListenInfo(hosted.Name, keys.GetValueOrDefault(at.Module) ?? "", at.Module.ToString(), at.Address));
+            {
+                listening.Add(new ListenInfo(hosted.Name, keys.GetValueOrDefault(at.Module) ?? "", at.Module.ToString(), at.Address)
+                {
+                    Protocol = at.Service?.Protocol,
+                    Token = at.Service?.Token,
+                });
+            }
         }
         return listening;
     }
@@ -252,6 +269,10 @@ internal sealed class DaemonApi(MeepDaemon daemon)
             throw new DaemonException(409, $"{name}'s state is open in another process, such as meep run --state. Stop that first.", [exception.Message]);
         }
     }
+
+    // GET /mcp: the pipeline servers a gateway can discover, rather than a list it must be configured with.
+    private Answer Mcp() =>
+        Answer.Json(200, McpServers(daemon.Hosted), DaemonJson.Default.IReadOnlyListListenInfo);
 
     // GET /: the daemon, and who the client is and what it may do.
     private Answer About(AccessGrant access)

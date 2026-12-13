@@ -38,6 +38,15 @@ public static class MeepPermissions
     /// <summary>Running a script embedded in a pipeline, scoped by its language, as in <c>meep.scripts.run:lua</c>.</summary>
     public const string ScriptsRun = "meep.scripts.run";
 
+    /// <summary>
+    /// Reading a secret from the vault, scoped by the secret's name, as in <c>meep.secrets.read:deepseek</c>. The
+    /// vault's own allow-list is the effective gate; this tells pipelines and the verb catalogue what a verb touches.
+    /// </summary>
+    public const string SecretsRead = "meep.secrets.read";
+
+    /// <summary>Writing a secret, for a verb that stores a refreshed token. Not one of a pipeline's own permissions.</summary>
+    public const string SecretsWrite = "meep.secrets.write";
+
     /// <summary>Watching the daemon: its pipelines, counts and taps. A daemon client's credential must hold it.</summary>
     public const string DaemonObserve = "meep.daemon.observe";
 
@@ -76,14 +85,14 @@ public static class MeepPermissions
 
     /// <summary>Every permission Meep defines, in the order above.</summary>
     public static IReadOnlyList<string> All { get; } =
-        [FilesRead, FilesWrite, NetworkListen, NetworkSend, ScriptsRun, DaemonObserve, DaemonInject, DaemonControl, PeerSend, PeerReceive, PeerVouch, StateRead, StateWrite];
+        [FilesRead, FilesWrite, NetworkListen, NetworkSend, ScriptsRun, SecretsRead, SecretsWrite, DaemonObserve, DaemonInject, DaemonControl, PeerSend, PeerReceive, PeerVouch, StateRead, StateWrite];
 
     /// <summary>
     /// What a pipeline's own credential holds when it holds anything (Q252): every permission for what a pipeline does on
     /// the machine. Not the daemon's, which are for the daemon's clients rather than its pipelines.
     /// </summary>
     public static IReadOnlyList<PermissionName> ForPipelines { get; } =
-        [new(FilesRead), new(FilesWrite), new(NetworkListen), new(NetworkSend), new(ScriptsRun)];
+        [new(FilesRead), new(FilesWrite), new(NetworkListen), new(NetworkSend), new(ScriptsRun), new(SecretsRead)];
 
     private static readonly Dictionary<string, Permission> s_definitions =
         All.ToDictionary(name => name, name => new Permission(new PermissionName(name)), StringComparer.Ordinal);

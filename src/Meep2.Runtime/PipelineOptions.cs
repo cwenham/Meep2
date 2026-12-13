@@ -1,5 +1,6 @@
 using Meep2.SDK.Modules;
 using Meep2.SDK.Messages;
+using Meep2.SDK.Secrets;
 using Meep2.SDK.Security;
 using Meep2.Security;
 
@@ -85,6 +86,13 @@ public sealed record PipelineOptions
     /// <c>meep run</c>. Null for none, and then nothing verifies, saying why.
     /// </summary>
     public TrustStoreSource? Trust { get; init; }
+
+    /// <summary>
+    /// How a module reaches the vault: given the pipeline's name and the module's plugin, the store bound to them. The
+    /// host opens the vault on the first read and checks the vault's allow-list. Null means there are no secrets, and
+    /// asking throws.
+    /// </summary>
+    public Func<string, string?, ISecretStore>? SecretStore { get; init; }
 
     /// <summary>
     /// The pipeline's own <c>#permission</c> directives, which narrow the trust store's definitions for its gates and

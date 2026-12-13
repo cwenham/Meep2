@@ -143,6 +143,16 @@ public static class MeepCommand
           meep replay --print [--from <time>] [--to <time>] <file.meeprec>
                                                 Write its messages as JSON, one a line, for reading or for jq
           meep lsp                              Run the language server for editors, over standard input and output
+          meep secrets init [--keychain | --passphrase]
+                                                Make the vault in ~/.meep/secrets; macOS uses the Keychain by default
+          meep secrets set <name> [--provider <p>] [--allow <a,b>] [--stdin]
+                                                Store or replace a secret; the value is asked for, hidden
+          meep secrets list                     Show the secrets' names, providers and allow-lists
+          meep secrets allow <name> --pipeline <a,b> | --plugin <a,b> | --all
+                                                Let pipelines or plugins use a secret
+          meep secrets remove <name>            Delete a secret
+          meep secrets rotate                   Make a new master key and re-encrypt every secret
+          meep secrets doctor                   Check the vault's permissions and wrappers
           meep --version                        Show the version
           meep --help                           Show this help
         """;
@@ -218,6 +228,7 @@ public static class MeepCommand
             ["machines", .. var rest] => await MachinesCommands.RunAsync(rest, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
             ["raft", .. var rest] => await RaftCommands.RunAsync(rest, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
             ["replay", .. var rest] => await ReplayCommands.RunAsync(rest, context.Options().Home, output, error).ConfigureAwait(false),
+            ["secrets", .. var rest] => await SecretsCommands.RunAsync(rest, context.Options().Home, output, error, cancellationToken).ConfigureAwait(false),
             ["lsp"] => await LspAsync(context).ConfigureAwait(false),
             [] => await WriteAsync(error, Usage, 2).ConfigureAwait(false),
             _ => await NotUnderstoodAsync(error, args).ConfigureAwait(false),
