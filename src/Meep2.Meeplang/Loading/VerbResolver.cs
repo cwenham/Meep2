@@ -3,6 +3,7 @@ using Meep2.Meeplang.Compilation;
 using Meep2.Meeplang.Parsing;
 using Meep2.Meeplang.Syntax;
 using Meep2.SDK.Messages;
+using Meep2.SDK.Modules;
 
 namespace Meep2.Meeplang.Loading;
 
@@ -183,18 +184,33 @@ internal sealed class VerbResolver(ModuleRegistry registry, PipelineSyntax synta
         if (node.Candidates.Count > 0)
             return true;
 
-        // When no inflection's parameters come closest, the verb's own account of how it's written says more than
-        // any one inflection's complaints.
-        var fewest = attempts.Min(a => a.Items.Count(d => d.IsError));
+        // The closest is the one with a place for all the line's parameters, whose complaint is about their values. When
+        // none or several are, the verb's own account of how it's written says more than any one's complaints.
+        var unplaced = groups.Select(g => Unplaced(node.Syntax, g.Key)).ToList();
+        var closest = Enumerable.Range(0, groups.Count).Where(i => unplaced[i] == unplaced.Min()).ToList();
         var usage = node.Registrations.Select(r => r.Usage).FirstOrDefault(u => u is not null);
-        if (usage is not null && attempts.Count(a => a.Items.Count(d => d.IsError) == fewest) > 1)
+        if (usage is not null && (closest.Count > 1 || unplaced[closest[0]] > 0))
         {
             diagnostics.Error($"{node.Syntax.Verb} {usage}.", node.Syntax.VerbSpan);
             return false;
         }
-        foreach (var diagnostic in attempts.OrderBy(a => a.Items.Count(d => d.IsError)).First().Items)
+        foreach (var diagnostic in closest.Select(i => attempts[i]).OrderBy(a => a.Items.Count(d => d.IsError)).First().Items)
             diagnostics.Add(diagnostic);
         return false;
+    }
+
+    // How many of a line's parameters a parameters record has no place for: names it hasn't got, matched as the binder
+    // matches them, ignoring case and hyphens, and a value after the verb's name when it takes none.
+    private static int Unplaced(ModuleSyntax line, Type? parameters)
+    {
+        var properties = parameters?.GetProperties() ?? [];
+        var names = properties.Select(p => Plain(p.Name)).ToHashSet(StringComparer.Ordinal);
+        var count = line.Arguments.Count(a => !names.Contains(Plain(a.Name)));
+        if (line.Positional is not null && !properties.Any(p => p.IsDefined(typeof(PositionalAttribute), inherit: false)))
+            count++;
+        return count;
+
+        static string Plain(string name) => name.Replace("-", "", StringComparison.Ordinal).ToUpperInvariant();
     }
 
     // Asks inflections that parameters choose between whether they take this line's parameters. Parameters that are
@@ -220,8 +236,12 @@ internal sealed class VerbResolver(ModuleRegistry registry, PipelineSyntax synta
         }
         if (node.Candidates.Count == 0)
         {
+            // A verb whose inflections take different parameters says how it's written, as the others didn't fit either.
+            var usage = node.Registrations.Select(r => r.ParametersType).Distinct().Count() > 1
+                ? node.Registrations.Select(r => r.Usage).FirstOrDefault(u => u is not null)
+                : null;
             diagnostics.Error(
-                $"None of {node.Syntax.Verb}'s inflections can do this: {string.Join("; ", refusals)}.",
+                usage is not null ? $"{node.Syntax.Verb} {usage}." : $"None of {node.Syntax.Verb}'s inflections can do this: {string.Join("; ", refusals)}.",
                 node.Syntax.Positional?.Span ?? node.Syntax.VerbSpan);
         }
     }

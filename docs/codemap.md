@@ -82,7 +82,7 @@ Every public class with `[Verb]` in `src/Meep2.Modules` is registered automatica
 | Enumerate | — | `src/Meep2.Modules/Enumerate.cs` (+ `Library.cs`, `Library/*.txt`) |
 | Where | — | `src/Meep2.Modules/Where.cs` |
 | Tap | — | `src/Meep2.Modules/Tap.cs` |
-| Batch | — | `src/Meep2.Modules/Batch.cs` |
+| Batch | Origin (`by fam.X`) | `src/Meep2.Modules/Batch.cs`, `BatchByOrigin.cs` |
 | Zip | — | `src/Meep2.Modules/Zip.cs` |
 | Expect | — | `src/Meep2.Modules/Expect.cs` (+ `DueQueue.cs`) |
 | Distribute | — | `src/Meep2.Modules/Distribute.cs` (hashing in `src/Meep2.SDK/Hashing/StableHash.cs`) |
@@ -110,6 +110,7 @@ All in `src/Meep2.Runtime`.
 - **Building and running:** `PipelineBuilder.cs` → `Pipeline.cs`. `Internal/Node.cs` is a module's place in the graph; `Internal/SourceNode.cs` runs a source; `Internal/InflectionNode.cs` buffers and hands messages to an inflection; `Internal/Fanout.cs` sends a module's output on.
 - **Choosing an inflection:** `InflectionOrder.cs` (by message type), `VerbInflection.cs`, `Internal/InflectionContext.cs`.
 - **Errors:** `ErrorPolicy.cs`, `ErrorDelivery.cs`, `Internal/ErrorScope.cs`, `Internal/OutcomeScope.cs`.
+- **Gathering back (`Batch by fam.X`):** `Internal/OriginScope.cs` counts what's made from a message of a module marked `NodeOptions.Gathered` (by `Meeplang/Loading/Gatherings.cs`, from parameters of type `OriginReference`, which also warns where pieces cross to another daemon); `InflectionContext.KeepUntilDone` keeps a piece out of the count and waits for it to finish.
 - **Live edits:** `PipelineChange.cs`, `PipelineChangeReport.cs`, `Internal/ChangePlan.cs`.
 - **Counts, timing, tracing:** `ModuleStats.cs`, `HandlingTimes.cs`, `MeepTelemetry.cs`, `DebugTap.cs`, `Internal/NodeCounters.cs`, `Internal/LinkCount.cs`, `Internal/Tracing.cs`.
 - **Permissions and gates:** `Verifying/Gates.cs` (`@permission`), `Verifying/PermissionLines.cs` (`#permission`), `Verifying/PipelineCredentials.cs` (what a pipeline holds), `ClientGate.cs`.

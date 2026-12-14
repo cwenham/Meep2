@@ -26,7 +26,7 @@ namespace Meep2.Modules;
 /// least once: a crash after a batch goes out and before the next flush sends its saved messages again.
 /// </para>
 /// </remarks>
-[Verb("Batch")]
+[Verb("Batch", Usage = "takes a size, as in Batch 100, a time, as in Batch within=1s, or the module to gather back by, as in Batch by fam.Chat")]
 [StateMerges(false)]
 [Emits(typeof(Batched))]
 public sealed class Batch(BatchParameters parameters) : AInflection<Message>, IChosenByParameters<BatchParameters>

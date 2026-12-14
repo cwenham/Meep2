@@ -27,6 +27,12 @@ public sealed record NodeOptions
     public bool Lossless { get; init; }
 
     /// <summary>
+    /// Whether what's made from each message it emits is gathered back further down, as <c>Batch by fam.X</c> does
+    /// (gather.md): each of its messages then carries a scope that counts what's made from it.
+    /// </summary>
+    public bool Gathered { get; init; }
+
+    /// <summary>
     /// Lets messages the module can't handle skip it and carry on downstream, instead of stopping there.
     /// Meeplang's <c>@bypass</c>.
     /// </summary>

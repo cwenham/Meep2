@@ -214,6 +214,17 @@ public abstract class ModuleContext
         throw new NotSupportedException("Only a module that handles messages can keep them.");
 
     /// <summary>
+    /// For a module that gathers back what came from one message, as <c>Batch by fam.Chat</c> does (gather.md): keeps
+    /// <paramref name="message"/> as <see cref="Keep"/> does, but stops counting it among what's still being made from
+    /// <paramref name="origin"/>, and calls <paramref name="done"/> once nothing made from <paramref name="origin"/> is
+    /// left in the pipeline but what's kept this way. <paramref name="done"/> may be called on another thread, and at
+    /// most once for each origin; ask for a flush from it. Returns false, keeping nothing, when
+    /// <paramref name="message"/> didn't come from <paramref name="origin"/>, or <paramref name="origin"/>'s module
+    /// isn't one a parameter of type <see cref="OriginReference"/> names, so its messages don't count what's made from them.
+    /// </summary>
+    public virtual bool KeepUntilDone(Message message, Message origin, Action done) => false;
+
+    /// <summary>
     /// Asks the runtime to flush the module after a while (<see cref="AInflection.FlushAsync"/>), between messages,
     /// as a batch that's due to go out after a second does. A later request replaces an earlier one.
     /// </summary>

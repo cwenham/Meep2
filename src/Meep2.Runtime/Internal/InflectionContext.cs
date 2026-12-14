@@ -19,6 +19,11 @@ internal sealed class InflectionContext(InflectionNode node) : NodeContext<Infle
     // Messages the module keeps after handling them (Keep), until it emits one made from them or lets them go.
     private readonly HashSet<Message> _kept = new(ReferenceEqualityComparer.Instance);
 
+    // Of those, the ones kept until what was made from their origin is done (KeepUntilDone), with the origin's scope,
+    // which doesn't count them while they're kept; and the scopes this module waits on (gather.md).
+    private readonly Dictionary<Message, OriginScope> _gathered = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<OriginScope> _waitingOn = [];
+
     // Leases this module made while handling the message, which it holds until it has finished with it (Q123), so
     // a lease that goes out on several messages can't close between them.
     private List<Lease>? _made;
@@ -90,6 +95,36 @@ internal sealed class InflectionContext(InflectionNode node) : NodeContext<Infle
         Node.Pipeline.Keep(message);
     }
 
+    public override bool KeepUntilDone(Message message, Message origin, Action done)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        ArgumentNullException.ThrowIfNull(origin);
+        ArgumentNullException.ThrowIfNull(done);
+        if (OriginScope.In(message, origin) is not { } scope)
+            return false;
+        Keep(message);
+        bool wait;
+        lock (_kept)
+        {
+            if (!_gathered.TryAdd(message, scope))
+                return true;
+            wait = _waitingOn.Add(scope);
+        }
+        // Kept, it no longer counts as being worked on from its origin. The message being handled is still counted
+        // until its handling ends, so the origin can't finish before the module has had it.
+        scope.Release();
+        if (wait)
+        {
+            scope.WhenFinished(() =>
+            {
+                lock (_kept)
+                    _waitingOn.Remove(scope);
+                done();
+            });
+        }
+        return true;
+    }
+
     public override void LetGo(Message message)
     {
         ArgumentNullException.ThrowIfNull(message);
@@ -97,7 +132,18 @@ internal sealed class InflectionContext(InflectionNode node) : NodeContext<Infle
         lock (_kept)
             removed = _kept.Count > 0 && _kept.Remove(message);
         if (removed)
-            Node.Pipeline.LetGo(message, MessageOutcome.Completed);
+            LetGoOfKept(message, MessageOutcome.Completed);
+    }
+
+    // Lets the pipeline stop keeping a message, counting it back into its origin's scope first if it was gathered, as
+    // letting go releases every scope it carries.
+    private void LetGoOfKept(Message message, MessageOutcome outcome)
+    {
+        OriginScope? scope;
+        lock (_kept)
+            _gathered.Remove(message, out scope);
+        scope?.AddRef();
+        Node.Pipeline.LetGo(message, outcome);
     }
 
     public override void FlushAfter(TimeSpan delay) => Node.FlushAfter(delay);
@@ -112,7 +158,7 @@ internal sealed class InflectionContext(InflectionNode node) : NodeContext<Infle
             _kept.Clear();
         }
         foreach (var message in kept)
-            Node.Pipeline.LetGo(message, MessageOutcome.Abandoned);
+            LetGoOfKept(message, MessageOutcome.Abandoned);
     }
 
     // A message made from kept messages carries them on, so the module stops keeping them once it's emitted.
@@ -132,7 +178,7 @@ internal sealed class InflectionContext(InflectionNode node) : NodeContext<Infle
             }
         }
         foreach (var parent in released ?? [])
-            Node.Pipeline.LetGo(parent, MessageOutcome.Completed);
+            LetGoOfKept(parent, MessageOutcome.Completed);
     }
 
     public void End()
