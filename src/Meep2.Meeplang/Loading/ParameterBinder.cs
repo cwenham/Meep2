@@ -212,6 +212,20 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
             return new ModuleReference(module.Name);
         }
 
+        if (type == typeof(OriginReference))
+        {
+            // fam.Chat, or Chat alone: the module whose messages' descendants are gathered back (gather.md).
+            var module = syntax switch
+            {
+                MemberSyntax { Target: NameSyntax { Name: "fam" } } member => (Name: member.Member, Span: member.MemberSpan),
+                NameSyntax { Name: not ("msg" or "fam") } bare when !scope.Constants.ContainsKey(bare.Name) => (bare.Name, bare.Span),
+                _ => throw new BindException($"{name} takes fam and the name of the module to gather back by, as in Batch by fam.Chat.", syntax.Span),
+            };
+            if (!scope.ModuleNames.Contains(module.Name))
+                throw new BindException($"There's no module called {module.Name} for {name}." + Suggestions.For(module.Name, scope.ModuleNames), module.Span);
+            return OriginReference.Named(module.Name);
+        }
+
         if (type == typeof(ModuleOrCondition))
         {
             // A bare name that isn't msg, fam or a constant is a module's; anything else is a condition.

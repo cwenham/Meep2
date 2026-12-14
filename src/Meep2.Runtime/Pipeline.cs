@@ -1095,6 +1095,14 @@ public sealed class Pipeline : IAsyncDisposable
         Stamper.Stamp(message, new Stamping(emitter, from, defaultParent, this, inheritance), ref created);
         if (scope is not null)
             message.Tracking = message.Tracking.Append(scope);
+
+        // What's made from it is gathered back further down, which needs to know when none is left (gather.md).
+        OriginScope? origin = null;
+        if (from.Options.Gathered && message is not ErrorMessage)
+        {
+            origin = new OriginScope(message);
+            message.Tracking = message.Tracking.Append(origin);
+        }
         from.Counters.Emitted();
         if (from is SourceNode && message is not ErrorMessage)
             _sourceWindow?.Add(message.Id);
@@ -1103,6 +1111,7 @@ public sealed class Pipeline : IAsyncDisposable
         from.Taps.Offer(message);
         Deliver(from, message);
         TrackingScope.ReleaseAll(created);
+        origin?.Release(); // the hold its maker had until the first delivery was done
     }
 
     /// <summary>Sends a message to each module <paramref name="from"/> feeds, or past one when it doesn't take it.</summary>

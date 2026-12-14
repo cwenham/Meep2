@@ -191,7 +191,7 @@ public class CombiningTests
     [Test]
     [Arguments("const N = 3\nInterval 1ms count=1\n    Distribute msg.Count\n        Sink", "Distribute needs a whole number of copies, at least 2, written in the file")]
     [Arguments("Interval 1ms count=1\n    Distribute 2\n        Sink as Out\nTap Out\n    Sink", "Out is in a branch Distribute copies, so there's more than one of it")]
-    [Arguments("Interval 1ms count=1\n    Batch\n        Sink", "needs a size, as in Batch 100, or a time, as in Batch within=1s")]
+    [Arguments("Interval 1ms count=1\n    Batch\n        Sink", "Batch takes a size, as in Batch 100, a time, as in Batch within=1s, or the module to gather back by")]
     public async Task Combining_mistakes_say_what_they_are(string text, string expected)
     {
         var run = await TestRun.Start(text, run: false);

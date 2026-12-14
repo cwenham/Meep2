@@ -99,11 +99,13 @@ public sealed class ProseSource(ProseSourceParameters parameters) : ASource
         return name;
     }
 
-    protected override async Task RunAsync(ModuleContext context, CancellationToken cancellationToken)
+    protected override Task RunAsync(ModuleContext context, CancellationToken cancellationToken)
     {
+        // Each at once, without waiting for the last to be dealt with, so several can be in the pipeline together.
         var text = Texts.TryGetValue(parameters.Text, out var held) ? held : parameters.Text;
         for (var i = 0; i < parameters.Times; i++)
-            await context.EmitTracked(new TextMessage(text));
+            context.Emit(new TextMessage(text));
+        return Task.CompletedTask;
     }
 }
 
@@ -226,6 +228,27 @@ public sealed class Dawdle : AInflection<Message>
         await Task.Delay(1, cancellationToken);
         context.Emit(message);
     }
+}
+
+/// <summary>Holds up a text message with the text given, for a while, before passing it on; others pass at once.</summary>
+[Verb("Hold")]
+[EmitsInput]
+public sealed class Hold(HoldParameters parameters) : AInflection<Message>
+{
+    protected override async ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
+    {
+        if (message is IHasText text && text.Text == parameters.Text)
+            await Task.Delay(parameters.For, cancellationToken);
+        context.Emit(message);
+    }
+}
+
+public sealed record HoldParameters
+{
+    [Positional]
+    public required string Text { get; init; }
+
+    public TimeSpan For { get; init; } = TimeSpan.FromSeconds(1);
 }
 
 /// <summary>Tally, but it takes new parameters while it runs and keeps counting.</summary>
@@ -351,6 +374,7 @@ public sealed class TestRun
             .Add(typeof(QuietEcho))
             .Add(typeof(Tally))
             .Add(typeof(Dawdle))
+            .Add(typeof(Hold))
             .Add(typeof(KeepingTally))
             .Add(typeof(NeedsNotes))
             .Add(typeof(NotesSource))

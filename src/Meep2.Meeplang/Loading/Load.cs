@@ -57,6 +57,8 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
             _verbs.Bind(node, scope, scripts);
             node.Options = _options.For(node);
         }
+        var gatherings = new Gatherings(_ordered, diagnostics);
+        gatherings.Mark();
         if (options.Merge)
             CheckMerging(options);
         if (diagnostics.HasErrors)
@@ -68,6 +70,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         wiring.WireReferences();
         if (diagnostics.HasErrors)
             return false;
+        gatherings.CheckDaemons();
 
         OptionsBuilder.ApplyErrorPolicies(_ordered, options.ErrorPolicy);
         var types = new TypeFlow(_ordered, diagnostics);

@@ -184,11 +184,28 @@ Receives everything another named module emits, as if indented under it.
 - Example: `Tap Schedule @errors`
 
 ### Batch
-Gathers messages into a `Batched` message: so many at a time, or whatever came within a while of the first.
+Gathers messages into a `Batched` message: so many at a time, whatever came within a while of the first, or everything that came from one message further up.
 
 - Positional: `size`
-- Parameters: `within`
+- Parameters: `within`, `by` (with `within`, not a size)
 - Example: `Batch 100 within=1s`
+
+**Gathering back:** `by fam.X` gathers what came from each of module `X`'s messages, through any modules between, into one batch, sent once nothing else made from that message is left in the pipeline. It's how a message split into many, as `Extract` splits a file into lines, comes back together after each piece has been worked on:
+
+```
+Fetch "orders.csv" as Orders
+    Extract csv=","
+        Where msg.Status == "shipped"
+            Batch by fam.Orders
+                WriteLine "{msg.Count} of the orders in {fam.Orders.Path} have shipped"
+```
+
+- Only what reaches `Batch` is in the batch: lines a `Where` dropped aren't, but they're waited for. A message none of whose pieces reached it makes no batch.
+- The pieces are in the order they arrived. `X` can be written without `fam.` (`Batch by Orders`), and is any module above with that `as` name, or that verb if it has none.
+- The batch waits for everything made from the message, wherever it went, so a slow module on another branch under `X` holds it up too.
+- `within=` sends what has come that long after the first piece, if the rest haven't finished, and says so on standard error or in the daemon's log: `Batch by fam.Orders within=1m`. Anything from that message that comes later makes another batch. `by` can't go with a size.
+- The pieces held stay in flight until the batch has finished, and aren't saved with the pipeline's state, so after a restart whatever made them has to make them again.
+- What goes to another daemon and comes back isn't counted as from `X`, so the loader warns when a `Listen "meep://…"` feeds a `Batch by`. Gather on the daemon where the pieces end up.
 
 ### Zip
 Pairs a message from its first input with one from its second, as a `Zipped` message, in order or by a shared key.
