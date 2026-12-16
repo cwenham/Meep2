@@ -70,7 +70,7 @@ public sealed class HttpListen(HttpListenParameters parameters) : ASource, IChos
             throw new InvalidOperationException($"Listen.HTTP needs an http:// or https:// address, not {start.Url}");
         var reach = context.DemandEndpoint(MeepPermissions.NetworkListen, null, address.Host, address.Port);
         var endpoint = new IPEndPoint(Listens.Within(await Endpoints.ResolveAsync(address.Host, cancellationToken).ConfigureAwait(false), address.Host, reach), address.Port);
-        var certificate = address.Secure ? Certificates.Load(start.Certificate!, start.Key, context) : null;
+        var certificate = address.Secure ? await CertificatePool.Shared.RentAsync(start.Certificate!, start.Key, context, cancellationToken).ConfigureAwait(false) : null;
         var route = await HttpServer.AddAsync(endpoint, certificate, address.Path, http => AcceptAsync(http, context, cancellationToken), cancellationToken, clients: start.ClientCertificate)
             .ConfigureAwait(false);
         lock (_changing)
@@ -129,7 +129,7 @@ public sealed class HttpListen(HttpListenParameters parameters) : ASource, IChos
 
         // The new path is added outside the lock (P1): adding it waits for any other Listen starting a server, and
         // nothing else should wait on this one meanwhile. IReconfigurable is synchronous, so it still waits here.
-        var certificate = address.Secure ? Certificates.Load(next.Certificate!, next.Key) : null;
+        var certificate = address.Secure ? CertificatePool.Shared.Rent(next.Certificate!, next.Key) : null;
         var route = HttpServer.AddAsync(listening.Endpoint, certificate, address.Path, http => AcceptAsync(http, listening.Context, listening.Stopping), listening.Stopping, clients: next.ClientCertificate)
             .GetAwaiter().GetResult();
         HttpServer.Route replaced;

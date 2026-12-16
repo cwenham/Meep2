@@ -269,7 +269,7 @@ public class ServerTests
         var names = new SubjectAlternativeNameBuilder();
         names.AddIpAddress(IPAddress.Loopback);
         request.CertificateExtensions.Add(names.Build());
-        using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddHours(1));
+        using var certificate = request.SelfSignedWith(key, DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddHours(1));
         var certificatePath = files.Write("server.pem", certificate.ExportCertificatePem());
         var keyPath = files.Write("server.key", key.ExportPkcs8PrivateKeyPem());
 

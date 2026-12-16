@@ -408,12 +408,7 @@ public sealed class TestRun
         /// <summary>The numbers Sink has received, in order.</summary>
         public IReadOnlyList<int> Numbers => [.. Run.At("Sink").OfType<Number>().Select(n => n.Value)];
 
-        public async ValueTask DisposeAsync()
-        {
-            Pipeline.Pipeline.Stop();
-            await Wait.For(Running);
-            await Pipeline.Pipeline.DisposeAsync();
-        }
+        public ValueTask DisposeAsync() => Stopping.StopAsync(Pipeline.Pipeline, Running, Run.Unhandled);
     }
 
     /// <summary>A pipeline running in the background.</summary>
@@ -423,12 +418,7 @@ public sealed class TestRun
 
         public Pipeline Pipeline { get; } = pipeline;
 
-        public async ValueTask DisposeAsync()
-        {
-            Pipeline.Stop();
-            await Wait.For(running);
-            await Pipeline.DisposeAsync();
-        }
+        public ValueTask DisposeAsync() => Stopping.StopAsync(Pipeline, running, Run.Unhandled);
     }
 }
 

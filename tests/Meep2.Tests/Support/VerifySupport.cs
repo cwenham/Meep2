@@ -218,7 +218,10 @@ internal sealed class TestSecurityKey
         new SshSignature(Public, ns, "sha512", SignRaw(SshSignature.SignedData(ns, "sha512", message))).ToBinary();
 }
 
-/// <summary>A certificate authority for tests: a root, or an intermediate under one, issuing certificates and CRLs.</summary>
+/// <summary>
+/// A certificate authority for tests: a root, or an intermediate under one, issuing certificates and CRLs, signing with
+/// its key in memory (<see cref="SignedInMemory"/>).
+/// </summary>
 internal sealed class TestCa : IDisposable
 {
     private readonly ECDsa _key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -230,11 +233,11 @@ internal sealed class TestCa : IDisposable
         request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
         request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
         Certificate = parent is null
-            ? request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-60), DateTimeOffset.UtcNow.AddYears(1))
-            : request.Create(parent.Certificate, DateTimeOffset.UtcNow.AddDays(-30), DateTimeOffset.UtcNow.AddMonths(6), RandomNumberGenerator.GetBytes(8)).CopyWithPrivateKey(_key);
+            ? request.SelfSignedWith(_key, DateTimeOffset.UtcNow.AddDays(-60), DateTimeOffset.UtcNow.AddYears(1))
+            : request.IssuedBy(parent.Certificate, parent._key, DateTimeOffset.UtcNow.AddDays(-30), DateTimeOffset.UtcNow.AddMonths(6), RandomNumberGenerator.GetBytes(8));
     }
 
-    /// <summary>Its own certificate, with its private key.</summary>
+    /// <summary>Its own certificate, without its private key, which only signs here.</summary>
     public X509Certificate2 Certificate { get; }
 
     public static TestCa Root(string subject = "CN=Test Root") => new(subject, null);
@@ -251,7 +254,7 @@ internal sealed class TestCa : IDisposable
         foreach (var usage in usages ?? ["1.3.6.1.5.5.7.3.2"])
             oids.Add(new Oid(usage));
         request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(oids, false));
-        return request.Create(Certificate, notBefore ?? DateTimeOffset.UtcNow.AddDays(-1), notAfter ?? DateTimeOffset.UtcNow.AddDays(30), RandomNumberGenerator.GetBytes(8));
+        return request.IssuedBy(Certificate, _key, notBefore ?? DateTimeOffset.UtcNow.AddDays(-1), notAfter ?? DateTimeOffset.UtcNow.AddDays(30), RandomNumberGenerator.GetBytes(8));
     }
 
     /// <summary>A CRL revoking these certificates, due to be replaced at <paramref name="nextUpdate"/>, as DER.</summary>
@@ -260,7 +263,7 @@ internal sealed class TestCa : IDisposable
         var builder = new CertificateRevocationListBuilder();
         foreach (var certificate in revoked)
             builder.AddEntry(certificate);
-        return builder.Build(Certificate, 1, nextUpdate, HashAlgorithmName.SHA256, thisUpdate: nextUpdate.AddDays(-7));
+        return builder.BuildBy(Certificate, _key, nextUpdate, thisUpdate: nextUpdate.AddDays(-7));
     }
 
     public void Dispose()

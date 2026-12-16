@@ -196,24 +196,22 @@ internal static class MeepWire
 
 /// <summary>
 /// The certificate a meep:// Listen presents when it isn't given one: self-signed, made once for the process, since
-/// both daemons sign its hash and their credentials say who they are, not the certificate (Q451).
+/// both daemons sign its hash and their credentials say who they are, not the certificate (Q451). Every such Listen
+/// presents the one certificate, pinned in the pool for the life of the process (Q681).
 /// </summary>
 internal static class MeepCertificate
 {
-    private static readonly Lazy<byte[]> s_pkcs12 = new(Make);
+    /// <summary>Rents the process's certificate, for a server to present.</summary>
+    public static CertificateLease Rent() => CertificatePool.Shared.RentPinned("meep://", Make);
 
-    /// <summary>A copy of the process's certificate, for a server to take charge of.</summary>
-    public static X509Certificate2 Copy() => X509CertificateLoader.LoadPkcs12(s_pkcs12.Value, password: null);
-
-    private static byte[] Make()
+    private static X509Certificate2 Make()
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var request = new CertificateRequest($"CN=meep {Environment.MachineName}", key, HashAlgorithmName.SHA256);
         request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, critical: true));
         request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid("1.3.6.1.5.5.7.3.1")], critical: false));
         var now = DateTimeOffset.UtcNow;
-        using var certificate = request.CreateSelfSigned(now.AddDays(-1), now.AddYears(10));
-        return certificate.Export(X509ContentType.Pkcs12);
+        return CertificateFiles.ForTls(request.CreateSelfSigned(now.AddDays(-1), now.AddYears(10)));
     }
 }
 

@@ -1,5 +1,4 @@
 using System.Net;
-using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -19,13 +18,13 @@ internal sealed class HttpServer
     private static readonly byte[] s_stopping = Encoding.UTF8.GetBytes("This server is stopping.");
 
     private readonly IPEndPoint _endpoint;
-    private readonly X509Certificate2? _certificate;
+    private readonly CertificateLease? _certificate;
     private readonly ClientCertificates _clients;
     private readonly WebApplication _host;
     private volatile Route[] _routes = []; // longest path first, replaced whole
 
     // An empty host: Kestrel and nothing else, so no settings files, environment variables or logging of its own.
-    private HttpServer(IPEndPoint endpoint, X509Certificate2? certificate, ClientCertificates clients)
+    private HttpServer(IPEndPoint endpoint, CertificateLease? certificate, ClientCertificates clients)
     {
         _endpoint = endpoint;
         _certificate = certificate;
@@ -44,7 +43,7 @@ internal sealed class HttpServer
                 {
                     listen.UseHttps(new Microsoft.AspNetCore.Server.Kestrel.Https.HttpsConnectionAdapterOptions
                     {
-                        ServerCertificate = certificate,
+                        ServerCertificate = certificate.Certificate,
                         // A client's certificate is asked for, and taken whatever it is: Verify.Certificate decides what
                         // it's worth, against the trust store, and says why when it isn't.
                         ClientCertificateMode = clients switch
@@ -65,17 +64,26 @@ internal sealed class HttpServer
 
     /// <summary>
     /// Starts taking requests to a path, on the server for the endpoint, which starts if it isn't running. Takes
-    /// charge of the certificate. A path can have one Listen for WebSockets and one for other requests (Q149). Every
+    /// charge of the certificate's lease, giving it back when the server stops, or at once if the server was running
+    /// already (Q681). A path can have one Listen for WebSockets and one for other requests (Q149). Every
     /// Listen on a server must agree whether it asks clients for certificates.
     /// </summary>
-    public static async Task<Route> AddAsync(IPEndPoint endpoint, X509Certificate2? certificate, string path, Func<HttpContext, Task> handler, CancellationToken cancellationToken, bool webSocket = false, ClientCertificates clients = ClientCertificates.None)
+    public static async Task<Route> AddAsync(IPEndPoint endpoint, CertificateLease? certificate, string path, Func<HttpContext, Task> handler, CancellationToken cancellationToken, bool webSocket = false, ClientCertificates clients = ClientCertificates.None)
     {
-        await s_changing.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await s_changing.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            certificate?.Dispose();
+            throw;
+        }
         try
         {
             if (s_servers.TryGetValue(endpoint, out var server))
             {
-                var same = server._certificate?.Thumbprint == certificate?.Thumbprint;
+                var same = server._certificate?.Certificate.Thumbprint == certificate?.Certificate.Thumbprint;
                 certificate?.Dispose();
                 if (!same)
                 {
@@ -93,7 +101,15 @@ internal sealed class HttpServer
             }
 
             // A new server knows its first path before it starts, so nothing that arrives at once finds nothing there.
-            server = new HttpServer(endpoint, certificate, clients);
+            try
+            {
+                server = new HttpServer(endpoint, certificate, clients);
+            }
+            catch
+            {
+                certificate?.Dispose();
+                throw;
+            }
             var route = new Route(server, path, handler, webSocket);
             server._routes = [route];
             try

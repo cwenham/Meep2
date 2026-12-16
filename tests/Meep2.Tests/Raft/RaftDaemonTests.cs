@@ -278,8 +278,7 @@ public sealed class RaftDaemonTests
             for (var i = 0; i < count; i++)
             {
                 var port = TestServer.FreePort();
-                using var certificate = trio._pki.IssueWithKey("CN=localhost", i + 1, server: true);
-                var pem = WritePem(certificate, Path.Combine(trio._files.Path, $"server{i}.pem"));
+                var pem = trio._pki.IssueToFile(Path.Combine(trio._files.Path, $"server{i}.pem"), "CN=localhost", i + 1, server: true);
                 trio.Ports.Add(port);
                 trio.Labs.Add(DaemonLab.Create(options => options with { Remote = new RemoteAccess($"https://127.0.0.1:{port}", pem), RaftJoin = refuse != i }));
             }
@@ -322,12 +321,5 @@ public sealed class RaftDaemonTests
         var code = await Meep2.Cli.MeepCommand.RunAsync(args, output, error, lab.Options.Plugins, CancellationToken.None);
         if (code != 0)
             throw new InvalidOperationException($"meep {string.Join(" ", args)} failed ({code}): {error}{output}");
-    }
-
-    private static string WritePem(X509Certificate2 certificate, string file)
-    {
-        using var key = certificate.GetECDsaPrivateKey()!;
-        File.WriteAllText(file, certificate.ExportCertificatePem() + "\n" + key.ExportPkcs8PrivateKeyPem());
-        return file;
     }
 }

@@ -412,9 +412,9 @@ public sealed class MeepTransportTests
         Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
         var port = TestServer.FreePort();
         using var pki = new TestPki("CN=Daemons");
-        using var certificate = pki.IssueWithKey("CN=localhost", 1, server: true);
         using var files = new TemporaryFolder();
-        await using var receiving = DaemonLab.Create(options => options with { Remote = new Meep2.Daemon.RemoteAccess($"https://127.0.0.1:{port}", WritePem(certificate, Path.Combine(files.Path, "server.pem"))) });
+        var serverFile = pki.IssueToFile(Path.Combine(files.Path, "server.pem"), "CN=localhost", 1, server: true);
+        await using var receiving = DaemonLab.Create(options => options with { Remote = new Meep2.Daemon.RemoteAccess($"https://127.0.0.1:{port}", serverFile) });
         await using var sending = DaemonLab.Create();
         foreach (var lab in new[] { receiving, sending })
         {
@@ -542,13 +542,6 @@ public sealed class MeepTransportTests
         var code = await Meep2.Cli.MeepCommand.RunAsync(args, output, error, lab.Options.Plugins, CancellationToken.None);
         if (code != 0)
             throw new InvalidOperationException($"meep {string.Join(" ", args)} failed ({code}): {error}{output}");
-    }
-
-    private static string WritePem(X509Certificate2 certificate, string file)
-    {
-        using var key = certificate.GetECDsaPrivateKey()!;
-        File.WriteAllText(file, certificate.ExportCertificatePem() + "\n" + key.ExportPkcs8PrivateKeyPem());
-        return file;
     }
 
     [Test]

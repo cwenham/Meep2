@@ -59,15 +59,6 @@ internal sealed class ClientCredentials : IDisposable
         ClientCertificate = clientCertificate,
     };
 
-    /// <summary>Writes a certificate with its key to a PEM file, for a client or server to load.</summary>
-    public string Write(X509Certificate2 certificate, string name)
-    {
-        var file = Path.Combine(Lab.Folder, name + ".pem");
-        using var key = certificate.GetECDsaPrivateKey()!;
-        File.WriteAllText(file, certificate.ExportCertificatePem() + "\n" + key.ExportPkcs8PrivateKeyPem());
-        return file;
-    }
-
     public void Dispose()
     {
         Pki.Dispose();

@@ -75,7 +75,7 @@ Every public class with `[Verb]` in `src/Meep2.Modules` is registered automatica
 | Interval | — | `src/Meep2.Modules/Interval.cs` |
 | Read | — | `src/Meep2.Modules/Read.cs` |
 | Watch | — | `src/Meep2.Modules/Watch.cs` (+ `WatchPattern.cs`) |
-| Listen | HTTP, TCP, WebSocket, Meep | `src/Meep2.Modules/HttpListen.cs`, `TcpListen.cs`, `WebSocketListen.cs`, `MeepListen.cs` (+ `Listens.cs`, `HttpServer.cs`) |
+| Listen | HTTP, TCP, WebSocket, Meep | `src/Meep2.Modules/HttpListen.cs`, `TcpListen.cs`, `WebSocketListen.cs`, `MeepListen.cs` (+ `Listens.cs`, `HttpServer.cs`, `CertificatePool.cs`, `CertificateFiles.cs`, `Certificates.cs`) |
 | Replay | — | `src/Meep2.Modules/Replay.cs` (+ `ReplaySession.cs`, `ReplayClock.cs`) |
 | Fetch | HTTP, File | `src/Meep2.Modules/Fetch.cs` |
 | Extract | JSON, Split, Regex, CSV, XPath | `src/Meep2.Modules/Extract/` (`ExtractJson.cs` + `JsonPath.cs`, `ExtractSplit.cs`, `ExtractRegex.cs`, `ExtractCsv.cs`, `ExtractXml.cs`; shared `ExtractText.cs`; messages in `Messages/Extracted.cs`) |
@@ -146,7 +146,8 @@ Clients reach it through `src/Meep2.Client` (`DaemonClient.cs`; request and repl
 Run with `dotnet test` from the root (the SDK is in `~/.dotnet`; see [global.json](../global.json) for the version). Unset `MEEP_DAEMON`, `MEEP_CREDENTIAL` and `MEEP_IDENTITY` first, or tests that start their own daemon talk to yours.
 
 - `tests/Meep2.Tests/Support/MeeplangSupport.cs`: `TestRun.Start` (run Meeplang to completion and look at what reached each `Sink`), `TestRun.Begin` (one that keeps running), `TestRun.BeginLive` (live edits). Most verb tests use these.
-- Other helpers in `Support/`: `TemporaryFolder`, `FakeTime`, `Wait`, `GitRepo`, `GateLab` (permissions), `ClientSupport` (a daemon and a client), `PluginSupport`, `FakeMcpServer`.
+- Other helpers in `Support/`: `TemporaryFolder`, `FakeTime`, `Wait`, `GitRepo`, `GateLab` (permissions), `ClientSupport` (a daemon and a client), `PluginSupport`, `FakeMcpServer`, `Stopping` (stops a test's pipeline, and fails the test afterwards if it didn't stop, so a test's own error isn't hidden).
+- Test certificates: `TestPki` (in `TrustStoreTests.cs`) and `TestCa` (in `Support/VerifySupport.cs`) sign with keys kept in memory (`Support/SignedInMemory.cs`), and `TestPki.IssueToFile` writes a server's certificate and key straight to PEM. On macOS, a key joined to a certificate goes through a temporary keychain, one at a time for the whole machine, which timed tests out in full runs; see [tls-certificates.md](Design/Chat/tls-certificates.md).
 - Where a test for a given area lives: language in `Meeplang/`, scripts in `Scripting/`, machines in `Machines/`, Raft, standby and merging in `Raft/` (with a simulator in `RaftSimulation.cs`); everything else is a file named for the area at the top (`VerbTests.cs`, `VerifyTests.cs`, `SubscriptionTests.cs`, `StateStoreTests.cs`, …).
 
 ## Where to look when…
