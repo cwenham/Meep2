@@ -70,6 +70,22 @@ public class SystemServiceTests
     }
 
     [Test]
+    public async Task A_service_loads_the_vault_passphrase_as_an_encrypted_credential()
+    {
+        // Q677: a system service's is sealed with systemd-creds, not in the unit's environment, where systemctl show and
+        // /proc can see it. (A user service names its sealed file instead, as its manager can't load one.)
+        var plan = DaemonService.Systemd(
+            ["/usr/local/bin/meep", "daemon"],
+            new Dictionary<string, string>(),
+            "/etc/systemd/system/meep.service",
+            runAs: "meep",
+            credentials: new Dictionary<string, string> { ["meep-vault-passphrase"] = "/home/meep/.meep/daemon/vault-passphrase.cred" });
+
+        await Assert.That(plan.Content).Contains("LoadCredentialEncrypted=meep-vault-passphrase:/home/meep/.meep/daemon/vault-passphrase.cred\n");
+        await Assert.That(plan.Content).DoesNotContain("MEEP_VAULT_PASSPHRASE");
+    }
+
+    [Test]
     public async Task A_service_on_a_small_machine_starts_with_settings_that_save_memory()
     {
         static string? none(string name) => null;

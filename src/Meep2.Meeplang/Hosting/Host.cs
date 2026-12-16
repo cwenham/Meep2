@@ -13,7 +13,12 @@ namespace Meep2.Meeplang.Hosting;
 /// <param name="diagnostics">Where warnings and restarts are written, such as standard error, if anywhere.</param>
 /// <param name="running">Told about each pipeline once it's running, as the daemon is, so it can watch and stop it. A restarted pipeline is a new one.</param>
 /// <param name="restarting">Told when a pipeline is about to be restarted.</param>
-public sealed class Host(TextWriter? diagnostics = null, Action<BuiltPipeline>? running = null, Action<PipelineRestarting>? restarting = null)
+/// <param name="starting">
+/// Awaited before each pipeline starts, a restarted one included: as <c>meep run</c> and the daemon open the vault, so a
+/// passphrase is asked for before the pipeline's output begins (Q676). If it throws, the pipeline isn't started, and
+/// isn't restarted either: what it lacked won't come of waiting.
+/// </param>
+public sealed class Host(TextWriter? diagnostics = null, Action<BuiltPipeline>? running = null, Action<PipelineRestarting>? restarting = null, Func<BuiltPipeline, CancellationToken, ValueTask>? starting = null)
     : AInflection<BuiltPipeline>
 {
     /// <inheritdoc/>
@@ -30,7 +35,7 @@ public sealed class Host(TextWriter? diagnostics = null, Action<BuiltPipeline>? 
             var restarts = new List<DateTimeOffset>();
             while (true)
             {
-                var (reason, failure) = await RunOnceAsync(current, context).ConfigureAwait(false);
+                var (reason, failure, unstarted) = await RunOnceAsync(current, context).ConfigureAwait(false);
                 var pipeline = current.Pipeline;
 
                 // A standby pipeline this daemon no longer runs is built again, to stand by (standby.md). It isn't a
@@ -46,7 +51,7 @@ public sealed class Host(TextWriter? diagnostics = null, Action<BuiltPipeline>? 
                     return; // it finished, or was asked to stop
 
                 var policy = pipeline.Options.ErrorPolicy.RestartPipeline;
-                if (context.Stopping.IsCancellationRequested || policy is null || current.Rebuild is null || !policy.Allows(restarts, DateTimeOffset.UtcNow))
+                if (context.Stopping.IsCancellationRequested || unstarted || policy is null || current.Rebuild is null || !policy.Allows(restarts, DateTimeOffset.UtcNow))
                 {
                     failure?.Throw();
                     var tried = restarts.Count == 0 ? "" : restarts.Count == 1 ? " It had been restarted once." : $" It had been restarted {restarts.Count} times.";
@@ -77,10 +82,23 @@ public sealed class Host(TextWriter? diagnostics = null, Action<BuiltPipeline>? 
         }
     }
 
-    // Runs a pipeline until it halts. Returns why it stopped, if its error policy stopped it or it failed.
-    private async Task<(string? Reason, ExceptionDispatchInfo? Failure)> RunOnceAsync(BuiltPipeline built, ModuleContext context)
+    // Runs a pipeline until it halts. Returns why it stopped, if its error policy stopped it or it failed, and whether
+    // it failed before it started.
+    private async Task<(string? Reason, ExceptionDispatchInfo? Failure, bool Unstarted)> RunOnceAsync(BuiltPipeline built, ModuleContext context)
     {
         await using var pipeline = built.Pipeline;
+        if (starting is not null)
+        {
+            try
+            {
+                await starting(built, context.Stopping).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (!context.Stopping.IsCancellationRequested)
+            {
+                var unstarted = new PipelineNotStartedException($"{pipeline.Name} wasn't started: {exception.Message}", exception);
+                return ($"it wasn't started: {exception.Message}", ExceptionDispatchInfo.Capture(unstarted), true);
+            }
+        }
         try
         {
             var run = pipeline.RunAsync(context.Stopping);
@@ -89,8 +107,11 @@ public sealed class Host(TextWriter? diagnostics = null, Action<BuiltPipeline>? 
         }
         catch (Exception exception) when (!context.Stopping.IsCancellationRequested)
         {
-            return ($"it failed: {exception.Message}", ExceptionDispatchInfo.Capture(exception));
+            return ($"it failed: {exception.Message}", ExceptionDispatchInfo.Capture(exception), false);
         }
-        return (pipeline.StoppedBecause, null);
+        return (pipeline.StoppedBecause, null, false);
     }
 }
+
+/// <summary>A pipeline <see cref="Host"/> didn't start, because the step before it started failed.</summary>
+public sealed class PipelineNotStartedException(string message, Exception innerException) : Exception(message, innerException);

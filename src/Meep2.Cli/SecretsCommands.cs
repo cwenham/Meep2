@@ -16,12 +16,16 @@ internal static class SecretsCommands
           meep secrets set <name> [--provider <p>] [--allow <a,b>] [--stdin]
                                                 Store or replace a secret; the value is asked for, hidden
           meep secrets list                     Show the secrets' names, providers and allow-lists
-          meep secrets allow <name> --pipeline <a,b> | --plugin <a,b> | --all
-                                                Let pipelines or plugins use a secret
+          meep secrets allow <name> --pipeline <a,b> [--by <key>] | --plugin <a,b> [--by <key>] | --signer <key> | --all
+                                                Let pipelines or plugins use a secret. A pipeline is your own
+                                                unless --by names the key that signed or started it; --signer
+                                                allows every pipeline that key vouches for
           meep secrets remove <name>            Delete a secret
           meep secrets rotate                   Make a new master key and re-encrypt every secret
           meep secrets doctor                   Check the vault's permissions and wrappers
-        In a script, set MEEP_VAULT_PASSPHRASE instead of being asked for it.
+        A key is its name in allowed_signers or its fingerprint, SHA256:….
+        In a script, give the passphrase in a file named by MEEP_VAULT_PASSPHRASE_FILE, or in MEEP_VAULT_PASSPHRASE,
+        instead of being asked for it.
         """;
 
     public static Task<int> RunAsync(string[] args, string home, TextWriter output, TextWriter error, CancellationToken cancellationToken) =>
@@ -60,7 +64,8 @@ internal static class SecretsCommands
         CheckFlags(rest, "--provider", "--allow", "--stdin");
         var name = new SecretName(nameText);
         var provider = Flag(rest, "--provider");
-        var allow = Values(rest, "--allow");
+        var names = SignerNames.In(home);
+        var allow = Values(rest, "--allow").Select(names.Entry).ToList();
         var hasAllow = rest.Contains("--allow");
         if (hasAllow && allow.Count == 0)
             throw new FormatException("meep secrets set --allow needs at least one entry, such as --allow pipeline:newsletter.");
@@ -107,6 +112,9 @@ internal static class SecretsCommands
             return 0;
         }
 
+        var names = SignerNames.In(home);
+        string AllowedText(SecretInfo info) =>
+            info.Allowed.Count == 0 ? "(nobody)" : string.Join(", ", info.Allowed.Select(names.Show));
         var nameWidth = Math.Max(4, secrets.Max(info => info.Name.Length));
         var providerWidth = Math.Max(8, secrets.Max(info => info.Provider?.Length ?? 0));
         var allowedWidth = Math.Max(7, secrets.Max(info => AllowedText(info).Length));
@@ -119,31 +127,44 @@ internal static class SecretsCommands
         return 0;
     }
 
-    private static string AllowedText(SecretInfo info) =>
-        info.Allowed.Count == 0 ? "(nobody)" : string.Join(", ", info.Allowed);
-
     private static async Task<int> AllowAsync(string nameText, string[] rest, string home, TextWriter output, CancellationToken cancellationToken)
     {
-        CheckFlags(rest, "--pipeline", "--plugin", "--all");
+        CheckFlags(rest, "--pipeline", "--plugin", "--by", "--signer", "--all");
         var name = new SecretName(nameText);
         var pipelines = Values(rest, "--pipeline");
         var plugins = Values(rest, "--plugin");
+        var signers = Values(rest, "--signer");
+        var by = Flag(rest, "--by");
         var all = rest.Contains("--all");
-        if (all && (pipelines.Count > 0 || plugins.Count > 0))
-            throw new FormatException("meep secrets allow takes --pipeline, --plugin or --all, not several.");
-        if (!all && pipelines.Count == 0 && plugins.Count == 0)
+        var kinds = (pipelines.Count > 0 ? 1 : 0) + (plugins.Count > 0 ? 1 : 0) + (signers.Count > 0 ? 1 : 0) + (all ? 1 : 0);
+        if (kinds > 1)
+            throw new FormatException("meep secrets allow takes --pipeline, --plugin, --signer or --all, not several.");
+        if (kinds == 0)
             throw new FormatException(Usage);
+        if (by is not null && pipelines.Count == 0 && plugins.Count == 0)
+            throw new FormatException("--by names who vouches for a --pipeline or --plugin.");
+
+        // Who vouches, as a fingerprint: the vault never holds a key's name, which allowed_signers can change.
+        var names = SignerNames.In(home);
+        var key = by is null ? null : "@" + names.Fingerprint(by);
+        List<string> entries =
+        [
+            .. pipelines.Select(pipeline => $"pipeline:{pipeline}{key}"),
+            .. plugins.Select(plugin => $"plugin:{plugin}{key}"),
+            .. signers.Select(signer => $"signer:{names.Fingerprint(signer)}"),
+        ];
+        entries = [.. entries.Select(entry => AllowEntry.Parse(entry).ToString())];
 
         var (options, _) = OpenOptions(home);
         await using var store = await SecretStore.OpenAsync(options, cancellationToken).ConfigureAwait(false);
         var info = (await store.ListAsync(cancellationToken).ConfigureAwait(false)).FirstOrDefault(one => one.Name == name.Value)
             ?? throw new SecretNotFoundException($"There's no secret called \"{name.Value}\".");
-        List<string> allow = all
-            ? ["*"]
-            : [.. info.Allowed, .. pipelines.Select(pipeline => $"pipeline:{pipeline}"), .. plugins.Select(plugin => $"plugin:{plugin}")];
-        allow = [.. allow.Distinct(StringComparer.OrdinalIgnoreCase)];
-        await store.UpdateMetadataAsync(name, new SecretMetadata { Provider = info.Provider, Allow = allow }, cancellationToken).ConfigureAwait(false);
-        await output.WriteLineAsync($"{name.Value} may be used by {string.Join(", ", allow)}.").ConfigureAwait(false);
+        if (all)
+            await store.UpdateMetadataAsync(name, new SecretMetadata { Provider = info.Provider, Allow = ["*"] }, cancellationToken).ConfigureAwait(false);
+        foreach (var entry in entries)
+            await store.AllowAsync(name, entry, cancellationToken).ConfigureAwait(false);
+        var now = (await store.ListAsync(cancellationToken).ConfigureAwait(false)).First(one => one.Name == name.Value);
+        await output.WriteLineAsync($"{name.Value} may be used by {string.Join(", ", now.Allowed.Select(names.Show))}.").ConfigureAwait(false);
         return 0;
     }
 
@@ -196,13 +217,13 @@ internal static class SecretsCommands
 
     private static SecretStoreOptions NewVaultOptions(string home, SecretWrapper wrapper)
     {
-        var held = Environment.GetEnvironmentVariable("MEEP_VAULT_PASSPHRASE");
+        var held = VaultPassphrase.FromEnvironment();
         string Get()
         {
             if (!string.IsNullOrEmpty(held))
                 return held;
-            var first = AskHidden("New vault passphrase: ");
-            var again = AskHidden("Again: ");
+            var first = AskHidden("New vault passphrase: ", PassphraseInstead);
+            var again = AskHidden("Again: ", PassphraseInstead);
             if (first != again)
                 throw new SecretStoreException("The passphrases don't match.");
             if (first.Length == 0)
@@ -215,12 +236,12 @@ internal static class SecretsCommands
 
     private static (SecretStoreOptions Options, Func<string> Passphrase) OpenOptions(string home)
     {
-        var held = Environment.GetEnvironmentVariable("MEEP_VAULT_PASSPHRASE");
+        var held = VaultPassphrase.FromEnvironment();
         string Get()
         {
             if (!string.IsNullOrEmpty(held))
                 return held;
-            held = AskHidden("Vault passphrase: ");
+            held = AskHidden("Vault passphrase: ", PassphraseInstead);
             return held;
         }
         var options = new SecretStoreOptions { Home = home, Passphrase = _ => ValueTask.FromResult(Get()) };
@@ -229,17 +250,21 @@ internal static class SecretsCommands
 
     private static string AskValue(string name)
     {
-        var first = AskHidden($"Value for {name} (hidden): ");
-        var again = AskHidden("Again: ");
+        var first = AskHidden($"Value for {name} (hidden): ", "Give the value on standard input with --stdin.");
+        var again = AskHidden("Again: ", "Give the value on standard input with --stdin.");
         if (first != again)
             throw new SecretStoreException("The values don't match.");
         return first;
     }
 
-    internal static string AskHidden(string prompt)
+    /// <summary>What to do instead of typing the vault's passphrase, where there's no terminal to type it on.</summary>
+    internal const string PassphraseInstead = $"Give the vault's passphrase as {VaultPassphrase.Places}.";
+
+    // Asks on the terminal without echoing, or says what to do instead where there's no terminal.
+    internal static string AskHidden(string prompt, string instead)
     {
         if (Console.IsInputRedirected)
-            throw new SecretStoreException("There's no terminal to ask for the passphrase or value. Set MEEP_VAULT_PASSPHRASE and use --stdin, or run meep secrets from a terminal.");
+            throw new SecretStoreException($"There's no terminal to ask on. {instead}");
         Console.Error.Write(prompt);
         var chars = new List<char>();
         while (true)

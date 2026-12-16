@@ -45,3 +45,13 @@ public sealed class SecretLockedException : SecretStoreException
     {
     }
 }
+
+/// <summary>The passphrase given doesn't open the vault, so asking again may help.</summary>
+public sealed class SecretWrongPassphraseException : SecretStoreException
+{
+    /// <summary>Creates the exception.</summary>
+    public SecretWrongPassphraseException(string message, Exception? innerException = null)
+        : base(message, innerException!)
+    {
+    }
+}

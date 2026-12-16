@@ -30,7 +30,23 @@ internal abstract class NodeContext<TNode>(TNode node) : ModuleContext, IPipelin
 
     private ISecretStore? _secrets;
 
-    internal override ISecretStore? SecretStore => _secrets ??= Options.SecretStore?.Invoke(PipelineName, PluginName);
+    // The secrets this module has read, by name: a token it announces must be one of them (Q679).
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _secretsRead = new(StringComparer.Ordinal);
+
+    internal override ISecretStore? SecretStore =>
+        _secrets ??= Options.SecretStore?.Invoke(Asker()) is { } store ? new RecordingSecretStore(store, _secretsRead) : null;
+
+    // Who the vault is told is asking: the pipeline and who vouches for it, as its verification has it (with the client
+    // that started it), and the plugin and the key that signed it, from its load context (Q674).
+    private SecretAsker Asker()
+    {
+        var type = node.Instances.FirstOrDefault()?.GetType();
+        return new SecretAsker(PipelineName, node.Pipeline.Credential.Subject as PipelineCredential ?? Options.Credential, Module)
+        {
+            Plugin = type?.Assembly.GetName().Name,
+            PluginKey = type is null ? null : (System.Runtime.Loader.AssemblyLoadContext.GetLoadContext(type.Assembly) as IPluginOrigin)?.SignerKey,
+        };
+    }
 
     public override string MeepFolder => Options.MeepFolder
         ?? throw new NotSupportedException("This pipeline has no Meep folder, so a plugin can't read its settings.");
@@ -96,8 +112,31 @@ internal abstract class NodeContext<TNode>(TNode node) : ModuleContext, IPipelin
 
     public override void Listening(string? address) => node.PeerCounts.ListeningAt = address is null ? null : new PeerCounts.ListeningPlace(address, null);
 
-    public override void Listening(string? address, ListeningService? service) =>
+    public override void Listening(string? address, ListeningService? service)
+    {
+        // A token the module hasn't read isn't announced: otherwise a module could have the gateway send it another
+        // pipeline's token, which it couldn't read itself (Q679).
+        if (address is not null && service?.Token is { } token
+            && !(SecretName.TryParse(token, out var name) && _secretsRead.ContainsKey(name.Value)))
+        {
+            node.Pipeline.Notify($"{Module} in {PipelineName} said {address} takes the secret \"{token}\" as its token, but hasn't read that secret, so it isn't listed for discovery.");
+            service = null;
+        }
         node.PeerCounts.ListeningAt = address is null ? null : new PeerCounts.ListeningPlace(address, service);
+    }
+
+    // A module's store, noting each secret it reads.
+    private sealed class RecordingSecretStore(ISecretStore inner, System.Collections.Concurrent.ConcurrentDictionary<string, bool> read) : ISecretStore
+    {
+        public async ValueTask<SecretLease> GetAsync(SecretName name, CancellationToken cancellationToken)
+        {
+            var lease = await inner.GetAsync(name, cancellationToken).ConfigureAwait(false);
+            read[name.Value] = true;
+            return lease;
+        }
+
+        public ValueTask<IReadOnlyList<SecretInfo>> ListAsync(CancellationToken cancellationToken) => inner.ListAsync(cancellationToken);
+    }
 
     public override string? HostId => node.Pipeline.Options.HostId;
 

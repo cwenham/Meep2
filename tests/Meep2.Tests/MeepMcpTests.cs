@@ -41,12 +41,26 @@ public class MeepMcpTests
         var all = Names(new MeepMcpOptions
         {
             Allow = MeepMcpAllow.Observe | MeepMcpAllow.Content | MeepMcpAllow.Inject | MeepMcpAllow.Control | MeepMcpAllow.State,
+            Root = "/tmp",
         });
         await Assert.That(all).IsEquivalentTo(
         [
             "meep_status", "meep_pipelines", "meep_pipeline", "meep_graph", "meep_stats", "meep_source",
             "meep_tap", "meep_inject", "meep_start", "meep_stop", "meep_reload", "meep_state",
         ]);
+    }
+
+    [Test]
+    public async Task Control_without_a_root_offers_no_start_and_says_why()
+    {
+        var options = new MeepMcpOptions { Allow = MeepMcpAllow.Observe | MeepMcpAllow.Control };
+
+        // Q649, Q680: meep_start starts only files under a root, so without one it isn't offered at all.
+        await Assert.That(Names(options)).DoesNotContain("meep_start");
+        await Assert.That(Names(options)).Contains("meep_stop");
+        await Assert.That(options.WhyNoStart).Contains("--root=FOLDER");
+        await Assert.That((options with { Root = "/tmp" }).WhyNoStart).IsNull();
+        await Assert.That(new MeepMcpOptions().WhyNoStart).IsNull();
     }
 
     [Test]

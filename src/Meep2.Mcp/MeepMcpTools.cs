@@ -70,11 +70,15 @@ public static class MeepMcpTools
 
         if (options.Allows(MeepMcpAllow.Control))
         {
-            tools.Add(Tool(
-                (Func<string, bool, bool, CancellationToken, Task<string>>)control.StartAsync,
-                "meep_start",
-                "Starts a pipeline from a .meep file under the allowed root. Starting changes what the daemon runs.",
-                destructive: false));
+            // Only under a root (Q649, Q680): without one, a client could start any file this user can read.
+            if (options.Root is not null)
+            {
+                tools.Add(Tool(
+                    (Func<string, bool, bool, CancellationToken, Task<string>>)control.StartAsync,
+                    "meep_start",
+                    "Starts a pipeline from a .meep file under the allowed root. Starting changes what the daemon runs.",
+                    destructive: false));
+            }
 
             tools.Add(Tool(
                 (Func<string, CancellationToken, Task<string>>)control.StopAsync,

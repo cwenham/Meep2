@@ -46,6 +46,9 @@ catch (ArgumentException exception)
     return 2;
 }
 
+if (options.WhyNoStart is { } noStart)
+    Console.Error.WriteLine(noStart);
+
 using var client = new DaemonClient(DaemonConnection.FromEnvironment(home));
 try
 {
@@ -81,7 +84,7 @@ async Task<int> RunGatewayAsync(string[] gatewayArgs, string meepHome)
         else
         {
             using var discovery = new DaemonClient(DaemonConnection.FromEnvironment(meepHome));
-            gatewayOptions = await MeepMcpGatewayDiscovery.DiscoverAsync(discovery);
+            gatewayOptions = await MeepMcpGatewayDiscovery.DiscoverAsync(discovery, Console.Error.WriteLine);
         }
     }
     catch (MeepMcpConfigException exception)

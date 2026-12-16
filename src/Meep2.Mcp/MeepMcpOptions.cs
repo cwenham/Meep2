@@ -34,6 +34,14 @@ public sealed record MeepMcpOptions
     /// <summary>Whether every permission in <paramref name="permission"/> is allowed.</summary>
     public bool Allows(MeepMcpAllow permission) => (Allow & permission) == permission;
 
+    /// <summary>
+    /// Why <c>meep_start</c> isn't offered though control is allowed, as a sentence for standard error, or null if it
+    /// is offered or control isn't allowed: it starts only files under <see cref="Root"/> (Q649, Q680).
+    /// </summary>
+    public string? WhyNoStart => Allows(MeepMcpAllow.Control) && Root is null
+        ? "meep_start is left out, since --allow=control was given without --root=FOLDER, the folder it may start pipeline files from. meep_stop and meep_reload are offered."
+        : null;
+
     /// <summary>Reads <c>--allow</c>, <c>--pipeline</c> and <c>--root</c>.</summary>
     /// <exception cref="ArgumentException">An option is missing its value, or a name isn't known.</exception>
     public static MeepMcpOptions Parse(IReadOnlyList<string> args)
@@ -85,11 +93,12 @@ public sealed record MeepMcpOptions
           --allow=LIST       What it may do, comma or space separated. Default: observe.
                              observe  status, lists, graphs, counts and source
                              inject   put a message into a running module
-                             control  start, stop and reload pipelines
+                             control  start (with --root), stop and reload pipelines
                              state    read a pipeline's saved state
                              content  read messages through a tap; needs observe too
           --pipeline=NAME    Restrict every tool to one pipeline.
-          --root=FOLDER      Restrict meep_start to pipeline files under this folder.
+          --root=FOLDER      The folder meep_start may start pipeline files from. Without it,
+                             --allow=control offers stop and reload but not start.
           --help, -h         Show this help.
           --version          Show the version.
 

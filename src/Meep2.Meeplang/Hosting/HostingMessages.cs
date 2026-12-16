@@ -3,6 +3,7 @@ using Meep2.Meeplang.Parsing;
 using Meep2.Meeplang.Syntax;
 using Meep2.Runtime;
 using Meep2.SDK.Messages;
+using Meep2.SDK.Modules;
 using Meep2.SDK.Security;
 
 namespace Meep2.Meeplang.Hosting;
@@ -46,6 +47,40 @@ public sealed record BuiltPipeline(Pipeline Pipeline, IReadOnlyList<Diagnostic> 
     /// pipeline built some other way.
     /// </summary>
     public Editing.LivePipeline? Live { get; init; }
+
+    /// <summary>
+    /// The pipeline's modules whose verbs say they need <paramref name="permission"/>, with <c>[RequiresPermission]</c>
+    /// or <c>[ChecksPermission]</c>: as a host asks of <c>meep.secrets.read</c>, to open the vault before the pipeline
+    /// starts (Q676). A verb the registry can't find counts as saying nothing.
+    /// </summary>
+    public IReadOnlyList<ModuleInfo> ModulesDeclaring(string permission)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(permission);
+        if (Registry is not { } registry)
+            return [];
+        var declaring = new List<ModuleInfo>();
+        foreach (var module in Pipeline.Modules)
+        {
+            var found = registry.TryGetVerb(module.Verb, out var inflections)
+                || (module.Verb.LastIndexOf('.') is var dot and > 0 && registry.TryGetPluginVerb(module.Verb[..dot], module.Verb[(dot + 1)..], out inflections));
+            if (!found || inflections is null)
+                continue;
+            foreach (var registration in inflections)
+            {
+                if (module.Inflection is { } inflection && registration.Inflection != inflection)
+                    continue;
+                if (registration.RequiredPermissions.Any(required => required.Name == permission)
+                    || registration.ModuleType.GetCustomAttributes(typeof(ChecksPermissionAttribute), inherit: false)
+                        .Cast<ChecksPermissionAttribute>()
+                        .Any(checks => PermissionName.TryParse(checks.Permission, out var name) && name.Name == permission))
+                {
+                    declaring.Add(module);
+                    break;
+                }
+            }
+        }
+        return declaring;
+    }
 
     /// <summary>This, with a newly built pipeline in place of the one that ran.</summary>
     internal BuiltPipeline Rebuilt() => new(Rebuild!(), Warnings) { Holds = Holds, Registry = Registry, Rebuild = Rebuild, Live = Live };

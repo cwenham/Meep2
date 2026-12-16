@@ -2,6 +2,7 @@ using Meep2.SDK.Modules;
 using System.Globalization;
 using System.Text.Json;
 using Meep2.Daemon;
+using Meep2.Secrets;
 using Meep2.Plugins;
 using Meep2.Runtime;
 
@@ -58,6 +59,39 @@ internal static class DaemonCommands
         }
     }
 
+    // The daemon's vault passphrase, sealed with systemd-creds into its Meep folder for the service to load, if its vault
+    // needs one (Q677): from where VaultPassphrase looks, or asked for, and checked against the vault first so a typo
+    // isn't sealed away. Null if the vault needs none, or it couldn't be done, which is said with the manual way.
+    private static async Task<string?> VaultCredentialAsync(string home, bool user, TextWriter output, TextWriter error, CancellationToken cancellationToken)
+    {
+        var options = new SecretStoreOptions { Home = home };
+        var manual = $"The daemon can still open it if you give the passphrase as {VaultPassphrase.Places}.";
+        try
+        {
+            if (!await SecretStore.NeedsPassphraseAsync(options, cancellationToken).ConfigureAwait(false))
+                return null;
+            var passphrase = VaultPassphrase.FromEnvironment()
+                ?? (Console.IsInputRedirected ? null : SecretsCommands.AskHidden("The daemon's vault needs its passphrase when it starts. Vault passphrase: ", SecretsCommands.PassphraseInstead));
+            if (passphrase is null)
+            {
+                await error.WriteLineAsync($"The daemon's vault, {options.File}, needs a passphrase, and there's no terminal to ask for it on. {manual}").ConfigureAwait(false);
+                return null;
+            }
+            await using (await SecretStore.OpenAsync(options with { Passphrase = _ => ValueTask.FromResult(passphrase) }, cancellationToken).ConfigureAwait(false))
+            {
+            }
+            var file = Path.Combine(Meep2.Shared.PrivateFolders.Create(Path.Combine(home, "daemon")), "vault-passphrase.cred");
+            await SystemdCredentials.EncryptAsync(VaultPassphrase.CredentialName, passphrase, file, user, cancellationToken).ConfigureAwait(false);
+            await output.WriteLineAsync($"Sealed the vault's passphrase with systemd-creds in {file}; only {(user ? "you, on this machine," : "systemd")} can open it, for the daemon as it starts.").ConfigureAwait(false);
+            return file;
+        }
+        catch (Exception exception) when (exception is SecretStoreException or InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            await error.WriteLineAsync($"Couldn't set up the daemon's vault passphrase: {exception.Message} {manual}").ConfigureAwait(false);
+            return null;
+        }
+    }
+
     // meep daemon install: the daemon as a service that starts when you log in, or with --system --user <name>, one
     // that starts with the machine and runs as that user, keeping its Meep folder in their home.
     public static async Task<int> InstallAsync(ServiceTarget target, HostSettings settings, PluginOptions plugins, TextWriter output, TextWriter error, CancellationToken cancellationToken)
@@ -109,7 +143,18 @@ internal static class DaemonCommands
             if (MeepExecutable.FolderOthersCannotReach(command[0]) is { } closed)
                 await error.WriteLineAsync($"Warning: {closed} isn't open to other users, so {runAs.Name} may not be able to run {command[0]}. Install meep somewhere every user can reach, such as /usr/local/lib/meep.").ConfigureAwait(false);
         }
-        var plan = DaemonService.Plan(command, plugins.Home, environment, runAs?.Name);
+        // On Linux, a passphrase vault's passphrase is sealed with systemd-creds (Q677). A system service loads it with
+        // LoadCredentialEncrypted=; a user's service manager can't, so a user service names the sealed file and the
+        // daemon decrypts it with systemd-creds --user (VaultPassphrase).
+        var credential = OperatingSystem.IsLinux()
+            ? await VaultCredentialAsync(plugins.Home, user: runAs is null, output, error, cancellationToken).ConfigureAwait(false)
+            : null;
+        Dictionary<string, string>? credentials = null;
+        if (credential is not null && runAs is null)
+            environment[VaultPassphrase.CredentialVariable] = credential;
+        else if (credential is not null)
+            credentials = new Dictionary<string, string> { [VaultPassphrase.CredentialName] = credential };
+        var plan = DaemonService.Plan(command, plugins.Home, environment, runAs?.Name, credentials);
         try
         {
             await DaemonService.InstallAsync(plan, plugins.Home, cancellationToken).ConfigureAwait(false);

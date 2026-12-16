@@ -88,11 +88,11 @@ public sealed record PipelineOptions
     public TrustStoreSource? Trust { get; init; }
 
     /// <summary>
-    /// How a module reaches the vault: given the pipeline's name and the module's plugin, the store bound to them. The
-    /// host opens the vault on the first read and checks the vault's allow-list. Null means there are no secrets, and
-    /// asking throws.
+    /// How a module reaches the vault: given who is asking (the module, its pipeline and who vouches for it, and its
+    /// plugin), the store bound to them. The host opens the vault on the first read and checks the vault's allow-list
+    /// against the asker. Null means there are no secrets, and asking throws.
     /// </summary>
-    public Func<string, string?, ISecretStore>? SecretStore { get; init; }
+    public Func<SecretAsker, ISecretStore>? SecretStore { get; init; }
 
     /// <summary>
     /// The pipeline's own <c>#permission</c> directives, which narrow the trust store's definitions for its gates and

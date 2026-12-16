@@ -59,7 +59,7 @@ internal sealed record VaultSecret
     /// <summary>When its value or allow-list last changed.</summary>
     public DateTimeOffset Updated { get; init; }
 
-    /// <summary>Who may use it: <c>*</c>, <c>pipeline:name</c> or <c>plugin:name</c>.</summary>
+    /// <summary>Who may use it, as <see cref="AllowEntry"/> entries.</summary>
     public List<string> Allow { get; init; } = [];
 
     /// <summary>The nonce, in base64.</summary>

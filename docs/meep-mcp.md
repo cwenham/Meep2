@@ -40,13 +40,13 @@ meep-mcp [--allow=LIST] [--pipeline=NAME] [--root=FOLDER]
 |---|---|---|
 | `--allow=LIST` | `observe` | What the tools may do, comma or space separated: `observe`, `inject`, `control`, `state`, `content`. |
 | `--pipeline=NAME` | all | Restricts every tool to one pipeline. |
-| `--root=FOLDER` | anywhere | Restricts `meep_start` to pipeline files under an absolute folder. |
+| `--root=FOLDER` | none | The absolute folder `meep_start` may start pipeline files from. Without it, `meep_start` isn't offered. |
 | `--help`, `-h` | | Prints help. |
 | `--version` | | Prints the version. |
 
-`--allow=observe` is read-only. `control` starts, stops and reloads pipelines; `inject` puts a message into a module; `state` reads saved state; `content` allows `meep_tap`. A model with `control` can stop the pipeline that waters the plants, so that is deliberately opt-in.
+`--allow=observe` is read-only. `control` starts (with `--root`), stops and reloads pipelines; `inject` puts a message into a module; `state` reads saved state; `content` allows `meep_tap`. A model with `control` can stop the pipeline that waters the plants, so that is deliberately opt-in.
 
-`--pipeline` filters the list and status, refuses another pipeline's detail, graph, source, state, tap, injection and stop, and refuses to start a file whose name isn't that pipeline. `--root` is checked before the daemon is asked, so a model can't start an arbitrary file.
+`--pipeline` filters the list and status, refuses another pipeline's detail, graph, source, state, tap, injection and stop, and refuses to start a file whose name isn't that pipeline. `--root` is checked before the daemon is asked, so a model can't start an arbitrary file. Without `--root`, `meep_start` isn't offered at all, and the server says so on stderr; addresses (`https://`, `git+https://`) are never started (Q649, Q680).
 
 ## Tools
 
@@ -94,9 +94,9 @@ For Claude Desktop, add a second server beside the control plane:
 }
 ```
 
-Discovery reads the daemon's `GET /mcp` list. A pipeline appears there when its module calls `context.Listening(address, new ListeningService("mcp", token))`; `Serve.MCP` does that when it binds. The entry carries the pipeline name, the bound loopback address and the vault secret's name, never the token's value. The gateway namespaces that pipeline's tools by its name, folding anything other than letters, digits, `-` and `_` to `-`.
+Discovery reads the daemon's `GET /mcp` list. A pipeline appears there when its module calls `context.Listening(address, new ListeningService("mcp", token))`; `Serve.MCP` does that when it binds. The entry carries the pipeline name, the bound loopback address and the vault secret's name, never the token's value. The runtime lists a token's name only if that module read the secret itself, so a pipeline can't have the gateway send it another's token, and the gateway keeps only `http://` loopback addresses from discovery, saying on stderr which it left out (Q679). The gateway namespaces that pipeline's tools by its name, folding anything other than letters, digits, `-` and `_` to `-`.
 
-The daemon can be reached through the environment described below. Discovery works when the gateway runs on the same machine as the daemon, because `Serve.MCP` binds loopback. For a remote daemon, use a static file and an address the gateway can reach, or run the gateway there.
+The daemon can be reached through the environment described below. Discovery needs the gateway on the same machine as the daemon, because `Serve.MCP` binds loopback there; it refuses a daemon reached over `https://`. For a remote daemon, use a static file and an address the gateway can reach, or run the gateway there.
 
 `--servers` can also come from `MEEP_MCP_SERVERS`. A static file is still useful when the gateway should see only some pipelines, or when the addresses aren't discoverable:
 
@@ -109,7 +109,7 @@ The daemon can be reached through the environment described below. Discovery wor
 }
 ```
 
-`name` is the namespace; it may contain letters, digits, hyphens and underscores. `url` must be `https://`, or `http://` on loopback. `token` is a vault secret name, not a value. The gateway reads it with the `plugin:meep-mcp` identity; allow the secret to that plugin, not `*`, when you can. The token is sent as `Authorization: Bearer`. On a machine with no terminal for a passphrase, set `MEEP_VAULT_PASSPHRASE`; a Keychain vault needs nothing.
+`name` is the namespace; it may contain letters, digits, hyphens and underscores. `url` must be `https://`, or `http://` on loopback. `token` is a vault secret name, not a value. The gateway reads it with the `plugin:meep-mcp` identity; allow the secret to that plugin, not `*`, when you can. The token is sent as `Authorization: Bearer`. On a machine with no terminal for a passphrase, give it as a systemd credential called `meep-vault-passphrase`, a file named by `MEEP_VAULT_PASSPHRASE_FILE` that only you can read, or `MEEP_VAULT_PASSPHRASE`; a Keychain vault needs nothing.
 
 The gateway connects once at startup, lists each server's tools, copies their input and output schemas and annotations, and serves the combined tool list over stdio or Streamable HTTP. A tool call is forwarded unchanged to the owning pipeline; the pipeline's own `Serve.MCP` permission gates and Meep gates still decide what happens. The gateway does not grant control by itself.
 
