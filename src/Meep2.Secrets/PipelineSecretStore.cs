@@ -4,8 +4,8 @@ using Meep2.SDK.Security;
 namespace Meep2.Secrets;
 
 /// <summary>
-/// The vault as one pipeline and plugin see it: the same open vault, with every read checked against their allow-list.
-/// The runtime gives each module one of these, which <c>context.ReadSecretAsync</c> reads through.
+/// The vault as one module sees it: the host's open vault, with every read checked against the secret's allow-list for
+/// who is asking. The runtime gives each module one of these, which <c>context.ReadSecretAsync</c> reads through.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -14,14 +14,22 @@ namespace Meep2.Secrets;
 /// </para>
 /// <para>
 /// The vault's own exceptions are Meep's, which a plugin can't see, so they're given to modules as the SDK's: an
-/// allow-list that doesn't name the pipeline or plugin as <see cref="PermissionDeniedException"/>, a refusal like any
-/// other, and anything else as <see cref="SecretUnavailableException"/>.
+/// allow-list that doesn't name the asker as <see cref="PermissionDeniedException"/>, a refusal like any other, and
+/// anything else as <see cref="SecretUnavailableException"/>.
 /// </para>
 /// </remarks>
-public sealed class PipelineSecretStore(Func<CancellationToken, ValueTask<SecretStore>> open, SecretUse use) : ISecretStore
+public sealed class PipelineSecretStore : ISecretStore
 {
-    /// <summary>The pipeline and plugin the store is bound to, for a message or a log.</summary>
-    public SecretUse Use { get; } = use;
+    private readonly SecretStoreProvider _provider;
+
+    internal PipelineSecretStore(SecretStoreProvider provider, SecretAsker asker)
+    {
+        _provider = provider;
+        Asker = asker;
+    }
+
+    /// <summary>Who the store reads for: the module, its pipeline and who vouches for it, and its plugin.</summary>
+    public SecretAsker Asker { get; }
 
     /// <summary>Reads a secret, opening the vault first if it isn't open yet.</summary>
     public async ValueTask<SecretLease> GetAsync(SecretName name, CancellationToken cancellationToken)
@@ -29,8 +37,7 @@ public sealed class PipelineSecretStore(Func<CancellationToken, ValueTask<Secret
         ArgumentNullException.ThrowIfNull(name);
         try
         {
-            var store = await open(cancellationToken).ConfigureAwait(false);
-            return await store.GetAsync(name, Use, cancellationToken).ConfigureAwait(false);
+            return await _provider.GetAsync(name, Asker, cancellationToken).ConfigureAwait(false);
         }
         catch (SecretAccessDeniedException denied)
         {
@@ -47,7 +54,7 @@ public sealed class PipelineSecretStore(Func<CancellationToken, ValueTask<Secret
     {
         try
         {
-            var store = await open(cancellationToken).ConfigureAwait(false);
+            var store = await _provider.StoreAsync(cancellationToken).ConfigureAwait(false);
             return await store.ListAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (SecretStoreException exception)

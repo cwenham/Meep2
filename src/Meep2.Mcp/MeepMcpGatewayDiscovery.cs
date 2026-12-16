@@ -11,22 +11,38 @@ namespace Meep2.Mcp;
 public static class MeepMcpGatewayDiscovery
 {
     /// <summary>Asks the daemon for the pipeline servers it can see, and validates their names and addresses.</summary>
-    /// <exception cref="MeepMcpConfigException">No pipeline serves MCP, or a discovered entry isn't usable.</exception>
-    public static async Task<MeepMcpGatewayOptions> DiscoverAsync(DaemonClient client, CancellationToken cancellationToken = default)
+    /// <param name="client">The daemon, which must be on this machine: what it lists are loopback addresses there.</param>
+    /// <param name="skipped">Told, in a sentence, of each entry left out because it isn't a loopback address.</param>
+    /// <param name="cancellationToken">Cancels asking.</param>
+    /// <exception cref="MeepMcpConfigException">The daemon is on another machine, or no usable pipeline serves MCP.</exception>
+    public static async Task<MeepMcpGatewayOptions> DiscoverAsync(DaemonClient client, Action<string>? skipped = null, CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(client);
+        // Serve.MCP binds loopback on the daemon's machine, which isn't this one's loopback (Q679).
+        if (client.Connection.IsRemote)
+            throw new MeepMcpConfigException($"Discovery needs the daemon on this machine, and {client.Connection.Address} is another. Run the gateway there, or pass --servers=FILE with addresses this machine can reach.");
         var listens = await client.McpAsync(cancellationToken).ConfigureAwait(false);
-        return FromListens(listens);
+        return FromListens(listens, skipped);
     }
 
-    /// <summary>Turns the daemon's MCP entries into a validated server list, without connecting to the daemon.</summary>
-    public static MeepMcpGatewayOptions FromListens(IReadOnlyList<ListenInfo> listens)
+    /// <summary>
+    /// Turns the daemon's MCP entries into a validated server list, without connecting to the daemon. Only
+    /// <c>http://</c> loopback addresses are kept, since that is all <c>Serve.MCP</c> binds: an entry that names
+    /// anywhere else would have the gateway send its token there (Q679).
+    /// </summary>
+    /// <param name="listens">The daemon's entries.</param>
+    /// <param name="skipped">Told, in a sentence, of each entry left out.</param>
+    public static MeepMcpGatewayOptions FromListens(IReadOnlyList<ListenInfo> listens, Action<string>? skipped = null)
     {
-        if (listens.Count == 0)
-            throw new MeepMcpConfigException("The daemon knows of no running pipeline that serves MCP. Start one with Serve.MCP, or pass --servers=FILE.");
-
+        ArgumentNullException.ThrowIfNull(listens);
         var servers = new List<GatewayServer>(listens.Count);
         foreach (var listen in listens)
         {
+            if (!Uri.TryCreate(listen.Address, UriKind.Absolute, out var address) || address.Scheme != Uri.UriSchemeHttp || !address.IsLoopback)
+            {
+                skipped?.Invoke($"Left out {listen.Pipeline}'s {listen.Label}: it says it serves MCP at {listen.Address}, which isn't an http:// address on this machine's loopback, as Serve.MCP's are.");
+                continue;
+            }
             servers.Add(new GatewayServer
             {
                 Name = NameOf(listen.Pipeline),
@@ -34,6 +50,8 @@ public static class MeepMcpGatewayDiscovery
                 Token = listen.Token,
             });
         }
+        if (servers.Count == 0)
+            throw new MeepMcpConfigException("The daemon knows of no running pipeline that serves MCP. Start one with Serve.MCP, or pass --servers=FILE.");
         return MeepMcpGatewayOptions.FromServers(servers, "the daemon's MCP registry");
     }
 

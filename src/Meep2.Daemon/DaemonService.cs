@@ -30,7 +30,11 @@ public static class DaemonService
     /// starts when you log in.
     /// </param>
     /// <exception cref="PlatformNotSupportedException">This isn't macOS or Linux.</exception>
-    public static ServicePlan Plan(IReadOnlyList<string> command, string home, IReadOnlyDictionary<string, string> environment, string? runAs = null)
+    /// <param name="credentials">
+    /// For systemd, credentials sealed with <c>systemd-creds</c> that the service loads, by name, with the file each is
+    /// in (<see cref="SystemdCredentials"/>). launchd has no such thing, and ignores them.
+    /// </param>
+    public static ServicePlan Plan(IReadOnlyList<string> command, string home, IReadOnlyDictionary<string, string> environment, string? runAs = null, IReadOnlyDictionary<string, string>? credentials = null)
     {
         ArgumentNullException.ThrowIfNull(command);
         ArgumentNullException.ThrowIfNull(home);
@@ -42,8 +46,8 @@ public static class DaemonService
                 : Launchd(command, home, environment, Path.Combine("/Library", "LaunchDaemons", Label + ".plist"), "system", runAs);
         if (OperatingSystem.IsLinux())
             return runAs is null
-                ? Systemd(command, environment, Path.Combine(Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") is { Length: > 0 } config ? config : Path.Combine(user, ".config"), "systemd", "user", Unit))
-                : Systemd(command, environment, Path.Combine("/etc", "systemd", "system", Unit), runAs);
+                ? Systemd(command, environment, Path.Combine(Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") is { Length: > 0 } config ? config : Path.Combine(user, ".config"), "systemd", "user", Unit), credentials: credentials)
+                : Systemd(command, environment, Path.Combine("/etc", "systemd", "system", Unit), runAs, credentials);
         throw new PlatformNotSupportedException("meep daemon install knows launchd, on macOS, and systemd, on Linux. On Windows, run meep daemon in a terminal of its own for now.");
     }
 
@@ -105,7 +109,8 @@ public static class DaemonService
 
     /// <summary>A systemd service, for Linux: a user service of yours, or a system service that runs as <paramref name="runAs"/>.</summary>
     /// <param name="runAs">The user a system service runs as, or null for a user service, which runs as you.</param>
-    public static ServicePlan Systemd(IReadOnlyList<string> command, IReadOnlyDictionary<string, string> environment, string file, string? runAs = null)
+    /// <param name="credentials">Credentials sealed with <c>systemd-creds</c>, by name, with the file each is in.</param>
+    public static ServicePlan Systemd(IReadOnlyList<string> command, IReadOnlyDictionary<string, string> environment, string file, string? runAs = null, IReadOnlyDictionary<string, string>? credentials = null)
     {
         var unit = new StringBuilder("""
             [Unit]
@@ -120,6 +125,8 @@ public static class DaemonService
         unit.Append("ExecStart=").AppendJoin(' ', command.Select(Quote)).Append('\n');
         foreach (var (name, value) in environment.OrderBy(e => e.Key, StringComparer.Ordinal))
             unit.Append("Environment=").Append(Quote($"{name}={value}")).Append('\n');
+        foreach (var (name, path) in (credentials ?? new Dictionary<string, string>()).OrderBy(c => c.Key, StringComparer.Ordinal))
+            unit.Append(SystemdCredentials.UnitLine(name, path)).Append('\n');
         unit.Append($"""
             Restart=on-failure
             RestartSec=5

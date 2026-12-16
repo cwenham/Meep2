@@ -102,7 +102,7 @@ internal sealed class FileRun(CommandContext context, string file, bool watch, s
             builder.Add(() => new Parse()),
             builder.Add(() => new Install(_registry, new PluginInstaller(plugins))),
             builder.Add(() => new Build(_registry, hosted)),
-            builder.Add(() => new Host(context.Error, running: Running)));
+            builder.Add(() => new Host(context.Error, running: Running, starting: VaultBeforeStart.Opening(_secrets!, attempts: 3))));
         return builder;
     }
 
@@ -152,22 +152,50 @@ internal sealed class FileRun(CommandContext context, string file, bool watch, s
         // A file read here earns its credential now; one from elsewhere gets what Build finds on its PipelineText.
         Credential = address.IsFile ? PipelineSources.CredentialForFile(file) : PipelineCredential.None("it came from somewhere that didn't say who vouches for it"),
         Trust = _trust ??= TrustStoreSource.Watching(TrustFolder.In(context.Plugins.Home), Log),
-        SecretStore = (_secrets ??= new SecretStoreProvider(VaultOptions())).For,
+        SecretStore = (_secrets ??= new SecretStoreProvider(VaultOptions()) { Ask = CanAsk ? AskAsync : null }).For,
         UnhandledError = e => Log(e.AnsweredBy is { } answerer
             ? $"error from {e.EmittedBy?.ToString() ?? "the pipeline"}, answered by {answerer}: {e.Error}"
             : $"error from {e.EmittedBy?.ToString() ?? "the pipeline"}: {e.Error}"),
         Notice = Log,
     };
 
-    // The vault: opened on the first secret a module reads, with a passphrase from MEEP_VAULT_PASSPHRASE or the
-    // terminal if it needs one.
+    // Whether the person can be asked about a secret's allow-list (Q675): there's a terminal to ask on and answer from,
+    // so not when the pipeline itself came in on standard input.
+    private static bool CanAsk => !Console.IsInputRedirected && !Console.IsErrorRedirected;
+
+    // Asks whether a module may read a secret its allow-list doesn't name: for this run, always, or not (Q675).
+    private async ValueTask<SecretAnswer> AskAsync(SecretQuestion question, CancellationToken cancellationToken)
+    {
+        lock (context.Error)
+        {
+            context.Error.WriteLine(question.ToString());
+            context.Error.Write("Allow it? [y] this run, [a] always, [N] no: ");
+            context.Error.Flush();
+        }
+        // Console.ReadLine can't be cancelled, so a stop leaves it waiting on a thread of its own rather than the module.
+        var line = await Task.Run(Console.In.ReadLine, CancellationToken.None).WaitAsync(cancellationToken).ConfigureAwait(false);
+        var answer = line?.Trim().ToLowerInvariant() switch
+        {
+            "y" or "yes" => SecretAnswer.ThisRun,
+            "a" or "always" => SecretAnswer.Always,
+            _ => SecretAnswer.No,
+        };
+        Log(answer switch
+        {
+            SecretAnswer.ThisRun => "Allowed until this run ends.",
+            SecretAnswer.Always => $"Added {question.Entry} to the allow-list of {question.Secret.Value}.",
+            _ => $"Refused. meep secrets allow {question.Secret.Value} {SecretUse.Of(question.Asker).AllowArguments()} allows it later.",
+        });
+        return answer;
+    }
+
+    // The vault: opened before a pipeline that reads secrets starts, or else on the first secret a module reads, with a
+    // passphrase from a systemd credential, MEEP_VAULT_PASSPHRASE_FILE or MEEP_VAULT_PASSPHRASE (VaultPassphrase), or else the
+    // terminal, if it needs one.
     private SecretStoreOptions VaultOptions() => new()
     {
         Home = context.Plugins.Home,
-        Passphrase = _ => ValueTask.FromResult(
-            Environment.GetEnvironmentVariable("MEEP_VAULT_PASSPHRASE") is { Length: > 0 } passphrase
-                ? passphrase
-                : SecretsCommands.AskHidden("Vault passphrase: ")),
+        Passphrase = _ => ValueTask.FromResult(VaultPassphrase.FromEnvironment() ?? SecretsCommands.AskHidden("Vault passphrase: ", SecretsCommands.PassphraseInstead)),
     };
 
     // The bootstrap's: why loading failed, or why the pipeline stopped, sets the exit code.

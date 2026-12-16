@@ -40,8 +40,6 @@ public sealed class SecretStore : IAsyncDisposable
     /// <summary>How the master key is wrapped: <c>keychain</c>, <c>passphrase</c>, or <c>none</c> if there's no vault.</summary>
     public string WrapperKind => _vault.Wrappers.Count > 0 ? _vault.Wrappers[0].Kind : "none";
 
-    private const string PipelinePrefix = "pipeline:";
-    private const string PluginPrefix = "plugin:";
     private const string LockedMessage = "The vault is locked. Open it again with meep secrets list.";
 
     private static readonly JsonSerializerOptions s_json = new()
@@ -175,7 +173,18 @@ public sealed class SecretStore : IAsyncDisposable
     /// <exception cref="SecretAccessDeniedException">The pipeline or plugin isn't on its allow-list.</exception>
     /// <exception cref="SecretLockedException">The vault is locked.</exception>
     /// <exception cref="SecretStoreException">The value can't be decrypted: the vault may be damaged.</exception>
-    public async ValueTask<SecretLease> GetAsync(SecretName name, SecretUse use, CancellationToken cancellationToken = default)
+    public ValueTask<SecretLease> GetAsync(SecretName name, SecretUse use, CancellationToken cancellationToken = default) =>
+        ReadAsync(name, use, cancellationToken);
+
+    /// <summary>
+    /// Reads a secret whatever its allow-list says, because the person running the pipeline allowed it at the terminal
+    /// for this run (Q675). Only the host's own provider calls this, after asking.
+    /// </summary>
+    internal ValueTask<SecretLease> GetAllowedForThisRunAsync(SecretName name, CancellationToken cancellationToken) =>
+        ReadAsync(name, use: null, cancellationToken);
+
+    // Reads a secret, checking its allow-list against use unless use is null.
+    private async ValueTask<SecretLease> ReadAsync(SecretName name, SecretUse? use, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(name);
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -185,8 +194,8 @@ public sealed class SecretStore : IAsyncDisposable
             await RefreshAsync(force: false, cancellationToken).ConfigureAwait(false);
             var secret = Find(_vault, name.Value)
                 ?? throw new SecretNotFoundException($"There's no secret called \"{name.Value}\". Run meep secrets set {name.Value} to add it.");
-            if (!Allows(secret, use))
-                throw new SecretAccessDeniedException(WhyDenied(secret, use));
+            if (use is { } asking && !Allows(secret, asking))
+                throw new SecretAccessDeniedException(WhyDenied(secret, asking));
 
             var key = SecretKey(MasterKey, _vault.Id, secret.Name);
             try
@@ -271,6 +280,32 @@ public sealed class SecretStore : IAsyncDisposable
                 Updated = _options.Time.GetUtcNow(),
             };
             return Replacing(vault, name.Value, secret);
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Adds one entry to a secret's allow-list, if it isn't there already, without reading or replacing its value or
+    /// its other entries: under the vault's lock, so another process's change made meanwhile is kept.
+    /// </summary>
+    /// <exception cref="SecretNotFoundException">There's no secret with that name.</exception>
+    /// <exception cref="ArgumentException">The entry isn't one (<see cref="AllowEntry"/>).</exception>
+    public async ValueTask AllowAsync(SecretName name, string entry, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        if (!AllowEntry.TryParse(entry, out var parsed, out var why))
+            throw new ArgumentException(why, nameof(entry));
+        var text = parsed.ToString();
+        await ChangeAsync((vault, _) =>
+        {
+            var existing = Find(vault, name.Value)
+                ?? throw new SecretNotFoundException($"There's no secret called \"{name.Value}\".");
+            if (existing.Allow.Contains(text, StringComparer.OrdinalIgnoreCase))
+                return vault;
+            return Replacing(vault, name.Value, existing with
+            {
+                Allow = [.. existing.Allow, text],
+                Updated = _options.Time.GetUtcNow(),
+            });
         }, cancellationToken).ConfigureAwait(false);
     }
 
@@ -468,6 +503,21 @@ public sealed class SecretStore : IAsyncDisposable
         one.Wrappers.Count == other.Wrappers.Count && one.Wrappers.Zip(other.Wrappers).All(pair => pair.First == pair.Second);
 
     /// <summary>Reads and checks the shape of the vault file, and when it was last written.</summary>
+    /// <summary>
+    /// Whether opening the vault on this machine needs a passphrase: it has only a passphrase wrapper, or a Keychain one
+    /// this machine can't use. False if there's no vault. For <c>meep daemon install</c>, which sets up where the
+    /// daemon gets it (Q677).
+    /// </summary>
+    public static async ValueTask<bool> NeedsPassphraseAsync(SecretStoreOptions options, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        if (!File.Exists(options.File))
+            return false;
+        var (vault, _) = await ReadVaultAsync(options, cancellationToken).ConfigureAwait(false);
+        var keychain = vault.Wrappers.Any(one => one.Kind == KeychainWrapper.Kind) && OperatingSystem.IsMacOS();
+        return !keychain && vault.Wrappers.Any(one => one.Kind == PassphraseWrapper.Kind);
+    }
+
     private static async ValueTask<(VaultFile Vault, FileStamp Stamp)> ReadVaultAsync(SecretStoreOptions options, CancellationToken cancellationToken)
     {
         VaultFile? vault;
@@ -495,37 +545,19 @@ public sealed class SecretStore : IAsyncDisposable
         return (vault, stamp);
     }
 
-    private static bool Allows(VaultSecret secret, SecretUse use)
-    {
-        foreach (var entry in secret.Allow)
-        {
-            if (entry == "*")
-                return true;
-            if (use.Pipeline is { Length: > 0 } pipeline
-                && entry.StartsWith(PipelinePrefix, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(entry[PipelinePrefix.Length..], pipeline, StringComparison.OrdinalIgnoreCase))
-                return true;
-            if (use.Plugin is { Length: > 0 } plugin
-                && entry.StartsWith(PluginPrefix, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(entry[PluginPrefix.Length..], plugin, StringComparison.OrdinalIgnoreCase))
-                return true;
-        }
-        return false;
-    }
+    private static bool Allows(VaultSecret secret, SecretUse use) =>
+        secret.Allow.Any(text => AllowEntry.TryParse(text, out var entry, out _) && entry.Matches(use));
 
     private static string WhyDenied(VaultSecret secret, SecretUse use)
     {
         var who = use.Pipeline is { Length: > 0 } pipeline
-            ? $"the pipeline \"{pipeline}\""
+            ? $"the pipeline \"{pipeline}\"" + (use.Unvouched ? ", which nobody vouches for" : use.PipelineKey is { } key ? $" vouched for by {key}" : "")
             : use.Plugin is { Length: > 0 } plugin
-                ? $"the plugin \"{plugin}\""
+                ? $"the plugin \"{plugin}\"" + (use.PluginKey is null ? ", which no key you trust signed" : "")
                 : "this caller";
-        var add = use.Pipeline is { Length: > 0 } named
-            ? $"--pipeline {named}"
-            : use.Plugin is { Length: > 0 } namedPlugin
-                ? $"--plugin {namedPlugin}"
-                : "--pipeline <name>";
-        return $"The secret \"{secret.Name}\" isn't allowed for {who}. Run meep secrets allow {secret.Name} {add} to allow it.";
+        return use.AllowArguments() is { } arguments
+            ? $"The secret \"{secret.Name}\" isn't allowed for {who}. Run meep secrets allow {secret.Name} {arguments} to allow it."
+            : $"The secret \"{secret.Name}\" isn't allowed for {who}, and no allow entry but * could name it.";
     }
 
     private static void ValidateAllow(IReadOnlyList<string>? allow)
@@ -534,15 +566,8 @@ public sealed class SecretStore : IAsyncDisposable
             throw new ArgumentException("A secret's allow-list can't be null.", nameof(allow));
         foreach (var entry in allow)
         {
-            if (string.IsNullOrWhiteSpace(entry))
-                throw new ArgumentException("An allow entry can't be empty.", nameof(allow));
-            if (entry == "*")
-                continue;
-            if (entry.StartsWith(PipelinePrefix, StringComparison.OrdinalIgnoreCase) && entry.Length > PipelinePrefix.Length)
-                continue;
-            if (entry.StartsWith(PluginPrefix, StringComparison.OrdinalIgnoreCase) && entry.Length > PluginPrefix.Length)
-                continue;
-            throw new ArgumentException($"\"{entry}\" isn't an allow entry: write *, pipeline:<name> or plugin:<name>.", nameof(allow));
+            if (!AllowEntry.TryParse(entry, out _, out var why))
+                throw new ArgumentException(why, nameof(allow));
         }
     }
 

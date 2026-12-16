@@ -79,7 +79,7 @@ internal static class PassphraseWrapper
         }
         catch (Exception exception) when (exception is CryptographicException or ArgumentException)
         {
-            throw new SecretStoreException("That passphrase doesn't open the vault.", exception);
+            throw new SecretWrongPassphraseException("That passphrase doesn't open the vault.", exception);
         }
         finally
         {

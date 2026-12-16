@@ -154,7 +154,7 @@ public sealed class MeepControl(DaemonClient client, MeepMcpOptions options)
     /// <summary>Starts a pipeline from a file.</summary>
     [Description("Starts a pipeline from a .meep file. Starting changes what the daemon is running, so it needs control.")]
     public async Task<string> StartAsync(
-        [Description("The file's path, which must be absolute unless a root was given, or a supported http:// or git+https:// address.")] string path,
+        [Description("The file's path, relative to the allowed root or absolute within it.")] string path,
         [Description("Reload the pipeline whenever its file changes; false unless set.")] bool watch = false,
         [Description("Load unsigned plugins from this machine, as meep run --dev does; false unless set.")] bool developerMode = false,
         CancellationToken cancellationToken = default)
@@ -219,40 +219,26 @@ public sealed class MeepControl(DaemonClient client, MeepMcpOptions options)
         return pipeline;
     }
 
-    // --root restricts a file, and a pipeline-limited server can't start an address whose name it can't check.
+    // Only a file under --root (Q649, Q680): never an address, and nothing at all without a root. The tool isn't offered
+    // without one; refusing here too is for a caller that calls it anyway.
     private string StartPath(string path)
     {
         if (string.IsNullOrWhiteSpace(path))
-            throw new McpException("A pipeline file or address is required.");
+            throw new McpException("A pipeline file is required.");
+        if (options.Root is not { } root)
+            throw new McpException("This meep-mcp has no --root, so it starts nothing: give it --root=FOLDER, the folder it may start pipeline files from.");
         var expanded = HomeFolder.Expand(path.Trim());
-        var remote = expanded.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+        if (expanded.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
             || expanded.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
-            || expanded.StartsWith("git+https://", StringComparison.OrdinalIgnoreCase);
-        if (remote)
-        {
-            if (options.Root is not null)
-                throw new McpException("This meep-mcp has a root folder, so it can start only files under it.");
-            if (options.Pipeline is not null)
-                throw new McpException("This meep-mcp is limited to one pipeline, so it can start only that pipeline's file.");
-            return expanded;
-        }
+            || expanded.StartsWith("git+https://", StringComparison.OrdinalIgnoreCase))
+            throw new McpException("This meep-mcp has a root folder, so it can start only files under it.");
 
-        var full = Path.GetFullPath(expanded);
-        if (options.Root is { } root)
-        {
-            var folder = Path.GetFullPath(root);
-            if (!Path.IsPathRooted(expanded))
-                full = Path.GetFullPath(Path.Combine(folder, expanded));
-            var inside = folder.EndsWith(Path.DirectorySeparatorChar)
-                ? full.StartsWith(folder, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
-                : full.StartsWith(folder + Path.DirectorySeparatorChar, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
-            if (!inside)
-                throw new McpException($"This meep-mcp may start only pipeline files under {root}.");
-        }
-        else if (!Path.IsPathRooted(expanded))
-        {
-            throw new McpException("Start needs an absolute pipeline file path, or a path relative to --root.");
-        }
+        var folder = Path.GetFullPath(root);
+        var full = Path.GetFullPath(Path.IsPathRooted(expanded) ? expanded : Path.Combine(folder, expanded));
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var inside = full.StartsWith(folder.EndsWith(Path.DirectorySeparatorChar) ? folder : folder + Path.DirectorySeparatorChar, comparison);
+        if (!inside)
+            throw new McpException($"This meep-mcp may start only pipeline files under {root}.");
         return full;
     }
 

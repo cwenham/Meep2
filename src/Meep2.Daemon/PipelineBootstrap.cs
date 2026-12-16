@@ -48,6 +48,7 @@ internal sealed class PipelineBootstrap(HostedPipeline hosted, Action<string> lo
             builder.Add(() => new Install(hosted.BaseRegistry, new PluginInstaller(hosted.Plugins), catalog)),
             builder.Add(() => new Meep2.Meeplang.Hosting.Build(hosted.BaseRegistry, hostedOptions)),
             builder.Add(() => new Host(
+                starting: VaultBeforeStart.Opening(secrets, attempts: 1),
                 running: built =>
                 {
                     hosted.Running(built);

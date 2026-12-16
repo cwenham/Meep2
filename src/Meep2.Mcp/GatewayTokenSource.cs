@@ -29,7 +29,7 @@ public sealed class GatewayTokenSource : IAsyncDisposable
             _store = await SecretStore.OpenAsync(_options, cancellationToken).ConfigureAwait(false);
         using var lease = await _store.GetAsync(
             new SecretName(name),
-            new SecretUse(Plugin: "meep-mcp"),
+            SecretUse.Tool("meep-mcp"),
             cancellationToken).ConfigureAwait(false);
         return lease.Text;
     }

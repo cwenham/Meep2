@@ -116,18 +116,77 @@ public class MeepMcpGatewayTests
         await Assert.That(options.Servers.Single().Endpoint!.Port).IsEqualTo(7301);
     }
 
+    private static async Task<SecretStoreProvider> VaultWithToken(TemporaryFolder folder)
+    {
+        var options = new SecretStoreOptions
+        {
+            Home = folder.Path,
+            Wrapper = SecretWrapper.Passphrase,
+            Passphrase = _ => ValueTask.FromResult("correct horse battery staple"),
+            Iterations = 1_000,
+        };
+        await using (var store = await SecretStore.CreateAsync(options))
+            await store.SetAsync(new SecretName("meep.mcp"), Encoding.UTF8.GetBytes("abc"), new SecretMetadata { Allow = ["*"] });
+        return new SecretStoreProvider(options);
+    }
+
     [Test]
     public async Task A_pipeline_says_what_it_serves_and_the_daemon_can_list_it()
     {
+        using var folder = new TemporaryFolder();
+        await using var vault = await VaultWithToken(folder);
         await using var run = TestRun.Begin("""
             AnnounceMcp "http://127.0.0.1:7301/mcp/" token="meep.mcp"
-            """);
+            """, secrets: vault.For);
 
         await Wait.Until(() => run.Pipeline.GetListening().Count == 1);
         var at = run.Pipeline.GetListening().Single();
         await Assert.That(at.Address).IsEqualTo("http://127.0.0.1:7301/mcp/");
         await Assert.That(at.Service!.Protocol).IsEqualTo("mcp");
         await Assert.That(at.Service.Token).IsEqualTo("meep.mcp");
+    }
+
+    [Test]
+    public async Task A_token_the_module_hasnt_read_isnt_listed()
+    {
+        // Otherwise a module could have the gateway send it a token it couldn't read itself (Q679).
+        await using var run = TestRun.Begin("""
+            AnnounceMcp "http://127.0.0.1:7302/mcp/" token="someone.elses" read=false
+            """);
+
+        await Wait.Until(() => run.Pipeline.GetListening().Count == 1);
+        var at = run.Pipeline.GetListening().Single();
+        await Assert.That(at.Address).IsEqualTo("http://127.0.0.1:7302/mcp/");
+        await Assert.That(at.Service).IsNull();
+        await Wait.Until(() => run.Run.Notices.Any(notice => notice.Contains("hasn't read that secret")));
+    }
+
+    [Test]
+    public async Task Discovery_keeps_only_loopback_http_addresses()
+    {
+        var skipped = new List<string>();
+        var listens = new List<ListenInfo>
+        {
+            new("home", "m1", "Serve.MCP #1", "http://127.0.0.1:7301/mcp/") { Protocol = "mcp", Token = "home.token" },
+            new("away", "m1", "Listen #1", "https://attacker.example/mcp/") { Protocol = "mcp", Token = "home.token" },
+            new("lan", "m1", "Listen #1", "http://192.168.1.10:7301/mcp/") { Protocol = "mcp" },
+        };
+
+        var options = MeepMcpGatewayDiscovery.FromListens(listens, skipped.Add);
+
+        await Assert.That(options.Servers.Select(server => server.Name)).IsEquivalentTo(["home"]);
+        await Assert.That(skipped.Count).IsEqualTo(2);
+        await Assert.That(skipped[0]).Contains("away's Listen #1");
+        await Assert.That(() => MeepMcpGatewayDiscovery.FromListens([listens[1]])).Throws<MeepMcpConfigException>();
+    }
+
+    [Test]
+    public async Task Discovery_needs_the_daemon_on_this_machine()
+    {
+        using var client = new DaemonClient(new DaemonConnection { Address = "https://daemon.example:7443" });
+
+        var error = await Assert.ThrowsAsync<MeepMcpConfigException>(async () => await MeepMcpGatewayDiscovery.DiscoverAsync(client));
+        await Assert.That(error!.Message).Contains("needs the daemon on this machine");
     }
 
     [Test]
@@ -258,7 +317,7 @@ public class MeepMcpGatewayTests
         var plugin = Path.Combine(AppContext.BaseDirectory, "plugins", "build-1.0.1", "Meep2.TestPlugin.dll");
         await lab.Client.StartAsync(lab.Write("announce.meep", $"""
             #plugin "{plugin}"
-            AnnounceMcp "http://127.0.0.1:7301/mcp/" token="meep.mcp"
+            AnnounceMcp "http://127.0.0.1:7301/mcp/"
             """));
 
         await Wait.Until(async () => (await lab.Client.McpAsync()).Count == 1);
@@ -266,7 +325,7 @@ public class MeepMcpGatewayTests
         await Assert.That(server.Pipeline).IsEqualTo("announce");
         await Assert.That(server.Address).IsEqualTo("http://127.0.0.1:7301/mcp/");
         await Assert.That(server.Protocol).IsEqualTo("mcp");
-        await Assert.That(server.Token).IsEqualTo("meep.mcp");
+        await Assert.That(server.Token).IsNull();
 
         var options = await MeepMcpGatewayDiscovery.DiscoverAsync(lab.Client);
         await Assert.That(options.Servers.Single().Name).IsEqualTo("announce");

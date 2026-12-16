@@ -22,16 +22,16 @@ public sealed record SecretStoreOptions
     public TimeProvider Time { get; init; } = TimeProvider.System;
 
     /// <summary>
-    /// The daemon's settings: a passphrase comes from <c>MEEP_VAULT_PASSPHRASE</c>, because a daemon has no terminal
-    /// to ask on, and a Keychain vault needs none. A pipeline that never reads a secret never opens the vault.
+    /// The daemon's settings, and the gateway's: a daemon has no terminal to ask on, so a passphrase comes from a systemd
+    /// credential, a file or the environment (<see cref="VaultPassphrase"/>, Q677), and a Keychain vault needs none. A
+    /// pipeline that never reads a secret never opens the vault.
     /// </summary>
     public static SecretStoreOptions ForDaemon(string home) => new()
     {
         Home = home,
         Passphrase = _ => ValueTask.FromResult(
-            Environment.GetEnvironmentVariable("MEEP_VAULT_PASSPHRASE") is { Length: > 0 } passphrase
-                ? passphrase
-                : throw new SecretStoreException("This Meep can't ask for a vault passphrase. Set MEEP_VAULT_PASSPHRASE in the daemon's environment, or use a vault whose key is in the macOS Keychain.")),
+            VaultPassphrase.FromEnvironment()
+                ?? throw new SecretStoreException($"This Meep can't ask for a vault passphrase. Give it as {VaultPassphrase.Places}; or use a vault whose key is in the macOS Keychain.")),
     };
 
     /// <summary>The folder the vault is in.</summary>

@@ -15,10 +15,11 @@ public sealed class StateDaemonTests
                 WriteLine "{msg.Index}"
         """;
 
+    // Where Enumerate has got to, or -1 if it hasn't saved its place yet, as just after a restart.
     private static async Task<long> PlaceAsync(DaemonClient client, string name)
     {
         var state = await client.StateAsync(name, entries: true);
-        return state.Containers.Single(c => c.Verb == "Enumerate").Entries!.Single().Value.GetInt64();
+        return state.Containers.Single(c => c.Verb == "Enumerate").Entries is [var entry] ? entry.Value.GetInt64() : -1;
     }
 
     [Test]

@@ -45,7 +45,7 @@ public sealed class LoadedPlugin
 
     internal static LoadedPlugin Load(InstalledPlugin installed)
     {
-        var context = new PluginLoadContext(installed.ToString(), installed.MainAssembly);
+        var context = new PluginLoadContext(installed.ToString(), installed.MainAssembly, installed.SignedBy?.Fingerprint);
         try
         {
             return new LoadedPlugin(installed, context, context.LoadFromAssemblyPath(installed.MainAssembly));
