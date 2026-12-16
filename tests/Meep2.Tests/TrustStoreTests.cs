@@ -486,7 +486,7 @@ public class TrustStoreTests
         Convert.FromBase64String(string.Concat(armored.Split('\n').Where(line => line.Length > 0 && !line.StartsWith("-----", StringComparison.Ordinal))));
 }
 
-/// <summary>A root CA that issues certificates and CRLs, for tests.</summary>
+/// <summary>A root CA that issues certificates and CRLs, for tests, signing with its key in memory (<see cref="SignedInMemory"/>).</summary>
 internal sealed class TestPki : IDisposable
 {
     private readonly ECDsa _key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -497,10 +497,10 @@ internal sealed class TestPki : IDisposable
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
         request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
         request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
-        Root = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
+        Root = request.SelfSignedWith(_key, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
     }
 
-    /// <summary>The root, with its private key.</summary>
+    /// <summary>The root, without its private key, which only signs here.</summary>
     public X509Certificate2 Root { get; }
 
     /// <summary>A leaf certificate issued by the root, with this serial.</summary>
@@ -509,16 +509,41 @@ internal sealed class TestPki : IDisposable
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var request = new CertificateRequest(subject, key, HashAlgorithmName.SHA256);
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
-        return request.Create(Root, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30), [(byte)(serial >> 8), (byte)serial]);
+        return request.IssuedBy(Root, _key, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30), [(byte)(serial >> 8), (byte)serial]);
     }
 
     /// <summary>
     /// A certificate issued by the root, with its private key, for TLS: for a client, or for a server at 127.0.0.1 and
     /// localhost.
     /// </summary>
+    /// <remarks>
+    /// On macOS, joining a key to a certificate puts it in a temporary keychain, which takes about a second, one at a
+    /// time for the whole machine, so in a full run it can take ten. Use <see cref="IssueToFile"/> for a certificate
+    /// only written to a file.
+    /// </remarks>
     public X509Certificate2 IssueWithKey(string subject, int serial, bool server = false)
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var issued = IssueFor(key, subject, serial, server);
+        return issued.CopyWithPrivateKey(key);
+    }
+
+    /// <summary>
+    /// A certificate issued by the root, written with its private key to a PEM <paramref name="file"/>, for a client or
+    /// server that loads it from there, as <see cref="IssueWithKey"/> describes. The key is never joined to the
+    /// certificate here, so no keychain is involved. Returns the file's path.
+    /// </summary>
+    public string IssueToFile(string file, string subject, int serial, bool server = false)
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var issued = IssueFor(key, subject, serial, server);
+        File.WriteAllText(file, issued.ExportCertificatePem() + "\n" + key.ExportPkcs8PrivateKeyPem());
+        return file;
+    }
+
+    // A certificate for this key, without it.
+    private X509Certificate2 IssueFor(ECDsa key, string subject, int serial, bool server)
+    {
         var request = new CertificateRequest(subject, key, HashAlgorithmName.SHA256);
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
         request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid(server ? "1.3.6.1.5.5.7.3.1" : "1.3.6.1.5.5.7.3.2")], critical: false));
@@ -529,8 +554,7 @@ internal sealed class TestPki : IDisposable
             names.AddDnsName("localhost");
             request.CertificateExtensions.Add(names.Build());
         }
-        using var issued = request.Create(Root, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30), [(byte)(serial >> 8), (byte)serial]);
-        return issued.CopyWithPrivateKey(key);
+        return request.IssuedBy(Root, _key, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30), [(byte)(serial >> 8), (byte)serial]);
     }
 
     /// <summary>A CRL from the root revoking these certificates, as DER.</summary>
@@ -542,7 +566,7 @@ internal sealed class TestPki : IDisposable
         var builder = new CertificateRevocationListBuilder();
         foreach (var certificate in revoked)
             builder.AddEntry(certificate);
-        return builder.Build(Root, 1, nextUpdate, HashAlgorithmName.SHA256, thisUpdate: nextUpdate.AddDays(-7));
+        return builder.BuildBy(Root, _key, nextUpdate, thisUpdate: nextUpdate.AddDays(-7));
     }
 
     public void Dispose()

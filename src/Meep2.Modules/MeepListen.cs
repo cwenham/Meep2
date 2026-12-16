@@ -70,8 +70,8 @@ public sealed class MeepListen(MeepListenParameters parameters) : ASource, IChos
             var host = address.Host ?? "0.0.0.0";
             var reach = context.DemandEndpoint(MeepPermissions.NetworkListen, null, host, port);
             var endpoint = new IPEndPoint(Listens.Within(await Endpoints.ResolveAsync(host, cancellationToken).ConfigureAwait(false), host, reach), port);
-            var certificate = parameters.Certificate is { } file ? Certificates.Load(file, parameters.Key, context) : MeepCertificate.Copy();
-            var binding = Proving.BindingOf(certificate);
+            var certificate = parameters.Certificate is { } file ? await CertificatePool.Shared.RentAsync(file, parameters.Key, context, cancellationToken).ConfigureAwait(false) : MeepCertificate.Rent();
+            var binding = Proving.BindingOf(certificate.Certificate);
             route = await HttpServer.AddAsync(endpoint, certificate, MeepAddress.PathPrefix + address.Inbox,
                 http => AcceptAsync(http, binding, address.Inbox, sessions, context, cancellationToken), cancellationToken, webSocket: true).ConfigureAwait(false);
             context.Listening($"{MeepAddress.Scheme}://{endpoint}/{address.Inbox}");

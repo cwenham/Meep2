@@ -236,8 +236,7 @@ public sealed class DaemonClientTests
         await using var daemon = lab;
         made = await ClientCredentials.InAsync(lab.Home);
         using var credentials = made;
-        using var server = credentials.Pki.IssueWithKey("CN=localhost", 100, server: true);
-        var serverFile = credentials.Write(server, "server");
+        var serverFile = credentials.Pki.IssueToFile(Path.Combine(credentials.Lab.Folder, "server.pem"), "CN=localhost", 100, server: true);
         var rootFile = Path.Combine(credentials.Lab.Folder, "root.pem");
         File.WriteAllText(rootFile, credentials.Pki.Root.ExportCertificatePem());
         await using var remote = new MeepDaemon(lab.Options with
@@ -247,14 +246,14 @@ public sealed class DaemonClientTests
         });
         await remote.StartAsync();
         var (file, _) = await credentials.IssueAsync("far", "meep.daemon.observe");
-        using var trusted = credentials.Pki.IssueWithKey("CN=far", 101);
+        var trusted = credentials.Pki.IssueToFile(Path.Combine(credentials.Lab.Folder, "far.pem"), "CN=far", 101);
         using var stranger = new TestPki("CN=Strangers");
-        using var untrusted = stranger.IssueWithKey("CN=mallory", 102);
+        var untrusted = stranger.IssueToFile(Path.Combine(credentials.Lab.Folder, "mallory.pem"), "CN=mallory", 102);
         var address = $"https://127.0.0.1:{port}";
 
-        using var withBoth = new DaemonClient(new DaemonConnection { Address = address, Credential = file, Identity = credentials.Lab.SubjectPrivateKeyFile, ClientCertificate = credentials.Write(trusted, "far"), ServerAuthority = rootFile });
-        using var noCredential = new DaemonClient(new DaemonConnection { Address = address, ClientCertificate = credentials.Write(trusted, "far2"), ServerAuthority = rootFile });
-        using var wrongCertificate = new DaemonClient(new DaemonConnection { Address = address, Credential = file, Identity = credentials.Lab.SubjectPrivateKeyFile, ClientCertificate = credentials.Write(untrusted, "mallory"), ServerAuthority = rootFile });
+        using var withBoth = new DaemonClient(new DaemonConnection { Address = address, Credential = file, Identity = credentials.Lab.SubjectPrivateKeyFile, ClientCertificate = trusted, ServerAuthority = rootFile });
+        using var noCredential = new DaemonClient(new DaemonConnection { Address = address, ClientCertificate = trusted, ServerAuthority = rootFile });
+        using var wrongCertificate = new DaemonClient(new DaemonConnection { Address = address, Credential = file, Identity = credentials.Lab.SubjectPrivateKeyFile, ClientCertificate = untrusted, ServerAuthority = rootFile });
         using var noCertificate = new DaemonClient(new DaemonConnection { Address = address, Credential = file, Identity = credentials.Lab.SubjectPrivateKeyFile, ServerAuthority = rootFile });
 
         var info = await withBoth.InfoAsync();
@@ -385,8 +384,7 @@ public sealed class DaemonClientTests
         var lab = DaemonLab.Create();
         await using var daemon = lab;
         using var credentials = await ClientCredentials.InAsync(lab.Home);
-        using var server = credentials.Pki.IssueWithKey("CN=localhost", 100, server: true);
-        var serverFile = credentials.Write(server, "server");
+        var serverFile = credentials.Pki.IssueToFile(Path.Combine(credentials.Lab.Folder, "server.pem"), "CN=localhost", 100, server: true);
         var rootFile = Path.Combine(credentials.Lab.Folder, "root.pem");
         File.WriteAllText(rootFile, credentials.Pki.Root.ExportCertificatePem());
         await using var remote = new MeepDaemon(lab.Options with

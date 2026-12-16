@@ -39,12 +39,48 @@ public class SignedRecordingTests
         var bytes = Recordings.Write([new Number(1)], signer: new KeySigner(key));
         int at;
         using (var reader = RecordingReader.Open(new MemoryStream(bytes)))
-            at = FrameMiddle(reader.ReadSegments().Single());
+        {
+            var segment = reader.ReadSegments().Single();
+            at = FrameStart(segment) + segment.CompressedLength / 2;
+        }
 
         bytes[at] ^= 0x01;
 
         using var tampered = RecordingReader.Open(new MemoryStream(bytes));
         await Assert.That(() => tampered.ReadSegments().ToList()).Throws<RecordingFormatException>().WithMessageContaining("changed since it was signed");
+    }
+
+    [Test]
+    public async Task Any_change_inside_a_signed_segments_frame_is_caught()
+    {
+        using var key = SshKeyPair.CreateEd25519("recorder");
+        var bytes = Recordings.Write(Enumerable.Range(1, 200).Select(n => new Number(n)), signer: new KeySigner(key));
+        int start, length;
+        using (var reader = RecordingReader.Open(new MemoryStream(bytes)))
+        {
+            var segment = reader.ReadSegments().Single();
+            (start, length) = (FrameStart(segment), segment.CompressedLength);
+        }
+        var unnoticed = new List<int>();
+
+        for (var at = start; at < start + length; at += 7)
+        {
+            var tampered = (byte[])bytes.Clone();
+            tampered[at] ^= 0x01;
+            using var reader = RecordingReader.Open(new MemoryStream(tampered));
+            try
+            {
+                _ = reader.ReadSegments().ToList();
+                unnoticed.Add(at - start);
+            }
+            catch (RecordingFormatException refused) when (refused.Message.Contains("changed since it was signed", StringComparison.Ordinal))
+            {
+                // Caught by the signature, before anything is decompressed.
+            }
+        }
+
+        await Assert.That(unnoticed).IsEmpty();
+        await Assert.That(length).IsGreaterThan(100);
     }
 
     [Test]
@@ -285,12 +321,12 @@ public class SignedRecordingTests
         return collect.Received.Single();
     }
 
-    // The middle byte of a segment's compressed frame, where it is in the file.
-    private static int FrameMiddle(RecordedSegment segment)
+    // Where a segment's compressed frame starts in the file.
+    private static int FrameStart(RecordedSegment segment)
     {
         static int Head(int length) => length < 24 ? 1 : length < 256 ? 2 : length < 65536 ? 3 : 5;
         return (int)segment.Position + RecordingFile.BlockHead + 1 + Head(segment.Info.Length) + segment.Info.Length
-            + Head(segment.CompressedLength) + segment.CompressedLength / 2;
+            + Head(segment.CompressedLength);
     }
 
     // Signs with one key, and says it's another if told to, as a forger would.

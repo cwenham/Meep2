@@ -227,10 +227,8 @@ public sealed class ConnectionProofTests
         using var __ = lab;
         using var pki = new TestPki("CN=Clients");
         lab.Folder.AddRoot("clients", pki.Root.RawData);
-        using var serverCertificate = pki.IssueWithKey("CN=localhost", 1, server: true);
-        var serverFile = Path.Combine(lab.Home, "server.pem");
-        using (var key = serverCertificate.GetECDsaPrivateKey()!)
-            File.WriteAllText(serverFile, serverCertificate.ExportCertificatePem() + "\n" + key.ExportPkcs8PrivateKeyPem());
+        var serverFile = pki.IssueToFile(Path.Combine(lab.Home, "server.pem"), "CN=localhost", 1, server: true);
+        using var serverCertificate = X509Certificate2.CreateFromPem(File.ReadAllText(serverFile));
         using var alice = pki.IssueWithKey("CN=alice", 2);
         var port = TestServer.FreePort();
         await using var server = TestRun.Begin($$"""
@@ -274,10 +272,8 @@ public sealed class ConnectionProofTests
         var (lab, credential) = await LabAsync();
         using var _ = lab;
         using var pki = new TestPki("CN=Servers");
-        using var serverCertificate = pki.IssueWithKey("CN=localhost", 1, server: true);
-        var serverFile = Path.Combine(lab.Home, "server.pem");
-        using (var key = serverCertificate.GetECDsaPrivateKey()!)
-            File.WriteAllText(serverFile, serverCertificate.ExportCertificatePem() + "\n" + key.ExportPkcs8PrivateKeyPem());
+        var serverFile = pki.IssueToFile(Path.Combine(lab.Home, "server.pem"), "CN=localhost", 1, server: true);
+        using var serverCertificate = X509Certificate2.CreateFromPem(File.ReadAllText(serverFile));
         var port = TestServer.FreePort();
         var address = $"wss://127.0.0.1:{port}/feed/";
         await using var server = TestRun.Begin($"""

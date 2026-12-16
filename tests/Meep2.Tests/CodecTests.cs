@@ -427,18 +427,35 @@ public class CodecTests
         await Assert.That(caught).IsGreaterThan(400);
     }
 
+    // An unsigned segment is checked by its Zstandard frame's checksum, which covers what the frame decompresses to, not
+    // the frame's own bytes. Some bits in a frame's tables change nothing that decompresses (about one recording in
+    // eighteen has one among the bytes tried here), so a change there leaves the recording as it was. A signed
+    // segment's signature covers the frame's bytes, and catches every change (SignedRecordingTests).
     [Test]
-    public async Task A_change_inside_a_segments_frame_is_always_caught()
+    public async Task A_change_inside_a_segments_frame_is_caught_unless_it_changes_nothing()
     {
         var recording = Many(1);
         var (start, length) = Frame(recording);
+        var original = Decompressed(recording);
+        var unnoticed = new List<int>();
 
         for (var at = start; at < start + length; at += 7)
         {
             var tampered = (byte[])recording.Clone();
             tampered[at] ^= 0x01;
-            Assert.Throws<RecordingFormatException>(() => Read(tampered));
+            try
+            {
+                _ = Read(tampered);
+            }
+            catch (RecordingFormatException)
+            {
+                continue;
+            }
+            if (!Decompressed(tampered).AsSpan().SequenceEqual(original))
+                unnoticed.Add(at - start);
         }
+
+        await Assert.That(unnoticed).IsEmpty();
         await Assert.That(length).IsGreaterThan(100);
     }
 

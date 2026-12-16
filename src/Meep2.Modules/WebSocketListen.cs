@@ -100,8 +100,8 @@ public sealed class WebSocketListen(WebSocketListenParameters parameters) : ASou
             throw new InvalidOperationException($"Listen.WebSocket needs a ws:// or wss:// address, not {start.Url}");
         var reach = context.DemandEndpoint(MeepPermissions.NetworkListen, null, address.Host, address.Port);
         var endpoint = new IPEndPoint(Listens.Within(await Endpoints.ResolveAsync(address.Host, cancellationToken).ConfigureAwait(false), address.Host, reach), address.Port);
-        var certificate = address.Secure ? Certificates.Load(start.Certificate!, start.Key, context) : null;
-        var binding = Proving.BindingOf(certificate);
+        var certificate = address.Secure ? await CertificatePool.Shared.RentAsync(start.Certificate!, start.Key, context, cancellationToken).ConfigureAwait(false) : null;
+        var binding = Proving.BindingOf(certificate?.Certificate);
 
         var room = new Room();
         var key = context.Module.Name is { } name ? RoomKey(name) : null;
