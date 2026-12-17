@@ -37,6 +37,13 @@ public abstract record Message
     /// </summary>
     internal object? GateAnswers;
 
+    /// <summary>
+    /// The receipts of passthrough modules this message, or what it was made from, went through, for a Confirm below
+    /// them (<see cref="Modules.SendReceipt"/>, Q685): null, one, or an array. A copy starts without any; the runtime
+    /// gives a new message its parents' when it's emitted.
+    /// </summary>
+    internal object? ReceiptsValue;
+
     /// <summary>Creates a message with a new <see cref="Id"/> and no parents.</summary>
     protected Message()
     {

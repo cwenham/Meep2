@@ -1179,6 +1179,10 @@ public sealed class Pipeline : IAsyncDisposable
             }
             else
             {
+                // A Confirm below waits for this module to finish with it, though it goes on now (Q685). The receipt
+                // goes on the message before the module can take it from its buffer.
+                if (target.IsPassthrough && target.Options.Receipted && message is not ErrorMessage)
+                    SendReceipt.Add(message, new SendReceipt(target.Info, target));
                 target.Enqueue(message, input);
                 if (target.IsPassthrough)
                 {

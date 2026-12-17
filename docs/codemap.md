@@ -94,6 +94,9 @@ Every public class with `[Verb]` in `src/Meep2.Modules` is registered automatica
 | Record | — | `src/Meep2.Modules/Record.cs` (+ `RecordingFiles.cs`; format in `src/Meep2.Codec`) |
 | Send | HTTP, TCP, WebSocket, Broadcast, Reply, Meep | `src/Meep2.Modules/Send.cs`, `MeepSend.cs` (+ `ConnectionSend.cs`, `*ConnectionLease.cs`) |
 | WriteLine | — | `src/Meep2.Modules/WriteLine.cs` |
+| Confirm | — | `src/Meep2.Modules/Confirm.cs` (receipts: `src/Meep2.SDK/Modules/SendReceipt.cs`, given in `Runtime/Pipeline.cs` `DeliverTo`, settled in `Runtime/Internal/InflectionNode.cs`, marked by `Meeplang/Loading/Confirmations.cs`) |
+| Ack | — | `src/Meep2.Modules/Ack.cs` (leases implement `src/Meep2.SDK/Messages/IAckLease.cs`; settling shared with Reject in `Verdict.cs`) |
+| Reject | — | `src/Meep2.Modules/Reject.cs` (settles through `Verdict.cs`, as Ack does) |
 | Verify | Credential, Certificate, Permission | `src/Meep2.Runtime/Verifying/Verify.cs` |
 | Parse | Text | `src/Meep2.Runtime/Verifying/Parse.cs` |
 | Authorise | Authority, Certificate, Permission | `src/Meep2.Runtime/Verifying/Authorise.cs` |
@@ -183,6 +186,6 @@ Run with `dotnet test` from the root (the SDK is in `~/.dotnet`; see [global.jso
 Decisions are recorded as numbered questions (Q1, Q2, … now past Q600) in `docs/Design/Chat/`. Code comments cite them, as in `(Q105)`; search the folder for the number to find why something is the way it is.
 
 - `initial-design/`: the goals and the first three rounds of questions. `initial-implementation/step-*.md`: how the first version was built.
-- One file per feature since: `expect.md`, `render.md`, `watch.md`, `where-narrowing.md`, `scripts.md`, `subscriptions.md`, `lineage-holds.md` (`@trust`), `nuget-feeds.md`, `mcp-discovery.md`, …
+- One file per feature since: `expect.md`, `render.md`, `watch.md`, `acknowledgements.md`, `where-narrowing.md`, `scripts.md`, `subscriptions.md`, `lineage-holds.md` (`@trust`), `nuget-feeds.md`, `mcp-discovery.md`, …
 - `permissions/` and `state-management/`: the two larger pieces of work, in phases.
 - `ideas.md`: ideas for verbs not built yet. `docs/Design/ToDo.md`: things left for later, with where they came from.

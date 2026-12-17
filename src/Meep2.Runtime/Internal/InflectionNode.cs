@@ -388,7 +388,31 @@ internal sealed class InflectionNode : Node
         Counters.Received();
         Pipeline.AddRef(message);
         if (!_buffer.Writer.TryWrite(new Arrival(message, input)))
+        {
+            Settle(message, "the pipeline stopped before it could send it");
             Pipeline.Release(message, MessageOutcome.Abandoned); // the pipeline is stopping
+        }
+    }
+
+    /// <summary>
+    /// Settles this module's receipt on a message, if a Confirm below waits for it (Q685): confirmed when
+    /// <paramref name="failure"/> is null, unless the module took the receipt to settle itself, and failed otherwise.
+    /// The first to settle a receipt wins, so a failure here doesn't undo a confirm the module made already.
+    /// </summary>
+    private void Settle(Message message, string? failure)
+    {
+        if (!IsPassthrough || !Options.Receipted)
+            return;
+        foreach (var receipt in SendReceipt.Of(message))
+        {
+            if (!ReferenceEquals(receipt.Owner, this) || receipt.IsSettled)
+                continue;
+            if (failure is not null)
+                receipt.Fail(failure);
+            else if (!receipt.IsDeferred)
+                receipt.Confirm();
+            return;
+        }
     }
 
     /// <summary>Stops the module and its branch: from now on, messages that reach it are dropped.</summary>
@@ -449,8 +473,9 @@ internal sealed class InflectionNode : Node
     /// <summary>Whether its buffer has room for less than a quarter more, so a burst from above should wait.</summary>
     internal bool NearlyFull => Queued >= Math.Max(1, Capacity - Math.Max(1, Capacity / 4));
 
-    // Whether a message from this module can come back to target, through the modules below it.
-    private bool Reaches(InflectionNode target)
+    // Whether a message from this module can come back to target, through the modules below it; or, for a Confirm's
+    // receipts (Q685), whether target is below it.
+    internal bool Reaches(InflectionNode target)
     {
         var seen = new HashSet<InflectionNode>();
         var next = new Stack<InflectionNode>([this]);
@@ -468,6 +493,7 @@ internal sealed class InflectionNode : Node
 
     private void OnDropped(Arrival arrival)
     {
+        Settle(arrival.Message, "it was dropped from a full buffer before it could be sent");
         Counters.Dropped();
         Pipeline.Release(arrival.Message, MessageOutcome.Dropped);
     }
@@ -586,11 +612,13 @@ internal sealed class InflectionNode : Node
                     await WaitForRoomBelowAsync(abort).ConfigureAwait(false);
                 if (Pipeline.IsAborting)
                 {
+                    Settle(message, "the pipeline stopped before it could send it");
                     Pipeline.Release(message, MessageOutcome.Abandoned);
                     continue;
                 }
                 if (_stopped)
                 {
+                    Settle(message, "the module had been stopped by the error policy");
                     Counters.Dropped();
                     Pipeline.Release(message, MessageOutcome.Dropped);
                     continue;
@@ -598,6 +626,7 @@ internal sealed class InflectionNode : Node
                 if (HasExpiredFor(message))
                 {
                     // It expired while it waited in the buffer.
+                    Settle(message, "it expired before it could be sent");
                     Counters.Expired();
                     Pipeline.Release(message, MessageOutcome.Expired);
                     continue;
@@ -608,12 +637,14 @@ internal sealed class InflectionNode : Node
                 {
                     // Parameters worked out for this message ruled out every inflection that takes its type (Q54).
                     Counters.Refused();
+                    Settle(message, $"none of its inflections could take it: {refusals}");
                     Pipeline.Emit(this, Info, new ErrorMessage { Error = $"None of {Info}'s inflections can take this message: {refusals}." }, defaultParent: message);
                     Pipeline.Release(message, MessageOutcome.Completed);
                     continue;
                 }
                 if (slot.Broken)
                 {
+                    Settle(message, "the module is broken");
                     Counters.Dropped();
                     Pipeline.Release(message, MessageOutcome.Dropped);
                     continue;
@@ -623,6 +654,7 @@ internal sealed class InflectionNode : Node
                 var cancellationToken = TokenFor(message, abort);
                 var outcome = MessageOutcome.Completed;
                 Exception? failure = null;
+                string? refused = null;
                 var span = Tracing.IsOn ? Tracing.StartHandling(this, slot.Spec.Info, message) : null;
                 var started = Stopwatch.GetTimestamp();
                 _context.Begin(message, slot.Spec.Info, arrival.Input);
@@ -651,6 +683,7 @@ internal sealed class InflectionNode : Node
                     // The module's own check refused the message (ModuleContext.Demand): a refusal, not a fault, so
                     // the module isn't restarted and it doesn't count towards stopping its branch.
                     Counters.Denied();
+                    refused = denied.Message;
                     var refusal = new Refusal([denied.Needed], [denied.Reason]);
                     var denial = new PermissionDenied(slot.Spec.Info, refusal.Needed, refusal.Reasons);
                     if (Tracing.IsOn)
@@ -675,6 +708,8 @@ internal sealed class InflectionNode : Node
                 }
                 finally
                 {
+                    if (IsPassthrough && Options.Receipted)
+                        Settle(message, Unsent(outcome, failure, refused, _context.ErrorWhileHandling));
                     _context.End();
                     ResetExpiry(cancellationToken);
                     var took = Stopwatch.GetTimestamp() - started;
@@ -702,6 +737,14 @@ internal sealed class InflectionNode : Node
         Interlocked.Exchange(ref _phase, Waiting); // so a change that arrives after the loop has ended is applied at once
         await RunJobsIfWaitingAsync().ConfigureAwait(false);
     }
+
+    // Why a passthrough module's work for a message didn't succeed, or null if it did, for its receipt (Q685).
+    private static string? Unsent(MessageOutcome outcome, Exception? failure, string? refused, string? error) =>
+        failure is not null ? failure.Message
+        : refused is not null ? refused
+        : outcome == MessageOutcome.Abandoned ? "the pipeline stopped before it could send it"
+        : outcome == MessageOutcome.Expired ? "it expired before it could be sent"
+        : error;
 
     // The token a module gets: cancelled when the pipeline gives up, and when the message expires (Q12). A module
     // with @accept-expired gets messages that may have expired already, so its token ignores expiry.

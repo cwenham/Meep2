@@ -128,6 +128,14 @@ public sealed class BringsFamilyAttribute : Attribute;
 public sealed class LosslessAttribute : Attribute;
 
 /// <summary>
+/// Marks a verb that waits for the passthrough modules above it, such as <c>Send</c>, to finish with each message, as
+/// <c>Confirm</c> does (Q685). The loader asks the runtime to give each message that passes through those modules a
+/// <see cref="SendReceipt"/>, which this verb reads with <see cref="ModuleContext.ReceiptsFor"/>.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class WaitsForSendsAttribute : Attribute;
+
+/// <summary>
 /// A source's parameters that can ask for what <see cref="LosslessAttribute"/> gives always: when <see cref="Lossless"/>
 /// is true, the modules below the source never drop its messages. A meep:// Listen takes <c>lossless=true</c> this way
 /// (meep-transport.md, Q468): a Listen runs for good, so it's left to the pipeline's author, who can see whether anything

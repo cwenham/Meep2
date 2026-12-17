@@ -15,6 +15,10 @@ internal sealed class InflectionContext(InflectionNode node) : NodeContext<Infle
     private int _input;
     private bool _flushing;
     private bool _finishing;
+    private string? _errorWhileHandling;
+
+    // For a module that waits for receipts (Confirm, Q685): whether each passthrough module that gave one is above it.
+    private readonly Dictionary<object, bool> _above = new(ReferenceEqualityComparer.Instance);
 
     // Messages the module keeps after handling them (Keep), until it emits one made from them or lets them go.
     private readonly HashSet<Message> _kept = new(ReferenceEqualityComparer.Instance);
@@ -61,6 +65,39 @@ internal sealed class InflectionContext(InflectionNode node) : NodeContext<Infle
         _emitter = emitter;
         _passedOn = false;
         _input = input;
+        _errorWhileHandling = null;
+    }
+
+    /// <summary>The first error the module emitted while handling the message, for its receipt (Q685), or null.</summary>
+    public string? ErrorWhileHandling => _errorWhileHandling;
+
+    public override SendReceipt? DeferReceipt()
+    {
+        if (_current is not { } message || !Node.IsPassthrough || !Node.Options.Receipted)
+            return null;
+        foreach (var receipt in SendReceipt.Of(message))
+        {
+            if (ReferenceEquals(receipt.Owner, Node) && !receipt.IsSettled)
+            {
+                receipt.Defer();
+                return receipt;
+            }
+        }
+        return null;
+    }
+
+    public override IReadOnlyList<SendReceipt> ReceiptsFor(Message message)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        List<SendReceipt>? found = null;
+        foreach (var receipt in SendReceipt.Of(message))
+        {
+            if (!_above.TryGetValue(receipt.Owner, out var above))
+                _above[receipt.Owner] = above = receipt.Owner is InflectionNode sender && sender.Reaches(Node);
+            if (above)
+                (found ??= []).Add(receipt);
+        }
+        return found ?? (IReadOnlyList<SendReceipt>)[];
     }
 
     /// <summary>An inflection is starting, so what it opens and emits is its own.</summary>
@@ -214,6 +251,8 @@ internal sealed class InflectionContext(InflectionNode node) : NodeContext<Infle
             }
             return;
         }
+        if (message is ErrorMessage error && _current is not null)
+            _errorWhileHandling ??= error.Error;
         Node.Pipeline.Emit(Node, Module, message, defaultParent: current);
         LetGoOfParents(message);
         LetGo(message); // a message it kept, passed on as it is

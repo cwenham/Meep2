@@ -71,6 +71,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         if (diagnostics.HasErrors)
             return false;
         gatherings.CheckDaemons();
+        new Confirmations(_ordered, diagnostics).Mark();
 
         OptionsBuilder.ApplyErrorPolicies(_ordered, options.ErrorPolicy);
         var types = new TypeFlow(_ordered, diagnostics);
