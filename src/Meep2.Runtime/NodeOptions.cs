@@ -33,6 +33,13 @@ public sealed record NodeOptions
     public bool Gathered { get; init; }
 
     /// <summary>
+    /// Whether a module below waits for this passthrough module to finish with each message, as <c>Confirm</c> does
+    /// (Q685): each message it takes is given a <see cref="SDK.Modules.SendReceipt"/> as it goes on downstream, settled
+    /// once the module has handled it.
+    /// </summary>
+    public bool Receipted { get; init; }
+
+    /// <summary>
     /// Lets messages the module can't handle skip it and carry on downstream, instead of stopping there.
     /// Meeplang's <c>@bypass</c>.
     /// </summary>

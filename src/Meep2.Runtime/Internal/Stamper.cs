@@ -62,6 +62,10 @@ internal static class Stamper
         message.ExpiresTimestamp = expires;
         message.ExpiresClock = clock;
         message.Tracking = tracking;
+
+        // Receipts of the passthrough modules its parents went through, for a Confirm below (Q685).
+        if (inheritance == Inheritance.All)
+            message.ReceiptsValue = SendReceipt.Inherit(message.Parents);
         message.EmittedBy = emitter;
     }
 

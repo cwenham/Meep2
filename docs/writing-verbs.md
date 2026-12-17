@@ -514,6 +514,19 @@ public sealed class CallLease : Lease, IReplyLease
 
 `Send` without an address calls it with the text, status and content type it worked out, or with null text when it should send the message itself. The lease writes its protocol's envelope, maps the status to its error shape, and decides whether a second reply is allowed. That is how a plugin makes a pipeline a server without adding a reply verb of its own. See `Meep2.SDK.Messages.IReplyLease`.
 
+A source whose messages must be acknowledged, as a queue's are, gives each message a lease that implements `IAckLease` too: `AckAsync` and `RejectAsync(requeue, reason)`, each returning whether it settled the message, so the first wins. The core `Ack` and `Reject` verbs find the lease on the message, or on anything made from it, and settle it where the pipeline puts them. Decide, and document, what the lease does in `OnFinishedAsync` with a message nothing settled. See `Meep2.SDK.Messages.IAckLease` and [acknowledgements.md](Design/Chat/acknowledgements.md).
+
+### Receipts: telling Confirm a send has worked
+
+A passthrough module's messages go on before it handles them, so a `Confirm` below waits for a receipt: the runtime gives each message one as it passes a passthrough module above a `Confirm`, and settles it when the module has handled the message, failed if it threw or emitted an error. A module that learns only later whether its work succeeded, as a publisher does from a broker's confirms, takes the receipt while handling the message and settles it itself:
+
+```csharp
+if (context.DeferReceipt() is { } receipt)
+    _pending[sequenceNumber] = receipt; // later: receipt.Confirm(), or receipt.Fail("the broker refused it")
+```
+
+`DeferReceipt` returns null when no `Confirm` waits for the module, so it needn't keep track. A module that waits for receipts as `Confirm` does is marked `[WaitsForSends]` and reads them with `context.ReceiptsFor(message)`.
+
 ### Secrets
 
 A module asks for a secret by name, for the message it's handling, where the request that needs it is made:

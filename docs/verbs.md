@@ -37,8 +37,11 @@ Parameters are written in kebab case (`max-size`, `save-every`). The positional 
 | Save | — | Passthrough | outlet (declared) |
 | Record | — | Passthrough | outlet (declared) |
 | Send | Reply, Broadcast, HTTP, Meep, TCP, WebSocket | Passthrough | outlet (declared) |
+| Confirm | — | Emits its input | step |
+| Ack | — | Emits its input | step |
+| Reject | — | Emits its input | step |
 
-29 verbs, 49 inflections in all, counting `Authorise` and `Authorize` once.
+32 verbs, 52 inflections in all, counting `Authorise` and `Authorize` once. Plugins add more: MeepQ, for example, adds `Listen.RabbitMQ` and `Send.RabbitMQ`, which `Confirm`, `Ack` and `Reject` work with.
 
 Verbs that touch the machine need Meep's own permissions, which every pipeline you run holds unless it starts with less: see [Meep's own permissions](#meeps-own-permissions).
 
@@ -700,6 +703,63 @@ Sends messages on. Every Send is a passthrough: messages carry on downstream bef
 - `Send "meep://blackberry.local/Frames"` sends each message, with its family, to an inbox on another daemon (a `Listen "meep://…"`), at the port in the address or 7380, the daemon's usual one. It proves who it is with this daemon's peer identity (`meep trust peer`), or `credential=` and `identity=`, and the other daemon's credential must verify here and hold `meep.peer.receive` for the host name written, before anything is sent. Both daemons trust each other's authority: `meep trust add-authority`.
 - A Meep Send holds each message until the other daemon acknowledges it, up to its `window=` (256), so each arrives at least once while both daemons run: after a reconnect it sends again from the first not acknowledged, and the other daemon drops any it took already. It sends them in order, though that isn't promised. While the other daemon is down it tries again after a random wait of up to 1 second, then up to 2, 4 and so on to 30, so senders that lost the same daemon don't all come back at once. A deadline travels as the time the message had left; `deadlines=trip` takes off half the round trip, and `deadlines=utc` sends the time it expires, for daemons whose clocks agree. A message that expires while it waits is dropped. When the pipeline finishes, it waits up to `drain=` (10 s) for what it holds to be acknowledged. When the pipeline is asked to stop, it doesn't wait. What it holds is in memory, so it's lost if this daemon stops.
 - `family=` says which ancestors travel with their content: `named` (the default), those the other pipeline names in `fam.X`; `full`; or `stubs`. Text and bytes longer than `bodies=` (1 MB) are cut, as Record cuts them. A deadline travels as the time it had left, so clocks that disagree don't change it.
+
+## Acknowledging and confirming
+
+A message taken from a queue has to be acknowledged, or the broker delivers it again; a message published to one isn't safe until the broker confirms it. `Ack`, `Reject` and `Confirm` let a pipeline say where that happens. Neither knows any one broker: a plugin's Listen gives its messages a lease `Ack` and `Reject` can settle, and a plugin's Send tells `Confirm` when the broker has answered. See [acknowledgements.md](Design/Chat/acknowledgements.md) for the design.
+
+```
+Listen "amqp://localhost" queue="orders" secret="rabbit" as Orders
+    Extract "$.items[*]"
+        Send "amqp://localhost" exchange="shipping" routing-key="{msg.region}"
+            Confirm within=5s
+                Batch by fam.Orders
+                    Ack
+```
+
+Here each order is acknowledged only once every item made from it has been published and confirmed, so nothing is lost if the pipeline stops part way: the broker delivers the order again.
+
+### Confirm
+Holds each message until the Send above it has finished with it, and the broker has confirmed it where the Send can tell, then passes it on; or emits an error made from it, saying which Send failed and why, if the send failed or wasn't confirmed within `within=`.
+
+- Parameters: `within` (30 s)
+- Example: `Confirm within=5s`, indented under the `Send` it confirms
+- Every Send is a passthrough: without `Confirm`, modules under it get each message before it's sent, so an `Ack` there acknowledges a message whose Send may yet fail.
+- It waits for every passthrough module above it that the message, or what it was made from, went through: a Send that learns later, as `Send.RabbitMQ` does from publisher confirms, once the broker answers; any other Send, `Save`, `WriteLine` or `Record` once it has handled the message without an error. Modules in other branches the same message reached aren't waited for. The loader warns of a `Confirm` with nothing above it to wait for.
+- Messages go on as they're confirmed, not necessarily in the order they came. An error goes on at once, except one from a Send it waits for, which its own error for that message already tells.
+- When a pipeline has nothing else left to do, `Confirm` waits for what's still unconfirmed, each up to `within=`; when it's asked to stop, it doesn't wait, and what's unconfirmed becomes an error saying the pipeline stopped first.
+
+### Ack
+Tells the queue a message came from that it has been dealt with, so it isn't delivered again; or rejects it. It then passes the message on.
+
+- Parameters: `reject`, `requeue`
+- Example: `Ack`, or `Ack requeue=true`, or `Ack reject=msg.Status >= 500`
+- It acknowledges a message, and rejects an error, or a batch holding one, unless `reject=` decides for each message. A rejected message isn't delivered again unless `requeue=` says so; the queue's dead-letter queue, if it has one, gets it instead.
+- It works with any source whose messages carry a lease that wants acknowledging (`IAckLease`), found on the message or anything made from it. A message with none is an error, since nothing would be acknowledged; an error with none is passed on.
+- A message is settled once, by whichever `Ack` reaches it first. Where a message is split into pieces, gather them back with `Batch by fam.X` first, or the first piece acknowledges it for all.
+- An error it rejects is still logged, but doesn't count towards stopping the pipeline, so bad messages can't stop a consumer.
+- What happens to a message nothing acknowledges is the plugin's to say: `Listen.RabbitMQ`, for one, rejects it unless its `unacked=` says otherwise.
+- To reject a message that isn't an error, use `Reject` in the branch that decides to.
+
+### Reject
+Tells the queue a message came from that the pipeline won't take it, for a message the pipeline decides against without anything having failed. It then passes the message on; the rejection isn't an error.
+
+- Parameters: `requeue` (false), `delay`, `reason`
+- Example: `Reject`, or `Reject requeue=true delay=30s reason="warehouse {msg.warehouse} is closed"`
+- A plain `Reject` gives the message up, to the queue's dead-letter queue if it has one. With `requeue=true` it's delivered again; give `delay=` with it, or the message comes straight back, over and over, and a queue with a delivery limit (as RabbitMQ's quorum queues have) soon drops it.
+- `delay=` holds the message that long before rejecting it. While it's held, it takes up one of the messages the source may have in flight (`prefetch=` on `Listen.RabbitMQ`), which slows the consumer too. When the pipeline finishes or stops, what it's holding is rejected at once.
+- `reason=` is for queues that record why; an error's own text is the reason unless it's given.
+- A message is settled once, by whichever `Ack` or `Reject` reaches it first, and every branch gets every message. Put a `Where` above `Reject` that keeps its messages out of the branch that acknowledges:
+
+```
+Listen "amqp://localhost" queue="orders" as Orders
+    Where msg.warehouse == "closed"
+        Reject requeue=true delay=30s reason="warehouse closed"
+    Where msg.warehouse != "closed"
+        Send "amqp://localhost" queue="shipping"
+            Confirm
+                Ack
+```
 
 ## Saved state
 

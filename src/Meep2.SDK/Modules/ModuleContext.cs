@@ -616,6 +616,22 @@ public abstract class ModuleContext
     public virtual Tally Destination(string endpoint) => Tally.None;
 
     /// <summary>
+    /// Takes the receipt for the message being handled, for a passthrough module that learns only later whether its
+    /// work succeeded, as a publisher learns from a broker's confirm (Q685). Settle it with
+    /// <see cref="SendReceipt.Confirm"/> or <see cref="SendReceipt.Fail"/>, from any thread; once it's taken, the
+    /// runtime doesn't settle it when <c>HandleAsync</c> returns. Returns null when nothing waits for this module (no
+    /// <c>Confirm</c> below it), so the module needn't keep track, and for a module that isn't a passthrough.
+    /// </summary>
+    public virtual SendReceipt? DeferReceipt() => null;
+
+    /// <summary>
+    /// The receipts of the passthrough modules above this one that <paramref name="message"/>, or what it was made from,
+    /// passed through, for a module that waits for them, as <c>Confirm</c> does (<see cref="WaitsForSendsAttribute"/>,
+    /// Q685). Receipts of modules in other branches, which the same message also reached, aren't included.
+    /// </summary>
+    public virtual IReadOnlyList<SendReceipt> ReceiptsFor(Message message) => [];
+
+    /// <summary>
     /// Things the modules of one pipeline share, by name, such as the connections a Listen has open, which Send reaches
     /// by the Listen's name. A plugin should start its names with its own, so they don't clash.
     /// </summary>
