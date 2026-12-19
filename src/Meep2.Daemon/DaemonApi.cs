@@ -506,7 +506,8 @@ internal sealed class DaemonApi(MeepDaemon daemon)
         {
             [var one] => one,
             [] => throw new DaemonException(404, $"{pipeline.Name} has no module called {id}. Its modules are {string.Join(", ", pipeline.Modules)}."),
-            _ => throw new DaemonException(400, $"{pipeline.Name} has more than one {id}: {string.Join(", ", matches)}. Say which by number."),
+            // Distribute's copies of a named module share its name (Q711), so each is listed with its number.
+            _ => throw new DaemonException(400, $"{pipeline.Name} has more than one {id}: {string.Join(", ", matches.Select(m => $"{m} (#{m.Number})"))}. Say which by number."),
         };
     }
 
