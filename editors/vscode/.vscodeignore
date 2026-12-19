@@ -4,3 +4,5 @@ out/*.test.js
 **/*.map
 tsconfig.json
 *.vsix
+build-webview.mjs
+tsconfig.webview.json

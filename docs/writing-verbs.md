@@ -143,7 +143,7 @@ A new instance is made for each module in a pipeline, and again when the runtime
 
 ## Roles
 
-Every verb has a role: a word for what it does with messages, so tools can show a module without knowing its verb. Synesthesia draws each role as its own shape, and the daemon's graph (`GET /pipelines/{name}/graph`) and `meep lsp`'s hovers give it.
+Every verb has a role: a word for what it does with messages, so tools can show a module without knowing its verb. Synesthesia draws each role as its own shape, and the daemon's graph (`GET /pipelines/{name}/graph`) and `meep lsp`'s hovers give it. How drawings show roles is in [drawing-pipelines.md](drawing-pipelines.md).
 
 | Role | What the verb does | Worked out, or declared | Core verbs |
 |---|---|---|---|

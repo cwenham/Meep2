@@ -44,7 +44,7 @@ The solution is [Meep2.slnx](../Meep2.slnx). Everything targets `net11.0` with n
 | `tests/Meep2.Tests` | All tests (TUnit). | everything |
 | `tests/Meep2.TestPlugin`, `tests/Meep2.TestPlugin.Words` | Small plugins the plugin tests build, sign and load. | SDK |
 | `benchmarks/Meep2.Benchmarks` | BenchmarkDotNet benchmarks, one file per area. | everything |
-| `editors/vscode` | The VS Code extension: TextMate grammar in `syntaxes/`, client in `src/extension.ts`. It starts `meep lsp`. | — |
+| `editors/vscode` | The VS Code extension: TextMate grammar in `syntaxes/`, client in `src/extension.ts`, which starts `meep lsp`; the pipeline graph preview in `src/graphPreview.ts` (the panel), `src/graphModel.ts` (what to draw) and `src/webview/` (the page, laid out by elkjs). | — |
 | `examples/` | Runnable `.meep` pipelines, and `examples/tutorial/` for the tutorial. | — |
 
 The empty folder `Meep2.SDK/` at the root is a leftover, not a project; the SDK is `src/Meep2.SDK`.
@@ -136,7 +136,7 @@ Clients reach it through `src/Meep2.Client` (`DaemonClient.cs`; request and repl
 
 - `src/Meep2.Cli/Program.cs` → `MeepCommand.cs`, which builds the command tree. Each group of commands has its own file: `DaemonCommands.cs`, `TrustCommands.cs`, `KeysCommands.cs`, `SecretsCommands.cs`, `FeedsCommands.cs`, `MachinesCommands.cs`, `PeerCommands.cs`, `RaftCommands.cs`, `ReplayCommands.cs`, `StateCommands.cs`, `EditCommand.cs`. `meep run` is `FileRun.cs`.
 - `meep lsp`: `LanguageServer.cs` with the pieces in `Lsp/` (completion, hover, semantic tokens, edits, the graph view, permissions). Its tests are `tests/Meep2.Tests/LanguageServer*.cs`, driven by `Support/LspSession.cs`.
-- The VS Code extension is `editors/vscode`; syntax colouring before the server starts comes from `syntaxes/meeplang.tmLanguage.json`.
+- The VS Code extension is `editors/vscode`; syntax colouring before the server starts comes from `syntaxes/meeplang.tmLanguage.json`. Its graph preview asks `meep lsp` for `meep/graph` with `subscribe: true` (`src/graphPreview.ts`); `src/graphModel.ts` turns the graph into boxes, stubs and lines (roles, Taps' colours, advice) and ELK's input, tested with Node in `src/graphModel.test.ts`; `src/webview/graph.ts` lays it out with elkjs and draws it. `npm run compile` bundles the page with esbuild (`build-webview.mjs`).
 
 ## Plugins, security and secrets
 
@@ -169,7 +169,7 @@ Run with `dotnet test` from the root (the SDK is in `~/.dotnet`; see [global.jso
 | Saved state, recordings, file formats | `src/Meep2.Codec` (`State/`, `Recording*.cs`), `src/Meep2.SDK/State`. |
 | A refused message or permission error | `Runtime/Verifying/Gates.cs`, `PipelineCredentials.cs`; `SDK/Security/MeepPermissions.cs` for Meep's own permission names. |
 | A daemon API route, or a `meep` command talking to it | `Daemon/DaemonApi.cs`, `Client/DaemonClient.cs`, `Client/Contracts/`, the matching `Cli/*Commands.cs`. |
-| What Synesthesia or another client sees | `Daemon/Subscriptions/`, `Daemon/Graphs.cs`; `docs/Design/synesthesia-handover.md`. |
+| What Synesthesia or another client sees | `Daemon/Subscriptions/`, `Daemon/Graphs.cs`; `docs/Design/synesthesia-handover.md`; how drawings of a pipeline agree, `docs/drawing-pipelines.md`. |
 | Raft, standby or merging between daemons | `src/Meep2.Raft`, `Daemon/Raft/`, `Daemon/Standby/`, `Daemon/Merge/`; design in `docs/Design/Chat/state-management/`. |
 | A plugin won't install or load | `src/Meep2.Plugins`; [writing-plugins.md](writing-plugins.md#when-it-wont-load). |
 | Lua or templates | `src/Meep2.Scripting` (`Lua/Sandbox.lua` for what scripts may call). |
