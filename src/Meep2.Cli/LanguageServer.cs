@@ -38,10 +38,11 @@ internal sealed class LanguageServer
     /// <param name="input">What the editor sends.</param>
     /// <param name="output">Where replies go.</param>
     /// <param name="plugins">Where plugins are cached, and the keys you trust; without it, a file with plugins is only parsed.</param>
-    public LanguageServer(Stream input, Stream output, PluginOptions? plugins = null)
+    /// <param name="verbs">The verbs every file can use; without it, the core modules' and the runtime's.</param>
+    public LanguageServer(Stream input, Stream output, PluginOptions? plugins = null, ModuleRegistry? verbs = null)
     {
         _rpc = new JsonRpcChannel(input, output);
-        _workspace = new LspWorkspace(plugins);
+        _workspace = new LspWorkspace(plugins, verbs);
         _completion = new LspCompletion(_workspace);
         _hover = new LspHover(_workspace);
         _graphs = new LspGraphs(_workspace, _rpc);
@@ -190,12 +191,35 @@ internal sealed class LanguageServer
             document.Loaded = false;
             return problems;
         }
-        var update = document.Draft.Update(syntax, registry);
-        document.Loaded = update.Loaded;
-        if (!update.Loaded)
-            return [.. problems, .. update.Diagnostics];
-        document.Record(update.Shape!, update.Renamed, document.Version, document.Text);
-        return [.. problems, .. update.Diagnostics, .. _permissions.Warnings(update.Shape!, document.Path)];
+        try
+        {
+            var update = document.Draft.Update(syntax, registry);
+            document.Loaded = update.Loaded;
+            if (!update.Loaded)
+                return [.. problems, .. update.Diagnostics];
+            document.Record(update.Shape!, update.Renamed, document.Version, document.Text);
+            return [.. problems, .. update.Diagnostics, .. _permissions.Warnings(update.Shape!, document.Path)];
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            // Loading reports mistakes rather than throwing, so this is a fault in Meep, but the editor should still
+            // say the text doesn't load, and why, rather than show nothing.
+            document.Loaded = false;
+            return [.. problems, Unbuilt(document, exception)];
+        }
+    }
+
+    // An exception while loading a document, as an error on its first line, since it says nothing of where it arose.
+    private static Diagnostic Unbuilt(LspDocument document, Exception exception)
+    {
+        var firstLine = document.Text.AsSpan();
+        if (firstLine.IndexOfAny('\r', '\n') is var end and >= 0)
+            firstLine = firstLine[..end];
+        return new Diagnostic(
+            DiagnosticSeverity.Error,
+            $"Meep couldn't build this pipeline: {exception.Message} That's a fault in Meep rather than in the file, so please report it.",
+            new SourceSpan(1, 1, firstLine.Length),
+            document.Path);
     }
 
     private async Task DidChangeAsync(JsonNode parameters, CancellationToken cancellationToken)
