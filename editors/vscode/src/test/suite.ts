@@ -1,7 +1,9 @@
 // Runs inside VS Code with the extension loaded: opens a pipeline and checks that meep lsp reports its mistake,
-// clears it once it's fixed, offers verbs as you type, describes them on hover and colours the file from Meep's parser.
+// clears it once it's fixed, offers verbs as you type, describes them on hover, colours the file from Meep's parser,
+// and draws its pipeline in the graph preview.
 import * as assert from "assert";
 import * as vscode from "vscode";
+import type { GraphPreviews } from "../graphPreview";
 
 async function until<T>(what: string, find: () => T | undefined, seconds = 30): Promise<T> {
   const deadline = Date.now() + seconds * 1000;
@@ -69,6 +71,26 @@ export async function run(): Promise<void> {
     assert.ok(coloured.includes(expected), `${expected} isn't among the semantic tokens: ${coloured.join(" ")}`);
   }
 
+  // The graph preview opens beside the file, draws its pipeline and follows its changes.
+  const api = vscode.extensions.all.find((e) => e.id.endsWith(".meeplang"))?.exports as { previews: GraphPreviews } | undefined;
+  assert.ok(api, "The extension gave its tests nothing to look at.");
+  await editor.edit((edit) => {
+    edit.insert(new vscode.Position(0, 11), " as Ticks");
+    edit.replace(new vscode.Range(2, 0, 2, 7), "Tap Ticks\n    WriteLine \"tapped\"");
+  });
+  await vscode.commands.executeCommand("meeplang.showGraph", uri);
+  await until("the graph preview's tab", () => vscode.window.tabGroups.all.flatMap((g) => g.tabs)
+    .find((t) => t.input instanceof vscode.TabInputWebview && t.label === "Graph: ticker.meep"));
+  const drawn = await until("the preview to be sent a graph with the Tap", () => {
+    const answer = api.previews.shown(uri);
+    return answer?.current && answer.graph?.modules.some((m) => m.role === "tap") ? answer : undefined;
+  }).catch((error: Error) => {
+    throw new Error(`${error.message} It was last sent ${JSON.stringify(api.previews.shown(uri))?.slice(0, 400) ?? "nothing"}.`);
+  });
+  assert.deepStrictEqual(drawn.graph!.modules.map((m) => m.role), ["source", "outlet", "tap", "outlet"]);
+  await editor.edit((edit) => edit.insert(new vscode.Position(0, 0), "Interval 2s\n    WriteLine \"two\"\n"));
+  await until("the preview to follow the change", () => (api.previews.shown(uri)?.graph?.modules.length === 6 ? true : undefined));
+
   await vscode.commands.executeCommand("workbench.action.files.revert");
-  console.log("In VS Code, meep lsp reported the mistake, cleared it once fixed, offered WriteLine, described Interval and coloured the file.");
+  console.log("In VS Code, meep lsp reported the mistake, cleared it once fixed, offered WriteLine, described Interval, coloured the file, and the graph preview drew it and followed a change.");
 }

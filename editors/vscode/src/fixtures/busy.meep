@@ -1,0 +1,30 @@
+// A busy pipeline for the graph preview: inlets, filters, a router, feeders and taps.
+Listen "http://127.0.0.1:8080/orders/" as Orders
+    Extract "$.order" as Parse
+        Where msg.Value != null as Valid
+            Distribute 2 by msg.Value
+                Fetch "https://example.com/price/{msg.Value}"
+                    Save "prices"
+
++ Interval 5s
++ Interval 7s
+WriteLine "tick {msg.Count}"
+
+Listen "tcp://127.0.0.1:7000" as Chat
+    Where msg is TcpMessage
+        Send text="You said: {msg.Text}"
+
+Tap Orders
+    Record "orders.rec"
+Tap Orders
+    WriteLine "order in"
+Tap Parse @errors
+    WriteLine "bad order: {msg.Error}"
+Tap Parse @errors
+    WriteLine "no price: {msg.Error}"
+Tap Parse @errors
+    Send "http://127.0.0.1:9000/alerts" text="{msg.Error}"
+Tap Parse
+    WriteLine "priced"
+Tap Parse
+    Record "prices.rec"

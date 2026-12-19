@@ -1,0 +1,1269 @@
+{
+ "uri": "file://busy.meep",
+ "version": 1,
+ "current": true,
+ "graph": {
+  "name": "busy",
+  "path": "busy.meep",
+  "version": 1,
+  "modules": [
+   {
+    "key": "m1",
+    "number": 1,
+    "module": "Orders",
+    "verb": "Listen",
+    "role": "inlet",
+    "inflections": [
+     "HTTP"
+    ],
+    "parameters": [
+     {
+      "text": "\"http://127.0.0.1:8080/orders/\"",
+      "span": {
+       "file": "busy.meep",
+       "startLine": 2,
+       "startColumn": 8,
+       "endLine": 2,
+       "endColumn": 39
+      }
+     }
+    ],
+    "modifiers": [],
+    "span": {
+     "file": "busy.meep",
+     "startLine": 2,
+     "startColumn": 1,
+     "endLine": 2,
+     "endColumn": 49
+    },
+    "name": "Orders",
+    "feeder": false,
+    "trust": []
+   },
+   {
+    "key": "m2",
+    "number": 2,
+    "module": "Parse",
+    "verb": "Extract",
+    "role": "step",
+    "inflections": [
+     "JSON"
+    ],
+    "parameters": [
+     {
+      "text": "\"$.order\"",
+      "span": {
+       "file": "busy.meep",
+       "startLine": 3,
+       "startColumn": 13,
+       "endLine": 3,
+       "endColumn": 22
+      }
+     }
+    ],
+    "modifiers": [],
+    "span": {
+     "file": "busy.meep",
+     "startLine": 3,
+     "startColumn": 5,
+     "endLine": 3,
+     "endColumn": 31
+    },
+    "name": "Parse",
+    "under": "m1",
+    "feeder": false
+   },
+   {
+    "key": "m3",
+    "number": 3,
+    "module": "Valid",
+    "verb": "Where",
+    "role": "filter",
+    "inflections": [
+     "Where"
+    ],
+    "parameters": [
+     {
+      "text": "msg.Value != null",
+      "span": {
+       "file": "busy.meep",
+       "startLine": 4,
+       "startColumn": 15,
+       "endLine": 4,
+       "endColumn": 32
+      }
+     }
+    ],
+    "modifiers": [],
+    "span": {
+     "file": "busy.meep",
+     "startLine": 4,
+     "startColumn": 9,
+     "endLine": 4,
+     "endColumn": 41
+    },
+    "name": "Valid",
+    "under": "m2",
+    "feeder": false
+   },
+   {
+    "key": "m4",
+    "number": 4,
+    "module": "Distribute #4",
+    "verb": "Distribute",
+    "role": "router",
+    "inflections": [
+     "Distribute"
+    ],
+    "parameters": [
+     {
+      "text": "2",
+      "span": {
+       "file": "busy.meep",
+       "startLine": 5,
+       "startColumn": 24,
+       "endLine": 5,
+       "endColumn": 25
+      }
+     },
+     {
+      "name": "by",
+      "text": "msg.Value",
+      "span": {
+       "file": "busy.meep",
+       "startLine": 5,
+       "startColumn": 26,
+       "endLine": 5,
+       "endColumn": 38
+      }
+     }
+    ],
+    "modifiers": [],
+    "span": {
+     "file": "busy.meep",
+     "startLine": 5,
+     "startColumn": 13,
+     "endLine": 5,
+     "endColumn": 38
+    },
+    "under": "m3",
+    "feeder": false
+   },
+   {
+    "key": "m5",
+    "number": 5,
+    "module": "Fetch #5",
+    "verb": "Fetch",
+    "role": "step",
+    "inflections": [
+     "HTTP",
+     "File"
+    ],
+    "parameters": [
+     {
+      "text": "\"https://example.com/price/{msg.Value}\"",
+      "span": {
+       "file": "busy.meep",
+       "startLine": 6,
+       "startColumn": 23,
+       "endLine": 6,
+       "endColumn": 62
+      }
+     }
+    ],
+    "modifiers": [],
+    "span": {
+     "file": "busy.meep",
+     "startLine": 6,
+     "startColumn": 17,
+     "endLine": 6,
+     "endColumn": 62
+    },
+    "under": "m4",
+    "feeder": false,
+    "trust": []
+   },
+   {
+    "key": "m6",
+    "number": 6,
+    "module": "Save #6",
+    "verb": "Save",
+    "role": "outlet",
+    "inflections": [
+     "Save"
+    ],
+    "parameters": [
+     {
+      "text": "\"prices\"",
+      "span": {
+       "file": "busy.meep",
+       "startLine": 7,
+       "startColumn": 26,
+       "endLine": 7,
+       "endColumn": 34
+      }
+     }
+    ],
+    "modifiers": [],
+    "span": {
+     "file": "busy.meep",
+     "startLine": 7,
+     "startColumn": 21,
+     "endLine": 7,
+     "endColumn": 34
+    },
+    "under": "m5",
+    "feeder": false
+   },
+   {
+    "key": "m7",
+    "number": 7,
+    "module": "Fetch #7",
+    "verb": "Fetch",
+    "role": "step",
+    "inflections": [
+     "HTTP",
+     "File"
+    ],
+    "parameters": [
+     {
+      "text": "\"https://example.com/price/{msg.Value}\"",
+      "span": {
+       "file": "busy.meep",
+       "startLine": 6,
+       "startColumn": 23,
+       "endLine": 6,
+       "endColumn": 62
+      }
+     }
+    ],
+    "modifiers": [],
+    "span": {
+     "file": "busy.meep",
+     "startLine": 6,
+     "startColumn": 17,
+     "endLine": 6,
+     "endColumn": 62
+    },
+    "under": "m4",
+    "feeder": false,
+    "copyOf": "m5",
+    "trust": []
+   },
+   {
+    "key": "m8",
+    "number": 8,
+    "module": "Save #8",
+    "verb": "Save",
+    "role": "outlet",
+    "inflections": [
+     "Save"
+    ],
+    "parameters": [
+     {
+      "text": "\"prices\"",
+      "span": {
+       "file": "busy.meep",
+       "startLine": 7,
+       "startColumn": 26,
+       "endLine": 7,
+       "endColumn": 34
+      }
+     }
+    ],
+    "modifiers": [],
+    "span": {
+     "file": "busy.meep",
+     "startLine": 7,
+     "startColumn": 21,
+     "endLine": 7,
+     "endColumn": 34
+    },
+    "under": "m7",
+    "feeder": false,
+    "copyOf": "m6"
+   },
+   {
+    "key": "m9",
+    "number": 9,
+    "module": "Interval #9",
+    "verb": "Interval",
+    "role": "source",
+    "inflections": [
+     "Interval"
+    ],
+    "parameters": [
+     {
+      "text": "5s",
+      "span": {
+       "file": "busy.meep",
+       "startLine": 9,
+       "startColumn": 12,
+       "endLine": 9,
+       "endColumn": 14
+      }
+     }
+    ],
+    "modifiers": [],
+    "span": {
+     "file": "busy.meep",
+     "startLine": 9,
+     "startColumn": 1,
+     "endLine": 9,
+     "endColumn": 14
+    },
+    "feeder": true
+   },
+   {
+    "key": "m10",
+    "number": 10,
+    "module": "Interval #10",
+    "verb": "Interval",
+    "role": "source",
+    "inflections": [
+     "Interval"
+    ],
+    "parameters": [
+     {
+      "text": "7s",
+      "span": {
+       "file": "busy.meep",
+       "startLine": 10,
+       "startColumn": 12,
+       "endLine": 10,
+       "endColumn": 14
+      }
+     }
+    ],
+    "modifiers": [],
+    "span": {
+     "file": "busy.meep",
+     "startLine": 10,
+     "startColumn": 1,
+     "endLine": 10,
+     "endColumn": 14
+    },
+    "feeder": true
+   },
+   {
+    "key": "m11",
+    "number": 11,
+    "module": "WriteLine #11",
+    "verb": "WriteLine",
+    "role": "outlet",
+    "inflections": [
+     "WriteLine"
+    ],
+    "parameters": [
+     {
+      "text": "\"tick {msg.Count}\"",
+      "span": {
+       "file": "busy.meep",
+       "startLine": 11,
+       "startColumn": 11,
+       "endLine": 11,
+       "endColumn": 29
+      }
+     }
+    ],
+    "modifiers": [],
+    "span": {
+     "file": "busy.meep",
+     "startLine": 11,
+     "startColumn": 1,
+     "endLine": 11,
+     "endColumn": 29
+    },
+    "feeder": false
+   },
+   {
+    "key": "m12",
+    "number": 12,
+    "module": "Chat",
+    "verb": "Listen",
+    "role": "inlet",
+    "inflections": [
+     "TCP"
+    ],
+    "parameters": [
+     {
+      "text": "\"tcp://127.0.0.1:7000\"",
+      "span": {
+       "file": "busy.meep",
+       "startLine": 13,
+       "startColumn": 8,
+       "endLine": 13,
+       "endColumn": 30
+      }
+     }
+    ],
+    "modifiers": [],
+    "span": {
+     "file": "busy.meep",
+     "startLine": 13,
+     "startColumn": 1,
+     "endLine": 13,
+     "endColumn": 38
+    },
+    "name": "Chat",
+    "feeder": false,
+    "trust": []
+   },
+   {
+    "key": "m13",
+    "number": 13,
+    "module": "Where #13",
+    "verb": "Where",
+    "role": "filter",
+    "inflections": [
+     "Where"
+    ],
+    "parameters": [
+     {
+      "text": "msg is TcpMessage",
+      "span": {
+       "file": "busy.meep",
+       "startLine": 14,
+       "startColumn": 11,
+       "endLine": 14,
+       "endColumn": 28
+      }
+     }
+    ],
+    "modifiers": [],
+    "span": {
+     "file": "busy.meep",
+     "startLine": 14,
+     "startColumn": 5,
+     "endLine": 14,
+     "endColumn": 28
+    },
+    "under": "m12",
+    "feeder": false
+   },
+   {
+    "key": "m14",
+    "number": 14,
+    "module": "Send #14",
+    "verb": "Send",
+    "role": "outlet",
+    "inflections": [
+     "Reply"
+    ],
+    "parameters": [
+     {
+      "name": "text",
+      "text": "\"You said: {msg.Text}\"",
+      "span": {
+       "file": "busy.meep",
+       "startLine": 15,
+       "startColumn": 14,
+       "endLine": 15,
+       "endColumn": 41
+      }
+     }
+    ],
+    "modifiers": [],
+    "span": {
+     "file": "busy.meep",
+     "startLine": 15,
+     "startColumn": 9,
+     "endLine": 15,
+     "endColumn": 41
+    },
+    "under": "m13",
+    "feeder": false
+   },
+   {
+    "key": "m15",
+    "number": 15,
+    "module": "Tap #15",
+    "verb": "Tap",
+    "role": "tap",
+    "inflections": [
+     "Tap"
+    ],
+    "parameters": [
+     {
+      "text": "Orders",
+      "span": {
+       "file": "busy.meep",
+       "startLine": 17,
+       "startColumn": 5,
+       "endLine": 17,
+       "endColumn": 11
+      }
+     }
+    ],
+    "modifiers": [],
+    "span": {
+     "file": "busy.meep",
+     "startLine": 17,
+     "startColumn": 1,
+     "endLine": 17,
+     "endColumn": 11
+    },
+    "feeder": false
+   },
+   {
+    "key": "m16",
+    "number": 16,
+    "module": "Record #16",
+    "verb": "Record",
+    "role": "outlet",
+    "inflections": [
+     "Record"
+    ],
+    "parameters": [
+     {
+      "text": "\"orders.rec\"",
+      "span": {
+       "file": "busy.meep",
+       "startLine": 18,
+       "startColumn": 12,
+       "endLine": 18,
+       "endColumn": 24
+      }
+     }
+    ],
+    "modifiers": [],
+    "span": {
+     "file": "busy.meep",
+     "startLine": 18,
+     "startColumn": 5,
+     "endLine": 18,
+     "endColumn": 24
+    },
+    "under": "m15",
+    "feeder": false
+   },
+   {
+    "key": "m17",
+    "number": 17,
+    "module": "Tap #17",
+    "verb": "Tap",
+    "role": "tap",
+    "inflections": [
+     "Tap"
+    ],
+    "parameters": [
+     {
+      "text": "Orders",
+      "span": {
+       "file": "busy.meep",
+       "startLine": 19,
+       "startColumn": 5,
+       "endLine": 19,
+       "endColumn": 11
+      }
+     }
+    ],
+    "modifiers": [],
+    "span": {
+     "file": "busy.meep",
+     "startLine": 19,
+     "startColumn": 1,
+     "endLine": 19,
+     "endColumn": 11
+    },
+    "feeder": false
+   },
+   {
+    "key": "m18",
+    "number": 18,
+    "module": "WriteLine #18",
+    "verb": "WriteLine",
+    "role": "outlet",
+    "inflections": [
+     "WriteLine"
+    ],
+    "parameters": [
+     {
+      "text": "\"order in\"",
+      "span": {
+       "file": "busy.meep",
+       "startLine": 20,
+       "startColumn": 15,
+       "endLine": 20,
+       "endColumn": 25
+      }
+     }
+    ],
+    "modifiers": [],
+    "span": {
+     "file": "busy.meep",
+     "startLine": 20,
+     "startColumn": 5,
+     "endLine": 20,
+     "endColumn": 25
+    },
+    "under": "m17",
+    "feeder": false
+   },
+   {
+    "key": "m19",
+    "number": 19,
+    "module": "Tap #19",
+    "verb": "Tap",
+    "role": "tap",
+    "inflections": [
+     "Tap"
+    ],
+    "parameters": [
+     {
+      "text": "Parse",
+      "span": {
+       "file": "busy.meep",
+       "startLine": 21,
+       "startColumn": 5,
+       "endLine": 21,
+       "endColumn": 10
+      }
+     }
+    ],
+    "modifiers": [
+     {
+      "name": "errors",
+      "span": {
+       "file": "busy.meep",
+       "startLine": 21,
+       "startColumn": 11,
+       "endLine": 21,
+       "endColumn": 18
+      }
+     }
+    ],
+    "span": {
+     "file": "busy.meep",
+     "startLine": 21,
+     "startColumn": 1,
+     "endLine": 21,
+     "endColumn": 18
+    },
+    "feeder": false
+   },
+   {
+    "key": "m20",
+    "number": 20,
+    "module": "WriteLine #20",
+    "verb": "WriteLine",
+    "role": "outlet",
+    "inflections": [
+     "WriteLine"
+    ],
+    "parameters": [
+     {
+      "text": "\"bad order: {msg.Error}\"",
+      "span": {
+       "file": "busy.meep",
+       "startLine": 22,
+       "startColumn": 15,
+       "endLine": 22,
+       "endColumn": 39
+      }
+     }
+    ],
+    "modifiers": [],
+    "span": {
+     "file": "busy.meep",
+     "startLine": 22,
+     "startColumn": 5,
+     "endLine": 22,
+     "endColumn": 39
+    },
+    "under": "m19",
+    "feeder": false
+   },
+   {
+    "key": "m21",
+    "number": 21,
+    "module": "Tap #21",
+    "verb": "Tap",
+    "role": "tap",
+    "inflections": [
+     "Tap"
+    ],
+    "parameters": [
+     {
+      "text": "Parse",
+      "span": {
+       "file": "busy.meep",
+       "startLine": 23,
+       "startColumn": 5,
+       "endLine": 23,
+       "endColumn": 10
+      }
+     }
+    ],
+    "modifiers": [
+     {
+      "name": "errors",
+      "span": {
+       "file": "busy.meep",
+       "startLine": 23,
+       "startColumn": 11,
+       "endLine": 23,
+       "endColumn": 18
+      }
+     }
+    ],
+    "span": {
+     "file": "busy.meep",
+     "startLine": 23,
+     "startColumn": 1,
+     "endLine": 23,
+     "endColumn": 18
+    },
+    "feeder": false
+   },
+   {
+    "key": "m22",
+    "number": 22,
+    "module": "WriteLine #22",
+    "verb": "WriteLine",
+    "role": "outlet",
+    "inflections": [
+     "WriteLine"
+    ],
+    "parameters": [
+     {
+      "text": "\"no price: {msg.Error}\"",
+      "span": {
+       "file": "busy.meep",
+       "startLine": 24,
+       "startColumn": 15,
+       "endLine": 24,
+       "endColumn": 38
+      }
+     }
+    ],
+    "modifiers": [],
+    "span": {
+     "file": "busy.meep",
+     "startLine": 24,
+     "startColumn": 5,
+     "endLine": 24,
+     "endColumn": 38
+    },
+    "under": "m21",
+    "feeder": false
+   },
+   {
+    "key": "m23",
+    "number": 23,
+    "module": "Tap #23",
+    "verb": "Tap",
+    "role": "tap",
+    "inflections": [
+     "Tap"
+    ],
+    "parameters": [
+     {
+      "text": "Parse",
+      "span": {
+       "file": "busy.meep",
+       "startLine": 25,
+       "startColumn": 5,
+       "endLine": 25,
+       "endColumn": 10
+      }
+     }
+    ],
+    "modifiers": [
+     {
+      "name": "errors",
+      "span": {
+       "file": "busy.meep",
+       "startLine": 25,
+       "startColumn": 11,
+       "endLine": 25,
+       "endColumn": 18
+      }
+     }
+    ],
+    "span": {
+     "file": "busy.meep",
+     "startLine": 25,
+     "startColumn": 1,
+     "endLine": 25,
+     "endColumn": 18
+    },
+    "feeder": false
+   },
+   {
+    "key": "m24",
+    "number": 24,
+    "module": "Send #24",
+    "verb": "Send",
+    "role": "outlet",
+    "inflections": [
+     "Broadcast",
+     "WebSocket",
+     "TCP",
+     "HTTP"
+    ],
+    "parameters": [
+     {
+      "text": "\"http://127.0.0.1:9000/alerts\"",
+      "span": {
+       "file": "busy.meep",
+       "startLine": 26,
+       "startColumn": 10,
+       "endLine": 26,
+       "endColumn": 40
+      }
+     },
+     {
+      "name": "text",
+      "text": "\"{msg.Error}\"",
+      "span": {
+       "file": "busy.meep",
+       "startLine": 26,
+       "startColumn": 41,
+       "endLine": 26,
+       "endColumn": 59
+      }
+     }
+    ],
+    "modifiers": [],
+    "span": {
+     "file": "busy.meep",
+     "startLine": 26,
+     "startColumn": 5,
+     "endLine": 26,
+     "endColumn": 59
+    },
+    "under": "m23",
+    "feeder": false,
+    "trust": []
+   },
+   {
+    "key": "m25",
+    "number": 25,
+    "module": "Tap #25",
+    "verb": "Tap",
+    "role": "tap",
+    "inflections": [
+     "Tap"
+    ],
+    "parameters": [
+     {
+      "text": "Parse",
+      "span": {
+       "file": "busy.meep",
+       "startLine": 27,
+       "startColumn": 5,
+       "endLine": 27,
+       "endColumn": 10
+      }
+     }
+    ],
+    "modifiers": [],
+    "span": {
+     "file": "busy.meep",
+     "startLine": 27,
+     "startColumn": 1,
+     "endLine": 27,
+     "endColumn": 10
+    },
+    "feeder": false
+   },
+   {
+    "key": "m26",
+    "number": 26,
+    "module": "WriteLine #26",
+    "verb": "WriteLine",
+    "role": "outlet",
+    "inflections": [
+     "WriteLine"
+    ],
+    "parameters": [
+     {
+      "text": "\"priced\"",
+      "span": {
+       "file": "busy.meep",
+       "startLine": 28,
+       "startColumn": 15,
+       "endLine": 28,
+       "endColumn": 23
+      }
+     }
+    ],
+    "modifiers": [],
+    "span": {
+     "file": "busy.meep",
+     "startLine": 28,
+     "startColumn": 5,
+     "endLine": 28,
+     "endColumn": 23
+    },
+    "under": "m25",
+    "feeder": false
+   },
+   {
+    "key": "m27",
+    "number": 27,
+    "module": "Tap #27",
+    "verb": "Tap",
+    "role": "tap",
+    "inflections": [
+     "Tap"
+    ],
+    "parameters": [
+     {
+      "text": "Parse",
+      "span": {
+       "file": "busy.meep",
+       "startLine": 29,
+       "startColumn": 5,
+       "endLine": 29,
+       "endColumn": 10
+      }
+     }
+    ],
+    "modifiers": [],
+    "span": {
+     "file": "busy.meep",
+     "startLine": 29,
+     "startColumn": 1,
+     "endLine": 29,
+     "endColumn": 10
+    },
+    "feeder": false
+   },
+   {
+    "key": "m28",
+    "number": 28,
+    "module": "Record #28",
+    "verb": "Record",
+    "role": "outlet",
+    "inflections": [
+     "Record"
+    ],
+    "parameters": [
+     {
+      "text": "\"prices.rec\"",
+      "span": {
+       "file": "busy.meep",
+       "startLine": 30,
+       "startColumn": 12,
+       "endLine": 30,
+       "endColumn": 24
+      }
+     }
+    ],
+    "modifiers": [],
+    "span": {
+     "file": "busy.meep",
+     "startLine": 30,
+     "startColumn": 5,
+     "endLine": 30,
+     "endColumn": 24
+    },
+    "under": "m27",
+    "feeder": false
+   }
+  ],
+  "links": [
+   {
+    "key": "m1>m2",
+    "from": "m1",
+    "to": "m2",
+    "input": 1,
+    "port": "main",
+    "types": [
+     "ErrorMessage",
+     "HttpRequest"
+    ],
+    "undeclared": false
+   },
+   {
+    "key": "m2>m3",
+    "from": "m2",
+    "to": "m3",
+    "input": 1,
+    "port": "main",
+    "types": [
+     "ErrorMessage",
+     "JsonMessage"
+    ],
+    "undeclared": false
+   },
+   {
+    "key": "m3>m4",
+    "from": "m3",
+    "to": "m4",
+    "input": 1,
+    "port": "main",
+    "types": [
+     "ErrorMessage",
+     "JsonMessage"
+    ],
+    "undeclared": false
+   },
+   {
+    "key": "m4>m5",
+    "from": "m4",
+    "to": "m5",
+    "input": 1,
+    "port": "main",
+    "types": [
+     "ErrorMessage",
+     "JsonMessage"
+    ],
+    "undeclared": false
+   },
+   {
+    "key": "m5>m6",
+    "from": "m5",
+    "to": "m6",
+    "input": 1,
+    "port": "main",
+    "types": [
+     "ErrorMessage",
+     "FileText",
+     "HttpResponse"
+    ],
+    "undeclared": false
+   },
+   {
+    "key": "m4>m7",
+    "from": "m4",
+    "to": "m7",
+    "input": 1,
+    "port": "main",
+    "types": [
+     "ErrorMessage",
+     "JsonMessage"
+    ],
+    "undeclared": false
+   },
+   {
+    "key": "m7>m8",
+    "from": "m7",
+    "to": "m8",
+    "input": 1,
+    "port": "main",
+    "types": [
+     "ErrorMessage",
+     "FileText",
+     "HttpResponse"
+    ],
+    "undeclared": false
+   },
+   {
+    "key": "m9>m11",
+    "from": "m9",
+    "to": "m11",
+    "input": 1,
+    "port": "main",
+    "types": [
+     "ErrorMessage",
+     "Tick"
+    ],
+    "undeclared": false
+   },
+   {
+    "key": "m10>m11",
+    "from": "m10",
+    "to": "m11",
+    "input": 2,
+    "port": "main",
+    "types": [
+     "ErrorMessage",
+     "Tick"
+    ],
+    "undeclared": false
+   },
+   {
+    "key": "m12>m13",
+    "from": "m12",
+    "to": "m13",
+    "input": 1,
+    "port": "main",
+    "types": [
+     "ErrorMessage",
+     "TcpMessage"
+    ],
+    "undeclared": false
+   },
+   {
+    "key": "m13>m14",
+    "from": "m13",
+    "to": "m14",
+    "input": 1,
+    "port": "main",
+    "types": [
+     "ErrorMessage",
+     "TcpMessage"
+    ],
+    "undeclared": false
+   },
+   {
+    "key": "m1>m15",
+    "from": "m1",
+    "to": "m15",
+    "input": 1,
+    "port": "main",
+    "types": [
+     "ErrorMessage",
+     "HttpRequest"
+    ],
+    "undeclared": false
+   },
+   {
+    "key": "m15>m16",
+    "from": "m15",
+    "to": "m16",
+    "input": 1,
+    "port": "main",
+    "types": [
+     "ErrorMessage",
+     "HttpRequest"
+    ],
+    "undeclared": false
+   },
+   {
+    "key": "m1>m17",
+    "from": "m1",
+    "to": "m17",
+    "input": 1,
+    "port": "main",
+    "types": [
+     "ErrorMessage",
+     "HttpRequest"
+    ],
+    "undeclared": false
+   },
+   {
+    "key": "m17>m18",
+    "from": "m17",
+    "to": "m18",
+    "input": 1,
+    "port": "main",
+    "types": [
+     "ErrorMessage",
+     "HttpRequest"
+    ],
+    "undeclared": false
+   },
+   {
+    "key": "m2>m19",
+    "from": "m2",
+    "to": "m19",
+    "input": 1,
+    "port": "errors",
+    "types": [
+     "ErrorMessage"
+    ],
+    "undeclared": false
+   },
+   {
+    "key": "m19>m20",
+    "from": "m19",
+    "to": "m20",
+    "input": 1,
+    "port": "main",
+    "types": [
+     "ErrorMessage"
+    ],
+    "undeclared": false
+   },
+   {
+    "key": "m2>m21",
+    "from": "m2",
+    "to": "m21",
+    "input": 1,
+    "port": "errors",
+    "types": [
+     "ErrorMessage"
+    ],
+    "undeclared": false
+   },
+   {
+    "key": "m21>m22",
+    "from": "m21",
+    "to": "m22",
+    "input": 1,
+    "port": "main",
+    "types": [
+     "ErrorMessage"
+    ],
+    "undeclared": false
+   },
+   {
+    "key": "m2>m23",
+    "from": "m2",
+    "to": "m23",
+    "input": 1,
+    "port": "errors",
+    "types": [
+     "ErrorMessage"
+    ],
+    "undeclared": false
+   },
+   {
+    "key": "m23>m24",
+    "from": "m23",
+    "to": "m24",
+    "input": 1,
+    "port": "main",
+    "types": [
+     "ErrorMessage"
+    ],
+    "undeclared": false
+   },
+   {
+    "key": "m2>m25",
+    "from": "m2",
+    "to": "m25",
+    "input": 1,
+    "port": "main",
+    "types": [
+     "ErrorMessage",
+     "JsonMessage"
+    ],
+    "undeclared": false
+   },
+   {
+    "key": "m25>m26",
+    "from": "m25",
+    "to": "m26",
+    "input": 1,
+    "port": "main",
+    "types": [
+     "ErrorMessage",
+     "JsonMessage"
+    ],
+    "undeclared": false
+   },
+   {
+    "key": "m2>m27",
+    "from": "m2",
+    "to": "m27",
+    "input": 1,
+    "port": "main",
+    "types": [
+     "ErrorMessage",
+     "JsonMessage"
+    ],
+    "undeclared": false
+   },
+   {
+    "key": "m27>m28",
+    "from": "m27",
+    "to": "m28",
+    "input": 1,
+    "port": "main",
+    "types": [
+     "ErrorMessage",
+     "JsonMessage"
+    ],
+    "undeclared": false
+   }
+  ]
+ },
+ "builtFrom": 1,
+ "problems": [],
+ "changed": null
+}

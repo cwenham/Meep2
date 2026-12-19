@@ -1,7 +1,7 @@
 {
   "name": "meeplang",
   "displayName": "Meeplang",
-  "description": "Meeplang for Meep pipelines: colouring from Meep's own parser, and the mistakes meep run would find, as you type.",
+  "description": "Meeplang for Meep pipelines: colouring from Meep's own parser, the mistakes meep run would find, as you type, and a live graph of each pipeline.",
   "version": "0.1.0",
   "publisher": "cwenham",
   "license": "MIT",
@@ -41,6 +41,36 @@
         "configuration": "./language-configuration.json"
       }
     ],
+    "commands": [
+      {
+        "command": "meeplang.showGraph",
+        "title": "Show Pipeline Graph",
+        "category": "Meeplang",
+        "icon": "$(type-hierarchy-sub)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "meeplang.showGraph",
+          "when": "resourceLangId == meeplang",
+          "group": "navigation"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "meeplang.showGraph",
+          "when": "resourceLangId == meeplang",
+          "group": "navigation"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "meeplang.showGraph",
+          "when": "editorLangId == meeplang"
+        }
+      ]
+    },
     "grammars": [
       {
         "language": "meeplang",
@@ -110,8 +140,8 @@
     ]
   },
   "scripts": {
-    "compile": "tsc -p ./",
-    "test": "node out/grammar.test.js && node out/manifest.test.js",
+    "compile": "tsc -p ./ && tsc -p tsconfig.webview.json && node build-webview.mjs",
+    "test": "node out/grammar.test.js && node out/manifest.test.js && node out/graphModel.test.js",
     "test:editor": "node out/test/runEditorTest.js"
   },
   "dependencies": {
@@ -121,6 +151,8 @@
     "@types/node": "20.14.10",
     "@types/vscode": "1.90.0",
     "@vscode/test-electron": "2.5.2",
+    "elkjs": "0.12.2",
+    "esbuild": "0.28.2",
     "typescript": "5.5.3",
     "vscode-oniguruma": "2.0.1",
     "vscode-textmate": "9.2.0"
