@@ -85,7 +85,7 @@ Every public class with `[Verb]` in `src/Meep2.Modules` is registered automatica
 | Batch | Origin (`by fam.X`) | `src/Meep2.Modules/Batch.cs`, `BatchByOrigin.cs` |
 | Zip | — | `src/Meep2.Modules/Zip.cs` |
 | Expect | — | `src/Meep2.Modules/Expect.cs` (+ `DueQueue.cs`) |
-| Distribute | — | `src/Meep2.Modules/Distribute.cs` (hashing in `src/Meep2.SDK/Hashing/StableHash.cs`) |
+| Distribute | — | `src/Meep2.Modules/Distribute.cs` (hashing in `src/Meep2.SDK/Hashing/StableHash.cs`; the loader copies the branch in `Loading/Load.cs`, `CopyDistributedBranches`, copies of a named module share its name, Q711, and how many it makes is bounded, Q713) |
 | Change, Check | — | `src/Meep2.Modules/Machines/` (engine in `src/Meep2.SDK/Machines`) |
 | Run | — | `src/Meep2.Modules/Run.cs` (Lua in `src/Meep2.Scripting`) |
 | Render | — | `src/Meep2.Modules/Render.cs` (Liquid in `src/Meep2.Scripting/Templates`) |
@@ -174,6 +174,7 @@ Run with `dotnet test` from the root (the SDK is in `~/.dotnet`; see [global.jso
 | A plugin won't install or load | `src/Meep2.Plugins`; [writing-plugins.md](writing-plugins.md#when-it-wont-load). |
 | Lua or templates | `src/Meep2.Scripting` (`Lua/Sandbox.lua` for what scripts may call). |
 | Editor features (completion, hover, graph) | `src/Meep2.Cli/Lsp/`, `src/Meep2.Meeplang/Editing/`. |
+| The editor shows no graph and no problems | `LanguageServer.AnalyseAsync` in `src/Meep2.Cli`: an exception while loading becomes a problem on line 1 that says so (Q711); find what threw and make it a diagnostic where it arose. |
 | The MCP server or gateway | `src/Meep2.Mcp`; [meep-mcp.md](meep-mcp.md). |
 | Memory or speed on small machines | `Daemon/SmallMachine.cs`, `benchmarks/Meep2.Benchmarks`; `docs/Design/Chat/state-management/memory.md`. |
 

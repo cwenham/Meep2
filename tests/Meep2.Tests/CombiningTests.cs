@@ -189,7 +189,42 @@ public class CombiningTests
     }
 
     [Test]
-    [Arguments("const N = 3\nInterval 1ms count=1\n    Distribute msg.Count\n        Sink", "Distribute needs a whole number of copies, at least 2, written in the file")]
+    public async Task A_named_module_in_a_branch_Distribute_copies_shares_its_name_with_its_copies()
+    {
+        // Q711: each copy is called Said, and fam.Said finds whichever copy a message came through.
+        var run = await TestRun.Start("""
+            Interval 1ms count=20
+                Distribute 2 by msg.Count
+                    Batch 2 as Said
+                        Batch 1
+                            Sink
+            """);
+
+        await Assert.That(run.Diagnostics).IsEqualTo("");
+        var named = run.Result.Pipeline!.Modules.Where(m => m.Name == "Said").ToList();
+        var through = run.At("Sink").Select(m => m.Fam["Said"]?.EmittedBy?.Number).ToList();
+        await Assert.That(named.Count).IsEqualTo(2);
+        await Assert.That(through).IsNotEmpty();
+        await Assert.That(through.All(n => n is not null)).IsTrue();
+        await Assert.That(run.At("Sink").Select(m => m.EmittedBy!.Number).Distinct().Count()).IsEqualTo(2);
+        await Assert.That(through.Distinct().Order().ToList()).IsEquivalentTo(named.Select(m => (int?)m.Number).Order().ToList());
+    }
+
+    [Test]
+    public async Task A_builder_gives_a_name_to_one_module_unless_told_its_shared()
+    {
+        var builder = new PipelineBuilder("names");
+        builder.AddSource(() => new Numbers(1), "Same");
+
+        await Assert.That(() => builder.AddSource(() => new Numbers(2), "Same")).Throws<ArgumentException>().WithMessageContaining("already has a module called Same");
+        var second = builder.Sharing("Same").AddSource(() => new Numbers(2), "Same");
+        await Assert.That(second.Name).IsEqualTo("Same");
+    }
+
+    [Test]
+    [Arguments("const N = 3\nInterval 1ms count=1\n    Distribute msg.Count\n        Sink","Distribute needs a whole number of copies, at least 2, written in the file")]
+    [Arguments("Interval 1ms count=1\n    Distribute 1000000\n        Sink", "Distribute makes at most 256 copies of its branch, not 1,000,000.")]
+    [Arguments("Interval 1ms count=1\n    Distribute 200\n        Distribute 200\n            Sink", "These copies would add 39,999 modules, and Distribute adds at most 2,048 to a pipeline, 199 of them already.")]
     [Arguments("Interval 1ms count=1\n    Distribute 2\n        Sink as Out\nTap Out\n    Sink", "Out is in a branch Distribute copies, so there's more than one of it")]
     [Arguments("Interval 1ms count=1\n    Batch\n        Sink", "Batch takes a size, as in Batch 100, a time, as in Batch within=1s, or the module to gather back by")]
     public async Task Combining_mistakes_say_what_they_are(string text, string expected)

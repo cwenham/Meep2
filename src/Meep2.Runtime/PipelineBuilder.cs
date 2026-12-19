@@ -15,6 +15,7 @@ public sealed class PipelineBuilder
 {
     private readonly List<NodeSpec> _specs = [];
     private readonly List<(ModuleInfo From, ModuleInfo To)> _connections = [];
+    private readonly HashSet<string> _shared = new(StringComparer.Ordinal);
 
     /// <summary>Starts an empty pipeline.</summary>
     public PipelineBuilder(string name = "Pipeline", PipelineOptions? options = null)
@@ -129,6 +130,18 @@ public sealed class PipelineBuilder
         return this;
     }
 
+    /// <summary>
+    /// Lets more than one module have <paramref name="name"/>, as the copies a Meeplang <c>Distribute</c> makes of a
+    /// named module do (Q711). <c>fam</c> finds whichever of them a message came through. Otherwise a name is one
+    /// module's alone.
+    /// </summary>
+    public PipelineBuilder Sharing(string name)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        _shared.Add(name);
+        return this;
+    }
+
     /// <summary>Connects each module to the next.</summary>
     public PipelineBuilder Chain(params ReadOnlySpan<ModuleInfo> modules)
     {
@@ -168,8 +181,8 @@ public sealed class PipelineBuilder
         if (name is not null)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(name);
-            if (_specs.Exists(spec => spec.Info.Name == name))
-                throw new ArgumentException($"This pipeline already has a module called {name}.", nameof(name));
+            if (!_shared.Contains(name) && _specs.Exists(spec => spec.Info.Name == name))
+                throw new ArgumentException($"This pipeline already has a module called {name}. Give it another name, or call Sharing(\"{name}\") first if several modules are meant to share it.", nameof(name));
         }
         return new ModuleInfo(_specs.Count + 1, verb, name, inflection, trust);
     }
