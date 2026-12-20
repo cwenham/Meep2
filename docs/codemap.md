@@ -187,6 +187,6 @@ Run with `dotnet test` from the root (the SDK is in `~/.dotnet`; see [global.jso
 Decisions are recorded as numbered questions (Q1, Q2, … now past Q600) in `docs/Design/Chat/`. Code comments cite them, as in `(Q105)`; search the folder for the number to find why something is the way it is.
 
 - `initial-design/`: the goals and the first three rounds of questions. `initial-implementation/step-*.md`: how the first version was built.
-- One file per feature since: `expect.md`, `render.md`, `watch.md`, `acknowledgements.md`, `where-narrowing.md`, `scripts.md`, `subscriptions.md`, `lineage-holds.md` (`@trust`), `trust-folder-guard.md` (Q753, Q757–Q760), `nuget-feeds.md`, `mcp-discovery.md`, …
+- One file per feature since: `expect.md`, `render.md`, `watch.md`, `acknowledgements.md`, `where-narrowing.md`, `scripts.md`, `subscriptions.md`, `lineage-holds.md` (`@trust`), `trust-folder-guard.md` (Q753, Q757–Q759, Q783), `nuget-feeds.md`, `mcp-discovery.md`, …
 - `permissions/` and `state-management/`: the two larger pieces of work, in phases.
 - `ideas.md`: ideas for verbs not built yet. `docs/Design/ToDo.md`: things left for later, with where they came from.

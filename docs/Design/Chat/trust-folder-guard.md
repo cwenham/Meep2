@@ -36,7 +36,9 @@ The check is in one place, `Meep2.Shared.MeepsOwnFolder`, which the runtime's ga
 
      **Answer:** As recommended.
 
-760. A plugin's verb that opens files itself, without `DemandFile`, isn't stopped by any of this: plugins run as trusted code. `[FilePath]` gives a plugin's parameters the load-time check for free, and writing-verbs.md says to call `DemandFile`. Should `meep plugins install` warn about a verb that has a path-like parameter without `[FilePath]`, or is the documentation enough?
+(Numbered Q760 when it was written; renumbered Q783 because the SQL verbs' questions had taken Q760–Q782.)
+
+783. A plugin's verb that opens files itself, without `DemandFile`, isn't stopped by any of this: plugins run as trusted code. `[FilePath]` gives a plugin's parameters the load-time check for free, and writing-verbs.md says to call `DemandFile`. Should `meep plugins install` warn about a verb that has a path-like parameter without `[FilePath]`, or is the documentation enough?
 
      **Recommendation:** The documentation, for now.
 
