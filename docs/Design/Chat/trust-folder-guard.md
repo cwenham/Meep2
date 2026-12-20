@@ -22,14 +22,22 @@ The check is in one place, `Meep2.Shared.MeepsOwnFolder`, which the runtime's ga
 
      **Recommendation:** As built.
 
+     **Answer:** Yes, as built.
+
 758. A path whose fixed start names a folder in Meep's folder is refused when the pipeline loads, even with `any-path=true`, where the hole could climb out with `..`. Nobody would write `~/.meep/trust/{msg.Path}` meaning somewhere else. Refuse it at load, as built, or only when it's used?
 
      **Recommendation:** At load, as built.
+
+     **Answer:** At load, as built.
 
 759. On Windows, `RealPaths` resolves `..` but doesn't follow symbolic links or junctions, so a junction into `%USERPROFILE%\.meep` from elsewhere would pass the check. Follow them there too, with `FileSystemInfo.ResolveLinkTarget` part by part? Meep isn't run on Windows yet.
 
      **Recommendation:** Yes, when Windows is next looked at; noted in ToDo rather than built now.
 
+     **Answer:** As recommended.
+
 760. A plugin's verb that opens files itself, without `DemandFile`, isn't stopped by any of this: plugins run as trusted code. `[FilePath]` gives a plugin's parameters the load-time check for free, and writing-verbs.md says to call `DemandFile`. Should `meep plugins install` warn about a verb that has a path-like parameter without `[FilePath]`, or is the documentation enough?
 
      **Recommendation:** The documentation, for now.
+
+     **Answer:** The documentation, as recommended.
