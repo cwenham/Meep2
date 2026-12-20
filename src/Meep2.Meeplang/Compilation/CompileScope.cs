@@ -1,3 +1,5 @@
+using Meep2.SDK.Library;
+
 namespace Meep2.Meeplang.Compilation;
 
 /// <summary>What names mean while compiling expressions.</summary>
@@ -33,4 +35,27 @@ internal sealed class CompileScope
 
     /// <summary>Why <see cref="MessageType"/> found nothing for a name, in words.</summary>
     public Func<string, string> NoMessageType { get; }
+
+    /// <summary>
+    /// The name expressions give the value they're worked out for: <c>msg</c>, or <c>item</c> for Enumerate's
+    /// <c>where=</c>, which is worked out for each of a book's items (library-expansion.md, Q717).
+    /// </summary>
+    public string MessageName { get; init; } = "msg";
+
+    /// <summary>
+    /// Finds a book in the library by name for <c>library["Book"]</c> (Q732), or null if there's none. Without it,
+    /// <c>library</c> is an error.
+    /// </summary>
+    public Func<string, Book?>? Library { get; init; }
+
+    /// <summary>The library's books' names, for suggestions.</summary>
+    public IEnumerable<string> BookNames { get; init; } = [];
+
+    /// <summary>This scope, for a condition on each of a book's items, which it calls <c>item</c>.</summary>
+    public CompileScope ForItems() => new(Constants, Fam, MessageType, ModuleNames, NoMessageType)
+    {
+        MessageName = "item",
+        Library = Library,
+        BookNames = BookNames,
+    };
 }

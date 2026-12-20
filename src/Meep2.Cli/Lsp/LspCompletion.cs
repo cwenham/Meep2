@@ -55,7 +55,7 @@ internal sealed class LspCompletion(LspWorkspace workspace)
                 inflections = null;
         }
         var takesBook = inflections?.Any(r => r.ParametersType?.GetProperties()
-            .Any(p => p.IsDefined(typeof(PositionalAttribute), false) && p.PropertyType == typeof(Book)) == true) == true;
+            .Any(p => p.IsDefined(typeof(PositionalAttribute), false) && p.PropertyType == typeof(Meep2.SDK.Library.Book)) == true) == true;
         return takesBook ? match.Groups["name"].Index : null;
     }
 

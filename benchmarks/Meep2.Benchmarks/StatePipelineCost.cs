@@ -53,7 +53,7 @@ internal static class StatePipelineCost
         var sink = new Tally();
         builder.Chain(
             builder.AddSource(() => new Counter(messages)),
-            builder.Add(() => new Enumerate(new EnumerateParameters { Book = new Book("Countries", Library.Countries) })),
+            builder.Add(() => new Enumerate(new EnumerateParameters { Book = Library.Countries })),
             builder.Add(() => sink));
         await using var pipeline = builder.Build();
         var clock = Stopwatch.StartNew();

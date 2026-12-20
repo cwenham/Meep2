@@ -158,7 +158,7 @@ Meep reads the plugin's assembly, its *main assembly*, when a pipeline names it,
 |---|---|---|
 | Verbs | Every public, non-abstract class with `[Verb]` that derives from one of the module base classes. | `Roll "2d6"`, or `Dice.Roll "2d6"` |
 | Message types | Every public type deriving from `Message`, whether a verb declares it or not. | `Where msg is Rolled`, or `is Dice.Rolled` |
-| Library books | Every public static field or property with `[LibraryBook]` whose type is a list of strings. | `Enumerate "Dice"`, or `"Dice.Dice"` |
+| Library books | Every public static field or property with `[LibraryBook]` whose type is a list of strings, a list of a record derived from `BookItem` (whose public properties become the items' fields, as `msg.Sides`), or a `Book` (a `ListBook<T>`, or a class of your own deriving from `Book<T>` that works its items out). | `Enumerate "Dice"`, `library['Dice'][0]`, or `"Dice.Dice"` |
 
 Everything else in the assembly, public or not, is the plugin's own business. Meep doesn't look at other assemblies the plugin depends on, so verbs in a dependency don't become verbs: put them in the main assembly.
 

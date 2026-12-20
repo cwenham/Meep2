@@ -33,6 +33,10 @@ internal static class DaemonCommands
             return 2;
         }
         using var telemetry = Telemetry.Start(settings.Otlp ?? config.Otlp, settings.Sample ?? config.Sample, HostIdentity.IdOf(plugins.Home));
+        if (config.LibraryIdle is { } idle)
+            Meep2.Modules.Books.LibraryPool.Shared.IdleTime = idle;
+        if (config.LibraryMemory is { } memory)
+            Meep2.Modules.Books.LibraryPool.Shared.MaxBytes = memory;
         await using var daemon = new MeepDaemon(new DaemonOptions
         {
             Plugins = plugins,

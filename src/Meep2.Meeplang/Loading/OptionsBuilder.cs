@@ -27,7 +27,7 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
         var scope = new CompileScope(constants, _ => null, _ => null, []);
         foreach (var constant in syntax.Included.SelectMany(i => i.Constants).Concat(syntax.Constants))
         {
-            if (constant.Name is "msg" or "fam")
+            if (constant.Name is "msg" or "fam" or "library")
             {
                 diagnostics.Error($"{constant.Name} is reserved, so it can't be a constant's name.", constant.NameSpan);
                 continue;

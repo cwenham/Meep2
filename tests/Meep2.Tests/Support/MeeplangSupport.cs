@@ -309,9 +309,9 @@ public sealed class TestRun
     /// Loads the text and, if it loads, runs it until it halts, with this trust store for Verify if one's given, and this
     /// credential of its own if one's given (the owner's otherwise).
     /// </summary>
-    public static async Task<TestRun> Start(string text, bool run = true, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null, string? path = null, StateSettings? state = null, TimeProvider? time = null, Meep2.SDK.Machines.IMachineStore? machines = null)
+    public static async Task<TestRun> Start(string text, bool run = true, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null, string? path = null, StateSettings? state = null, TimeProvider? time = null, Meep2.SDK.Machines.IMachineStore? machines = null, IEnumerable<Meep2.SDK.Library.Book>? books = null)
     {
-        var testRun = Load(text, trust, credential, meepFolder, time: time, path: path, state: state, machines: machines);
+        var testRun = Load(text, trust, credential, meepFolder, time: time, path: path, state: state, machines: machines, books: books);
         if (run && testRun.Result.Pipeline is { } pipeline)
         {
             await using (pipeline)
@@ -331,7 +331,7 @@ public sealed class TestRun
         return new Running(testRun, pipeline, pipeline.RunAsync());
     }
 
-    private static TestRun Load(string text, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null, IReadOnlyList<string>? meepNames = null, TimeProvider? time = null, string? path = null, StateSettings? state = null, Meep2.SDK.Machines.IMachineStore? machines = null, IStandbyGroup? standby = null, Func<Meep2.SDK.Secrets.SecretAsker, Meep2.SDK.Secrets.ISecretStore>? secrets = null)
+    private static TestRun Load(string text, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null, IReadOnlyList<string>? meepNames = null, TimeProvider? time = null, string? path = null, StateSettings? state = null, Meep2.SDK.Machines.IMachineStore? machines = null, IStandbyGroup? standby = null, Func<Meep2.SDK.Secrets.SecretAsker, Meep2.SDK.Secrets.ISecretStore>? secrets = null, IEnumerable<Meep2.SDK.Library.Book>? books = null)
     {
         var testRun = new TestRun(new LoadResult(null, []), new(), new(), new(), new SharedText());
         var options = testRun.Options with { Trust = trust, MeepNames = meepNames ?? [], Time = time ?? TimeProvider.System, State = state, Machines = machines, StandbyGroup = standby, SecretStore = secrets };
@@ -339,7 +339,10 @@ public sealed class TestRun
             options = options with { Credential = credential };
         if (meepFolder is not null)
             options = options with { MeepFolder = meepFolder };
-        var result = new PipelineLoader(testRun.Registry()).Load(path is null ? Script.Parse(text) : Script.Parse(text, path), options);
+        var registry = testRun.Registry();
+        foreach (var book in books ?? [])
+            registry.AddBook(book);
+        var result = new PipelineLoader(registry).Load(path is null ? Script.Parse(text) : Script.Parse(text, path), options);
         return new TestRun(result, testRun.Received, testRun.Unhandled, testRun.Notices, testRun.Output);
     }
 
@@ -366,6 +369,7 @@ public sealed class TestRun
         return new ModuleRegistry()
             .AddAssembly(CoreModules.Assembly)
             .AddAssembly(RuntimeModules.Assembly)
+            .AddBook(new Meep2.SDK.Library.ListBook<Meep2.SDK.Library.BookItem>("Fetched Names", [new("", 0, "alpha"), new("", 0, "beta")], fromOutside: true))
             .Add("Sink", () => new TestSink(Received))
             .Add("Boom", () => new Boom())
             .Add(typeof(NumberSource))

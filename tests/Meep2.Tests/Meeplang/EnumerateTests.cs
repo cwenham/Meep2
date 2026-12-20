@@ -2,6 +2,8 @@ using Meep2.Meeplang.Loading;
 using Meep2.Modules;
 using Meep2.SDK.Messages;
 using Meep2.Tests.Support;
+using Meep2.Modules.Books;
+using Meep2.SDK.Library;
 
 namespace Meep2.Tests.Meeplang;
 
@@ -83,43 +85,49 @@ public sealed class EnumerateTests
     public async Task Every_built_in_book_loads()
     {
         var registry = new ModuleRegistry().AddAssembly(typeof(Enumerate).Assembly);
-        string[] names =
-        [
-            "Lorem Ipsum", "Common Passwords", "Common Last Names", "Countries", "ISO 3166 Countries", "ISO 3166 Codes",
-            "US States", "US Abbreviations", "Reindeer", "Encodings",
-        ];
+        string[] bundled = ["Lorem Ipsum", "Common Passwords", "Common Last Names", "Countries", "ISO 3166", "US States", "Subdivisions", "Cities", "Rivers", "Reindeer", "Tarot", "I Ching", "Encodings"];
+        string[] unending = ["Primes", "Moon Phases"];
 
-        await Assert.That(registry.Books).IsEquivalentTo(names);
-        foreach (var name in names)
+        await Assert.That(registry.Books).IsEquivalentTo([.. bundled, .. unending, "Fibonacci", "Root Certificates", "Revoked Certificates", "CA Certificates"]);
+        foreach (var name in bundled)
         {
-            await Assert.That(registry.TryGetBook(name, out var book)).IsTrue();
-            await Assert.That(book!.Items.Count).IsGreaterThan(0);
-            await Assert.That(book.Items.All(item => item.Length > 0 && item.Trim() == item)).IsTrue();
+            var book = Book(registry, name);
+            await Assert.That(book.Count ?? 0).IsGreaterThan(0);
+            await Assert.That(book.ItemsFrom(0).All(item => item.Text.Length > 0 && item.Text.Trim() == item.Text && item.Book == book.Name)).IsTrue();
+            await Assert.That(book.ItemsFrom(0).Select(item => item.Index)).IsEquivalentTo(LongRange(book.Count!.Value), TUnit.Assertions.Enums.CollectionOrdering.Matching);
         }
+        foreach (var name in unending)
+            await Assert.That(Book(registry, name).Count).IsNull();
 
         await Assert.That(Book(registry, "Common Passwords").Count).IsEqualTo(1000);
         await Assert.That(Book(registry, "Lorem Ipsum").Count).IsEqualTo(6);
-        await Assert.That(Book(registry, "Countries").Count).IsEqualTo(197);
-        await Assert.That(Book(registry, "Countries")).Contains("Palestine");
-        await Assert.That(Book(registry, "Countries")).Contains("Taiwan");
+        await Assert.That(Texts(registry, "Countries").Count).IsEqualTo(197);
+        await Assert.That(Texts(registry, "Countries")).Contains("Palestine");
+        await Assert.That(Texts(registry, "Countries")).Contains("Taiwan");
 
-        var states = Book(registry, "US States");
-        var abbreviations = Book(registry, "US Abbreviations");
-        await Assert.That(abbreviations.Count).IsEqualTo(states.Count);
-        await Assert.That(abbreviations[states.ToList().IndexOf("New York")]).IsEqualTo("NY");
+        var states = (Book<UsState>)Book(registry, "US States");
+        await Assert.That(states["NY"].Name).IsEqualTo("New York");
+        await Assert.That(states["new york"].Abbreviation).IsEqualTo("NY");
 
-        var countries = Book(registry, "ISO 3166 Countries");
-        var codes = Book(registry, "ISO 3166 Codes");
-        await Assert.That(countries.Count).IsEqualTo(249);
-        await Assert.That(codes.Count).IsEqualTo(249);
+        var iso = (Book<Iso3166Country>)Book(registry, "ISO 3166");
+        var codes = iso.ItemsFrom(0).Cast<Iso3166Country>().Select(c => c.Code).ToList();
+        await Assert.That(iso.Count).IsEqualTo(249);
         await Assert.That(codes.Distinct().Count()).IsEqualTo(249);
         await Assert.That(codes.All(code => code.Length == 2 && code.All(char.IsAsciiLetterUpper))).IsTrue();
-        await Assert.That(codes[countries.ToList().IndexOf("United Kingdom of Great Britain and Northern Ireland")]).IsEqualTo("GB");
-        await Assert.That(codes[countries.ToList().IndexOf("Åland Islands")]).IsEqualTo("AX");
+        await Assert.That(iso["GB"].Name).IsEqualTo("United Kingdom of Great Britain and Northern Ireland");
+        await Assert.That(iso["Åland Islands"].Code).IsEqualTo("AX");
     }
 
-    private static IReadOnlyList<string> Book(ModuleRegistry registry, string name) =>
-        registry.TryGetBook(name, out var book) ? book.Items : throw new InvalidOperationException($"No book {name}.");
+    private static Book Book(ModuleRegistry registry, string name) =>
+        registry.TryGetBook(name, out var book) ? book : throw new InvalidOperationException($"No book {name}.");
+
+    private static List<string> Texts(ModuleRegistry registry, string name) => [.. Book(registry, name).ItemsFrom(0).Select(i => i.Text)];
+
+    private static IEnumerable<long> LongRange(long count)
+    {
+        for (var i = 0L; i < count; i++)
+            yield return i;
+    }
 
     [Test]
     public async Task Book_names_are_matched_ignoring_case_and_items_carry_the_librarys_spelling()

@@ -3,6 +3,7 @@ using Meep2.Modules;
 using Meep2.Runtime;
 using Meep2.SDK.Messages;
 using Meep2.Tests.Support;
+using Meep2.SDK.Library;
 
 namespace Meep2.Tests;
 
