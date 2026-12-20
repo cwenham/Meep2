@@ -130,6 +130,7 @@ All in `src/Meep2.Daemon`. `MeepDaemon.cs` is the entry and lists the routes; `D
 
 - **Pipelines it hosts:** `HostedPipeline.cs`, `PipelineBootstrap.cs`, `PipelineSources.cs`, `PipelineWatcher.cs` (file changes), `Reloading.cs` (applying an edit).
 - **Who may do what:** `DaemonAccess.cs`, `AccessGrant.cs`, `Capabilities.cs`, `CapabilityNames.cs`, `PeerCredentials.cs`, `SystemAccounts.cs`.
+- **Its log:** `TimestampedWriter.cs` starts each line with the time (Q784); `MeepDaemon.StopAsync` writes why it stops; `ClientOrigin.cs` says where a request came from, for a stop over the socket (Q786); `src/Meep2.Cli/StopSignal.cs` carries a signal's reason from `Program.cs` (Q785). Design: `docs/Design/Chat/daemon-log.md`.
 - **Configuration:** `DaemonConfig.cs`, `DaemonConfigReader.cs`, `DaemonOptions.cs`, `SmallMachine.cs` (settings for Pis), `ServicePlan.cs`/`DaemonService.cs` (systemd and launchd).
 - **Live updates to clients:** `Subscriptions/` (plans, slots, JSON and CBOR writers); `Graphs.cs` for the graph view; `StateReports.cs`.
 - **Several daemons:** `Raft/` (hosting `src/Meep2.Raft` on the wire and disk), `Standby/`, `Merge/`, `RemoteListener.cs`, `DaemonMachines.cs`, `MachineAddresses.cs`.

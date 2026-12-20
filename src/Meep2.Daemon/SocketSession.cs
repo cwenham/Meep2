@@ -35,6 +35,7 @@ namespace Meep2.Daemon;
 internal sealed class SocketSession(
     WebSocket socket,
     AccessGrant access,
+    ClientOrigin origin,
     Func<ApiRequest, Task<ApiReply>> route,
     Func<DaemonException, Action<Utf8JsonWriter>> problem)
 {
@@ -292,6 +293,7 @@ internal sealed class SocketSession(
             frame.TryGetProperty("text", out var text) && text.ValueKind == JsonValueKind.String ? text.GetString() : null,
             frame.TryGetProperty("json", out var json) ? json : null,
             access,
+            origin,
             aborted);
     }
 

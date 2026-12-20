@@ -12,6 +12,7 @@ namespace Meep2.Daemon;
 /// <param name="Text">A text body, if any.</param>
 /// <param name="Json">A JSON body, if any.</param>
 /// <param name="Access">Who the client is and what it may do.</param>
+/// <param name="Origin">Where it came from, for the log: the local socket and the process at its other end, or an address.</param>
 /// <param name="Aborted">Cancelled if the client goes away.</param>
 internal sealed record ApiRequest(
     string Method,
@@ -20,6 +21,7 @@ internal sealed record ApiRequest(
     string? Text,
     JsonElement? Json,
     AccessGrant Access,
+    ClientOrigin Origin,
     CancellationToken Aborted)
 {
     /// <summary>What the client may do.</summary>
