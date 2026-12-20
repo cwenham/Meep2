@@ -39,7 +39,7 @@ internal sealed class DaemonApi(MeepDaemon daemon)
             ("GET", []) => Allowed(request, Capabilities.None, () => About(request.Access)),
             ("GET", ["mcp"]) => Allowed(request, Capabilities.Observe, Mcp),
             ("POST", ["subscribe"]) => Allowed(request, Capabilities.Observe, () => Subscribe(request)),
-            ("POST", ["stop"]) => Allowed(request, Capabilities.Control, Stop),
+            ("POST", ["stop"]) => Allowed(request, Capabilities.Control, () => Stop(request)),
             ("GET", ["pipelines"]) => Allowed(request, Capabilities.Observe, List),
             ("POST", ["pipelines"]) => await AllowedAsync(request, Capabilities.Control, () => StartAsync(request)).ConfigureAwait(false),
             ("GET", ["pipelines", var name]) => Allowed(request, Capabilities.Observe, () => Answer.Json(200, daemon.Find(name).Detail(), DaemonJson.Default.PipelineDetail)),
@@ -292,9 +292,11 @@ internal sealed class DaemonApi(MeepDaemon daemon)
 
     private SubscribeReply Subscribe(ApiRequest request) => new(new Subscription(SubscriptionPlan.Parse(request.Json), daemon));
 
-    private Answer Stop()
+    // POST /stop: the log says who asked, and how they reached the daemon (Q786).
+    private Answer Stop(ApiRequest request)
     {
-        _ = Task.Run(daemon.StopAsync);
+        var reason = $"it was asked by {request.Access.Who}, {request.Origin}";
+        _ = Task.Run(() => daemon.StopAsync(reason));
         return new Answer(202, null);
     }
 

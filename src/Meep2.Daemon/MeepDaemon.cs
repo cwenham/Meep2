@@ -80,6 +80,7 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
     private readonly Meep2.Secrets.SecretStoreProvider _secrets;
     private ControlSocket? _control;
     private int _stopped;
+    private Task? _stop;
 
     /// <summary>Who may do what through the API, by their credentials.</summary>
     internal DaemonAccess Access { get; }
@@ -239,7 +240,12 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
     }
 
     /// <summary>Opens the control socket and runs until <paramref name="cancellationToken"/> is cancelled or a client asks it to stop.</summary>
-    public async Task RunAsync(CancellationToken cancellationToken = default)
+    /// <param name="cancellationToken">Cancelled to stop it, such as by Ctrl+C.</param>
+    /// <param name="cancelledBecause">
+    /// Why <paramref name="cancellationToken"/> was cancelled, such as "it was sent SIGTERM", for the log (Q785); asked
+    /// once it has been.
+    /// </param>
+    public async Task RunAsync(CancellationToken cancellationToken = default, Func<string?>? cancelledBecause = null)
     {
         await StartAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -248,16 +254,45 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            // Ctrl+C.
+            await StopAsync(cancelledBecause?.Invoke() ?? "the program running it cancelled it").ConfigureAwait(false);
         }
         await StopAsync().ConfigureAwait(false);
     }
 
-    /// <summary>Stops every pipeline, letting their messages finish, then closes the socket.</summary>
-    public async Task StopAsync()
+    /// <summary>
+    /// Stops every pipeline, letting their messages finish, then closes the socket. Called again, it waits for the first
+    /// call's stop to finish.
+    /// </summary>
+    /// <param name="reason">
+    /// Why it's stopping, written to the log after "meep daemon is stopping, because", such as "it was sent SIGTERM"
+    /// (Q785). Only the first call's is written.
+    /// </param>
+    public Task StopAsync(string? reason = null)
     {
-        if (Interlocked.Exchange(ref _stopped, 1) != 0)
-            return;
+        var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (Interlocked.CompareExchange(ref _stop, stopping.Task, null) is { } already)
+            return already;
+        Volatile.Write(ref _stopped, 1);
+        _ = StopOnceAsync(reason, stopping);
+        return stopping.Task; // every caller waits on the same task, which carries any error
+    }
+
+    private async Task StopOnceAsync(string? reason, TaskCompletionSource stopping)
+    {
+        try
+        {
+            await StopEverythingAsync(reason).ConfigureAwait(false);
+            stopping.SetResult();
+        }
+        catch (Exception exception)
+        {
+            stopping.SetException(exception);
+        }
+    }
+
+    private async Task StopEverythingAsync(string? reason)
+    {
+        Log(reason is null ? "meep daemon is stopping" : $"meep daemon is stopping, because {reason}");
         // Standby pipelines that run here go to the member furthest along first, with their last frames (Q581).
         if (_standby is not null)
             await _standby.StopAsync().ConfigureAwait(false);
