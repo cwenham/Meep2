@@ -1,6 +1,6 @@
 # Verbs and inflections
 
-The verbs Meeplang has so far, as of 13 December 2026, from the `[Verb]` attributes in `src/Meep2.Modules`, and the security verbs `Verify`, `Parse`, `Authorise` and `Revoke`, which the runtime provides itself (`src/Meep2.Runtime/Verifying`), since only the runtime may make a verification, and the others work with the trust store beside it. A verb with more than one inflection has a class for each. The runtime picks one by the message's type or by the parameters (usually the address's scheme), and `Verb.Inflection` names one directly, as in `Fetch.HTTP`.
+The verbs Meeplang has so far, as of 19 December 2026, from the `[Verb]` attributes in `src/Meep2.Modules`, and the security verbs `Verify`, `Parse`, `Authorise` and `Revoke`, which the runtime provides itself (`src/Meep2.Runtime/Verifying`), since only the runtime may make a verification, and the others work with the trust store beside it. A verb with more than one inflection has a class for each. The runtime picks one by the message's type or by the parameters (usually the address's scheme), and `Verb.Inflection` names one directly, as in `Fetch.HTTP`.
 
 Parameters are written in kebab case (`max-size`, `save-every`). The positional parameter, written straight after the verb without a name, is shown in the Positional column.
 
@@ -29,6 +29,10 @@ Parameters are written in kebab case (`max-size`, `save-every`). The positional 
 | Run | — | Inflection, and emits its input | step |
 | Render | — | Inflection | step |
 | Forget | — | Emits its input | step |
+| Query | — | Inflection | step |
+| Insert | — | Passthrough | outlet (declared) |
+| Update | — | Passthrough | outlet (declared) |
+| Delete | — | Passthrough | outlet (declared) |
 | Verify | Credential, Certificate, Permission | Inflection | step |
 | Parse | Text | Inflection | step |
 | Authorise (or Authorize) | Permission, Certificate, Authority | Inflection | step |
@@ -41,7 +45,7 @@ Parameters are written in kebab case (`max-size`, `save-every`). The positional 
 | Ack | — | Emits its input | step |
 | Reject | — | Emits its input | step |
 
-32 verbs, 52 inflections in all, counting `Authorise` and `Authorize` once. Plugins add more: MeepQ, for example, adds `Listen.RabbitMQ` and `Send.RabbitMQ`, which `Confirm`, `Ack` and `Reject` work with.
+36 verbs, 56 inflections in all, counting `Authorise` and `Authorize` once. Plugins add more: MeepQ, for example, adds `Listen.RabbitMQ` and `Send.RabbitMQ`, which `Confirm`, `Ack` and `Reject` work with.
 
 Verbs that touch the machine need Meep's own permissions, which every pipeline you run holds unless it starts with less: see [Meep's own permissions](#meeps-own-permissions).
 
@@ -156,7 +160,7 @@ Takes a message's text apart and emits a message for each piece it finds, in ord
 - **Split.** `split=lines` splits at any line end, `\r\n`, `\n` or `\r`; any other text, of one or more characters, splits at itself (`"\t"`, `" | "`, `"\n\n"`). Empty pieces are left out unless `skip-empty=false`. A line end at the very end of the text makes no empty last piece. Pieces keep their spaces: `msg.Text.Trim()` takes them off.
 - **Regex.** Write the pattern in single quotes, so a backslash is itself, and its flags inside it: `(?i)` to ignore case, `(?m)` for `^` and `$` at each line, `(?s)` for `.` to match line ends. It emits each match in the text. Named groups are members, matched ignoring case (`msg.level`), and every group is there by number (`msg[1]`), where `msg[0]` is the whole match; .NET numbers the groups without names first. A group that didn't take part is null. `RegexMatch` also has `Text` (the match), `Position` (where it starts) and `Count` (groups). A mistake in the pattern is reported when the pipeline loads.
 - Text from outside can make a pattern that matches the same text many ways take minutes, so each message gets `timeout=`: past it, Extract emits an error for that message and goes on. `engine=linear` uses .NET's other engine, which is never slow but has no lookarounds or back-references, for patterns on text nobody vouches for.
-- **CSV.** `csv=` is the character between fields. Fields may be quoted, with a quote doubled inside one, and a quoted field may hold separators and line ends (RFC 4180). With a header, fields are members by its names, matched ignoring case (`msg.Zone`, `msg['Station code']` in a hole); without, by position only (`msg[0]`). A name used twice becomes `Name`, `Name 2`; an empty one is reached only by position. A row shorter than the header has nulls for the rest; a longer one has the rest by position. `CsvRow` also has `Text` (the row as written) and `Count`. Every field is text, so compare it with text: `msg.Zone == "1"`. Empty lines aren't rows, and a byte-order mark is skipped. A quote that's never closed is an error naming the row.
+- **CSV.** `csv=` is the character between fields. Fields may be quoted, with a quote doubled inside one, and a quoted field may hold separators and line ends (RFC 4180). With a header, fields are members by its names, matched ignoring case (`msg.Zone`, `msg['Station code']` in a hole); without, by position only (`msg[0]`). A name used twice becomes `Name`, `Name 2`; an empty one is reached only by position. A row shorter than the header has nulls for the rest; a longer one has the rest by position. `CsvRow` also has `Text` (the row as written) and `Count`, but a column of the same name, or called `Id` or `Created`, comes first, as a JSON member does (Q768); `{msg}` is still the row as written. Every field is text, so compare it with text: `msg.Zone == "1"`. Empty lines aren't rows, and a byte-order mark is skipped. A quote that's never closed is an error naming the row.
 - **XPath** reads XPath 1.0. An element's child elements are members by name (`msg.title`, the text of the first) and its attributes by `@` and name (`msg['@href']` in a hole), matched exactly. `XmlNode` also has `Text`, `Xml` (the node as XML) and `Name`. A query that gives a number, text, or true or false, such as `count(//item)`, emits one `XmlNode` with that `Value`.
 - Elements in a namespace are reached only with a prefix, which `namespaces=` gives: `Extract xpath="/a:feed/a:entry" namespaces="a=http://www.w3.org/2005/Atom"`. When a query finds nothing in a document whose elements are in a namespace without a prefix, Extract says once how to reach them.
 - XML with a DTD is refused, and nothing outside the text is fetched, so a document can't read files or grow without end; nor is one longer than `max-size=` read. HTML isn't XML, so most web pages can't be read this way.
@@ -557,6 +561,8 @@ What Meep does on the machine is gated by permissions Meep defines itself, under
 | `meep.files.write` | Save, Record, Learn when it saves, Forget | the file's real path |
 | `meep.network.listen` | every Listen (a Meep Listen only on a port of its own) | its host and port, as written |
 | `meep.network.send` | Fetch.HTTP, and Send.HTTP, Meep, TCP and WebSocket (not a reply, nor a broadcast to a Listen's clients) | the host and port it sends to, and each redirect's |
+| `meep.data.read` | Query, on a database in Meep's folder | the database's name, as in `meep.data.read:shop` |
+| `meep.data.write` | Insert, Update and Delete, on a database in Meep's folder | the database's name |
 | `meep.peer.send`, `.receive`, `.vouch` | a daemon's peer credential, for `meep://`: checked by the other daemon, not held by pipelines | `send`: the inbox; `receive`: the host name the sender wrote |
 | `meep.scripts.run` | Run, and any verb that takes a script, scoped by the script's language | the language, as in `meep.scripts.run:lua` |
 | `meep.daemon.observe`, `.inject`, `.control` | the daemon's clients: see [the daemon's clients](#the-daemons-clients) | — |
@@ -567,11 +573,11 @@ What Meep does on the machine is gated by permissions Meep defines itself, under
 - its signer's, for one signed by a key you trust, unless that key has been revoked in the trust store (`meep trust revoke`), which takes the credential from pipelines already running as well;
 - none, for one nobody vouches for, such as a file, or an include, someone else could have written or changed. It can compute, but not touch files or the network. A pipeline built in code holds none unless the code that builds it says who vouches for it.
 
-The owner's and a signer's hold every `meep.files.*`, `meep.network.*` and `meep.scripts.run` permission, unscoped, but never a name people define: a gate on `ReadNotes` still needs a verified credential of its own, even though a Listen's requests descend from the pipeline too. A message sent in through the daemon's inject descends from whoever sent it: the pipeline's own credential for the daemon's own user, or the verified credential of the client that sent it, so it holds no more than that client's credential does. A pipeline a client starts holds no more of Meep's permissions than the client's credential does, as if `#holds` listed them, and nothing once that client's key is revoked.
+The owner's and a signer's hold every `meep.files.*`, `meep.network.*`, `meep.data.*` and `meep.scripts.run` permission, unscoped, but never a name people define: a gate on `ReadNotes` still needs a verified credential of its own, even though a Listen's requests descend from the pipeline too. A message sent in through the daemon's inject descends from whoever sent it: the pipeline's own credential for the daemon's own user, or the verified credential of the client that sent it, so it holds no more than that client's credential does. A pipeline a client starts holds no more of Meep's permissions than the client's credential does, as if `#holds` listed them, and nothing once that client's key is revoked.
 
 `meep trust init` isn't needed for any of this: Meep's permissions and a pipeline's credential work without a trust store. But a store that's there and can't be read, such as one others could change, holds everything back, Meep's own permissions included, until it's fixed, since it might narrow them.
 
-**Meep's own folder.** No `meep.files.*` permission reaches `~/.meep` (or `MEEP_HOME`), however it's scoped, except its `trees` folder: the trust store, plugins, and the daemon's settings change only through `meep trust`, `Authorise`, `Revoke` and Meep itself. A path is judged by its real form, so a link into `~/.meep` from elsewhere is refused too. A tree in its own place, in `~/.meep/trees`, needs no permission at all.
+**Meep's own folder.** No `meep.files.*` permission reaches `~/.meep` (or `MEEP_HOME`), however it's scoped, except its `trees` folder: the trust store, plugins, and the daemon's settings change only through `meep trust`, `Authorise`, `Revoke` and Meep itself. A path is judged by its real form, so a link into `~/.meep` from elsewhere is refused too. A tree in its own place, in `~/.meep/trees`, needs no permission at all. A database in `~/.meep/databases` is reached by its name, with `meep.data.read` and `meep.data.write`, not by its file.
 
 **A pipeline's permissions and `authority=`.** A pipeline's own credential confers Meep's permissions as a reserved authority, `pipeline`, which needs no trust store, and which no authority in one can be called. A definition with no `authority=` allows pipelines. `#permission meep.files.write authority=home` in `permissions.meep` allows only messages whose line passes through a credential `home` conferred it to, and not pipelines on their own; `authority=home authority=pipeline` allows both.
 
@@ -623,6 +629,87 @@ Listen "http://127.0.0.1:8081/inbox/" @trust="meep.files.write:~/inbox/**"
 **Public and private addresses.** `meep.network.send:public` allows sending only to addresses on the internet, and `meep.network.send:private` only to this machine and private networks (loopback, 10/8, 172.16/12, 192.168/16, link-local, 100.64/10, and IPv6's unique-local and link-local ranges), with a port after them if you like, as in `public:443`. They're checked against the address actually connected to, not the name: a name is resolved as the connection is made, and only addresses of the right kind are tried, so a request can't steer a Fetch at the router by naming something that resolves there. A connection limited this way is never shared with one that isn't. An address written as one, such as `127.0.0.1`, is checked when it's named. `0.0.0.0` and `::` are neither. For a Listen, `meep.network.listen:private` allows binding only to a private address.
 
 **Gates on them.** A verb checks Meep's permissions in its own code, against what it's about to touch, so only scoped ones cost more than a kept answer. `meep lsp` shows what each verb checks when you hover over it, as in "Checks meep.files.write, on each file it writes". `@permission=meep.files.write` on any module works too, and `@proof=signed` there means only a proven request may cause it, not the pipeline itself.
+
+## Databases
+
+Four verbs read and write SQLite databases, which come with Meep. The lazy way needs nothing but the verb: `Insert` under a source stores each message in a table named after its type, in the pipeline's own database, making both if they aren't there, and `Query` reads them back. A database with a schema of its own works too, made with whatever tool you like; Meep then matches messages to its columns by name. Design: [sql.md](Design/Chat/sql.md).
+
+```
+Interval 1m
+    Insert                                   # each Tick in the table Ticks
+
+Listen "http://localhost:8080/ticks"
+    Query "SELECT * FROM Ticks WHERE Count > {msg.Query['since']}"
+        Send
+
+Interval 1h
+    Delete from Ticks where "Created < datetime('now', '-7 days')"
+```
+
+**Which database.** Without `database=` or `file=`, each pipeline has its own, named after it: `~/.meep/databases/<pipeline>.sqlite`. `database="shop"` names one in the same folder, which any pipeline on the machine, or in the daemon, can name too, so a pipeline that collects and one that answers can share one; `database="collector"` reads the database of the pipeline called `collector`. `file="~/data/shop.db"` names one anywhere else. `database = "shop"` under `defaults` is the one a pipeline's lines use when they name none. A database in Meep's folder needs `meep.data.read` or `meep.data.write`, scoped by its name; a file, `meep.files.read` or `meep.files.write`, as Save's does. Databases Meep makes, and those in its folder, use SQLite's write-ahead log, so a reader never waits for a writer.
+
+**Which table.** `Insert into Orders`, `Update Orders` and `Delete from Orders` name one, as SQL does, by a bare name or, for one with a space, text: `into "Order Lines"`. Without one, a message goes to its type's table: the one its type's `[Table]` attribute names (`Tick` is stored in `Ticks`), or one named after the type. A `Row` that `Query` read goes back to the table it came from, when all its columns came from one.
+
+**The convention.** A table `Insert` makes for a message has a column for each of its type's data properties: its constructor's parameters and the properties it can be given, but not those worked out from others, nor messages inside it, nor live things such as streams. `[Column("…")]` renames one and `[NotStored]` leaves one out. Every message's `Id` and `Created` are stored too, `Id` as the key unless the type marks properties `[Key]`, since a message's `Id` traces where a row came from. `[Indexed]` asks for an index. A message whose members are only known when it arrives, such as JSON or a CSV row, is stored by those members, and a member called `id` is its key. These attributes are in the SDK, in `Meep2.SDK.Tables`, for a plugin's own types.
+
+| .NET type | Column | Stored as |
+|---|---|---|
+| `bool` | `BOOLEAN` | 0 or 1 |
+| whole numbers | `INTEGER` | integer |
+| `double`, `float` | `REAL` | real |
+| `decimal` | `DECIMAL` | a number, exact to 15 digits |
+| `string`, an enum (by name) | `TEXT` | text |
+| `DateTime`, `DateTimeOffset` | `DATETIME` | UTC text, `2026-12-19 10:00:00.5`, which SQLite's date functions read |
+| `Guid` | `UUID` | text |
+| bytes | `BLOB` | bytes |
+| lists, dictionaries, records, JSON | `JSON` | JSON text, which `json_extract` reads |
+
+A value matches a column by SQLite's type affinity: numbers go into number columns (an `INTEGER` one only when the number is whole); text into text columns, and into ones declared as dates, times, UUIDs or JSON; bytes into `BLOB` columns; anything into a column declared without a type; and null anywhere. A value that doesn't match its column is an error that says so.
+
+**Holes are values.** In `Query`'s SQL and in `where`, each `{…}` hole is worked out for the message and passed to SQLite as a parameter, never pasted into the SQL, so nothing a message holds can change what the SQL says. So a hole is written without quotes, `Name = {msg.Name}`: a hole inside quotes is refused when the pipeline loads, since it would only be text there. To put text around one, join it: `Name LIKE '%' || {msg.Name} || '%'`. A hole can't be a table's or column's name. SQL a message chooses, as in `Query msg.Sql`, needs the message itself to hold the permission, so text from outside, from an `[Untrusted]` source such as a Listen, can't choose SQL unless a module above it trusts it with `@trust`. SQL written in the pipeline can be triggered by anything, as a Save to a path written in full can.
+
+**Batches.** A `Batched` message reaching Insert, Update or Delete is taken as its messages, in one transaction: all of them, or, if one fails, none, with an error saying which failed. `Batch 100 within=1s` above an `Insert` stores many messages quickly. This works when nothing on the line reads the message, since `column=value`s and holes are worked out for the message that arrives.
+
+**Errors.** Errors reaching Query are passed on. Update and Delete leave them for the error policy, since they name no row. `Insert` stores an error only on a line with `@errors`, which takes nothing else: `Insert @errors` puts each in its own table, `Errors`, and `Insert into Problems text=msg.Error @errors` where you say. Elsewhere it leaves them for the error policy, so a table is never made from an error.
+
+### Query
+Runs SQL, usually a `SELECT`, and emits a `Row` for each row, in order. Put `Batch` under it to take them as one message.
+
+- Positional: `sql`
+- Parameters: `database`, `file`
+- Example: `Query "SELECT Name, Total FROM Orders WHERE Customer = {msg.Customer} ORDER BY Total DESC"`
+- Emits: `Row`, whose columns are read by name, as `msg.Total`, or by position, as `msg[0]`. A column wins over a member every message has, so `msg.Id` on a row of stored messages is the stored one. Values follow the column's declared type: `BOOLEAN` is true or false, `DECIMAL` a decimal, `DATETIME` a UTC time, `UUID` a UUID, and `JSON` a value whose members can be read in turn (`msg.Address.City`); other values are as SQLite holds them. Its text, as `{msg}` gives it, is the row as a JSON object.
+- Needs: `meep.data.read` for a database in Meep's folder, or `meep.files.read` for a file, for each message.
+- The database is opened read-only, so SQL that would change it fails: change it with Insert, Update and Delete. A database or table that isn't there is an error, not an empty answer. No rows emit nothing.
+
+### Insert
+Adds a row for each message. A passthrough: messages carry on downstream at once.
+
+- Parameters: `into` (written without `=`), `database`, `file`, `existing` (`error`, `ignore` or `update`), and `column=value`s
+- Examples: `Insert`, `Insert into Orders existing=update`, `Insert into Readings sensor=msg.Name value=msg.Value`
+- Needs: `meep.data.write` for a database in Meep's folder, or `meep.files.write` for a file, for each message.
+- Without `column=value`s, the message's values are stored in the columns of their names, and a property with no column there is an error, saying how to add the column, mark the property `[NotStored]`, or name the columns. With them, only those are stored, and each must name a column.
+- A table that isn't there is made, as [the convention](#databases) says; one made from `column=value`s has those columns, typed by the first message's values, and an `Id` key: the message's `Id`, or the value of an `Id=` among them, as in `Insert into Books Id=msg.Isbn title=msg.Title`. Into a table that has no `Id` column, or one the message's `Id` doesn't fit, only the values named are stored.
+- `existing=` says what to do with a row that has the message's key already: `error` (unless set), naming the key; `ignore`, keeping the row; or `update`, changing it to the message's values.
+
+### Update
+Changes rows. A passthrough: messages carry on downstream at once.
+
+- Positional: `table`
+- Parameters: `where` (written without `=`), `database`, `file`, and `column=value`s
+- Examples: `Update`, `Update Orders status="shipped"`, `Update Orders where "Customer = {msg.Customer}" status="on hold"`
+- Needs: as Insert.
+- Without `where`, it changes the row with the message's key: the table's key columns, read from a `column=value` of that name, as in `Update Books Id=msg.Isbn price=msg.Price`, or from the message's members of those names. `where` picks the rows instead, and then a key column named is changed like any other.
+- Without `column=value`s, it sets each column named like one of the message's own values, other than the key, and leaves the rest. With them, it sets only those.
+- Finding no rows isn't an error, as in SQL; `Insert existing=update` adds a row that isn't there. A table that isn't there is an error.
+
+### Delete
+Deletes rows. A passthrough: messages carry on downstream at once.
+
+- Parameters: `from` and `where` (written without `=`), `database`, `file`
+- Examples: `Delete`, `Delete from Orders where "Total = 0"`
+- Needs: as Insert.
+- Without `where`, it deletes the row with the message's key; `where` picks the rows instead. Deleting nothing isn't an error; a table that isn't there is.
 
 ## Output
 

@@ -69,6 +69,12 @@ From `Chat/extract.md`, 13 December 2026.
 
 - **ReadyToRun on a Pi Zero 2 W (`Chat/memory.md`).** .NET 11 runs no precompiled code on Linux arm64 without ARMv8.1's LSE atomics, so on the Zero's Cortex-A53 every method is jitted: 8,900 at idle against the Mac's 1,500. This is so with the 11.0.1 runtime, and with Meep's assemblies compiled by crossgen2 for `armv8-a`. Try again with each servicing release, and find out whether it's meant to apply to code compiled for `armv8-a`. Precompiled code there would save about 7–10 MB, and much of the 4.5 s start. Noted 9 December 2026.
 
+## Databases
+
+- **Adding a property to a built-in message type (sql.md, Q775).** A table Meep made for a type has a column for each property it had then, and storing a message with a property the table has no column for is an error. So after the first release, a property added to a built-in message type breaks every `Insert` into tables Meep made for that type. Before the first release, decide whether each such change gets a note in the release's changes with the `ALTER TABLE` to run, or Meep adds the column itself to tables it made (which needs a note of which tables those are). Raised 20 December 2026.
+- **Engines other than SQLite (Q781).** Column types are pluggable (`ColumnTypes`, Q767), and a plugin's value types can say how they're stored (`[StoredBy]`, Q782); the rest waits for a first engine plugin, probably PostgreSQL, as inflections of the four verbs chosen by the address. Then lift what isn't SQLite's (`MessageValues`, `RowValues`, the batch's transaction) into the SDK. Raised 20 December 2026.
+- **`redact=` on Insert (Q779).** Secret headers are left out of what's stored as JSON, as `Record` leaves them out. Add `redact=` as `Record` has, if someone needs to leave out more or keep them. Raised 20 December 2026.
+
 ## Verbs to come
 
 - **`Analyse` (alias `Analyze`): what's in an image.** Asked for 5 December 2026, for the camera in idea 7 (`Chat/ideas.md`, "A camera"). It takes an `Image` and emits what a detector such as YOLO finds: each object's class, confidence and box, with the image's size, so `Where` can ask for a `train` inside a region drawn round a platform. To settle when it's designed:

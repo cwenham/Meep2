@@ -78,7 +78,7 @@ public sealed record CutValue(object Kept, long Length, ReadOnlyMemory<byte> Sha
 public static class LeftOut
 {
     /// <summary><c>[left out]</c>.</summary>
-    public const string Text = "[left out]";
+    public const string Text = SDK.Messages.SecretHeaders.LeftOut;
 }
 
 /// <summary>A message's emitter as a recording names it: its number in the recorded pipeline, its verb, name and inflection.</summary>

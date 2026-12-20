@@ -198,8 +198,7 @@ public static class Highlighter
                 Expression(positional, parameters);
             foreach (var argument in module.Arguments)
             {
-                if (argument.Name != "by")
-                    Paint(argument.NameSpan, Parameter, 0);
+                Paint(argument.NameSpan, argument.IsKeyword ? Keyword : Parameter, 0);
                 Expression(argument.Value, parameters);
             }
             foreach (var modifier in module.Modifiers)

@@ -25,14 +25,14 @@ The solution is [Meep2.slnx](../Meep2.slnx). Everything targets `net11.0` with n
 
 | Project | What it's for | Depends on |
 |---|---|---|
-| `src/Meep2.SDK` | The public contract for module authors and plugins: base classes, attributes, `Message`, security types, state, `BigDecimal`, `StableHash`. Plugins reference only this. | nothing |
+| `src/Meep2.SDK` | The public contract for module authors and plugins: base classes, attributes, `Message`, security types, state, `BigDecimal`, `StableHash`, the table attributes in `Tables/`. Plugins reference only this. | nothing |
 | `src/Meep2.Shared` | Small helpers every project uses: `ValueOrWhyNot`, `DurationText`, `HomeFolder`, `PrivateFolders`, `ProgramRunner`. | SDK |
 | `src/Meep2.Security` | SSH keys and signatures, the trust store (`~/.meep/trust`), revocations. | SDK, Shared |
 | `src/Meep2.Codec` | CBOR encoding of messages, recordings (`Record`/`Replay` files), state files and frames, the peer wire format, machine tables. | SDK, Security, Shared |
 | `src/Meep2.Runtime` | The engine: `Pipeline`, `PipelineBuilder`, nodes, fan-out, error policy, live changes, telemetry, local state; and the security verbs `Verify`, `Parse`, `Authorise`, `Revoke` with gates. | SDK, Security, Shared, Codec |
 | `src/Meep2.Scripting` | Embedded Lua (`Run`) and Liquid templates (`Render`). | SDK, Shared |
 | `src/Meep2.Meeplang` | The language: lexer, parser, syntax tree, loader, expression compiler, editing support for the LSP, hosting modules. | SDK, Shared, Runtime, Scripting |
-| `src/Meep2.Modules` | The core verbs (all but the security ones) and their message types; the text library for `Enumerate`. | SDK, Security, Shared, Codec |
+| `src/Meep2.Modules` | The core verbs (all but the security ones) and their message types; the text library for `Enumerate`; SQLite through Microsoft.Data.Sqlite for the SQL verbs. | SDK, Security, Shared, Codec |
 | `src/Meep2.Plugins` | Finding, installing, verifying and loading plugins: folders, GitHub releases, NuGet feeds, the lock file, load contexts. | SDK, Security, Shared, Meeplang |
 | `src/Meep2.Secrets` | The secret store: vault file, Keychain and passphrase wrappers, pipeline secrets. | SDK, Shared |
 | `src/Meep2.Client` | The client library for the daemon's API: connection, request signing, client certificates, JSON contracts. | SDK, Shared, Security |
@@ -94,6 +94,7 @@ Every public class with `[Verb]` in `src/Meep2.Modules` is registered automatica
 | Record | — | `src/Meep2.Modules/Record.cs` (+ `RecordingFiles.cs`; format in `src/Meep2.Codec`) |
 | Send | HTTP, TCP, WebSocket, Broadcast, Reply, Meep | `src/Meep2.Modules/Send.cs`, `MeepSend.cs` (+ `ConnectionSend.cs`, `*ConnectionLease.cs`) |
 | WriteLine | — | `src/Meep2.Modules/WriteLine.cs` |
+| Query, Insert, Update, Delete | — | `src/Meep2.Modules/Sql/`: the verbs in `Query.cs`, `Insert.cs`, `Update.cs`, `Delete.cs`; which database and its permissions in `SqlDatabase.cs`; holes as SQL parameters, and the check for holes inside quotes, in `SqlText.cs`; making tables and running writes in `TableWriter.cs`, `TableSchema.cs`, `SqlWrites.cs` (batches in one transaction); a message's columns in `MessageValues.cs`; `Row.cs`, what Query emits. A type's table comes from `src/Meep2.SDK/Tables/` (`TableLayout`, `[Table]`, `[Column]`, `[Key]`, `[Indexed]`, `[NotStored]`, and `[StoredBy]` for a plugin's value type, Q782), and how .NET values become a column's and come back from `ColumnTypes.cs` and `SqliteColumnTypes.cs` there, which a plugin for another engine derives from (Q767). The module registry calls `ColumnTypes.Learn` for each plugin it loads. Design: [sql.md](Design/Chat/sql.md) |
 | Confirm | — | `src/Meep2.Modules/Confirm.cs` (receipts: `src/Meep2.SDK/Modules/SendReceipt.cs`, given in `Runtime/Pipeline.cs` `DeliverTo`, settled in `Runtime/Internal/InflectionNode.cs`, marked by `Meeplang/Loading/Confirmations.cs`) |
 | Ack | — | `src/Meep2.Modules/Ack.cs` (leases implement `src/Meep2.SDK/Messages/IAckLease.cs`; settling shared with Reject in `Verdict.cs`) |
 | Reject | — | `src/Meep2.Modules/Reject.cs` (settles through `Verdict.cs`, as Ack does) |
@@ -165,6 +166,8 @@ Run with `dotnet test` from the root (the SDK is in `~/.dotnet`; see [global.jso
 | The wrong inflection is chosen | `src/Meep2.Runtime/InflectionOrder.cs`, the inflections' `WhyNot`, `Loading/VerbResolver.cs`. |
 | Messages lost, dropped or piling up | `Runtime/Internal/InflectionNode.cs` (buffers), `Internal/Fanout.cs`, `Loading/Wiring.cs` (the "can emit more than it can hold" warning), counts in `ModuleStats.cs`. |
 | Errors and `@errors` policies | `Runtime/ErrorPolicy.cs`, `ErrorDelivery.cs`, `Loading/ErrorPolicyParser.cs`. |
+| A keyword argument (`by`, `into`, `from`, `where`) | `Parsing/LineParser.cs` (`s_keywordArguments`, `IsKeywordArgument`), `ArgumentSyntax.IsKeyword`, `Editing/SourceEditor.cs` and `Highlighter.cs`; the VS Code grammar's `keyword-arguments`. |
+| A parameter of text with holes, or `name=value`s a verb takes as its own | `TextWithValues` and `NamedValues` in `src/Meep2.SDK/Modules/`, bound in `Loading/ParameterBinder.cs` (`TextWithValuesOf`, `AddNamedValue`). |
 | State lost after editing a running pipeline | `Meeplang/Editing/ModuleMatcher.cs`, `Runtime/PipelineChange.cs`, `IReconfigurable` in the SDK. |
 | Saved state, recordings, file formats | `src/Meep2.Codec` (`State/`, `Recording*.cs`), `src/Meep2.SDK/State`. |
 | A refused message or permission error | `Runtime/Verifying/Gates.cs`, `PipelineCredentials.cs`; `SDK/Security/MeepPermissions.cs` for Meep's own permission names. |

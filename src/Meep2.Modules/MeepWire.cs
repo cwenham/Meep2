@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using Meep2.Codec;
 using Meep2.SDK.Messages;
+using Meep2.SDK.Tables;
 
 namespace Meep2.Modules;
 
@@ -216,6 +217,7 @@ internal static class MeepCertificate
 }
 
 /// <summary>Sent by a meep:// Send with <c>connections=true</c> when its connection to the other daemon opens.</summary>
+[Table("MeepConnections")]
 public sealed record MeepConnected : Message
 {
     /// <summary>The address, as the Send wrote it.</summary>
@@ -232,6 +234,7 @@ public sealed record MeepConnected : Message
 }
 
 /// <summary>Sent by a meep:// Send with <c>connections=true</c> when its connection ends, or couldn't be made.</summary>
+[Table("MeepDisconnections")]
 public sealed record MeepDisconnected : Message
 {
     /// <summary>The address, as the Send wrote it.</summary>
