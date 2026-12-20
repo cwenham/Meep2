@@ -24,8 +24,20 @@ internal sealed class BoundParameters
     /// <summary>Modules named by <see cref="ModuleReference"/> parameters, which feed this one.</summary>
     public List<(string Name, SourceSpan Span)> References { get; } = [];
 
+    /// <summary>Its paths to files (<see cref="FilePathAttribute"/>), as written, for the loader to check (Q753).</summary>
+    public List<WrittenPath> Paths { get; } = [];
+
     public bool Failed { get; set; }
 }
+
+/// <summary>
+/// A path to a file or folder, as a module's line writes it (<see cref="FilePathAttribute"/>).
+/// </summary>
+/// <param name="Text">The path, or its fixed start, before the first <c>{…}</c> hole that reads the message.</param>
+/// <param name="Whole">Whether <paramref name="Text"/> is the whole path, rather than its fixed start.</param>
+/// <param name="From">The folder a relative path starts from, when another parameter names it; or null.</param>
+/// <param name="Span">Where it's written.</param>
+internal sealed record WrittenPath(string Text, bool Whole, string? From, SourceSpan Span);
 
 /// <summary>
 /// Fills in a module's parameters record from its value, its <c>name=value</c> parameters and the parameter lines
@@ -66,6 +78,7 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
             .ToList();
         var positional = properties.FirstOrDefault(p => p.IsDefined(typeof(PositionalAttribute)));
         var assigned = new HashSet<PropertyInfo>();
+        var written = new Dictionary<PropertyInfo, ExpressionSyntax>();
 
         // A verb that takes a script takes holds=, timeout= and memory= for it too, unless it has parameters of its own
         // by those names (Q352, Q336).
@@ -96,6 +109,7 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
             else
             {
                 assigned.Add(positional);
+                written[positional] = value;
                 Assign(instance, positional, value, result);
             }
         }
@@ -122,6 +136,7 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
                 Error(result, $"{Kebab(property.Name)} is given more than once.", argument.NameSpan);
                 continue;
             }
+            written[property] = argument.Value;
             Assign(instance, property, argument.Value, result);
         }
 
@@ -152,6 +167,8 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
             }
         }
 
+        if (!result.Failed)
+            NotePaths(instance, written, result);
         result.Value = instance;
         return result;
     }
@@ -212,6 +229,29 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
             ? TextWithValues.Constant(constant)
             : throw new BindException($"{name} needs text, as in \"SELECT * FROM Orders\".", syntax.Span);
     }
+
+    // Each path to a file its line writes, or the fixed start of one worked out for each message, with the folder a
+    // relative one starts from when another parameter names it.
+    private static void NotePaths(object instance, Dictionary<PropertyInfo, ExpressionSyntax> written, BoundParameters result)
+    {
+        foreach (var (property, syntax) in written)
+        {
+            if (property.GetCustomAttribute<FilePathAttribute>() is not { } path)
+                continue;
+            var from = path.RelativeTo is { } name ? ConstantText(instance.GetType().GetProperty(name)?.GetValue(instance)) : null;
+            if (ConstantText(property.GetValue(instance)) is { } text)
+                result.Paths.Add(new WrittenPath(text, true, from, syntax.Span));
+            else if (syntax is TemplateSyntax template)
+                result.Paths.Add(new WrittenPath(string.Concat(template.Parts.TakeWhile(p => p is TextPart).Cast<TextPart>().Select(p => p.Text)), false, from, syntax.Span));
+        }
+    }
+
+    private static string? ConstantText(object? value) => value switch
+    {
+        string text => text,
+        Computed<string> { IsConstant: true } computed => computed.Evaluate(null!),
+        _ => null,
+    };
 
     /// <summary>A property name as it's written in Meeplang: <c>MaxSize</c> becomes <c>max-size</c>.</summary>
     public static string Kebab(string name)

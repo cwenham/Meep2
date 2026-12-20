@@ -466,6 +466,7 @@ public sealed record FetchParameters
 {
     /// <summary>The address to fetch, worked out for each message.</summary>
     [Positional]
+    [FilePath(RelativeTo = nameof(Root))]
     public required Computed<string> Url { get; init; }
 
     /// <summary>How long to wait for the whole response. 100 seconds unless set.</summary>
@@ -492,6 +493,7 @@ public sealed record FetchParameters
     /// For files: a folder every path has to stay inside. Relative paths start from it, and a path that leads anywhere
     /// else becomes an error. With it set, this Fetch only reads files.
     /// </summary>
+    [FilePath]
     public string? Root { get; init; }
 
     /// <summary>

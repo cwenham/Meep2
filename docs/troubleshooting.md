@@ -208,9 +208,9 @@ The message descends from a module with `@trust`, which keeps what's made from i
 
 A network scope is matched against the host as the address writes it, not what it resolves to, so `meep.network.send:127.0.0.1` doesn't cover `http://localhost/`, and the other way round. A scope without a port, such as `meep.network.send:*.example.com`, allows any port. Each redirect Fetch or Send follows to another host or port must be allowed too, so it can be refused even when the first address was fine; under text from outside, it's checked as the message's own choice would be, since what came back chose it. An upgrade from `http://` to `https://` on the same host counts as the same address. A Listen on port 0, which takes any free port, is matched as `host:0`.
 
-### "… is in Meep's own folder, …, which no meep.files permission reaches"
+### "… is in the trust store, …, which no pipeline may read or write" or "… is in Meep's own folder, …"
 
-The file is in `~/.meep` (or `MEEP_HOME`), perhaps through a link, and not in its `trees` folder. No pipeline may read or write there, however its permissions are scoped, so that the trust store, plugins, and the daemon's settings and tokens change only through `meep trust`, `Authorise`, `Revoke` and Meep itself. Keep the pipeline's files somewhere else. A tree in `~/.meep/trees` is fine, and needs no permission.
+The file is in `~/.meep` (or `MEEP_HOME`), perhaps through a link or a `..`, and not in its `trees` folder. No pipeline may read or write there, whatever it holds and however its permissions are scoped, so that the trust store, plugins, and the daemon's settings and tokens change only through `meep trust`, `Authorise`, `Revoke` and Meep itself. A path written in the pipeline is refused when it loads (`… can't use this path: …`); one a message works out, when it's used. Keep the pipeline's files somewhere else. To trust a root or CA, use `meep trust add-root`; to record a grant, `Authorise`. A tree in `~/.meep/trees` is fine, and needs no permission.
 
 ### "… may send only to public addresses there" or "… may listen only on private addresses"
 

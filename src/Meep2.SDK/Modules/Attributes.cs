@@ -155,6 +155,24 @@ public interface ILosslessParameters
 public sealed class PositionalAttribute : Attribute;
 
 /// <summary>
+/// Marks a parameter that names a file or folder the module reads or writes, as Save's path and its <c>root=</c> do. A
+/// path written in full in the pipeline, or the folder its fixed start names before a <c>{…}</c> hole or a wildcard,
+/// is refused when the pipeline loads if it's in Meep's own folder, which no pipeline may read or write, whatever it
+/// holds, except its <c>trees</c> folder (Q753). The module still checks each file it opens with
+/// <see cref="ModuleContext.DemandFile"/>, which refuses the rest when it runs. The parameter is text, or a
+/// <see cref="Computed{T}"/> of text; a URL with a scheme other than <c>file</c> isn't a path, so it's left alone.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property)]
+public sealed class FilePathAttribute : Attribute
+{
+    /// <summary>
+    /// The name of another parameter, a folder, that a relative path starts from, as <c>Root</c> for Save's path; or
+    /// null for the current folder.
+    /// </summary>
+    public string? RelativeTo { get; init; }
+}
+
+/// <summary>
 /// Declares a message type a module emits, so the loader can check expressions against it.
 /// Errors don't need declaring: any module can emit them.
 /// </summary>

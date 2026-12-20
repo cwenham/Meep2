@@ -58,6 +58,8 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
             _verbs.Bind(node, scope, scripts);
             node.Options = _options.For(node);
         }
+        if (options.MeepFolder is { } meepFolder)
+            MeepsOwnPaths.Check(_ordered, meepFolder, diagnostics);
         var gatherings = new Gatherings(_ordered, diagnostics);
         gatherings.Mark();
         if (options.Merge)

@@ -44,12 +44,14 @@ public abstract record SendConnectionParameters : ConnectionParameters
     /// message holds <c>meep.files.read</c> for it. Needs <see cref="Identity"/>. A Send with one expects every
     /// connection it opens to start with a challenge.
     /// </summary>
+    [FilePath]
     public string? Credential { get; init; }
 
     /// <summary>
     /// The credential's private key, to sign the answer with: an unencrypted Ed25519 key is used by Meep itself, and
     /// any other through <c>ssh-keygen -Y sign</c>, which can use ssh-agent.
     /// </summary>
+    [FilePath]
     public string? Identity { get; init; }
 
     /// <summary>Why the credential and identity don't go together, or null if they do.</summary>
