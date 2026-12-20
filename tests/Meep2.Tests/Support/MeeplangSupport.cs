@@ -388,6 +388,8 @@ public sealed class TestRun
             .Add(typeof(ShapeSource))
             .Add(typeof(SaySource))
             .Add(typeof(ProseSource))
+            .Add(typeof(OrderSource))
+            .Add(typeof(VisitSource))
             .Add(typeof(OutlineSource))
             .Add(typeof(Area))
             .Add(typeof(CornerCount))

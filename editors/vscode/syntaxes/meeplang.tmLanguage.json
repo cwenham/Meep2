@@ -157,6 +157,10 @@
           "name": "keyword.other.by.meeplang"
         },
         {
+          "match": "(?<![.\\w])(?:into|from|where)\\b(?!\\s*=)",
+          "name": "keyword.other.table.meeplang"
+        },
+        {
           "match": "\\b(is(?:\\s+not)?)\\s+([A-Za-z_][\\w.]*)",
           "captures": {
             "1": {

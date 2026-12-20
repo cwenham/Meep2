@@ -1,5 +1,6 @@
 using System.Text;
 using Meep2.SDK.Modules;
+using Meep2.SDK.Tables;
 
 namespace Meep2.SDK.Messages;
 
@@ -25,6 +26,7 @@ namespace Meep2.SDK.Messages;
 /// it either.
 /// </para>
 /// </remarks>
+[Table("Errors")]
 public record ErrorMessage : Message
 {
     private const int HandledFlag = 1;
@@ -33,12 +35,15 @@ public record ErrorMessage : Message
     public required string Error { get; init; }
 
     /// <summary>The exception behind the error, if there was one.</summary>
+    [NotStored]
     public Exception? Exception { get; init; }
 
     /// <summary>The module that answered the error for whoever was waiting, such as a Send replying to a request, or null.</summary>
+    [NotStored]
     public ModuleInfo? AnsweredBy { get; internal set; }
 
     /// <summary>The module that last took the error and left it alone (<see cref="Modules.ModuleContext.LeftAlone"/>), or null.</summary>
+    [NotStored]
     public ModuleInfo? LeftAloneBy { get; internal set; }
 
     internal bool IsHandled => (Volatile.Read(ref RuntimeFlags) & HandledFlag) != 0;

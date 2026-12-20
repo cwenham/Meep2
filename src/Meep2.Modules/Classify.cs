@@ -82,6 +82,7 @@ public sealed record ClassifyParameters
     public Computed<string>? Text { get; init; }
 
     /// <summary>The file the tree is saved in, if Learn was given one.</summary>
+    [FilePath]
     public string? File { get; init; }
 
     /// <summary>

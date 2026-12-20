@@ -24,8 +24,20 @@ internal sealed class BoundParameters
     /// <summary>Modules named by <see cref="ModuleReference"/> parameters, which feed this one.</summary>
     public List<(string Name, SourceSpan Span)> References { get; } = [];
 
+    /// <summary>Its paths to files (<see cref="FilePathAttribute"/>), as written, for the loader to check (Q753).</summary>
+    public List<WrittenPath> Paths { get; } = [];
+
     public bool Failed { get; set; }
 }
+
+/// <summary>
+/// A path to a file or folder, as a module's line writes it (<see cref="FilePathAttribute"/>).
+/// </summary>
+/// <param name="Text">The path, or its fixed start, before the first <c>{…}</c> hole that reads the message.</param>
+/// <param name="Whole">Whether <paramref name="Text"/> is the whole path, rather than its fixed start.</param>
+/// <param name="From">The folder a relative path starts from, when another parameter names it; or null.</param>
+/// <param name="Span">Where it's written.</param>
+internal sealed record WrittenPath(string Text, bool Whole, string? From, SourceSpan Span);
 
 /// <summary>
 /// Fills in a module's parameters record from its value, its <c>name=value</c> parameters and the parameter lines
@@ -66,6 +78,7 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
             .ToList();
         var positional = properties.FirstOrDefault(p => p.IsDefined(typeof(PositionalAttribute)));
         var assigned = new HashSet<PropertyInfo>();
+        var written = new Dictionary<PropertyInfo, ExpressionSyntax>();
 
         // A verb that takes a script takes holds=, timeout= and memory= for it too, unless it has parameters of its own
         // by those names (Q352, Q336).
@@ -96,13 +109,23 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
             else
             {
                 assigned.Add(positional);
+                written[positional] = value;
                 Assign(instance, positional, value, result);
             }
         }
 
+        // A record with a NamedValues property takes every name=value it has no property for there, as Insert takes
+        // columns (sql.md).
+        var named = properties.FirstOrDefault(p => p.PropertyType == typeof(NamedValues));
+        var namedValues = new List<NamedValue>();
         foreach (var argument in arguments)
         {
-            var property = properties.FirstOrDefault(p => Normalize(p.Name) == Normalize(argument.Name));
+            var property = properties.FirstOrDefault(p => p != named && Normalize(p.Name) == Normalize(argument.Name));
+            if (property is null && named is not null && !argument.IsKeyword)
+            {
+                AddNamedValue(module, argument, properties, namedValues, result);
+                continue;
+            }
             if (property is null)
             {
                 Error(result, $"{module.Verb} has no parameter called {argument.Name}." + Suggestions.For(argument.Name, properties.Select(p => Kebab(p.Name))), argument.NameSpan);
@@ -113,7 +136,14 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
                 Error(result, $"{Kebab(property.Name)} is given more than once.", argument.NameSpan);
                 continue;
             }
+            written[property] = argument.Value;
             Assign(instance, property, argument.Value, result);
+        }
+
+        if (named is not null && namedValues.Count > 0)
+        {
+            assigned.Add(named);
+            named.SetValue(instance, new NamedValues(namedValues));
         }
 
         foreach (var property in properties.Where(p => p.IsDefined(typeof(RequiredMemberAttribute)) && !assigned.Contains(p)))
@@ -137,9 +167,91 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
             }
         }
 
+        if (!result.Failed)
+            NotePaths(instance, written, result);
         result.Value = instance;
         return result;
     }
+
+    // One of the values a NamedValues property takes, worked out for each message. A name close to one of the verb's own
+    // parameters is likely a typo for it, so it's taken as a value but warned about.
+    private void AddNamedValue(ModuleSyntax module, ArgumentSyntax argument, List<PropertyInfo> properties, List<NamedValue> values, BoundParameters result)
+    {
+        if (values.Any(v => string.Equals(v.Name, argument.Name, StringComparison.OrdinalIgnoreCase)))
+        {
+            Error(result, $"{argument.Name} is given more than once.", argument.NameSpan);
+            return;
+        }
+        var own = properties.Where(p => p.PropertyType != typeof(NamedValues)).Select(p => Kebab(p.Name)).ToList();
+        if (Suggestions.For(argument.Name, own) is { Length: > 0 } suggestion)
+            diagnostics.Warning($"{module.Verb} takes {argument.Name} as a value of its own, as it has no parameter of that name.{suggestion}", argument.NameSpan);
+        try
+        {
+            values.Add(new NamedValue(argument.Name, (Computed<object?>)Convert(argument.Value, typeof(Computed<object?>), argument.Name, result)!));
+        }
+        catch (BindException exception)
+        {
+            Error(result, exception.Message, exception.Span);
+        }
+    }
+
+    // Text with holes kept apart as values (TextWithValues): written in the pipeline, its holes are each worked out for a
+    // message; anything else that reads the message chooses the whole text.
+    private TextWithValues TextWithValuesOf(ExpressionSyntax syntax, string name, BoundParameters result)
+    {
+        if (syntax is TemplateSyntax template)
+        {
+            var parts = new List<string>();
+            var holes = new List<Computed<object?>>();
+            var formats = new List<string?>();
+            var text = new StringBuilder();
+            foreach (var part in template.Parts)
+            {
+                switch (part)
+                {
+                    case TextPart written:
+                        text.Append(written.Text);
+                        break;
+                    case HolePart hole:
+                        parts.Add(text.ToString());
+                        text.Clear();
+                        holes.Add((Computed<object?>)Convert(hole.Expression, typeof(Computed<object?>), name, result)!);
+                        formats.Add(hole.Format);
+                        break;
+                }
+            }
+            parts.Add(text.ToString());
+            return TextWithValues.Written(parts, holes, formats);
+        }
+        if (ExpressionCompiler.UsesMessage(syntax))
+            return TextWithValues.FromMessage((Computed<string>)Convert(syntax, typeof(Computed<string>), name, result)!);
+        return ExpressionCompiler.Evaluate(syntax, scope).Value is string constant
+            ? TextWithValues.Constant(constant)
+            : throw new BindException($"{name} needs text, as in \"SELECT * FROM Orders\".", syntax.Span);
+    }
+
+    // Each path to a file its line writes, or the fixed start of one worked out for each message, with the folder a
+    // relative one starts from when another parameter names it.
+    private static void NotePaths(object instance, Dictionary<PropertyInfo, ExpressionSyntax> written, BoundParameters result)
+    {
+        foreach (var (property, syntax) in written)
+        {
+            if (property.GetCustomAttribute<FilePathAttribute>() is not { } path)
+                continue;
+            var from = path.RelativeTo is { } name ? ConstantText(instance.GetType().GetProperty(name)?.GetValue(instance)) : null;
+            if (ConstantText(property.GetValue(instance)) is { } text)
+                result.Paths.Add(new WrittenPath(text, true, from, syntax.Span));
+            else if (syntax is TemplateSyntax template)
+                result.Paths.Add(new WrittenPath(string.Concat(template.Parts.TakeWhile(p => p is TextPart).Cast<TextPart>().Select(p => p.Text)), false, from, syntax.Span));
+        }
+    }
+
+    private static string? ConstantText(object? value) => value switch
+    {
+        string text => text,
+        Computed<string> { IsConstant: true } computed => computed.Evaluate(null!),
+        _ => null,
+    };
 
     /// <summary>A property name as it's written in Meeplang: <c>MaxSize</c> becomes <c>max-size</c>.</summary>
     public static string Kebab(string name)
@@ -240,6 +352,9 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
 
         if (type == typeof(Book))
             return FindBook(syntax, name);
+
+        if (type == typeof(TextWithValues))
+            return TextWithValuesOf(syntax, name, result);
 
         if (type == typeof(Template))
             return scripts.ResolveTemplate(syntax, text => (Computed<string>)Convert(text, typeof(Computed<string>), name, result)!, _label, _scriptSettings);

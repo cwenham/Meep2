@@ -2,7 +2,7 @@ namespace Meep2.SDK.Security;
 
 /// <summary>
 /// Meep's own permissions, for what Meep does on the machine (phase 6): reading and writing files, listening and
-/// sending on the network, running scripts, and the daemon's capabilities. Their names start with <c>meep.</c>, which
+/// sending on the network, reading and writing databases, running scripts, and the daemon's capabilities. Their names start with <c>meep.</c>, which
 /// is kept for them, so they can't clash with names people make.
 /// </summary>
 /// <remarks>
@@ -34,6 +34,18 @@ public static class MeepPermissions
 
     /// <summary>Sending on the network to an address of the pipeline's choosing: Fetch.HTTP, and Send.HTTP, TCP and WebSocket.</summary>
     public const string NetworkSend = "meep.network.send";
+
+    /// <summary>
+    /// Reading a database in Meep's folder, scoped by its name, as in <c>meep.data.read:shop</c>: Query (sql.md, Q760). A
+    /// database named by its file is checked with <see cref="FilesRead"/> instead.
+    /// </summary>
+    public const string DataRead = "meep.data.read";
+
+    /// <summary>
+    /// Writing a database in Meep's folder, scoped by its name, as in <c>meep.data.write:shop</c>: Insert, Update and
+    /// Delete, which also make the database and its tables (Q760). One named by its file is checked with <see cref="FilesWrite"/>.
+    /// </summary>
+    public const string DataWrite = "meep.data.write";
 
     /// <summary>Running a script embedded in a pipeline, scoped by its language, as in <c>meep.scripts.run:lua</c>.</summary>
     public const string ScriptsRun = "meep.scripts.run";
@@ -85,14 +97,14 @@ public static class MeepPermissions
 
     /// <summary>Every permission Meep defines, in the order above.</summary>
     public static IReadOnlyList<string> All { get; } =
-        [FilesRead, FilesWrite, NetworkListen, NetworkSend, ScriptsRun, SecretsRead, SecretsWrite, DaemonObserve, DaemonInject, DaemonControl, PeerSend, PeerReceive, PeerVouch, StateRead, StateWrite];
+        [FilesRead, FilesWrite, NetworkListen, NetworkSend, DataRead, DataWrite, ScriptsRun, SecretsRead, SecretsWrite, DaemonObserve, DaemonInject, DaemonControl, PeerSend, PeerReceive, PeerVouch, StateRead, StateWrite];
 
     /// <summary>
     /// What a pipeline's own credential holds when it holds anything (Q252): every permission for what a pipeline does on
     /// the machine. Not the daemon's, which are for the daemon's clients rather than its pipelines.
     /// </summary>
     public static IReadOnlyList<PermissionName> ForPipelines { get; } =
-        [new(FilesRead), new(FilesWrite), new(NetworkListen), new(NetworkSend), new(ScriptsRun), new(SecretsRead)];
+        [new(FilesRead), new(FilesWrite), new(NetworkListen), new(NetworkSend), new(DataRead), new(DataWrite), new(ScriptsRun), new(SecretsRead)];
 
     private static readonly Dictionary<string, Permission> s_definitions =
         All.ToDictionary(name => name, name => new Permission(new PermissionName(name)), StringComparer.Ordinal);

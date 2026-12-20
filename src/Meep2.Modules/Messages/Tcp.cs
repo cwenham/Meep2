@@ -1,5 +1,6 @@
 using System.Text;
 using Meep2.SDK.Messages;
+using Meep2.SDK.Tables;
 
 namespace Meep2.Modules;
 
@@ -8,9 +9,11 @@ namespace Meep2.Modules;
 /// <c>end</c>, or <c>length</c> bytes. It carries a lease on the connection, which a Send without an address replies through.
 /// </summary>
 /// <param name="Text">The message as text, decoded as UTF-8, without what ended it.</param>
+[Table("TcpMessages")]
 public sealed record TcpMessage(string Text) : Message, IHasText
 {
     /// <summary>The message as bytes, without what ended it.</summary>
+    [NotStored]
     public ReadOnlyMemory<byte> Body { get; init; }
 
     /// <summary>The address and port the connection came from.</summary>
@@ -34,6 +37,7 @@ public sealed record TcpMessage(string Text) : Message, IHasText
 /// A client connected to Listen's TCP inflection, emitted with <c>connections=true</c>. It carries a lease on the
 /// connection, so a Send without an address can greet the client before it sends anything.
 /// </summary>
+[Table("TcpConnections")]
 public sealed record TcpConnected : Message
 {
     /// <summary>The address and port the connection came from.</summary>
@@ -47,6 +51,7 @@ public sealed record TcpConnected : Message
 /// A connection to Listen's TCP inflection ended, emitted with <c>connections=true</c>. It carries the connection's
 /// lease, though the connection may have closed already.
 /// </summary>
+[Table("TcpDisconnections")]
 public sealed record TcpDisconnected : Message
 {
     /// <summary>The address and port the connection came from.</summary>

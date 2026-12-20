@@ -3,6 +3,7 @@ using System.Reflection;
 using Meep2.Meeplang.Compilation;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
+using Meep2.SDK.Tables;
 
 namespace Meep2.Meeplang.Loading;
 
@@ -90,6 +91,7 @@ public sealed class ModuleRegistry
 
         var entry = new PluginEntry(name);
         var books = FindBooks(assembly);
+        ColumnTypes.Learn(assembly);
         var modules = Registrations(entry, assembly);
         AddOwnVerbs(entry, modules, assembly);
         if (entry.Verbs.ContainsKey(name))
@@ -292,6 +294,7 @@ public sealed class ModuleRegistry
         ArgumentNullException.ThrowIfNull(assembly);
         foreach (var (name, book) in FindBooks(assembly))
             _books[name] = book;
+        ColumnTypes.Learn(assembly);
         foreach (var type in assembly.GetExportedTypes())
         {
             if (type.IsAbstract)

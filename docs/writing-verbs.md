@@ -211,6 +211,9 @@ Mark properties the verb can't do without as `required`. The loader reports a mi
 | `ModuleReference` | a module's name, as in `Tap Schedule` | The loader connects the named module to this one. |
 | `ModuleOrCondition` | a module's name, or a condition, as in Expect's `after=Orders` or `after=msg.Kind == "order"` | A bare name is a module's, checked when the pipeline loads but not connected; anything else is a condition. `Matches(message)` says whether a message came from the module (or descends from one that did), or the condition is true for it. |
 | `Book` | a book's name, as in `"Countries"` | Looked up in the library when the pipeline loads. |
+| `TableName` | a bare name, as in `into Orders`, or text for one with spaces | A table's name, the same for every message. |
+| `TextWithValues` | text with holes, as in `"SELECT * FROM Orders WHERE Id = {msg.Id}"`, or an expression that reads the message | The written text and its holes kept apart (`Parts`, `Holes`), so the verb can pass the holes' values as it likes, as Query passes them as SQL parameters, never pasted into the text. `For(message, placeholder)` gives the text with a placeholder for each hole, and the values. `WrittenInFull` is false when a message chooses the whole text (`Chosen`), which a permission check should be given (Q765). |
+| `NamedValues` | any `name=value`s the verb has no parameter for, as `Insert`'s `sensor=msg.Name` | Each a `NamedValue` with a `Computed<object?>`. Only one property of a record can have this type. A name given twice is a load error, and one a letter or two from one of the verb's own parameters gets a warning. |
 
 Make the type nullable (`int?`, `TimeSpan?`, `Computed<string>?`) for an optional parameter with no default.
 
@@ -257,9 +260,9 @@ Write the message for the person writing the pipeline. The loader strips .NET's 
 
 Checks that need several parameters together belong in `ICheckedParameters`, on the parameters record: the loader calls its `WhyNot()` once every parameter is set, and reports what it returns after the verb's name, as Expect says "Expect takes every= for a key that goes quiet, or after= and within= for a follow-up, not both". `IChosenByParameters` (below) is for choosing between inflections, and only checks when the pipeline loads if no parameter reads the message. `ICheckedParameters.Warnings()` can also say what's allowed but likely a mistake, each a sentence of its own, reported as warnings when the pipeline loads, as Extract warns about a regular expression's group that its own `Text` hides.
 
-### The `by` keyword
+### The keywords: `by`, `into`, `from` and `where`
 
-A parameter called `By` can be written as a keyword without `=`, as in `Zip by msg.OrderId`. `Zip` and `Distribute` both use it, as a `Computed<object?>?`.
+A parameter called `By` can be written as a keyword without `=`, as in `Zip by msg.OrderId`. `Zip` and `Distribute` both use it, as a `Computed<object?>?`. `Into`, `From` and `Where` can too, as SQL writes them: `Insert into Orders`, `Delete from Orders where "Total = 0"`. Followed by `=`, each is an ordinary parameter, as `Verify from=` is. The parser's list is `s_keywordArguments` in `LineParser.cs`.
 
 ## Messages
 
@@ -288,9 +291,26 @@ Implement the content interfaces where they fit, so other verbs can take your me
 | `IHasPath` | It's about a file. | |
 | `IHasDynamicMembers` | Its members are only known when it arrives, as JSON's are. Expressions read them by name for each message instead of checking them at load. | `JsonMessage`, `CsvRow`, `RegexMatch`, `XmlNode` |
 | `IHasDynamicElements` | Its values can be read by position too, as `msg[0]`, for each message. | `CsvRow`, `RegexMatch` |
+| `[DynamicMembersFirst]` (an attribute, with `IHasDynamicMembers`) | Its members by name come before its typed members of the same name, so `msg.Id` on a row with an `Id` column, or JSON with an `"Id"`, is that value, not the message's own (sql.md, Q768). | `Row`, `JsonMessage`, `CsvRow` |
 | `IHasTextMemory` | Its text is part of a larger text, readable as `ReadOnlyMemory<char>` without making a string of it. Implement it explicitly, so it isn't a member pipelines see or the codec writes. A verb that works on characters should read `TextMemory` when a message has it. | `TextPart`, `RegexMatch`, `CsvRow` |
 
 Messages don't change once made. To change one, copy it with `with`: the copy is a new message, with its own `Id`, whose parent is the original. Two messages are equal only when they have the same `Id`.
+
+### Storing messages in tables
+
+Query, Insert, Update and Delete store a message as a row by a convention (sql.md): a column for each of its type's data properties, its `Id` and `Created`, in the table named after its type. Attributes in `Meep2.SDK.Tables` change that for a plugin's own types:
+
+| Attribute | On | Says |
+|---|---|---|
+| `[Table("Orders")]` | the type | The table's name. Meep's own types use plurals: `Ticks`, `HttpRequests`, `Errors`. |
+| `[Column("order_id")]` | a property | The column's name. |
+| `[Key]`, `[Key(Order = 1)]` | properties | The key, in place of `Id`, which is stored as well. |
+| `[Indexed]`, `[Indexed(Unique = true)]` | a property | An index, when Meep makes the table. |
+| `[NotStored]` | a property | Leave it out, as for bytes kept as text already, or anything large. |
+
+`TableLayout.Of(type)` gives what the convention makes of a type. How values become a column's, and come back, is `ColumnTypes`: `SqliteColumnTypes.Default` is what Meep's verbs use. A plugin for another database engine derives its own map from `ColumnTypes` or `SqliteColumnTypes`, overriding `DeclareOwn`, `StoreOwn`, `ReadOwn` and `WhyNotOwn` as its engine differs, and adds types of its own with `With(columnType)`, each a `ColumnType` that says what it declares, which .NET types it stores and how, and what it reads back (Q767).
+
+A plugin's own kind of value, such as a place on a map, is stored as JSON unless its type says otherwise with `[StoredBy(typeof(PlaceColumn))]`, naming a `ColumnType` with a parameterless constructor (Q782). Every engine's map uses it, Meep's SQLite verbs included, after any mapping added with `With`. Give one for each engine whose types differ, and override `Suits(map)` in each to say which maps it's for, as `map is SqliteColumnTypes`. Meep learns the attributes as it loads the plugin, so `Query` reads a column declared as the `ColumnType` says back as the plugin's type. A column made for the value takes what its `ColumnType` stores, whatever the engine's rules would say of it, so a `POINT` column holding text is fine in SQLite.
 
 ### Declaring what a module emits
 
@@ -387,7 +407,7 @@ A verb in Meep's own modules that reads, writes, listens or sends must make thes
 
 `ConnectionChallenge` in `Meep2.SDK.Security` has both sides of the protocol, so a client verb can answer as `Send` does: `TryReadChallenge`, `SignedData`, `AnswerLine` and `BindingOf`, with an SSH signature in the `meep-connection` namespace (`SshSigner` in `Meep2.Security` makes one from a key file). See [clients.md](clients.md#the-connection-challenge).
 
-**Meep's own folder:** no file check passes for a path in `~/.meep` (or the pipeline's `PipelineOptions.MeepFolder`) outside its `trees` folder, whatever the message holds (Q321). A verb that keeps its own data there should do it as Meep's own code, not through `DemandFile`.
+**Meep's own folder:** no file check passes for a path in `~/.meep` (or the pipeline's `PipelineOptions.MeepFolder`) outside its `trees` folder, whatever the message holds (Q321, Q753). A verb that keeps its own data there should do it as Meep's own code, not through `DemandFile`. Put `[FilePath]` on each parameter that names a file or folder the verb reads or writes, with `RelativeTo = nameof(Root)` when relative paths start from another parameter's folder: then a path written in full in Meep's folder, or whose fixed start is, stops the pipeline loading, rather than being refused message by message. A verb that opens files without `DemandFile` isn't stopped by any of this, so always call it.
 
 **Scripts:** a verb takes a script embedded in the pipeline through a parameter of type `EmbeddedScript`: written under the parameter (`value = lua:`), on one line (`lua'…'`), or named, as in `value = Fahrenheit` or `value = Conversions.Fahrenheit`. The loader compiles it, sandboxed, and gates the module on `meep.scripts.run` for the script's language (`meep.scripts.run:lua`) and on any `@permission` and `@proof` a named script carries, so a message that doesn't hold them is refused before the module sees it, and the module can't start if the pipeline's own credential doesn't hold `meep.scripts.run` for the language. The verb checks none of this itself; it calls `Run(message, context)` with the message it's handling and its own context, so the script's own messages descend from it and hold no more than it did, and what the script does on the machine (`meep.read`) is checked through the context against both the message and the script's `holds=`. A refusal the script doesn't catch comes out of `Run` as a `PermissionDeniedException`; let it go, and the runtime makes a `PermissionDenied` of it, as for `Demand`. `Run` throws when the script fails, runs out of time or memory, or returns something that can't go in a message; let it, and the runtime makes an error of it that follows the error policy. A script may read `Credential`, `Certificate`, `Permission`, `Grant`, `AuthorityKey`, `PipelineCredential` and `VerifiedMessage`, but never construct a `VerifiedMessage` or a `ConnectionProof`, or mark a certificate as proven by TLS: a script returns data, and only verbs make messages. Meep runs only languages it can hold to its gates (Lua for now); a language that could reach .NET's reflection would run as trusted code, as a plugin does, and isn't offered.
 
@@ -454,6 +474,8 @@ An inflection whose choice depends on the message itself, not only on its parame
 | `Finishing` | During `FlushAsync`, true when this is the last chance to emit what the module keeps. |
 | `Time` | The pipeline's clock, a `TimeProvider`. Read the time, and make timers and delays, with it rather than with `DateTime.UtcNow` or `Stopwatch`, so tests can run the module under a fake clock. `FlushAfter` follows it. |
 | `KeyLimit` | How many keys a module that remembers something for each key may hold: `key-limit` under `defaults`, 10,000 unless it's set. |
+| `Database` | The database in Meep's folder that `database` under `defaults` names, or null, for a verb that keeps data in one (sql.md, Q777). |
+| `TakesOnlyErrors` | Whether the module's line has `@errors`, so only errors reach it: for a verb that does something with errors only when asked, as Insert stores them only then (Q778). |
 | `State` | Containers that are saved with the pipeline's state and restored after a restart. See [Saved state](#saved-state). |
 | `ReadSecretAsync` | Reads a secret from the vault for a message: `meep.secrets.read` first, then the secret's allow-list. Returns a `SecretLease` to dispose. See [Secrets](#secrets). |
 | `MeepFolder` | Meep's folder, `~/.meep` or `MEEP_HOME`, for a plugin's own settings. See [Secrets](#secrets) for the file rule. |
