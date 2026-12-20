@@ -100,9 +100,18 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
             }
         }
 
+        // A record with a NamedValues property takes every name=value it has no property for there, as Insert takes
+        // columns (sql.md).
+        var named = properties.FirstOrDefault(p => p.PropertyType == typeof(NamedValues));
+        var namedValues = new List<NamedValue>();
         foreach (var argument in arguments)
         {
-            var property = properties.FirstOrDefault(p => Normalize(p.Name) == Normalize(argument.Name));
+            var property = properties.FirstOrDefault(p => p != named && Normalize(p.Name) == Normalize(argument.Name));
+            if (property is null && named is not null && !argument.IsKeyword)
+            {
+                AddNamedValue(module, argument, properties, namedValues, result);
+                continue;
+            }
             if (property is null)
             {
                 Error(result, $"{module.Verb} has no parameter called {argument.Name}." + Suggestions.For(argument.Name, properties.Select(p => Kebab(p.Name))), argument.NameSpan);
@@ -114,6 +123,12 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
                 continue;
             }
             Assign(instance, property, argument.Value, result);
+        }
+
+        if (named is not null && namedValues.Count > 0)
+        {
+            assigned.Add(named);
+            named.SetValue(instance, new NamedValues(namedValues));
         }
 
         foreach (var property in properties.Where(p => p.IsDefined(typeof(RequiredMemberAttribute)) && !assigned.Contains(p)))
@@ -139,6 +154,63 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
 
         result.Value = instance;
         return result;
+    }
+
+    // One of the values a NamedValues property takes, worked out for each message. A name close to one of the verb's own
+    // parameters is likely a typo for it, so it's taken as a value but warned about.
+    private void AddNamedValue(ModuleSyntax module, ArgumentSyntax argument, List<PropertyInfo> properties, List<NamedValue> values, BoundParameters result)
+    {
+        if (values.Any(v => string.Equals(v.Name, argument.Name, StringComparison.OrdinalIgnoreCase)))
+        {
+            Error(result, $"{argument.Name} is given more than once.", argument.NameSpan);
+            return;
+        }
+        var own = properties.Where(p => p.PropertyType != typeof(NamedValues)).Select(p => Kebab(p.Name)).ToList();
+        if (Suggestions.For(argument.Name, own) is { Length: > 0 } suggestion)
+            diagnostics.Warning($"{module.Verb} takes {argument.Name} as a value of its own, as it has no parameter of that name.{suggestion}", argument.NameSpan);
+        try
+        {
+            values.Add(new NamedValue(argument.Name, (Computed<object?>)Convert(argument.Value, typeof(Computed<object?>), argument.Name, result)!));
+        }
+        catch (BindException exception)
+        {
+            Error(result, exception.Message, exception.Span);
+        }
+    }
+
+    // Text with holes kept apart as values (TextWithValues): written in the pipeline, its holes are each worked out for a
+    // message; anything else that reads the message chooses the whole text.
+    private TextWithValues TextWithValuesOf(ExpressionSyntax syntax, string name, BoundParameters result)
+    {
+        if (syntax is TemplateSyntax template)
+        {
+            var parts = new List<string>();
+            var holes = new List<Computed<object?>>();
+            var formats = new List<string?>();
+            var text = new StringBuilder();
+            foreach (var part in template.Parts)
+            {
+                switch (part)
+                {
+                    case TextPart written:
+                        text.Append(written.Text);
+                        break;
+                    case HolePart hole:
+                        parts.Add(text.ToString());
+                        text.Clear();
+                        holes.Add((Computed<object?>)Convert(hole.Expression, typeof(Computed<object?>), name, result)!);
+                        formats.Add(hole.Format);
+                        break;
+                }
+            }
+            parts.Add(text.ToString());
+            return TextWithValues.Written(parts, holes, formats);
+        }
+        if (ExpressionCompiler.UsesMessage(syntax))
+            return TextWithValues.FromMessage((Computed<string>)Convert(syntax, typeof(Computed<string>), name, result)!);
+        return ExpressionCompiler.Evaluate(syntax, scope).Value is string constant
+            ? TextWithValues.Constant(constant)
+            : throw new BindException($"{name} needs text, as in \"SELECT * FROM Orders\".", syntax.Span);
     }
 
     /// <summary>A property name as it's written in Meeplang: <c>MaxSize</c> becomes <c>max-size</c>.</summary>
@@ -240,6 +312,9 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
 
         if (type == typeof(Book))
             return FindBook(syntax, name);
+
+        if (type == typeof(TextWithValues))
+            return TextWithValuesOf(syntax, name, result);
 
         if (type == typeof(Template))
             return scripts.ResolveTemplate(syntax, text => (Computed<string>)Convert(text, typeof(Computed<string>), name, result)!, _label, _scriptSettings);

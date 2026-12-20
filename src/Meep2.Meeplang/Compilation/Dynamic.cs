@@ -24,6 +24,7 @@ public static class Dynamic
 
     internal static readonly MethodInfo GetMemberMethod = Method(nameof(GetMember));
     internal static readonly MethodInfo GetMemberIfAnyMethod = Method(nameof(GetMemberIfAny));
+    internal static readonly MethodInfo GetMemberOrMethod = Method(nameof(GetMemberOr));
     internal static readonly MethodInfo FamIfAnyMethod = Method(nameof(FamIfAny));
     internal static readonly MethodInfo IndexMethod = Method(nameof(Index));
     internal static readonly MethodInfo InvokeMethod = Method(nameof(Invoke));
@@ -35,6 +36,14 @@ public static class Dynamic
     internal static readonly MethodInfo ConvertToMethod = Method(nameof(ConvertTo));
     internal static readonly MethodInfo FamMethod = Method(nameof(Fam));
     internal static readonly MethodInfo ConcatMethod = typeof(string).GetMethod(nameof(string.Concat), [typeof(string[])])!;
+
+    /// <summary>
+    /// Reads a member a message has by name, or <paramref name="typed"/>, its typed member of that name, if it has none:
+    /// for a message marked <see cref="DynamicMembersFirstAttribute"/>, as a row whose <c>Id</c> column wins over its own
+    /// <c>Id</c> (sql.md, Q768).
+    /// </summary>
+    public static object? GetMemberOr(object? target, string name, object? typed) =>
+        Normalize(target) is IHasDynamicMembers members && members.TryGetMember(name, out var value) ? Normalize(value) : typed;
 
     /// <summary>Reads a member by name.</summary>
     public static object? GetMember(object? target, string name)

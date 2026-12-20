@@ -1,5 +1,6 @@
 using System.Text;
 using Meep2.SDK.Messages;
+using Meep2.SDK.Tables;
 
 namespace Meep2.Modules;
 
@@ -7,9 +8,11 @@ namespace Meep2.Modules;
 /// <remarks>With <c>stream=true</c>, the body is left unread: <see cref="Body"/> and <see cref="Text"/> are empty, and
 /// one module can read it with <see cref="OpenBody"/>. The response carries a lease that keeps the connection open
 /// until then.</remarks>
+[Table("HttpResponses")]
 public sealed record HttpResponse : Message, IHasText, IHasBody
 {
     /// <summary>The address that was fetched.</summary>
+    [Indexed]
     public required string Url { get; init; }
 
     /// <summary>The status code, such as 200.</summary>
@@ -25,6 +28,7 @@ public sealed record HttpResponse : Message, IHasText, IHasBody
     public required IReadOnlyDictionary<string, string> Headers { get; init; }
 
     /// <summary>The body as bytes.</summary>
+    [NotStored]
     public required ReadOnlyMemory<byte> Body { get; init; }
 
     /// <summary>The body as text, decoded with the response's character set (UTF-8 if it doesn't say).</summary>
@@ -57,6 +61,7 @@ public sealed record HttpResponse : Message, IHasText, IHasBody
 /// </summary>
 /// <remarks>With <c>stream=true</c> on Listen, the body is left unread: <see cref="Body"/> and <see cref="Text"/> are
 /// empty, and one module can read it with <see cref="OpenBody"/> (Q51).</remarks>
+[Table("HttpRequests")]
 public sealed record HttpRequest : Message, IHasText, IHttpRequest
 {
     /// <summary>The method, such as GET or POST.</summary>
@@ -66,6 +71,7 @@ public sealed record HttpRequest : Message, IHasText, IHttpRequest
     public required string Url { get; init; }
 
     /// <summary>The path part of the address, such as <c>/quote/7</c>.</summary>
+    [Indexed]
     public required string Path { get; init; }
 
     /// <summary>The query's values by name. A name given more than once has its values joined with commas.</summary>
@@ -78,6 +84,7 @@ public sealed record HttpRequest : Message, IHasText, IHttpRequest
     public string? ContentType { get; init; }
 
     /// <summary>The body as bytes, empty if there is none or it's streamed.</summary>
+    [NotStored]
     public ReadOnlyMemory<byte> Body { get; init; }
 
     /// <summary>The body as text, decoded with the request's character set (UTF-8 if it doesn't say).</summary>
@@ -106,6 +113,7 @@ public sealed record HttpRequest : Message, IHasText, IHttpRequest
 }
 
 /// <summary>An HTTP response whose status wasn't a success, as Fetch's HTTP inflection emits it.</summary>
+[Table("HttpErrors")]
 public sealed record HttpErrorMessage : ErrorMessage
 {
     /// <summary>The address that was fetched.</summary>

@@ -22,8 +22,7 @@ public enum FamilyRule
 public sealed record WriteOptions
 {
     /// <summary>The headers left out of a recording unless <c>redact=none</c> (Q431).</summary>
-    public static IReadOnlySet<string> SecretHeaders { get; } =
-        new HashSet<string>(["Authorization", "Proxy-Authorization", "Cookie", "Set-Cookie"], StringComparer.OrdinalIgnoreCase);
+    public static IReadOnlySet<string> SecretHeaders => SDK.Messages.SecretHeaders.Names;
 
     /// <summary>The defaults: 1 MB bodies, secret headers left out, ancestors named by <c>fam</c> with content.</summary>
     public static WriteOptions Default { get; } = new();

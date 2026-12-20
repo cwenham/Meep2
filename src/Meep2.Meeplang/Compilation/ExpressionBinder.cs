@@ -156,7 +156,7 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
         if (type == typeof(object))
             return Expression.Call(Dynamic.GetMemberMethod, target, Expression.Constant(name));
         if (TypedMember(target, name) is { } typed)
-            return typed;
+            return DynamicFirst(type) ? Expression.Call(Dynamic.GetMemberOrMethod, Box(target), Expression.Constant(name), Box(typed)) : typed;
         if (HasDynamicMembers(type))
             return Expression.Call(Dynamic.GetMemberMethod, Box(target), Expression.Constant(name));
         throw new BindException($"{FriendlyName(type)} has no '{name}'." + Suggestions.For(name, MemberNames(type)), span);
@@ -170,6 +170,8 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
         if (type == typeof(object))
             return IfNotNull(Expression.Call(Dynamic.GetMemberIfAnyMethod, target, Expression.Constant(name)), then);
         var underlying = Nullable.GetUnderlyingType(type) ?? type;
+        if (DynamicFirst(underlying) && FindProperty(underlying, name) is not null)
+            return IfNotNull(target, value => then(Expression.Call(Dynamic.GetMemberOrMethod, Box(value), Expression.Constant(name), Box(TypedMember(value, name)!))));
         if (FindProperty(underlying, name) is not null || underlying.GetField(name, BindingFlags.Public | BindingFlags.Instance) is not null)
             return IfNotNull(target, value => then(TypedMember(value, name)!));
         if (HasDynamicMembers(type))
@@ -187,6 +189,9 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
     }
 
     private static bool HasDynamicMembers(Type type) => typeof(IHasDynamicMembers).IsAssignableFrom(type) || type == typeof(JsonElement);
+
+    // A message whose members by name win over its typed members of the same name (sql.md, Q768).
+    private static bool DynamicFirst(Type type) => HasDynamicMembers(type) && type.IsDefined(typeof(DynamicMembersFirstAttribute), inherit: false);
 
     // Works out the target once and gives null if it's null, without working out what follows; otherwise what access
     // makes of it (its value, for a nullable value type). A value type that can't be null is just accessed.

@@ -1,4 +1,5 @@
 using Meep2.SDK.Messages;
+using Meep2.SDK.Tables;
 
 namespace Meep2.Modules;
 
@@ -11,6 +12,7 @@ namespace Meep2.Modules;
 public sealed record Missing : Message
 {
     /// <summary>The key that's missing, as text; empty when Expect has no <c>by</c>, and so one key for everything.</summary>
+    [Indexed]
     public required string Key { get; init; }
 
     /// <summary>When Expect last saw a message for the key, in UTC; null for a key from <c>keys</c> it has never seen.</summary>
@@ -30,6 +32,7 @@ public sealed record Missing : Message
 public sealed record Late : Message
 {
     /// <summary>The key, as text.</summary>
+    [Indexed]
     public required string Key { get; init; }
 
     /// <summary>When Expect last saw a message for the key before the gap, in UTC; null for a key from <c>keys</c> never seen before.</summary>

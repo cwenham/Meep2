@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.XPath;
 using Meep2.SDK.Messages;
+using Meep2.SDK.Tables;
 
 namespace Meep2.Modules;
 
@@ -11,6 +12,7 @@ namespace Meep2.Modules;
 // it came from where it can, rather than copying it (Q665): the parent message holds that text anyway.
 
 /// <summary>A piece of a text between separators, as <c>Extract split=</c> emits it.</summary>
+[Table("TextParts")]
 public sealed record TextPart : Message, IHasTextMemory
 {
     private readonly ReadOnlyMemory<char> _memory;
@@ -51,6 +53,7 @@ public sealed record TextPart : Message, IHasTextMemory
 /// didn't take part is null. The match's own members come before a group of the same name; <c>msg["Text"]</c> reaches
 /// the group (Q659).
 /// </summary>
+[Table("RegexMatches")]
 public sealed record RegexMatch : Message, IHasTextMemory, IHasDynamicMembers, IHasDynamicElements, IRecordable<RegexMatch>
 {
     private readonly Match? _match;
@@ -222,9 +225,12 @@ public sealed class RegexGroupNames
 /// <summary>
 /// A row of CSV, as <c>Extract csv=</c> emits it. Its fields are read by the header's names, as <c>msg.Zone</c> or
 /// <c>msg["Station code"]</c>, ignoring case, and by position, as <c>msg[0]</c>. Every field is text (Q662). A field the
-/// header names but the row is too short to have is null. The row's own members come before a column of the same name;
-/// <c>msg["Text"]</c> reaches the column (Q659).
+/// header names but the row is too short to have is null. A column comes before the row's own member of the same name,
+/// so a column called <c>Id</c> or <c>Text</c> is what <c>msg.Id</c> or <c>msg.Text</c> reads (sql.md, Q768, which
+/// changed Q659 for CSV); the row's whole text is still <c>{msg}</c>.
 /// </summary>
+[Table("CsvRows")]
+[DynamicMembersFirst]
 public sealed record CsvRow : Message, IHasTextMemory, IHasDynamicMembers, IHasDynamicElements, IRecordable<CsvRow>
 {
     private readonly ReadOnlyMemory<char> _memory;
@@ -371,6 +377,7 @@ public sealed class CsvColumns
 /// read by name, as <c>msg.title</c> (the text of the first), and its attributes by <c>@</c> and name, as
 /// <c>msg["@href"]</c>, both matched exactly, as XML's names are (Q659).
 /// </summary>
+[Table("XmlNodes")]
 public sealed record XmlNode : Message, IHasText, IHasDynamicMembers, IRecordable<XmlNode>
 {
     private readonly XPathNavigator? _node;
