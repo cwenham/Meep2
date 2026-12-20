@@ -132,6 +132,7 @@ public sealed record ReplayParameters
 {
     /// <summary>The recording to replay; a <c>*</c> or <c>?</c> in its file name replays each it matches, in order.</summary>
     [Positional]
+    [FilePath]
     public required string Path { get; init; }
 
     /// <summary>

@@ -69,6 +69,7 @@ public sealed record SaveParameters
 {
     /// <summary>The file to save to, worked out for each message.</summary>
     [Positional]
+    [FilePath(RelativeTo = nameof(Root))]
     public required Computed<string> Path { get; init; }
 
     /// <summary>Whether to add a line to the end of the file or replace it. <see cref="SaveMode.Append"/> unless set.</summary>
@@ -78,6 +79,7 @@ public sealed record SaveParameters
     /// A folder every path has to stay inside: relative paths start from it, and a path that leads anywhere else
     /// becomes an error. Paths start from the current folder, and can be anywhere, unless set.
     /// </summary>
+    [FilePath]
     public string? Root { get; init; }
 
     /// <summary>

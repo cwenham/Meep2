@@ -231,6 +231,7 @@ public sealed record WatchParameters
 {
     /// <summary>The files to watch: a file, a folder (every file under it), or a pattern such as <c>~/notes/**/*.md</c>.</summary>
     [Positional]
+    [FilePath]
     public required string Path { get; init; }
 
     /// <summary>Whether to emit a <c>Found</c> event for each file there when it starts. False unless set (Q471).</summary>

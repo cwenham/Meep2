@@ -28,5 +28,6 @@ public sealed record ReadParameters
 {
     /// <summary>The file to read.</summary>
     [Positional]
+    [FilePath]
     public required string Path { get; init; }
 }

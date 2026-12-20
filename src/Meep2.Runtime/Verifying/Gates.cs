@@ -98,34 +98,11 @@ internal sealed class Gatekeeper(Func<PipelineOptions> options)
 
     /// <summary>
     /// Why a file is out of reach of every <c>meep.files.*</c> permission, or null if it isn't: it's in Meep's own folder
-    /// (by its real form), other than its <c>trees</c> folder (Q321). The trust store, plugins, and the daemon's settings
-    /// and tokens change only through <c>meep trust</c>, <c>Authorise</c>, <c>Revoke</c> and Meep itself.
+    /// (by its real form), other than its <c>trees</c> folder (Q321, Q753), as <see cref="Meep2.Shared.MeepsOwnFolder"/>
+    /// decides.
     /// </summary>
-    private static string? MeepsOwn(LazyFile file, string meepFolder)
-    {
-        var meep = RealMeepFolder(meepFolder);
-        var real = file.Real;
-        if (real != meep && !real.StartsWith(meep + "/", StringComparison.Ordinal))
-            return null;
-        var trees = meep + "/trees";
-        if (real.StartsWith(trees + "/", StringComparison.Ordinal))
-            return null;
-        return $"{file.Path} is in Meep's own folder, {meep}, which no meep.files permission reaches, except its trees folder. Its trust store changes through meep trust, Authorise and Revoke.";
-    }
-
-    // Meep's folder's real form, worked out at most once a second, as a scope's is.
-    private static (string Folder, string Real, long Until) s_meepFolder;
-
-    private static string RealMeepFolder(string folder)
-    {
-        var now = System.Diagnostics.Stopwatch.GetTimestamp();
-        var known = s_meepFolder;
-        if (known.Folder == folder && now < known.Until)
-            return known.Real;
-        var real = Meep2.Shared.RealPaths.Of(folder).TrimEnd('/');
-        s_meepFolder = (folder, real, now + System.Diagnostics.Stopwatch.Frequency);
-        return real;
-    }
+    private static string? MeepsOwn(LazyFile file, string meepFolder) =>
+        Meep2.Shared.MeepsOwnFolder.WhyOutOfReach(file.Path, file.Real, meepFolder);
 
     /// <summary>Why <paramref name="message"/> doesn't meet <paramref name="requirement"/>, or null if it does.</summary>
     public static string? WhyNot(Message message, Requirement requirement, TrustStore? store)
