@@ -5,6 +5,7 @@ using System.Text;
 using Meep2.Meeplang.Compilation;
 using Meep2.Meeplang.Parsing;
 using Meep2.Meeplang.Syntax;
+using Meep2.SDK.Library;
 using Meep2.SDK.Modules;
 
 namespace Meep2.Meeplang.Loading;
@@ -48,10 +49,12 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
 {
     private ScriptSettings? _scriptSettings;
     private string _label = "";
+    private Book? _book; // the module's book, once its positional value has named one, for where=
 
     public BoundParameters Bind(ModuleSyntax module, ModuleRegistration registration)
     {
         var result = new BoundParameters();
+        _book = null;
         var type = registration.ParametersType;
         if (type is null)
         {
@@ -351,7 +354,10 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
         }
 
         if (type == typeof(Book))
-            return FindBook(syntax, name);
+            return _book = FindBook(syntax, name);
+
+        if (type == typeof(ItemCondition))
+            return ItemCondition(syntax, name);
 
         if (type == typeof(TextWithValues))
             return TextWithValuesOf(syntax, name, result);
@@ -404,9 +410,20 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
         }
         if (!registry.TryGetBook(title, out var book))
             throw new BindException($"There's no book called {title} in the library." + Suggestions.For(title, registry.Books), syntax.Span);
-        if (book.Items.Count == 0)
-            throw new BindException($"The book {book.Name} is empty.", syntax.Span);
+        if (book.Count == 0)
+            throw new BindException($"The book {book.Name} is empty." + string.Concat(book.Problems.Select(p => " " + p)), syntax.Span);
+        foreach (var problem in book.Problems)
+            diagnostics.Warning($"{book.Name}: {problem}", syntax.Span);
         return book;
+    }
+
+    // A condition on each item of the module's book, which it calls item (library-expansion.md, Q717).
+    private ItemCondition ItemCondition(ExpressionSyntax syntax, string name)
+    {
+        if (_book is not { } book)
+            throw new BindException($"{name} needs a book named before it.", syntax.Span);
+        var test = ExpressionCompiler.Compile<bool>(syntax, scope.ForItems(), book.ItemType);
+        return new ItemCondition(pipeline.TextOf(syntax.Span), item => test(item));
     }
 
     private static object? ConvertConstant(ConstantValue constant, Type target, SourceSpan span)

@@ -130,7 +130,7 @@ public static class VerbCatalogue
             _ when type == typeof(bool) => "bool",
             _ when type == typeof(TimeSpan) => "duration",
             _ when type == typeof(DateTime) || type == typeof(DateTimeOffset) => "time",
-            _ when type == typeof(Book) => "book",
+            _ when type == typeof(Meep2.SDK.Library.Book) => "book",
             _ when type == typeof(ModuleReference) => "module",
             _ when type == typeof(ModuleOrCondition) => "module or condition",
             _ when type == typeof(object) => "any",

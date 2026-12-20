@@ -32,7 +32,8 @@ public class SqliteColumnTypes : ColumnTypes
     /// <summary>
     /// Why a value can't go into a column declared with <paramref name="declared"/>, or null if it can (Q767). Values
     /// match by SQLite's affinity: numbers go into number columns, an <c>INTEGER</c> one only if whole; text into text
-    /// columns, and into number columns declared as dates, times, UUIDs or JSON, which hold text; bytes into
+    /// columns, and into number columns declared as dates, times, UUIDs or JSON, which hold text; a number kept as its
+    /// digits, as a <c>BigDecimal</c> property is, into text columns too, as its column is made; bytes into
     /// <c>BLOB</c> columns; and a column without a type takes anything. Null goes anywhere.
     /// </summary>
     protected override string? WhyNotOwn(StoredValue value, string? declared)
@@ -46,7 +47,8 @@ public class SqliteColumnTypes : ColumnTypes
         var fits = value.Kind switch
         {
             StoredKind.Boolean or StoredKind.Integer => affinity is Affinity.Integer or Affinity.Real or Affinity.Numeric,
-            StoredKind.Real or StoredKind.Decimal => affinity is Affinity.Real or Affinity.Numeric || (affinity == Affinity.Integer && value.IsWhole),
+            StoredKind.Real or StoredKind.Decimal => affinity is Affinity.Real or Affinity.Numeric || (affinity == Affinity.Integer && value.IsWhole)
+                || (affinity == Affinity.Text && value.Stored is string),
             StoredKind.Text => affinity == Affinity.Text || (affinity == Affinity.Numeric && HoldsText(declared)),
             StoredKind.Time or StoredKind.Uuid or StoredKind.Json => affinity == Affinity.Text || (affinity == Affinity.Numeric && HoldsText(declared)),
             _ => false,

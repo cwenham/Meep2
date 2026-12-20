@@ -167,12 +167,37 @@ Takes a message's text apart and emits a message for each piece it finds, in ord
 - Example: `Extract split=lines`, then under it `Extract regex='^(?<time>\S+) (?<level>\w+) (?<text>.*)$'`
 
 ### Enumerate
-Emits an item from a book in the library for each message it receives, as a `BookItem`, or every item with `all=true`. Without `index` it steps through the book in order; the index counts from 0 and wraps round both ways. Book names are matched ignoring case. Built-in books: Lorem Ipsum, Common Passwords, Common Last Names, Countries, ISO 3166 Countries, ISO 3166 Codes, US States, US Abbreviations, Reindeer, Encodings. Plugins add more with `[LibraryBook]`. With `all=true`, the loader warns if a module after it has too small a buffer for the book.
+Emits an item from a book in the library for each message it receives, or every item with `all=true`. Each item is a `BookItem` (`Book`, `Index`, `Text`), or the book's own kind of item with fields of its own, such as a `TarotCard`'s `Suit`, which the loader checks below it. Without `index` it steps through the book in order; the index counts from 0 and wraps round both ways. Book names are matched ignoring case. Plugins add more with `[LibraryBook]`. With `all=true`, the loader warns if a module after it has too small a buffer for the book.
+
+| Book | Items | Looked up by |
+|---|---|---|
+| Lorem Ipsum, Common Passwords, Common Last Names, Countries, Reindeer, Encodings | text | text |
+| ISO 3166 | `Name`, `Code` (249 countries and territories) | code or name |
+| US States | `Name`, `Abbreviation` | abbreviation or name |
+| Subdivisions | `Name`, `Code`, `Country`, `Type`, `Within`, `Level`: every country's in ISO 3166-2 (5,045), by country and level; Crimea and Sevastopol are Ukraine's, and Taiwan's are its own | code or name |
+| Cities | `Name`, `AsciiName`, `Country`, `Subdivision`, `Population`, `Latitude`, `Longitude`, `TimeZone`, `GeoNameId`: places of 15,000 people or more (34,295, from GeoNames), largest first | name |
+| Rivers | `Name`, `Length` (km), `Countries`, `Mouth`, `Wikidata`: rivers of 100 km or more (7,011, from Wikidata), longest first | name or Wikidata ID |
+| Tarot | `Name`, `Number`, `Arcana`, `Suit`, `Rank` (78 cards, Rider–Waite–Smith order) | name |
+| I Ching | `Name` (pinyin), `Number`, `Chinese`, `English`, `Symbol`, `Lines`, `Upper`, `Lower` (64 hexagrams, King Wen's order) | any of its names |
+| Fibonacci | `Value`, F(0) to F(4,786) | position |
+| Primes | `Value`, from 2, without end | position; `.Contains(n)` tests a number |
+| Moon Phases | `Phase`, `Time`, `Illumination`, `Age`, `Elongation`: new moons, quarters and full moons without end either way, item 0 the new moon of 6 January 2000 | position, or a time for the Moon then |
+| Root Certificates | `Subject`, `Issuer`, `NotBefore`, `NotAfter`, `SerialNumber`, `Thumbprint`, `KeyAlgorithm`, `KeySize`, `KeyHash`, `Revoked`, `RevokedBy`, `Der`: the roots this machine trusts, for audits | thumbprint or key hash |
+| CA Certificates | as Root Certificates, with `Owner` and `IssuedBy`: every intermediate disclosed to CCADB under the public root programs (about 2,500), fetched | thumbprint or key hash |
+| Revoked Certificates | `Source` (`OneCRL`, `Microsoft` or `system`), and what that list names a certificate by: `Issuer` and `SerialNumber`, `Subject` and `KeyHash`, or `Hash` and `HashOf`; with `Reference` and `Listed` where the list says. Mozilla's OneCRL and Microsoft's disallowed list, fetched, and the machine's own | serial number, key hash or hash |
 
 - Positional: `book`
-- Parameters: `index`, `all`
-- Without `index`, its place in the book is saved with the pipeline's state, so a restart carries on from it.
-- Example: `Enumerate "Countries" index=msg.Count`
+- Parameters: `index`, `all`, `sort`, `sort-by`, `country`, `from`, `to`, `where`, `seed`
+- `sort=ascending` or `descending` orders the book by its own field (its `Number`, say, or the text) or `sort-by=`'s. `from=` and `to=` keep items whose field is at least or at most a number or date; `country=GB` or `country="JP, KR"` keeps a country's items, for books that have countries; `where=` is a condition on each `item`, as in `where=item.Suit == 'Cups'`. They're worked out once when the pipeline loads, and the index and its own place count within what's left. A setting that doesn't fit the book, or leaves nothing, is reported then.
+- `sort=shuffled` puts the book in a new random order for each pass through it, so stepping draws every item once before any comes again, as cards from a deck; with `all=true`, each message deals the whole book in a new order. `seed=42` gives the same orders every time, as for tests; without it, a seed is chosen at random and kept with the pipeline's state, so a restart carries on through the same pass. It can't be used with `sort-by=` or on a book without end.
+- A book fetched from outside Meep makes items marked as a `Fetch`'s are: they can trigger what the pipeline wrote in full, such as a `Save` to a file named in full, but can't choose a file or a host unless the line's `@trust` says so.
+- Without `index`, its place in the book is saved with the pipeline's state, so a restart carries on from it. Changing the sort or a filter starts it again.
+- Primes and Moon Phases have no end: they never wrap, can't be sorted, filtered or brought out with `all=true`, and `from=` says where to start (the first prime at or above a number, the first phase at or after a time). Counting by itself, Moon Phases starts at the next phase after the pipeline starts.
+- Fibonacci stops at F(4,786), the last number with no more than Meeplang's 1,000 digits. An `index` past it is an error; counting by itself, Enumerate wraps back to F(0) after it.
+- Root Certificates are read from the machine and read again a couple of minutes after they were last used, so an OS update shows. They're for audits; no root from here vouches for a Meep peer. `Save … format=pem` writes them as a bundle, as it does CA Certificates.
+- CA Certificates and Revoked Certificates are fetched: from CCADB, Mozilla (OneCRL) and Microsoft, which Windows fetches over plain HTTP, so its list is taken only signed by Microsoft's certificate list CA. Meep keeps the last good copy of each, compressed, in `~/.meep/library`, and fetches again when it's six hours old. If fetching fails, the last copy serves, and the pipeline is warned when it loads how old it is; with no copy at all, that list is left out, with a warning. `MEEP_LIBRARY_OFFLINE=1` stops Meep fetching. Their items come from outside, so they're marked as a `Fetch`'s are. `Revoked` on Root and CA Certificates comes from all three lists. Revoked intermediates leave CCADB's list, so eMudhra's are in Revoked Certificates, not CA Certificates.
+- The bundled books are stored compressed and read a block at a time, kept in memory a couple of minutes after they were last used.
+- Example: `Enumerate "Countries" index=msg.Count`, `Enumerate "Tarot" where=item.Arcana == 'Major'`, `Enumerate "Tarot" sort=shuffled` for a reading, or `Enumerate "Rivers" country=GB from=100 to=200`
 
 ## Flow
 
@@ -419,6 +444,28 @@ Makes a named tree forget everything, or one class, then passes the message on.
 - Needs: `meep.files.write` for the tree's file when `file=` names one, since it saves at once; nothing for a tree in its own place.
 
 ## Security
+
+### Audit
+Checks certificates for weaknesses and emits an `AuditFinding` for each one it finds, with the certificate as its parent. A certificate with nothing wrong makes nothing. It takes a `Certificate` or anything that carries one, such as a Root Certificates item, and reads the key from the certificate's own bytes, so a key the platform would refuse to load is still checked.
+
+Each finding has a `Check`, a `Severity` (`broken`, `weak` or `notice`), the certificate's `Subject` and `Thumbprint`, and a sentence saying what's wrong as its text.
+
+| Check | Severity | Finds |
+|---|---|---|
+| `ec-small-key` | broken | An elliptic-curve private key of 4,096 or less (or the curve's order less that), as eMudhra's intermediates' were in 2026 |
+| `ec-off-curve` | broken | A public key that isn't on its curve |
+| `rsa-small-factor` | broken | An RSA modulus with a prime factor below 100,000 |
+| `rsa-close-primes` | broken | RSA primes close enough together for Fermat's method |
+| `rsa-roca` | broken | The fingerprint of Infineon's weak RSA key generator (ROCA, CVE-2017-15361) |
+| `rsa-shared-factor` | broken | With `across=true`, an RSA modulus sharing a prime with one seen earlier |
+| `rsa-exponent` | broken or notice | An exponent of 1 or an even one (broken), or one below 65,537 (notice) |
+| `small-key` | weak or broken | RSA below 2,048 bits (broken below 1,024) |
+| `weak-signature` | weak | Signed by its issuer with MD2, MD5 or SHA-1 (a root's signature on itself is left out) |
+| `expired`, `revoked`, `unknown-curve` | notice | Past its end date, on a revocation list, or on a curve Audit doesn't know (P-256, P-384 and P-521 are checked) |
+
+- Parameters: `across` (compare RSA keys with every one seen before; it keeps them for as long as the pipeline runs)
+- The first elliptic-curve check on each curve works out its small keys once, which takes a moment.
+- Example: `Enumerate "Root Certificates" all=true` → `Audit across=true` → `WriteLine "{msg.Severity} {msg.Check}: {msg.Subject}: {msg}"`
 
 ### Verify
 Checks a credential, a certificate or a permission against this machine's trust store (`~/.meep/trust`, kept by `meep trust`) and emits a `VerifiedMessage` saying whether it passed, every reason it didn't, and the permissions it established. A failed check is a result, not an error, so a pipeline can answer it, such as with a 401. Only Verify can make a `VerifiedMessage`, and a gate (`@permission`, below) counts only one Verify made.
@@ -723,8 +770,9 @@ Writes a line for each message to standard output.
 Saves each message's text to a file, appending by default.
 
 - Positional: `path`
-- Parameters: `mode` (`Append` or `Overwrite`), `root`, `any-path`
+- Parameters: `mode` (`Append` or `Overwrite`), `root`, `any-path`, `format` (`text` or `pem`)
 - Example: `Save "~/bus/{msg.Created:yyyy-MM-dd}.jsonl"`
+- `format=pem` writes a certificate (a `Certificate`, or an item of Root Certificates) as PEM, so appending builds a bundle, such as a trimmed CA bundle for a microcontroller: `Enumerate "Root Certificates" all=true where=item.KeyAlgorithm == 'ECDSA'`, then `Save "roots.pem" format=pem` under it. Any other message becomes an error.
 - Needs: `meep.files.write` for the file, for each message. A message that doesn't hold it isn't saved, becomes a `PermissionDenied`, and carries on downstream all the same, as every message through a passthrough does.
 - What a `{msg…}` hole gives can't make the path absolute, start it with `~` or climb out with `..`, unless `any-path=true`, so behind a Listen, `Save "~/inbox/{msg.Query['name']}.txt"` only writes in `~/inbox`. Holes that don't read the message, such as constants, aren't limited.
 - `root=` keeps every path inside a folder: relative paths start from it, and a path that leads anywhere else becomes an error, as in `Save "{msg.Name}.txt" root="~/inbox"`. It goes by the path as written, so a link inside the folder that points out of it is followed.

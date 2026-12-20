@@ -32,7 +32,7 @@ The solution is [Meep2.slnx](../Meep2.slnx). Everything targets `net11.0` with n
 | `src/Meep2.Runtime` | The engine: `Pipeline`, `PipelineBuilder`, nodes, fan-out, error policy, live changes, telemetry, local state; and the security verbs `Verify`, `Parse`, `Authorise`, `Revoke` with gates. | SDK, Security, Shared, Codec |
 | `src/Meep2.Scripting` | Embedded Lua (`Run`) and Liquid templates (`Render`). | SDK, Shared |
 | `src/Meep2.Meeplang` | The language: lexer, parser, syntax tree, loader, expression compiler, editing support for the LSP, hosting modules. | SDK, Shared, Runtime, Scripting |
-| `src/Meep2.Modules` | The core verbs (all but the security ones) and their message types; the text library for `Enumerate`; SQLite through Microsoft.Data.Sqlite for the SQL verbs. | SDK, Security, Shared, Codec |
+| `src/Meep2.Modules` | The core verbs (all but the security ones) and their message types; the library of books for `Enumerate` and `library[…]` (`Books/`, `Library/*.tsv`); SQLite through Microsoft.Data.Sqlite for the SQL verbs. | SDK, Security, Shared, Codec |
 | `src/Meep2.Plugins` | Finding, installing, verifying and loading plugins: folders, GitHub releases, NuGet feeds, the lock file, load contexts. | SDK, Security, Shared, Meeplang |
 | `src/Meep2.Secrets` | The secret store: vault file, Keychain and passphrase wrappers, pipeline secrets. | SDK, Shared |
 | `src/Meep2.Client` | The client library for the daemon's API: connection, request signing, client certificates, JSON contracts. | SDK, Shared, Security |
@@ -44,6 +44,8 @@ The solution is [Meep2.slnx](../Meep2.slnx). Everything targets `net11.0` with n
 | `tests/Meep2.Tests` | All tests (TUnit). | everything |
 | `tests/Meep2.TestPlugin`, `tests/Meep2.TestPlugin.Words` | Small plugins the plugin tests build, sign and load. | SDK |
 | `benchmarks/Meep2.Benchmarks` | BenchmarkDotNet benchmarks, one file per area. | everything |
+| `tools/library-sources` | The scripts that made the Subdivisions, Cities and Rivers books from GeoNames, iso-codes and Wikidata, and how to run them again. | — |
+| `tools/Meep2.BookPacker` | Packs the library's `Library/*.tsv` into compressed `.book` files when `Meep2.Modules` builds; not shipped. | Codec |
 | `editors/vscode` | The VS Code extension: TextMate grammar in `syntaxes/`, client in `src/extension.ts`, which starts `meep lsp`; the pipeline graph preview in `src/graphPreview.ts` (the panel), `src/graphModel.ts` (what to draw) and `src/webview/` (the page, laid out by elkjs). | — |
 | `examples/` | Runnable `.meep` pipelines, and `examples/tutorial/` for the tutorial. | — |
 
@@ -79,7 +81,8 @@ Every public class with `[Verb]` in `src/Meep2.Modules` is registered automatica
 | Replay | — | `src/Meep2.Modules/Replay.cs` (+ `ReplaySession.cs`, `ReplayClock.cs`) |
 | Fetch | HTTP, File | `src/Meep2.Modules/Fetch.cs` |
 | Extract | JSON, Split, Regex, CSV, XPath | `src/Meep2.Modules/Extract/` (`ExtractJson.cs` + `JsonPath.cs`, `ExtractSplit.cs`, `ExtractRegex.cs`, `ExtractCsv.cs`, `ExtractXml.cs`; shared `ExtractText.cs`; messages in `Messages/Extracted.cs`) |
-| Enumerate | — | `src/Meep2.Modules/Enumerate.cs` (+ `Library.cs`, `Library/*.txt`) |
+| Enumerate | — | `src/Meep2.Modules/Enumerate.cs` (+ `Library.cs`; books' sources in `Library/*.tsv`, packed by `tools/Meep2.BookPacker` into `.book` files as the project builds; `Books/` for the pool, packed books, sequences, root certificates and `BookView`, and `Books/Fetched/` for the books made from fetched lists (`FetchedFile` keeps copies in `~/.meep/library`; readers for OneCRL, Microsoft's signed list and CCADB's CSV; Revoked and CA Certificates); `BookItem` and `Book<T>` in `src/Meep2.SDK/Library/`; the `.book` format in `src/Meep2.Codec/Books/`; `library[…]` in `ExpressionBinder.LibraryBook`) |
+| Audit | — | `src/Meep2.Modules/Auditing/` (`Audit.cs` with `AuditFinding`; RSA checks in `RsaKeys.cs`; P-256/384/521 arithmetic in `EllipticCurve.cs`); takes any `ICarriesCertificate` (`src/Meep2.SDK/Security/`) |
 | Where | — | `src/Meep2.Modules/Where.cs` |
 | Tap | — | `src/Meep2.Modules/Tap.cs` |
 | Batch | Origin (`by fam.X`) | `src/Meep2.Modules/Batch.cs`, `BatchByOrigin.cs` |
@@ -179,6 +182,7 @@ Run with `dotnet test` from the root (the SDK is in `~/.dotnet`; see [global.jso
 | Editor features (completion, hover, graph) | `src/Meep2.Cli/Lsp/`, `src/Meep2.Meeplang/Editing/`. |
 | The editor shows no graph and no problems | `LanguageServer.AnalyseAsync` in `src/Meep2.Cli`: an exception while loading becomes a problem on line 1 that says so (Q711); find what threw and make it a diagnostic where it arose. |
 | The MCP server or gateway | `src/Meep2.Mcp`; [meep-mcp.md](meep-mcp.md). |
+| A new book for the library | A `.tsv` in `src/Meep2.Modules/Library/` (its `#` lines are documented on `BookSource`), an item record in `Books/Items.cs`, a `[LibraryBook]` property in `Library.cs`, its source and licence in `Library/NOTICE.md`; a book worked out rather than stored derives from `Book<T>` (see `Books/Sequences.cs`). |
 | Memory or speed on small machines | `Daemon/SmallMachine.cs`, `benchmarks/Meep2.Benchmarks`; `docs/Design/Chat/state-management/memory.md`. |
 
 ## Environment variables

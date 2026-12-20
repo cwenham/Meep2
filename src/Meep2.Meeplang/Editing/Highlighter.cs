@@ -135,7 +135,7 @@ public static class Highlighter
                 case TokenKind.Symbol when s_operators.Contains(token.Text):
                     paint.Paint(token, Operator, 0);
                     break;
-                case TokenKind.Identifier when token.Text is "msg" or "fam":
+                case TokenKind.Identifier when token.Text is "msg" or "fam" or "library":
                     paint.Paint(token, Variable, Readonly | DefaultLibrary);
                     break;
                 case TokenKind.Identifier when s_keywords.Contains(token.Text):
@@ -241,7 +241,7 @@ public static class Highlighter
         {
             switch (expression)
             {
-                case NameSyntax name when name.Name is "msg" or "fam":
+                case NameSyntax name when name.Name is "msg" or "fam" or "library":
                     Paint(name.Span, Variable, Readonly | DefaultLibrary); // as the lexer has it, but in a string's hole too
                     break;
                 case NameSyntax name when parameters.Contains(name.Name):

@@ -10,6 +10,10 @@
     <PackageReference Include="TUnit" />
   </ItemGroup>
   <ItemGroup>
+    <!-- Samples of the lists the certificate books fetch, as they were on 20 December 2026. -->
+    <EmbeddedResource Include="Fixtures\Library\*" Exclude="Fixtures\Library\*.md" LogicalName="Fixtures.Library.%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\..\src\Meep2.SDK\Meep2.SDK.csproj" />
     <ProjectReference Include="..\..\src\Meep2.Secrets\Meep2.Secrets.csproj" />
     <ProjectReference Include="..\..\src\Meep2.Shared\Meep2.Shared.csproj" />

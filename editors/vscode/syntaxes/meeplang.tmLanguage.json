@@ -180,7 +180,7 @@
           "name": "constant.language.meeplang"
         },
         {
-          "match": "\\b(msg|fam)\\b",
+          "match": "\\b(msg|fam|library)\\b",
           "name": "variable.language.meeplang"
         },
         {

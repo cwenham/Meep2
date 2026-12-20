@@ -30,6 +30,8 @@ public sealed class ModuleRegistration
         WhyNot = FindWhyNot(moduleType, parametersType);
         ChosenForEachMessage = WhyNot is not null && moduleType.IsDefined(typeof(ChosenForEachMessageAttribute), inherit: false);
         MostAtOnce = FindMostAtOnce(moduleType, parametersType);
+        _emitted = FindEmitted(moduleType, parametersType);
+        _untrustedWith = FindUntrustedWith(moduleType, parametersType);
         Reconfigure = FindReconfigure(moduleType, parametersType);
         var declared = moduleType.GetCustomAttribute<RoleAttribute>()?.Role;
         Role = declared ?? (IsSource ? VerbRole.Source : IsRouter ? VerbRole.Router : VerbRole.Step);
@@ -152,9 +154,18 @@ public sealed class ModuleRegistration
     /// <see cref="EmitsAttribute.When"/> parameter is off.
     /// </summary>
     public IReadOnlyList<Type> EmitsWith(object? parameters) =>
-        _emitsWhen.All(e => e.When is null)
+        parameters is not null && _emitted?.Invoke(parameters) is { } emitted
+            ? emitted
+            : _emitsWhen.All(e => e.When is null)
             ? Emits
             : [.. _emitsWhen.Where(e => e.When is null || (parameters is not null && e.When.GetValue(parameters) is true)).Select(e => e.Type)];
+
+    /// <summary>
+    /// Whether, with these parameters, it brings in text from outside: always for an <see cref="UntrustedAttribute"/>
+    /// inflection, and as <see cref="IUntrustedByParameters{TParameters}"/> says for one whose parameters decide (Q750).
+    /// </summary>
+    public bool UntrustedWith(object? parameters) =>
+        Untrusted || (parameters is not null && _untrustedWith?.Invoke(parameters) is true);
 
     /// <summary>Whether its parameters can rule it out (<see cref="IChosenByParameters{TParameters}"/>).</summary>
     public bool IsChosenByParameters => WhyNot is not null;
@@ -185,6 +196,39 @@ public sealed class ModuleRegistration
         var parameters = Expression.Parameter(typeof(object), "parameters");
         var call = Expression.Call(method, Expression.Convert(parameters, argument));
         return Expression.Lambda<Func<object, long?>>(call, parameters).Compile();
+    }
+
+    // The inflection's IUntrustedByParameters.BringsInOutsideText, taking its parameters record.
+    private readonly Func<object, bool>? _untrustedWith;
+
+    private static Func<object, bool>? FindUntrustedWith(Type moduleType, Type? parametersType)
+    {
+        if (FindContract(moduleType, parametersType, typeof(IUntrustedByParameters<>)) is not { } contract)
+            return null;
+        var argument = contract.GetGenericArguments()[0];
+        var method = moduleType.GetMethod("BringsInOutsideText", BindingFlags.Public | BindingFlags.Static, [argument]);
+        if (method is null || method.ReturnType != typeof(bool))
+            return null;
+        var parameters = Expression.Parameter(typeof(object), "parameters");
+        var call = Expression.Call(method, Expression.Convert(parameters, argument));
+        return Expression.Lambda<Func<object, bool>>(call, parameters).Compile();
+    }
+
+    // The inflection's IEmitsByParameters.Emitted, taking its parameters record.
+    private readonly Func<object, IReadOnlyList<Type>?>? _emitted;
+
+    // A call to the class's Emitted, if its parameters say what it emits (library-expansion.md, Q714).
+    private static Func<object, IReadOnlyList<Type>?>? FindEmitted(Type moduleType, Type? parametersType)
+    {
+        if (FindContract(moduleType, parametersType, typeof(IEmitsByParameters<>)) is not { } contract)
+            return null;
+        var argument = contract.GetGenericArguments()[0];
+        var method = moduleType.GetMethod("Emitted", BindingFlags.Public | BindingFlags.Static, [argument]);
+        if (method is null || method.ReturnType != typeof(IReadOnlyList<Type>))
+            return null;
+        var parameters = Expression.Parameter(typeof(object), "parameters");
+        var call = Expression.Call(method, Expression.Convert(parameters, argument));
+        return Expression.Lambda<Func<object, IReadOnlyList<Type>?>>(call, parameters).Compile();
     }
 
     /// <summary>

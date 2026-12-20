@@ -61,6 +61,29 @@ public sealed class SqlTests
     }
 
     [Test]
+    public async Task Book_items_are_stored_with_their_own_fields_and_a_big_number_keeps_its_digits()
+    {
+        using var meep = new TemporaryFolder();
+        var run = await TestRun.Start("""
+            Interval 1ms count=1
+                Enumerate "Fibonacci" index=100
+                    Insert
+                        Sink as FibonacciErrors @errors
+                Enumerate "Rivers" index=0
+                    Insert
+                        Sink as RiverErrors @errors
+            """, meepFolder: meep.Path);
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(run.At("FibonacciErrors")).IsEmpty();
+        await Assert.That(run.At("RiverErrors")).IsEmpty();
+        using var connection = Open(meep);
+        await Assert.That(Scalar(connection, "SELECT Value FROM FibonacciNumbers")).IsEqualTo("354224848179261915075");
+        await Assert.That(Scalar(connection, "SELECT Text FROM Rivers")).IsEqualTo("Amazon River");
+        await Assert.That(Scalar(connection, "SELECT Countries FROM Rivers")).IsEqualTo("[\"BR\",\"CO\",\"PE\"]");
+    }
+
+    [Test]
     public async Task A_row_read_back_has_its_types_and_its_stored_Id_wins_over_its_own()
     {
         using var meep = new TemporaryFolder();

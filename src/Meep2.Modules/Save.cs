@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
 using Meep2.SDK.Security;
@@ -45,7 +46,11 @@ public sealed class Save(SaveParameters parameters) : APassthrough<Message>, IDr
         {
             if (Path.GetDirectoryName(path) is { Length: > 0 } folder)
                 Directory.CreateDirectory(folder);
-            var text = message.ToText();
+            if (Text(message) is not { } text)
+            {
+                context.EmitError($"Save format=pem writes certificates, and a {message.GetType().Name} isn't one.");
+                return;
+            }
             if (parameters.Mode == SaveMode.Append)
                 await File.AppendAllTextAsync(path, text + "\n", cancellationToken).ConfigureAwait(false);
             else
@@ -60,6 +65,19 @@ public sealed class Save(SaveParameters parameters) : APassthrough<Message>, IDr
     /// <summary>The file it would have written, with <c>root=</c> and <c>~</c> applied, checked as it would be (Q445, Q446).</summary>
     public DryAction Dry(Message message, ModuleContext context) =>
         MessagePath.Dry(MeepPermissions.FilesWrite, () => FileFor(message), message, context);
+
+    // What to write: the message's text, or with format=pem its certificate as PEM, so appending builds a bundle.
+    private string? Text(Message message) => parameters.Format switch
+    {
+        SaveFormat.Pem => message switch
+        {
+            Certificate certificate => PemEncoding.WriteString("CERTIFICATE", certificate.Der.Span),
+            Books.RootCertificate root => root.ToPem(),
+            Books.CaCertificate intermediate => intermediate.ToPem(),
+            _ => null,
+        },
+        _ => message.ToText(),
+    };
 
     private MessagePath FileFor(Message message) => MessagePath.For(parameters.Path, message, parameters.Root, parameters.AnyPath);
 }
@@ -87,4 +105,20 @@ public sealed record SaveParameters
     /// one climbing out with <c>..</c>. Off unless set, so a message can only name a file where the pipeline put it.
     /// </summary>
     public bool AnyPath { get; init; }
+
+    /// <summary>
+    /// What to write: <c>text</c>, the message's text, unless set; or <c>pem</c>, a certificate as PEM, as for a bundle of
+    /// roots for a microcontroller: <c>Save "roots.pem" format=pem</c> under <c>Enumerate "Root Certificates" all=true</c>.
+    /// </summary>
+    public SaveFormat Format { get; init; }
+}
+
+/// <summary>What <see cref="Save"/> writes.</summary>
+public enum SaveFormat
+{
+    /// <summary>The message's text.</summary>
+    Text,
+
+    /// <summary>A certificate (a <see cref="Certificate"/> or a <see cref="Books.RootCertificate"/>) as PEM.</summary>
+    Pem,
 }

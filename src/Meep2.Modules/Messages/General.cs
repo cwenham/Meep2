@@ -139,9 +139,3 @@ public sealed record JsonMessage(JsonElement Value) : Message, IHasText, IHasDyn
     }
 }
 
-/// <summary>An item from a book in the library, as <see cref="Enumerate"/> emits it.</summary>
-/// <param name="Book">The book's name, as the library spells it.</param>
-/// <param name="Index">The item's place in the book, counting from 0.</param>
-/// <param name="Text">The item.</param>
-[Table("BookItems")]
-public sealed record BookItem([property: Indexed] string Book, long Index, string Text) : Message, IHasText;

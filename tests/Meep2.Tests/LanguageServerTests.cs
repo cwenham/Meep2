@@ -305,7 +305,7 @@ public class LanguageServerTests
         var passwords = books.Single(i => i!["label"]!.GetValue<string>() == "Common Passwords")!;
         var edit = passwords["textEdit"]!;
         string[] notBooks = [.. replies.Single(r => r["id"]?.GetValue<int>() == 2)["result"]!["items"]!.AsArray().Select(i => i!["label"]!.GetValue<string>())];
-        await Assert.That(books.Select(i => i!["label"]!.GetValue<string>())).Contains("ISO 3166 Countries");
+        await Assert.That(books.Select(i => i!["label"]!.GetValue<string>())).Contains("ISO 3166");
         await Assert.That(edit["newText"]!.GetValue<string>()).IsEqualTo("Common Passwords");
         await Assert.That(edit["range"]!["start"]!["character"]!.GetValue<int>()).IsEqualTo(15);
         await Assert.That(edit["range"]!["end"]!["character"]!.GetValue<int>()).IsEqualTo(24);

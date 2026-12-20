@@ -783,7 +783,7 @@ internal sealed class LineParser(SourceFile source, bool isInclude = false)
                     _diagnostics.Error($"Expected a parameter's name, not {parameter}.", parameter.Span);
                     return;
                 }
-                if (parameter.Text is "msg" or "fam")
+                if (parameter.Text is "msg" or "fam" or "library")
                 {
                     _diagnostics.Error($"{parameter.Text} is reserved, so it can't be a parameter's name.", parameter.Span);
                     return;

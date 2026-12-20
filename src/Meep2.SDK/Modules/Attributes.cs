@@ -234,12 +234,19 @@ public sealed class ChosenForEachMessageAttribute : Attribute;
 public sealed record ModuleReference(string Name);
 
 /// <summary>
-/// Adds a book to the library that Enumerate reads from, as in <c>Enumerate "Countries"</c>. Put it on a public static
-/// property or field whose type is an <see cref="IReadOnlyList{T}"/> of strings, one item to each entry.
+/// Adds a book to the library that Enumerate reads from and expressions look up, as in <c>Enumerate "Countries"</c> or
+/// <c>library["Countries"][0]</c>. Put it on a public static property or field whose type is one of:
+/// <list type="bullet">
+/// <item>an <see cref="IReadOnlyList{T}"/> of strings, one item of plain text to each entry;</item>
+/// <item>an <see cref="IReadOnlyList{T}"/> of a record derived from <see cref="Library.BookItem"/>, whose public properties
+/// are the items' fields (library-expansion.md, Q714);</item>
+/// <item>a <see cref="Library.Book"/>, such as a <see cref="Library.ListBook{T}"/> or a book of your own that generates its
+/// items, whose <see cref="Library.Book.Name"/> must be the name given here.</item>
+/// </list>
 /// </summary>
 /// <remarks>
 /// A plugin's books join the others, and can also be reached by the plugin's name, as in <c>"Transit.Stops"</c>. The
-/// list is read when a pipeline names the book, not when the plugin loads, so a large book can load itself lazily.
+/// member is read when a pipeline names the book, not when the plugin loads, so a large book can load itself lazily.
 /// </remarks>
 [AttributeUsage(AttributeTargets.Property | AttributeTargets.Field, Inherited = false)]
 public sealed class LibraryBookAttribute(string name) : Attribute
@@ -248,13 +255,6 @@ public sealed class LibraryBookAttribute(string name) : Attribute
     public string Name { get; } = name;
 }
 
-/// <summary>
-/// A parameter that names a book from the library (<see cref="LibraryBookAttribute"/>), as Enumerate's does. The
-/// loader finds the book when the pipeline loads, so a misspelt name is reported then.
-/// </summary>
-/// <param name="Name">The book's name as the library spells it, which a pipeline can write in any case.</param>
-/// <param name="Items">The book's items, never empty.</param>
-public sealed record Book(string Name, IReadOnlyList<string> Items);
 
 /// <summary>
 /// Says whether a verb's state can merge with the same verb's on other daemons, in a pipeline that says
