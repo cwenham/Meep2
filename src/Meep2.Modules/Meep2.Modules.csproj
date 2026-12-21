@@ -9,8 +9,29 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
   <ItemGroup>
-    <!-- Enumerate's built-in books, one item to a line. -->
-    <EmbeddedResource Include="Library\*.txt" LogicalName="Meep2.Modules.Library.%(Filename)%(Extension)" />
+    <!--
+      Enumerate's built-in books, kept as tab-separated text and packed into compressed .book files as this project
+      builds, which are embedded (library-expansion.md, Q729). The packer is built first and never referenced.
+    -->
+    <BookSource Include="Library\*.tsv" />
+    <ProjectReference Include="..\..\tools\Meep2.BookPacker\Meep2.BookPacker.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishReadyToRun;PublishSingleFile" />
+  </ItemGroup>
+  <Target Name="PackBooks" DependsOnTargets="ResolveProjectReferences" BeforeTargets="AssignTargetPaths" Inputs="@(BookSource)" Outputs="@(BookSource->'$(IntermediateOutputPath)Library\%(Filename).book')">
+    <MSBuild Projects="..\..\tools\Meep2.BookPacker\Meep2.BookPacker.csproj" Targets="GetTargetPath" RemoveProperties="RuntimeIdentifier;SelfContained;PublishReadyToRun;PublishSingleFile">
+      <Output TaskParameter="TargetOutputs" PropertyName="BookPacker" />
+    </MSBuild>
+    <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; &quot;$(BookPacker)&quot; &quot;$(IntermediateOutputPath)Library&quot; @(BookSource->'&quot;%(FullPath)&quot;', ' ')" />
+  </Target>
+  <Target Name="EmbedBooks" AfterTargets="PackBooks" BeforeTargets="AssignTargetPaths">
+    <ItemGroup>
+      <_PackedBook Include="@(BookSource->'$(IntermediateOutputPath)Library\%(Filename).book')" />
+      <EmbeddedResource Include="@(_PackedBook)" LogicalName="Meep2.Modules.Library.%(_PackedBook.Filename).book" />
+      <FileWrites Include="@(_PackedBook)" />
+    </ItemGroup>
+  </Target>
+  <ItemGroup>
+    <!-- SQLite, for Query, Insert, Update and Delete (sql.md). -->
+    <PackageReference Include="Microsoft.Data.Sqlite" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Meep2.SDK\Meep2.SDK.csproj" />

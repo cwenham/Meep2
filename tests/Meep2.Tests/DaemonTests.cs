@@ -326,6 +326,10 @@ public class DaemonTests
         await Assert.That(stopped.Code).IsEqualTo(0);
         await Assert.That(code).IsEqualTo(0);
         await Assert.That(daemonOutput.ToString()).Contains("greeting");
+        // Each line of its log starts with the time (Q784), and it says who asked it to stop, and how (Q785, Q786).
+        var log = daemonLog.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        await Assert.That(log.All(line => System.Text.RegularExpressions.Regex.IsMatch(line, @"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} [+-]\d\d:\d\d "))).IsTrue();
+        await Assert.That(log.Any(line => line.Contains("meep daemon is stopping, because ", StringComparison.Ordinal) && line.Contains(", over the local socket", StringComparison.Ordinal))).IsTrue();
     }
 
     [Test]

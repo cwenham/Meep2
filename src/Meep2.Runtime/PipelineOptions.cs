@@ -232,6 +232,16 @@ public sealed record PipelineOptions
     /// Meeplang's <c>week-start</c> default; Monday unless set (interval-calendar.md, Q789).
     /// </summary>
     public DayOfWeek WeekStart { get; init; } = DayOfWeek.Monday;
+
+    /// <summary>
+    /// The database in Meep's folder that Query, Insert, Update and Delete use when a line names none
+    /// (<see cref="ModuleContext.Database"/>); null for the pipeline's own. Meeplang's <c>database</c> default (sql.md, Q777).
+    /// </summary>
+    public string? Database
+    {
+        get;
+        init => field = value is null ? null : Meep2.SDK.Tables.DatabaseNames.Check(value);
+    }
 }
 
 /// <summary>A daemon client that started a pipeline: its credential, and Meep's permissions it holds.</summary>

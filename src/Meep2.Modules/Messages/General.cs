@@ -1,11 +1,13 @@
 using System.Text;
 using System.Text.Json;
 using Meep2.SDK.Messages;
+using Meep2.SDK.Tables;
 
 namespace Meep2.Modules;
 
 /// <summary>What <see cref="Interval"/> emits each time it fires.</summary>
 /// <param name="Count">The tick's number: how many times Interval has fired, counting from 1, or from its <c>count-start</c>.</param>
+[Table("Ticks")]
 public sealed record Tick(long Count) : Message
 {
     /// <summary>The text given with Interval's <c>payload</c> parameter, if any.</summary>
@@ -20,12 +22,14 @@ public sealed record Tick(long Count) : Message
 
 /// <summary>Plain text, such as a message sent into a running pipeline as a test (Q72).</summary>
 /// <param name="Text">The text.</param>
+[Table("Texts")]
 public sealed record TextMessage(string Text) : Message, IHasText;
 
 /// <summary>The contents of a text file, as <see cref="Read"/> emits it.</summary>
 /// <param name="Path">The full path of the file.</param>
 /// <param name="Text">What the file contains.</param>
-public sealed record FileText(string Path, string Text) : Message, IHasText, IHasPath;
+[Table("Files")]
+public sealed record FileText([property: Indexed] string Path, string Text) : Message, IHasText, IHasPath;
 
 /// <summary>
 /// What <see cref="Watch"/> emits for a file it watches: one it found when it started, or one created, changed or
@@ -35,7 +39,8 @@ public sealed record FileText(string Path, string Text) : Message, IHasText, IHa
 /// <param name="Event"><c>Found</c>, <c>Created</c>, <c>Changed</c> or <c>Deleted</c>.</param>
 /// <param name="Size">Its size in bytes; for a deleted file, the size it had when last seen.</param>
 /// <param name="Modified">When it last changed, in UTC; for a deleted file, as last seen.</param>
-public sealed record FileEvent(string Path, string Event, long Size, DateTimeOffset Modified) : Message, IHasPath
+[Table("FileEvents")]
+public sealed record FileEvent([property: Indexed] string Path, string Event, long Size, DateTimeOffset Modified) : Message, IHasPath
 {
     /// <summary>Its path from the folder Watch watches, with <c>/</c> between folders, as in <c>notes/today.md</c>.</summary>
     public required string Relative { get; init; }
@@ -79,7 +84,8 @@ public static class FileEvents
 /// texts; compare them with care.
 /// </param>
 /// <param name="Text">The text that was classified.</param>
-public sealed record ClassifiedMessage(string Tree, string? Class, double Score, string Text) : Message, IHasText
+[Table("Classified")]
+public sealed record ClassifiedMessage(string Tree, [property: Indexed] string? Class, double Score, string Text) : Message, IHasText
 {
     /// <summary>Whether a class was found.</summary>
     public bool IsClassified => Class is not null;
@@ -103,9 +109,12 @@ public sealed record ClassifiedMessage(string Tree, string? Class, double Score,
 
 /// <summary>
 /// A piece of JSON, as <see cref="ExtractJson"/> emits it. In Meeplang its members are read by name for each message, as
-/// in <c>msg.minutesAway</c>.
+/// in <c>msg.minutesAway</c>. A member of the JSON comes before the message's own of the same name, so <c>msg.Id</c> on
+/// <c>{"Id": 7}</c> is 7 (sql.md, Q768); its whole text is still <c>{msg}</c>.
 /// </summary>
 /// <param name="Value">The JSON value.</param>
+[Table("Json")]
+[DynamicMembersFirst]
 public sealed record JsonMessage(JsonElement Value) : Message, IHasText, IHasDynamicMembers
 {
     /// <summary>A string's own text, or the JSON for anything else.</summary>
@@ -136,8 +145,3 @@ public sealed record JsonMessage(JsonElement Value) : Message, IHasText, IHasDyn
     }
 }
 
-/// <summary>An item from a book in the library, as <see cref="Enumerate"/> emits it.</summary>
-/// <param name="Book">The book's name, as the library spells it.</param>
-/// <param name="Index">The item's place in the book, counting from 0.</param>
-/// <param name="Text">The item.</param>
-public sealed record BookItem(string Book, long Index, string Text) : Message, IHasText;

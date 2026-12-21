@@ -12,9 +12,10 @@ internal sealed class Candidate(ModuleRegistration registration, BoundParameters
     /// <summary>
     /// Whether what it makes may be made from text from outside the pipeline, so it's trusted with nothing unless the
     /// module's <c>@trust</c> says: an <c>[Untrusted]</c> inflection, or one that makes messages with a script that may
-    /// fetch (Q373). One that only passes on what it receives, such as a Where, leaves those messages as they were.
+    /// fetch (Q373), or one whose parameters say so, as Enumerate's do with a fetched book (library-expansion.md,
+    /// Q750). One that only passes on what it receives, such as a Where, leaves those messages as they were.
     /// </summary>
-    public bool Untrusted => Registration.Untrusted || (!Registration.OnlyPassesOn && Parameters.Scripts.Any(script => script.Fetches));
+    public bool Untrusted => Registration.UntrustedWith(Parameters.Value) || (!Registration.OnlyPassesOn && Parameters.Scripts.Any(script => script.Fetches));
 
     /// <summary>The inflection's input type. Only modules that handle messages have candidates that are asked.</summary>
     public Type InputType => Registration.InputType ?? typeof(Message);

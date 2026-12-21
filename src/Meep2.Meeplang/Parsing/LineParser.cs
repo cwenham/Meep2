@@ -783,7 +783,7 @@ internal sealed class LineParser(SourceFile source, bool isInclude = false)
                     _diagnostics.Error($"Expected a parameter's name, not {parameter}.", parameter.Span);
                     return;
                 }
-                if (parameter.Text is "msg" or "fam")
+                if (parameter.Text is "msg" or "fam" or "library")
                 {
                     _diagnostics.Error($"{parameter.Text} is reserved, so it can't be a parameter's name.", parameter.Span);
                     return;
@@ -1153,11 +1153,17 @@ internal sealed class LineParser(SourceFile source, bool isInclude = false)
                 _diagnostics.Error("Write by without =, as in by msg.Key.", token.Span);
                 return null;
             }
-            return ParseArgument(tokens, position, "by", position + 1, module.AddArgument);
+            return ParseArgument(tokens, position, "by", position + 1, module.AddArgument, keyword: true);
+        }
+        if (IsKeywordArgument(tokens, position))
+        {
+            // A table or a condition, as SQL writes them (sql.md, Q761): Insert into Orders, Delete from Orders,
+            // Update Orders where "…". Followed by =, it's an ordinary parameter, as Verify's from= is.
+            return ParseArgument(tokens, position, token.Text, position + 1, module.AddArgument, keyword: true);
         }
         if (token.Kind == TokenKind.Identifier && tokens[position + 1].Is("="))
             return ParseArgument(tokens, position, token.Text, position + 2, module.AddArgument);
-        _diagnostics.Error($"Unexpected {token}. After a module's value, write name=value, by key, as Name, or @modifier.", token.Span);
+        _diagnostics.Error($"Unexpected {token}. After a module's value, write name=value, by key, into, from or where, as Name, or @modifier.", token.Span);
         return null;
     }
 
@@ -1202,17 +1208,28 @@ internal sealed class LineParser(SourceFile source, bool isInclude = false)
         return position;
     }
 
-    // name=value, or by key: the name's token at position, and its value from valueAt.
-    private int? ParseArgument(List<Token> tokens, int position, string name, int valueAt, Action<ArgumentSyntax> add)
+    // name=value, or a keyword and its value, as in by key: the name's token at position, and its value from valueAt.
+    private int? ParseArgument(List<Token> tokens, int position, string name, int valueAt, Action<ArgumentSyntax> add, bool keyword = false)
     {
         var token = tokens[position];
+        if (keyword && tokens[valueAt].Kind == TokenKind.End)
+        {
+            _diagnostics.Error($"Expected a value after {name}.", token.Span);
+            return null;
+        }
         var parser = new ExpressionParser(tokens, valueAt, _diagnostics);
         var value = parser.Parse();
         if (value is null)
             return null;
-        add(new ArgumentSyntax(name, value, token.Span) { Span = SourceSpan.Between(token.Span, tokens[parser.Position - 1].Span) });
+        add(new ArgumentSyntax(name, value, token.Span) { Span = SourceSpan.Between(token.Span, tokens[parser.Position - 1].Span), IsKeyword = keyword });
         return parser.Position;
     }
+
+    // The words that name a parameter without =, as SQL writes them: into a table, from a table, where a condition.
+    private static readonly string[] s_keywordArguments = ["into", "from", "where"];
+
+    private static bool IsKeywordArgument(List<Token> tokens, int position) =>
+        tokens[position].Kind == TokenKind.Identifier && s_keywordArguments.Contains(tokens[position].Text) && !tokens[position + 1].Is("=");
 
     // Puts a module where it was written: at the top, under the module above it, or in a template. False, having
     // said why, if it can't go there.
@@ -1247,6 +1264,7 @@ internal sealed class LineParser(SourceFile source, bool isInclude = false)
             || token.Is("@")
             || token.IsWord("as")
             || token.IsWord("by")
+            || IsKeywordArgument(tokens, position)
             || (token.Kind == TokenKind.Identifier && tokens[position + 1].Is("="));
     }
 

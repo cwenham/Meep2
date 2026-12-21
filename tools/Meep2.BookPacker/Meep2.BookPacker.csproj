@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Packs the library's books (src/Meep2.Modules/Library/*.tsv) into compressed .book files when Meep2.Modules builds,
+    so they're stored compressed in the assembly (library-expansion.md, Q729). Not shipped.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Meep2.Codec\Meep2.Codec.csproj" />
+  </ItemGroup>
+</Project>

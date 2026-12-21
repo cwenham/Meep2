@@ -108,7 +108,7 @@ public class ScriptHoldsTests
                     Sink as Refused @errors
             """, meepFolder: meep.Path);
 
-        await Assert.That(Denial(run).Reasons.Single()).Contains("Meep's own folder");
+        await Assert.That(Denial(run).Reasons.Single()).Contains("is in the trust store");
     }
 
     [Test]

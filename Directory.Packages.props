@@ -11,6 +11,8 @@
     <PackageVersion Include="Fluid.Core" Version="3.0.1" />
     <PackageVersion Include="KeraLua" Version="1.4.11" />
     <PackageVersion Include="LibGit2Sharp" Version="0.32.0" />
+    <!-- SQLite for Query, Insert, Update and Delete (sql.md), with its native library for each platform. MIT. -->
+    <PackageVersion Include="Microsoft.Data.Sqlite" Version="11.0.1" />
     <!-- The official MCP SDK for meep-mcp's stdio server. The plugin hand-rolls its subset so a Pi doesn't carry it. -->
     <PackageVersion Include="ModelContextProtocol" Version="2.4.1" />
     <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.4.1" />

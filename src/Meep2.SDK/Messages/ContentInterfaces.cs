@@ -88,3 +88,13 @@ public interface IHasDynamicMembers
     /// </summary>
     IEnumerable<string> MemberNames => [];
 }
+
+/// <summary>
+/// On a message whose members are only known when it arrives (<see cref="IHasDynamicMembers"/>), says that a member it
+/// has by name wins, in expressions, over a typed member of the same name, such as the <c>Id</c> and <c>Created</c>
+/// every message has: a row read from a table whose <c>Id</c> column holds a stored message's ID gives that ID as
+/// <c>msg.Id</c>, not its own (sql.md, Q768). Where it has no member of the name, the typed member is read. Without
+/// it, typed members win.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class DynamicMembersFirstAttribute : Attribute;

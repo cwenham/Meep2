@@ -1,0 +1,82 @@
+# name: Tarot
+# keys: Name
+# source: The 78 cards of the Rider–Waite–Smith deck (1909), in its order: the Major Arcana, then Wands, Cups, Swords and Pentacles from Ace to King. Public domain.
+Name	Number:integer	Arcana	Suit	Rank
+The Fool	0	Major		
+The Magician	1	Major		
+The High Priestess	2	Major		
+The Empress	3	Major		
+The Emperor	4	Major		
+The Hierophant	5	Major		
+The Lovers	6	Major		
+The Chariot	7	Major		
+Strength	8	Major		
+The Hermit	9	Major		
+Wheel of Fortune	10	Major		
+Justice	11	Major		
+The Hanged Man	12	Major		
+Death	13	Major		
+Temperance	14	Major		
+The Devil	15	Major		
+The Tower	16	Major		
+The Star	17	Major		
+The Moon	18	Major		
+The Sun	19	Major		
+Judgement	20	Major		
+The World	21	Major		
+Ace of Wands	1	Minor	Wands	Ace
+Two of Wands	2	Minor	Wands	Two
+Three of Wands	3	Minor	Wands	Three
+Four of Wands	4	Minor	Wands	Four
+Five of Wands	5	Minor	Wands	Five
+Six of Wands	6	Minor	Wands	Six
+Seven of Wands	7	Minor	Wands	Seven
+Eight of Wands	8	Minor	Wands	Eight
+Nine of Wands	9	Minor	Wands	Nine
+Ten of Wands	10	Minor	Wands	Ten
+Page of Wands	11	Minor	Wands	Page
+Knight of Wands	12	Minor	Wands	Knight
+Queen of Wands	13	Minor	Wands	Queen
+King of Wands	14	Minor	Wands	King
+Ace of Cups	1	Minor	Cups	Ace
+Two of Cups	2	Minor	Cups	Two
+Three of Cups	3	Minor	Cups	Three
+Four of Cups	4	Minor	Cups	Four
+Five of Cups	5	Minor	Cups	Five
+Six of Cups	6	Minor	Cups	Six
+Seven of Cups	7	Minor	Cups	Seven
+Eight of Cups	8	Minor	Cups	Eight
+Nine of Cups	9	Minor	Cups	Nine
+Ten of Cups	10	Minor	Cups	Ten
+Page of Cups	11	Minor	Cups	Page
+Knight of Cups	12	Minor	Cups	Knight
+Queen of Cups	13	Minor	Cups	Queen
+King of Cups	14	Minor	Cups	King
+Ace of Swords	1	Minor	Swords	Ace
+Two of Swords	2	Minor	Swords	Two
+Three of Swords	3	Minor	Swords	Three
+Four of Swords	4	Minor	Swords	Four
+Five of Swords	5	Minor	Swords	Five
+Six of Swords	6	Minor	Swords	Six
+Seven of Swords	7	Minor	Swords	Seven
+Eight of Swords	8	Minor	Swords	Eight
+Nine of Swords	9	Minor	Swords	Nine
+Ten of Swords	10	Minor	Swords	Ten
+Page of Swords	11	Minor	Swords	Page
+Knight of Swords	12	Minor	Swords	Knight
+Queen of Swords	13	Minor	Swords	Queen
+King of Swords	14	Minor	Swords	King
+Ace of Pentacles	1	Minor	Pentacles	Ace
+Two of Pentacles	2	Minor	Pentacles	Two
+Three of Pentacles	3	Minor	Pentacles	Three
+Four of Pentacles	4	Minor	Pentacles	Four
+Five of Pentacles	5	Minor	Pentacles	Five
+Six of Pentacles	6	Minor	Pentacles	Six
+Seven of Pentacles	7	Minor	Pentacles	Seven
+Eight of Pentacles	8	Minor	Pentacles	Eight
+Nine of Pentacles	9	Minor	Pentacles	Nine
+Ten of Pentacles	10	Minor	Pentacles	Ten
+Page of Pentacles	11	Minor	Pentacles	Page
+Knight of Pentacles	12	Minor	Pentacles	Knight
+Queen of Pentacles	13	Minor	Pentacles	Queen
+King of Pentacles	14	Minor	Pentacles	King

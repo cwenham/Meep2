@@ -10,6 +10,7 @@ using Meep2.SDK.Messages;
 using Meep2.SDK.Security;
 using Meep2.Tests.Support;
 using static Meep2.Tests.Support.Recordings;
+using Meep2.SDK.Library;
 
 namespace Meep2.Tests;
 

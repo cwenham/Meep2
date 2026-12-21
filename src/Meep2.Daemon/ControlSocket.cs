@@ -25,6 +25,7 @@ namespace Meep2.Daemon;
 internal sealed class ControlSocket(DaemonAccess access, Func<ApiRequest, Task<ApiReply>> route, CancellationToken stopping) : IAsyncDisposable
 {
     private const string PeerKey = "meep.peer";
+    private const string ProcessKey = "meep.process";
     private const string LocalKey = "meep.local";
 
     /// <summary>The largest body a request to the control socket may have: 1 MiB, the same as a <c>/ws</c> frame.</summary>
@@ -97,7 +98,10 @@ internal sealed class ControlSocket(DaemonAccess access, Func<ApiRequest, Task<A
             {
                 // Who's connecting, as the system tells it, for HandleAsync to decide what they may do.
                 if (connection.Features.Get<IConnectionSocketFeature>()?.Socket is { } peer)
+                {
                     connection.Items[PeerKey] = PeerCredentials.UserOf(peer);
+                    connection.Items[ProcessKey] = PeerCredentials.ProcessOf(peer);
+                }
                 connection.Items[LocalKey] = true;
                 return next(connection);
             }));
@@ -197,6 +201,11 @@ internal sealed class ControlSocket(DaemonAccess access, Func<ApiRequest, Task<A
     private static uint? PeerOf(HttpContext context) =>
         context.Features.Get<IConnectionItemsFeature>()?.Items is { } items && items.TryGetValue(PeerKey, out var value) ? value as uint? : null;
 
+    // Where the request came from: the local socket, with the process at its other end, or an address on the network.
+    private static ClientOrigin OriginOf(HttpContext context) =>
+        !IsLocal(context) ? ClientOrigin.Remote(context.Connection.RemoteIpAddress)
+        : ClientOrigin.Local(context.Features.Get<IConnectionItemsFeature>()?.Items is { } items && items.TryGetValue(ProcessKey, out var value) ? value as int? : null);
+
     // Whether the request came over the local socket, rather than from another machine.
     private static bool IsLocal(HttpContext context) =>
         context.Features.Get<IConnectionItemsFeature>()?.Items is { } items && items.ContainsKey(LocalKey);
@@ -258,6 +267,7 @@ internal sealed class ControlSocket(DaemonAccess access, Func<ApiRequest, Task<A
             isJson ? null : body,
             isJson ? ParseJson(body!) : null,
             grant,
+            OriginOf(context),
             context.RequestAborted);
     }
 
@@ -303,7 +313,7 @@ internal sealed class ControlSocket(DaemonAccess access, Func<ApiRequest, Task<A
         using var socket = await context.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
         using var ending = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, stopping);
         var why = () => grant.Revoked.IsCancellationRequested ? "Its credential was revoked, expired, or no longer holds what it was given." : stopping.IsCancellationRequested ? "The daemon is stopping." : "Goodbye.";
-        await new SocketSession(socket, grant, route, ProblemOf).RunAsync(why, ending.Token).ConfigureAwait(false);
+        await new SocketSession(socket, grant, OriginOf(context), route, ProblemOf).RunAsync(why, ending.Token).ConfigureAwait(false);
     }
 
     // A WebSocket whose client proves who it is by answering a challenge, its first message, before anything else.
@@ -356,7 +366,7 @@ internal sealed class ControlSocket(DaemonAccess access, Func<ApiRequest, Task<A
         {
             using var ending = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, stopping, grant.Revoked);
             var why = () => grant.Revoked.IsCancellationRequested ? "Its credential was revoked, expired, or no longer holds what it was given." : stopping.IsCancellationRequested ? "The daemon is stopping." : "Goodbye.";
-            await new SocketSession(socket, grant, route, ProblemOf).RunAsync(why, ending.Token).ConfigureAwait(false);
+            await new SocketSession(socket, grant, OriginOf(context), route, ProblemOf).RunAsync(why, ending.Token).ConfigureAwait(false);
         }
     }
 

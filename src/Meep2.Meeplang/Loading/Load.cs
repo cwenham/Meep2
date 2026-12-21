@@ -58,6 +58,8 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
             _verbs.Bind(node, scope, scripts);
             node.Options = _options.For(node);
         }
+        if (options.MeepFolder is { } meepFolder)
+            MeepsOwnPaths.Check(_ordered, meepFolder, diagnostics);
         var gatherings = new Gatherings(_ordered, diagnostics);
         gatherings.Mark();
         if (options.Merge)
@@ -196,7 +198,11 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         [.. _ordered.Select(n => n.Label).Distinct()],
         name => registry.SharedBy(name) is { } plugins
             ? VerbResolver.SharedMessage(name, plugins)
-            : $"There's no message type called {name}." + Suggestions.For(name, registry.MessageTypeNames));
+            : $"There's no message type called {name}." + Suggestions.For(name, registry.MessageTypeNames))
+    {
+        Library = name => registry.TryGetBook(name, out var book) ? book : null,
+        BookNames = registry.Books,
+    };
 
     private void CreateNodes(IReadOnlyList<ModuleSyntax> modules)
     {

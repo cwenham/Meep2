@@ -109,6 +109,16 @@ internal sealed class DaemonConfigReader(string file, string folder)
                 return config with { ClientCertificate = clients };
             case "socket-group" when setting.Value is string group && group.Length > 0 && !group.Any(char.IsWhiteSpace):
                 return config with { SocketGroup = group };
+            case "library-idle" when setting.Value is TimeSpan idle && idle > TimeSpan.Zero:
+                return config with { LibraryIdle = idle };
+            case "library-idle":
+                Problem(setting.Span, "library-idle is how long the library keeps what it has decompressed from a book after it was last used, as in 2m (library-expansion.md, Q730).");
+                return config;
+            case "library-memory" when setting.Value is decimal bytes && bytes == decimal.Truncate(bytes) && bytes > 0 && bytes <= long.MaxValue:
+                return config with { LibraryMemory = (long)bytes };
+            case "library-memory":
+                Problem(setting.Span, "library-memory is about how much the library keeps of what it has decompressed from books, as in 16MB (library-expansion.md, Q730).");
+                return config;
             case "raft-join" when setting.Value is "accept" or "refuse":
                 return config with { RaftJoin = (string)setting.Value == "accept" };
             case "raft-join":

@@ -20,6 +20,25 @@ internal static class DaemonCommands
     // and settings file name.
     public static async Task<int> RunAsync(HostSettings settings, PluginOptions plugins, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
+        // Its log, each line with its time, unless the journal adds them (Q784); why it stops is said there too (Q785).
+        error = TimestampedWriter.ForDaemon(error);
+        using var logged = StopSignal.LoggedElsewhere();
+        UnhandledExceptionEventHandler crashing = (_, e) => error.WriteLine(
+            $"meep daemon is stopping, because of an error it didn't expect: {(e.ExceptionObject as Exception)?.GetType().Name ?? "an error"}: {(e.ExceptionObject as Exception)?.Message}");
+        AppDomain.CurrentDomain.UnhandledException += crashing;
+        try
+        {
+            return await RunLoggedAsync(settings, plugins, output, error, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            AppDomain.CurrentDomain.UnhandledException -= crashing;
+            await error.FlushAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task<int> RunLoggedAsync(HostSettings settings, PluginOptions plugins, TextWriter output, TextWriter error, CancellationToken cancellationToken)
+    {
         DaemonConfig config;
         try
         {
@@ -33,6 +52,10 @@ internal static class DaemonCommands
             return 2;
         }
         using var telemetry = Telemetry.Start(settings.Otlp ?? config.Otlp, settings.Sample ?? config.Sample, HostIdentity.IdOf(plugins.Home));
+        if (config.LibraryIdle is { } idle)
+            Meep2.Modules.Books.LibraryPool.Shared.IdleTime = idle;
+        if (config.LibraryMemory is { } memory)
+            Meep2.Modules.Books.LibraryPool.Shared.MaxBytes = memory;
         await using var daemon = new MeepDaemon(new DaemonOptions
         {
             Plugins = plugins,
@@ -49,7 +72,7 @@ internal static class DaemonCommands
         });
         try
         {
-            await daemon.RunAsync(cancellationToken).ConfigureAwait(false);
+            await daemon.RunAsync(cancellationToken, () => StopSignal.Reason).ConfigureAwait(false);
             return 0;
         }
         catch (DaemonException exception)

@@ -5,6 +5,7 @@ using Meep2.Meeplang.Syntax;
 using Meep2.Codec.State;
 using Meep2.Runtime;
 using Meep2.SDK.Security;
+using Meep2.SDK.Tables;
 
 namespace Meep2.Meeplang.Loading;
 
@@ -16,7 +17,7 @@ namespace Meep2.Meeplang.Loading;
 /// <param name="diagnostics">Where mistakes are reported.</param>
 internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnostics)
 {
-    private static readonly string[] s_defaults = ["buffer", "expires", "on-error", "keep-finished", "script-timeout", "script-memory", "key-limit", "state-flush", "state-snapshot", "state-memory", "state-damaged", "standby", "standby-grace", "merge", "merge-tombstones", "week-start"];
+    private static readonly string[] s_defaults = ["buffer", "expires", "on-error", "keep-finished", "script-timeout", "script-memory", "key-limit", "state-flush", "state-snapshot", "state-memory", "state-damaged", "standby", "standby-grace", "merge", "merge-tombstones", "database", "week-start"];
     private static readonly string[] s_modifiers = ["buffer", "bypass", "errors", "no-errors", "expires", "accept-expired", "on-error", "permission", "proof", "trust", "state"];
 
     /// <summary>The pipeline's constants, included files' first, so the pipeline's own can't be redeclared by them unnoticed.</summary>
@@ -26,7 +27,7 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
         var scope = new CompileScope(constants, _ => null, _ => null, []);
         foreach (var constant in syntax.Included.SelectMany(i => i.Constants).Concat(syntax.Constants))
         {
-            if (constant.Name is "msg" or "fam")
+            if (constant.Name is "msg" or "fam" or "library")
             {
                 diagnostics.Error($"{constant.Name} is reserved, so it can't be a constant's name.", constant.NameSpan);
                 continue;
@@ -201,6 +202,24 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
                     if (PositiveWholeNumber(keys) is { } most)
                         return options with { KeyLimit = most };
                     diagnostics.Error("key-limit needs a whole number of keys, at least 1.", setting.Value.Span);
+                }
+                return options;
+            case "database":
+                if (TryConstant(setting.Value, diagnostics, out var database))
+                {
+                    if (database is not string name)
+                    {
+                        diagnostics.Error("database needs a name in quotes, as in database = \"shop\".", setting.Value.Span);
+                        return options;
+                    }
+                    try
+                    {
+                        return options with { Database = DatabaseNames.Check(name) };
+                    }
+                    catch (ArgumentException exception)
+                    {
+                        diagnostics.Error(exception.Message.Split(" (Parameter")[0], setting.Value.Span);
+                    }
                 }
                 return options;
             case "state-flush":
