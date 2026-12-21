@@ -226,6 +226,12 @@ public sealed record PipelineOptions
         get;
         init => field = value > 0 ? value : throw new ArgumentOutOfRangeException(nameof(KeyLimit), value, "It must be at least 1.");
     } = 10_000;
+
+    /// <summary>
+    /// The day weeks start on, for schedules counted in weeks, as Interval's "every other week on Sun and Mon".
+    /// Meeplang's <c>week-start</c> default; Monday unless set (interval-calendar.md, Q789).
+    /// </summary>
+    public DayOfWeek WeekStart { get; init; } = DayOfWeek.Monday;
 }
 
 /// <summary>A daemon client that started a pipeline: its credential, and Meep's permissions it holds.</summary>

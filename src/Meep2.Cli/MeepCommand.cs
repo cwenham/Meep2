@@ -32,6 +32,9 @@ public static class MeepCommand
                                                 A * in the recording's file name replays each it matches, in order.
                                                 --dry stubs outlets and Run, which say what they would have done;
                                                 --dry=all stubs Fetch too.
+          meep check <pipeline> ...               Load pipelines without running them, and say what's wrong with
+                                                them, as the editor would, and what their modules' parameters
+                                                mean, such as when an Interval's schedule ticks next.
           meep daemon [--dev] [--otlp <url>] [--sample <share>] [--meep-host-public] [--meep-hosts <hosts>] [--socket-group <group>] [--config <file>] [<file.meep> ...]
                                                 Run the daemon, which hosts pipelines, until Ctrl+C. It starts
                                                 the files given, and those its settings file lists.
@@ -186,6 +189,8 @@ public static class MeepCommand
             ["--help"] or ["-h"] or ["help"] => await WriteAsync(output, Usage, 0).ConfigureAwait(false),
             ["--version"] or ["version"] => await WriteAsync(output, $"meep {Version} on .NET {Environment.Version}", 0).ConfigureAwait(false),
             ["run", .. var rest] => await RunAsync(context, rest).ConfigureAwait(false),
+            ["check", .. var files] when files.Length > 0 => await CheckCommand.RunAsync(files, context.Options(), output, cancellationToken).ConfigureAwait(false),
+            ["check"] => await WriteAsync(error, CheckCommand.Usage, 2).ConfigureAwait(false),
             ["daemon", "install", .. var rest] => ServiceTarget.Parse(rest, error) is { } target && HostSettings.Parse(target.Rest, error) is { Detach: false } install
                 ? await DaemonCommands.InstallAsync(target, install, context.Options(), output, error, cancellationToken).ConfigureAwait(false)
                 : 2,

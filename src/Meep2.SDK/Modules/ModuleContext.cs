@@ -125,6 +125,12 @@ public abstract class ModuleContext
     public virtual int KeyLimit => 10_000;
 
     /// <summary>
+    /// The day weeks start on, as set by <c>week-start</c> under <c>defaults</c>, Monday unless it's set: for schedules
+    /// counted in weeks (interval-calendar.md, Q789).
+    /// </summary>
+    public virtual DayOfWeek WeekStart => DayOfWeek.Monday;
+
+    /// <summary>
     /// Sends a message to every module downstream. A module that handles messages can only emit while it's
     /// handling one; a new message becomes a child of the message being handled.
     /// </summary>

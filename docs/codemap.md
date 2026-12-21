@@ -25,7 +25,7 @@ The solution is [Meep2.slnx](../Meep2.slnx). Everything targets `net11.0` with n
 
 | Project | What it's for | Depends on |
 |---|---|---|
-| `src/Meep2.SDK` | The public contract for module authors and plugins: base classes, attributes, `Message`, security types, state, `BigDecimal`, `StableHash`. Plugins reference only this. | nothing |
+| `src/Meep2.SDK` | The public contract for module authors and plugins: base classes, attributes, `Message`, security types, state, `BigDecimal`, `StableHash`, and `Scheduling` (schedules such as `"07:00 on weekdays"`). Plugins reference only this. | nothing |
 | `src/Meep2.Shared` | Small helpers every project uses: `ValueOrWhyNot`, `DurationText`, `HomeFolder`, `PrivateFolders`, `ProgramRunner`. | SDK |
 | `src/Meep2.Security` | SSH keys and signatures, the trust store (`~/.meep/trust`), revocations. | SDK, Shared |
 | `src/Meep2.Codec` | CBOR encoding of messages, recordings (`Record`/`Replay` files), state files and frames, the peer wire format, machine tables. | SDK, Security, Shared |
@@ -66,13 +66,13 @@ The user-facing reference for the language is [expressions.md](expressions.md); 
 
 ## Verbs and inflections
 
-How to write one: [writing-verbs.md](writing-verbs.md). What each does: [verbs.md](verbs.md). The base classes and attributes are in `src/Meep2.SDK/Modules`: `AInflection<TIn>`, `APassthrough<TIn>`, `ASource`, `Attributes.cs` (`[Verb]`, `[Emits]`, `[Role]`, `[Untrusted]`, …), `Computed<T>`, `ModuleContext`, `IChosenByParameters`. Message base types are in `src/Meep2.SDK/Messages` (`Message`, `ErrorMessage`, `Family`/`Parents`, `Lease`, `Deadline`).
+How to write one: [writing-verbs.md](writing-verbs.md). What each does: [verbs.md](verbs.md). The base classes and attributes are in `src/Meep2.SDK/Modules`: `AInflection<TIn>`, `APassthrough<TIn>`, `ASource`, `Attributes.cs` (`[Verb]`, `[Emits]`, `[Role]`, `[Untrusted]`, …), `Computed<T>`, `ModuleContext`, `IChosenByParameters`; for parameters, `ICheckedParameters` (checks at load), `IDescribedParameters` (what they mean, for the editor's hover, `meep check` and the drawing), `IReadsDuration<T>` (a type told how a duration was written) and `TextFormatException` (a parse error that says which word). Message base types are in `src/Meep2.SDK/Messages` (`Message`, `ErrorMessage`, `Family`/`Parents`, `Lease`, `Deadline`).
 
 Every public class with `[Verb]` in `src/Meep2.Modules` is registered automatically through `CoreModules.Assembly`; the security verbs through `RuntimeModules` in `src/Meep2.Runtime`.
 
 | Verb | Inflections | File |
 |---|---|---|
-| Interval | — | `src/Meep2.Modules/Interval.cs` |
+| Interval | — | `src/Meep2.Modules/Interval.cs`; its schedules are `src/Meep2.SDK/Scheduling/` (`Schedule`, the phrase's grammar in `ScheduleReader`, the times in a zone in `Timetable`, `Zone`) |
 | Read | — | `src/Meep2.Modules/Read.cs` |
 | Watch | — | `src/Meep2.Modules/Watch.cs` (+ `WatchPattern.cs`) |
 | Listen | HTTP, TCP, WebSocket, Meep | `src/Meep2.Modules/HttpListen.cs`, `TcpListen.cs`, `WebSocketListen.cs`, `MeepListen.cs` (+ `Listens.cs`, `HttpServer.cs`, `CertificatePool.cs`, `CertificateFiles.cs`, `Certificates.cs`) |
@@ -134,7 +134,7 @@ Clients reach it through `src/Meep2.Client` (`DaemonClient.cs`; request and repl
 
 ## The command line and editor
 
-- `src/Meep2.Cli/Program.cs` → `MeepCommand.cs`, which builds the command tree. Each group of commands has its own file: `DaemonCommands.cs`, `TrustCommands.cs`, `KeysCommands.cs`, `SecretsCommands.cs`, `FeedsCommands.cs`, `MachinesCommands.cs`, `PeerCommands.cs`, `RaftCommands.cs`, `ReplayCommands.cs`, `StateCommands.cs`, `EditCommand.cs`. `meep run` is `FileRun.cs`.
+- `src/Meep2.Cli/Program.cs` → `MeepCommand.cs`, which builds the command tree. Each group of commands has its own file: `DaemonCommands.cs`, `TrustCommands.cs`, `KeysCommands.cs`, `SecretsCommands.cs`, `FeedsCommands.cs`, `MachinesCommands.cs`, `PeerCommands.cs`, `RaftCommands.cs`, `ReplayCommands.cs`, `StateCommands.cs`, `EditCommand.cs`. `meep run` is `FileRun.cs`; `meep check` is `CheckCommand.cs`, which loads a file as `meep lsp` does and prints its problems and what its modules' parameters say (`IDescribedParameters`).
 - `meep lsp`: `LanguageServer.cs` with the pieces in `Lsp/` (completion, hover, semantic tokens, edits, the graph view, permissions). Its tests are `tests/Meep2.Tests/LanguageServer*.cs`, driven by `Support/LspSession.cs`.
 - The VS Code extension is `editors/vscode`; syntax colouring before the server starts comes from `syntaxes/meeplang.tmLanguage.json`. Its graph preview asks `meep lsp` for `meep/graph` with `subscribe: true` (`src/graphPreview.ts`); `src/graphModel.ts` turns the graph into boxes, stubs and lines (roles, Taps' colours, advice) and ELK's input, tested with Node in `src/graphModel.test.ts`; `src/webview/graph.ts` lays it out with elkjs and draws it. `npm run compile` bundles the page with esbuild (`build-webview.mjs`).
 

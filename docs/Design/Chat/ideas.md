@@ -292,6 +292,6 @@ Switch                                          // new
 ## Things noticed along the way
 
 - **Waiting for something that never arrives** is the most useful missing building block (idea 3). Most business and home pipelines need it.
-- **`Interval` can't say "07:00 on weekdays".** Nearly every personal pipeline above wants a time of day or a calendar rule.
+- **`Interval` can't say "07:00 on weekdays".** Nearly every personal pipeline above wants a time of day or a calendar rule. Design questions Q733–Q746 are in [interval-calendar.md](interval-calendar.md).
 - **Dry runs come almost free,** since outlets declare their role (idea 6).
 - **An experiment with parts on hand:** an ESP32 publishing MQTT to strawberry, `Expect` watching for it to go quiet, and a Keybow key as `Ask`'s yes/no button. That would test three of these ideas on real hardware.

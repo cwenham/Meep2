@@ -50,12 +50,32 @@ The role says what a verb does with messages, so tools can show it without knowi
 ## Sources
 
 ### Interval
-Emits a `Tick` straight away, then every period, until stopped or until it has emitted `count` ticks. Can be reconfigured while running.
+Emits a `Tick` every period, or at the times a schedule names, until stopped or until it has emitted `count` ticks. Can be reconfigured while running. See [interval-calendar.md](Design/Chat/interval-calendar.md) for the design.
 
-- Positional: `period`
-- Parameters: `count`, `count-start`, `payload`, `missed`
-- Where the pipeline's state is saved (see [Saved state](#saved-state)), a restart carries on the same count and schedule. `missed=` says what happens to the ticks due while it wasn't running: `one` (the default) emits one tick at once, numbered as if none were missed; `skip` carries on with the next tick due; `all` emits every tick missed, at once, up to 1,000. Either way the next tick keeps the old schedule's timing. One that had reached its `count` stays finished.
-- Example: `Interval 500ms count=3`
+- Positional: `schedule`: a period, as in `Interval 5m`, which ticks straight away and then every period; or a schedule in quotes, as in `Interval "07:00 on weekdays"`, which waits for the first time it names.
+- Parameters: `count`, `count-start`, `payload`, `missed`, `missed-within`, `zone`
+- Emits: `Tick` (`Count`, `Payload`, `Due`), where `Due` is when the tick was due, in UTC: a tick emitted late, as after a restart, says which time it stands for.
+- A schedule's clauses can come in any order, each once, and words can be in any case:
+
+  | Clause | Examples |
+  |---|---|
+  | `every …` | `every day`, `every week`, `every other Thursday`, `every 2 weeks`, `every 3rd month`, `every weekday`, `every 15m`, `every 2 hours`; `daily` is `every day` |
+  | `at …` | `at 07:00`, `at 7am`, `at 10:30pm`, `at noon`, `at 07:00 and 19:00`; a time first needs no `at`, as in `07:00 on weekdays` |
+  | `on …` | `on weekdays`, `on weekends`, `on Mon, Wed and Fri`, `on the 1st and 15th`, `on the last day of the month`, `on the first Monday`, `on the last Friday`; days named first need no `on` |
+  | `in …` | `in December`, `in Jun, Jul and Aug` |
+  | `between … and …` | `every 15m between 09:00 and 17:00`: a window for a step, both ends included. It can't cross midnight: write two Intervals, one for each side, each with the days it's for |
+  | `from …` (or `beginning`, `starting`) | `from 2027-01-01`, `from Jan 1st, 2027`, `from 1 January 2027` |
+  | `until …` (or `ending`) | `until 2027-06-30`: the last day it can tick; then it finishes |
+
+- A schedule with no time of day, and no step such as `every 15m`, ticks at midnight. A step counts from midnight, or from the start of its window, so `every 15m` ticks at :00, :15, :30 and :45. Counted in weeks, months or years without naming days, it ticks on the day it starts counting from: `every 2 weeks at 10:00` on the same day of the week.
+- "Every other" and the like count from the first time on or after `from`: `every other Thursday from Jan 1st, 2027` ticks on 7 January, then 21 January. Without `from`, from its first tick after it was first started, kept in its saved state.
+- Weeks run Monday to Sunday unless `week-start` under `defaults` names another day, as in `week-start = sunday`. It only matters to a schedule counted every two or more weeks that names days either side of the start: starting on Monday, `every other week on Sun and Mon` puts that Sunday and Monday in different weeks; starting on Sunday, `every other weekend` ticks on a Sunday and the Saturday after. Where it matters, the hover and `meep check` say where weeks start.
+- Times are in the daemon's time zone unless `zone=` names one, as `zone=UTC` or `zone="Europe/London"`. When the clocks go forward, a time they skip ticks at the first time after it that does happen; when they go back, a time that happens twice ticks the first time. A step such as `every 15m` is elapsed time, and carries on every 15 minutes through a change.
+- Dates are written year first (`2027-01-01`) or with the month's name; numeric dates such as `01/02/2027` are refused, since they mean different days in different countries. `Interval 07:00` is refused too: unquoted, it would be a period of seven hours.
+- Hovering on an Interval in the editor shows the next three times it will tick, and `meep check` prints them; the pipeline drawing shows a short form, such as `07:00 Mon–Fri`. When a schedule starts, and after a change to it, it says what it waits for, as "Interval #1 waits until Mon 21 Dec 07:00 (Europe/London)": `meep run` prints it and the daemon logs it. One past its `until` says it won't tick again.
+- Where the pipeline's state is saved (see [Saved state](#saved-state)), a restart carries on the same count and schedule. `missed=` says what happens to the ticks due while it wasn't running: `one` (the default) emits one tick at once, numbered as if none were missed; `skip` carries on with the next tick due; `all` emits every tick missed, at once, up to 1,000. `missed-within=` leaves out ticks due longer ago than it, so `missed-within=1h` doesn't turn the lights on hours late. Either way the next tick keeps the old schedule's timing. One that had reached its `count` stays finished.
+- A new period or schedule taken while it runs carries on the count; a new schedule works out its next time afresh from now. Changing between a period and a schedule starts it again.
+- Examples: `Interval 500ms count=3`, `Interval "07:00 on weekdays"`, `Interval "every other Thursday at 10am from Jan 1st, 2027" payload="bins"`, `Interval "every 15m between 09:00 and 17:00 on weekdays" zone="Europe/London"`
 
 ### Read
 Reads a text file once and emits it as `FileText`.

@@ -55,6 +55,8 @@ internal abstract class NodeContext<TNode>(TNode node) : ModuleContext, IPipelin
 
     public override int KeyLimit => node.Pipeline.Options.KeyLimit;
 
+    public override DayOfWeek WeekStart => node.Pipeline.Options.WeekStart;
+
     public override string? PipelineText => node.Pipeline.Options.Text;
 
     public override IReadOnlySet<string> FamNames => node.Pipeline.Options.FamNames;
