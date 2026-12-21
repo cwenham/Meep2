@@ -260,6 +260,8 @@ Write the message for the person writing the pipeline. The loader strips .NET's 
 
 Checks that need several parameters together belong in `ICheckedParameters`, on the parameters record: the loader calls its `WhyNot()` once every parameter is set, and reports what it returns after the verb's name, as Expect says "Expect takes every= for a key that goes quiet, or after= and within= for a follow-up, not both". `IChosenByParameters` (below) is for choosing between inflections, and only checks when the pipeline loads if no parameter reads the message. `ICheckedParameters.Warnings()` can also say what's allowed but likely a mistake, each a sentence of its own, reported as warnings when the pipeline loads, as Extract warns about a regular expression's group that its own `Text` hides.
 
+`IDescribedParameters` lets a parameters record say what it means in plain words: `Summary` is a short form for the pipeline drawing's box, and `Notes(context)` are sentences for the editor's hover and `meep check`, worked out against the clock and the pipeline's settings in a `DescriptionContext`, as Interval's schedule gives its next three times. A parameter type of your own that reads itself from text (`IParsable<T>`) can throw `TextFormatException` with where in the text it went wrong, and the loader underlines that word rather than the whole value. One that also takes a duration, as Interval's `Schedule` takes `5m`, implements `IReadsDuration<T>`, and is told how the duration was written, so it can refuse `07:00` where a time of day was meant.
+
 ### The keywords: `by`, `into`, `from` and `where`
 
 A parameter called `By` can be written as a keyword without `=`, as in `Zip by msg.OrderId`. `Zip` and `Distribute` both use it, as a `Computed<object?>?`. `Into`, `From` and `Where` can too, as SQL writes them: `Insert into Orders`, `Delete from Orders where "Total = 0"`. Followed by `=`, each is an ordinary parameter, as `Verify from=` is. The parser's list is `s_keywordArguments` in `LineParser.cs`.
@@ -476,6 +478,7 @@ An inflection whose choice depends on the message itself, not only on its parame
 | `KeyLimit` | How many keys a module that remembers something for each key may hold: `key-limit` under `defaults`, 10,000 unless it's set. |
 | `Database` | The database in Meep's folder that `database` under `defaults` names, or null, for a verb that keeps data in one (sql.md, Q777). |
 | `TakesOnlyErrors` | Whether the module's line has `@errors`, so only errors reach it: for a verb that does something with errors only when asked, as Insert stores them only then (Q778). |
+| `WeekStart` | The day weeks start on, for anything counted in weeks: `week-start` under `defaults`, Monday unless it's set. Pass it to `Schedule.In`. |
 | `State` | Containers that are saved with the pipeline's state and restored after a restart. See [Saved state](#saved-state). |
 | `ReadSecretAsync` | Reads a secret from the vault for a message: `meep.secrets.read` first, then the secret's allow-list. Returns a `SecretLease` to dispose. See [Secrets](#secrets). |
 | `MeepFolder` | Meep's folder, `~/.meep` or `MEEP_HOME`, for a plugin's own settings. See [Secrets](#secrets) for the file rule. |

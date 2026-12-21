@@ -394,7 +394,7 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
 
         if (ExpressionCompiler.UsesMessage(syntax))
             throw new BindException($"{name} has to be the same for every message, so it can't use msg or fam.", syntax.Span);
-        return ConvertConstant(ExpressionCompiler.Evaluate(syntax, scope), type, syntax.Span);
+        return ConvertConstant(ExpressionCompiler.Evaluate(syntax, scope), type, syntax.Span, pipeline.TextOf(syntax.Span));
     }
 
     // A book from the library, named by text that's the same for every message.
@@ -426,7 +426,7 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
         return new ItemCondition(pipeline.TextOf(syntax.Span), item => test(item));
     }
 
-    private static object? ConvertConstant(ConstantValue constant, Type target, SourceSpan span)
+    private static object? ConvertConstant(ConstantValue constant, Type target, SourceSpan span, string? written = null)
     {
         var value = constant.Value;
         if (value is null)
@@ -440,6 +440,19 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
         if (Dynamic.TryConvert(value, target, out var converted))
             return converted;
 
+        // Types of their own that take a duration, told how it was written, as Interval's schedule is (Q734).
+        if (value is TimeSpan duration && FindFromDuration(target) is { } fromDuration)
+        {
+            try
+            {
+                return fromDuration.Invoke(null, [duration, written ?? Meep2.Shared.DurationText.Write(duration)]);
+            }
+            catch (TargetInvocationException exception) when (exception.InnerException is FormatException or ArgumentException)
+            {
+                throw new BindException(Clean(exception.InnerException.Message), span);
+            }
+        }
+
         // Types of their own that read themselves from text, such as JsonPath, and from numbers, as ReplaySpeed does.
         if (Numbers.IsNumber(value) && !IsStandard(target) && FindParse(target) is not null)
             value = System.Convert.ToString(value, CultureInfo.InvariantCulture)!;
@@ -451,7 +464,7 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
             }
             catch (TargetInvocationException exception) when (exception.InnerException is FormatException or ArgumentException)
             {
-                throw new BindException(exception.InnerException.Message, span);
+                throw new BindException(exception.InnerException.Message, Within(span, written, text, exception.InnerException));
             }
         }
         if (Numbers.IsNumber(value) && Numbers.IsNumericType(target))
@@ -461,6 +474,22 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
 
     private static bool IsStandard(Type type) =>
         type.IsPrimitive || type == typeof(decimal) || type == typeof(string) || type == typeof(TimeSpan) || type == typeof(DateTime);
+
+    private static MethodInfo? FindFromDuration(Type type) =>
+        type.GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IReadsDuration<>))
+            ? type.GetMethod("FromDuration", BindingFlags.Public | BindingFlags.Static, [typeof(TimeSpan), typeof(string)])
+            : null;
+
+    // Where in a quoted value the text it reads went wrong, when it says (TextFormatException) and the value is written
+    // as plain text in quotes on one line, so the word is underlined rather than the whole value (Q745).
+    private static SourceSpan Within(SourceSpan span, string? written, string text, Exception exception)
+    {
+        if (exception is not TextFormatException { Length: >= 0 } at || written != "\"" + text + "\"" || text.Contains('\n', StringComparison.Ordinal))
+            return span;
+        var start = Math.Clamp(at.Start, 0, text.Length);
+        var length = Math.Clamp(at.Length, 1, Math.Max(1, text.Length - start + 1));
+        return new SourceSpan(span.Line, span.Column + 1 + start, length, span.File);
+    }
 
     private static MethodInfo? FindParse(Type type) =>
         type.GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IParsable<>))

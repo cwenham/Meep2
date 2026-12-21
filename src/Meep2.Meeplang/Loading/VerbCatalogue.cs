@@ -137,6 +137,8 @@ public static class VerbCatalogue
             _ when type == typeof(ReadOnlyMemory<byte>) || type == typeof(byte[]) => "bytes",
             _ when type.IsPrimitive || type == typeof(decimal) || type.Name == "BigDecimal" => "number",
             _ when type.Name == "JsonPath" => "path",
+            _ when type == typeof(SDK.Scheduling.Schedule) => "duration or schedule",
+            _ when type == typeof(SDK.Scheduling.Zone) => "time zone",
             _ when type.IsGenericType && type.GetGenericArguments().Length == 2 && typeof(IEnumerable).IsAssignableFrom(type) => "map of " + Describe(type.GetGenericArguments()[1]).Word,
             _ when type.IsArray => "list of " + Describe(type.GetElementType()!).Word,
             _ when type.IsGenericType && typeof(IEnumerable).IsAssignableFrom(type) => "list of " + Describe(type.GetGenericArguments()[0]).Word,

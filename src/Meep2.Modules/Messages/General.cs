@@ -12,6 +12,12 @@ public sealed record Tick(long Count) : Message
 {
     /// <summary>The text given with Interval's <c>payload</c> parameter, if any.</summary>
     public string? Payload { get; init; }
+
+    /// <summary>
+    /// When the tick was due, in UTC. A tick emitted late, as for the times missed while its pipeline wasn't running,
+    /// still says which time it stands for (interval-calendar.md, Q741).
+    /// </summary>
+    public DateTime Due { get; init; }
 }
 
 /// <summary>Plain text, such as a message sent into a running pipeline as a test (Q72).</summary>

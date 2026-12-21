@@ -17,7 +17,7 @@ namespace Meep2.Meeplang.Loading;
 /// <param name="diagnostics">Where mistakes are reported.</param>
 internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnostics)
 {
-    private static readonly string[] s_defaults = ["buffer", "expires", "on-error", "keep-finished", "script-timeout", "script-memory", "key-limit", "state-flush", "state-snapshot", "state-memory", "state-damaged", "standby", "standby-grace", "merge", "merge-tombstones", "database"];
+    private static readonly string[] s_defaults = ["buffer", "expires", "on-error", "keep-finished", "script-timeout", "script-memory", "key-limit", "state-flush", "state-snapshot", "state-memory", "state-damaged", "standby", "standby-grace", "merge", "merge-tombstones", "database", "week-start"];
     private static readonly string[] s_modifiers = ["buffer", "bypass", "errors", "no-errors", "expires", "accept-expired", "on-error", "permission", "proof", "trust", "state"];
 
     /// <summary>The pipeline's constants, included files' first, so the pipeline's own can't be redeclared by them unnoticed.</summary>
@@ -226,6 +226,17 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
                 if (Lifetime(setting.Value, "state-flush = 5s") is { } flush && flush != Timeout.InfiniteTimeSpan)
                     return options.State is { } saved ? options with { State = saved with { Flush = flush } } : options;
                 return options;
+            case "week-start":
+            {
+                // A day's name, quoted or not (Q789).
+                var day = syntax.TextOf(setting.Value.Span).Trim().Trim('"', '\'');
+                if (!Enum.TryParse<DayOfWeek>(day, ignoreCase: true, out var start) || int.TryParse(day, out _))
+                {
+                    diagnostics.Error("week-start needs a day of the week, as in week-start = sunday.", setting.Value.Span);
+                    return options;
+                }
+                return options with { WeekStart = start };
+            }
             case "state-damaged":
             {
                 // A word, as written, quoted or not: carry-on would otherwise read as carry minus on.

@@ -82,6 +82,12 @@ public sealed record GraphModule(
 
     /// <summary>The <c>#include</c> line that brought in the file it's written in, if that isn't the pipeline's own file.</summary>
     public GraphInclude? Include { get; init; }
+
+    /// <summary>
+    /// A short form of what its parameters mean, for its box, such as "07:00 Mon–Fri" for an Interval's schedule, or
+    /// null if they don't say (interval-calendar.md, Q745).
+    /// </summary>
+    public string? Summary { get; init; }
 }
 
 /// <summary>One of a module's parameters, as written.</summary>

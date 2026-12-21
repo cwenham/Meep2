@@ -80,7 +80,7 @@ Hello, number 3
 Line by line:
 
 - `//` starts a comment. Meep ignores everything after it on the line.
-- `Interval 1s count=3` is a module. Its verb is `Interval`, which sends out a message called a `Tick` straight away and then once every period. `1s` is its **positional value**, the one value a verb takes without a name; for `Interval` that's the period. `count=3` is a **named parameter**: stop after three ticks.
+- `Interval 1s count=3` is a module. Its verb is `Interval`, which sends out a message called a `Tick` straight away and then once every period. `1s` is its **positional value**, the one value a verb takes without a name; for `Interval` that's the period, or a schedule in quotes, such as `"07:00 on weekdays"`. `count=3` is a **named parameter**: stop after three ticks.
 - `WriteLine "…"` is indented under `Interval`, so it receives every `Tick`. It prints a line for each one.
 - Inside the text, `{msg.Count}` is a **hole**. `msg` is the message being handled right now, and `.Count` is one of its members: a `Tick` knows which number it is.
 
@@ -114,7 +114,7 @@ Interval 1s count=1
 ```
 
 ```
-Tick { Id = 01a23c8e-…, EmittedBy = Interval #1, Count = 1, Payload =  }
+Tick { Id = 01a23c8e-…, EmittedBy = Interval #1, Count = 1, Payload = , Due = 03/12/2026 14:05:09 }
 ```
 
 Do this whenever you're not sure what a message holds. Every message also has `Id`, `Created` and `EmittedBy`, whether or not they're shown.

@@ -38,6 +38,9 @@ internal sealed class LspDocument(string uri, string path)
 
     public string? GraphText { get; set; }
 
+    /// <summary>The shape it last loaded as, with its modules' parameters, for the hover's notes (Q745).</summary>
+    public PipelineShape? Shape { get; private set; }
+
     public IReadOnlyDictionary<string, string> Renamed { get; set; } = new Dictionary<string, string>();
 
     public string? BaseName { get; set; }
@@ -53,6 +56,7 @@ internal sealed class LspDocument(string uri, string path)
     /// <summary>Keeps its new graph: its version counts up when anything in it changes, as the daemon's does.</summary>
     public void Record(PipelineShape shape, IReadOnlyDictionary<string, string> renamed, int builtFrom, string text)
     {
+        Shape = shape;
         var graph = GraphOf(shape);
         var json = JsonSerializer.Serialize(graph, DaemonJson.Default.PipelineGraph);
         if (json != GraphJson)

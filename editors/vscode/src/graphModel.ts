@@ -44,6 +44,8 @@ export interface GraphModule {
   trust?: string[];
   templates?: { template: string; span: Span }[];
   include?: { path: string; span: Span };
+  /** A short form of what its parameters mean, such as an Interval's "07:00 Mon–Fri". */
+  summary?: string;
 }
 
 /** A link: everything one module emits goes to another. */
@@ -213,8 +215,9 @@ function verbOf(module: GraphModule): string {
   return only !== undefined && others.length === 0 && only !== module.verb ? `${module.verb}.${only}` : module.verb;
 }
 
+// Its parameters as written, with the value after the verb in short form where the server gives one (Q745).
 function written(module: GraphModule): string {
-  const parameters = module.parameters.map((p) => (p.name ? `${p.name}=${p.text}` : p.text));
+  const parameters = module.parameters.map((p) => (p.name ? `${p.name}=${p.text}` : (module.summary ?? p.text)));
   const modifiers = module.modifiers.map((m) => (m.value !== undefined ? `@${m.name}=${m.value}` : `@${m.name}`));
   return [...parameters, ...modifiers].join(" ");
 }

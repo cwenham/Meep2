@@ -33,7 +33,7 @@ public sealed class SqlTests
         await Assert.That(query.Unhandled).IsEmpty();
         var rows = query.At("Sink").Cast<Row>().ToList();
         await Assert.That(rows.Select(r => r["Count"])).IsEquivalentTo(new object?[] { 1L, 2L, 3L });
-        await Assert.That(rows[0].Columns).IsEquivalentTo(["Id", "Count", "Payload", "Created"]);
+        await Assert.That(rows[0].Columns).IsEquivalentTo(["Id", "Count", "Payload", "Due", "Created"]);
         await Assert.That(rows[0]["Id"]).IsTypeOf<Guid>();
         await Assert.That(rows[0]["Created"]).IsTypeOf<DateTime>();
         await Assert.That(rows[0].SourceTable).IsEqualTo("Ticks");

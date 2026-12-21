@@ -56,6 +56,34 @@ public class LanguageServerGraphTests
     }
 
     [Test]
+    public async Task An_Intervals_schedule_is_summed_up_on_its_box_and_its_next_times_shown_on_hover()
+    {
+        // Q745: the drawing's short form, and the hover's next times.
+        const string Uri = "file:///tmp/lights.meep";
+        await using var lsp = new LspSession();
+        await lsp.OpenAsync(Uri, "Interval \"07:00 on weekdays\" zone=UTC\n    WriteLine \"on\"\nInterval 5m\n    WriteLine \"five\"\n");
+
+        var graph = GraphIn((await lsp.RequestAsync("meep/graph", GraphRequest(Uri)))!);
+        var intervals = graph.Modules.Where(m => m.Verb == "Interval").ToList();
+        await Assert.That(intervals[0].Summary).IsEqualTo("07:00 Mon–Fri (UTC)");
+        await Assert.That(intervals[1].Summary).IsNull();
+
+        JsonObject Hover(int line, int character) => new()
+        {
+            ["textDocument"] = LspSession.Document(Uri),
+            ["position"] = new JsonObject { ["line"] = line, ["character"] = character },
+        };
+        var onPhrase = (await lsp.RequestAsync("textDocument/hover", Hover(0, 14)))!["contents"]!["value"]!.GetValue<string>();
+        await Assert.That(onPhrase).StartsWith("Next: ");
+        await Assert.That(onPhrase).EndsWith("07:00 (UTC).");
+        var onVerb = (await lsp.RequestAsync("textDocument/hover", Hover(0, 3)))!["contents"]!["value"]!.GetValue<string>();
+        await Assert.That(onVerb).StartsWith("**Interval**");
+        await Assert.That(onVerb).Contains("Next: ");
+        var onPeriod = (await lsp.RequestAsync("textDocument/hover", Hover(2, 3)))!["contents"]!["value"]!.GetValue<string>();
+        await Assert.That(onPeriod).DoesNotContain("Next: ");
+    }
+
+    [Test]
     [Arguments("watchdog.meep")]
     [Arguments("merge.meep")]
     [Arguments("classify.meep")]

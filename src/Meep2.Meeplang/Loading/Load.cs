@@ -182,6 +182,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
             {
                 Permissions = [.. node.Options.Permissions.Union(node.Candidates.SelectMany(c => c.Registration.RequiredPermissions))],
                 Trust = node.Options.TrustFor(node.Untrusted),
+                Parameters = [.. node.Candidates.Select(c => c.Parameters.Value).OfType<object>().Distinct()],
             })])
         {
             Templates = _scripts?.Templates.Loaded ?? TemplateFiles.None,

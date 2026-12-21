@@ -228,6 +228,12 @@ public sealed record PipelineOptions
     } = 10_000;
 
     /// <summary>
+    /// The day weeks start on, for schedules counted in weeks, as Interval's "every other week on Sun and Mon".
+    /// Meeplang's <c>week-start</c> default; Monday unless set (interval-calendar.md, Q789).
+    /// </summary>
+    public DayOfWeek WeekStart { get; init; } = DayOfWeek.Monday;
+
+    /// <summary>
     /// The database in Meep's folder that Query, Insert, Update and Delete use when a line names none
     /// (<see cref="ModuleContext.Database"/>); null for the pipeline's own. Meeplang's <c>database</c> default (sql.md, Q777).
     /// </summary>
