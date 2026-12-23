@@ -449,7 +449,7 @@ A pipeline either runs on the leader alone, with the others standing by, or on e
 
 ### "not merging with …: this daemon runs another text of …"
 
-The two members have different texts of the pipeline, so they don't merge until they're the same. Load the same text on both. Nothing is lost meanwhile: each takes the other's whole state when they match again.
+The two members have different texts of the pipeline, or of a file it `#include`s, so they don't merge until they're the same. Reloading an edited pipeline on one member causes this until the others are reloaded too. Load the same text on both. Nothing is lost meanwhile: each takes the other's whole state when they match again.
 
 ### "not merging with …: this daemon doesn't run … merged now"
 

@@ -9,7 +9,8 @@ namespace Meep2.Daemon.Merge;
 /// <summary>
 /// Pulls one other member's state of one merged pipeline and merges it in here (merging.md, Q590): connects to the
 /// member's <c>@merge</c> inbox, takes its whole state, then each frame as it's written, and connects again whenever
-/// the link drops, which brings the whole state again.
+/// the link drops, which brings the whole state again. It does the same when the pipeline's text changes here, as the
+/// member's modules are numbered by the text both ran when it joined.
 /// </summary>
 internal sealed class MergePuller : IAsyncDisposable
 {
@@ -136,13 +137,17 @@ internal sealed class MergePuller : IAsyncDisposable
             throw new InvalidOperationException($"{at.Host} is daemon {daemon}, not {Member}.");
         if (Key.Length > 0 && link.PeerKey != Key)
             throw new InvalidOperationException($"{at.Host} proved itself with {link.PeerKey}, not the member's key, {Key}.");
-        await link.SendAsync([new StandbyFrame(Group, _pipeline.Name, 0, StandbyFrameKind.Follow, StandbyWire.Text(_pipeline.TextHash))], token).ConfigureAwait(false);
+        var text = _pipeline.TextHash;
+        var changed = $"the pipeline's text changed here, so joining {Name} again";
+        await link.SendAsync([new StandbyFrame(Group, _pipeline.Name, 0, StandbyFrameKind.Follow, StandbyWire.Text(text))], token).ConfigureAwait(false);
 
         var parts = new List<ReadOnlyMemory<byte>>();
         var expect = 0;
         await foreach (var received in link.ReceiveAsync(token).ConfigureAwait(false))
         {
             quiet.CancelAfter(_host.Options.Away);
+            if (_pipeline.TextHash != text)
+                return changed; // seen within a heartbeat, though the member has nothing new to send
             switch (received)
             {
                 case CloseFrame close:
@@ -160,7 +165,9 @@ internal sealed class MergePuller : IAsyncDisposable
                     if (!last)
                         break;
                     HeardNow();
-                    Interlocked.Add(ref _merged, await _pipeline.MergeAsync(parts, whole: true).ConfigureAwait(false));
+                    if (await _pipeline.MergeAsync(parts, whole: true, text).ConfigureAwait(false) is not { } all)
+                        return changed;
+                    Interlocked.Add(ref _merged, all);
                     (parts, expect) = ([], 0);
                     if (!Connected)
                     {
@@ -175,7 +182,9 @@ internal sealed class MergePuller : IAsyncDisposable
                     HeardNow();
                     var (_, payload) = StandbyWire.ReadFrame(state.Body);
                     var frame = StateFrames.Decode(payload);
-                    Interlocked.Add(ref _merged, await _pipeline.MergeAsync(frame.Changes, whole: false).ConfigureAwait(false));
+                    if (await _pipeline.MergeAsync(frame.Changes, whole: false, text).ConfigureAwait(false) is not { } some)
+                        return changed;
+                    Interlocked.Add(ref _merged, some);
                     break;
 
                 case StandbyFrame { Kind: StandbyFrameKind.Ack }:

@@ -291,4 +291,30 @@ public sealed class RemovedStateTests : IDisposable
         using var again = await feed.JoinAsync(epoch, sequence, CancellationToken.None);
         await Assert.That(again.Snapshot!.Containers.Select(c => StateFrames.IdOf(c)).Single(id => id.Verb == "Enumerate").Number).IsEqualTo(5);
     }
+
+    [Test]
+    public async Task An_edit_to_an_included_file_alone_moves_state_to_the_modules_new_numbers()
+    {
+        const string Text = "#include \"part.meep\"\nNumbers to=2\n    Part\n        Enumerate \"Countries\"\n            Sink";
+        var path = Path.Combine(_temp.Path, "main.meep");
+        _temp.Write("part.meep", "template Part()\n    Where true\n");
+        var first = await TestRun.Start(Text, path: path, state: Settings, time: _time);
+        await Assert.That(first.Diagnostics).IsEqualTo("");
+        await Assert.That(Places(first)).IsEquivalentTo(new long[] { 0, 1 });
+
+        _temp.Write("part.meep", "template Part()\n    Where true\n        Where true\n");
+        var second = await TestRun.Start(Text, path: path, state: Settings, time: _time);
+        await Assert.That(Places(second)).IsEquivalentTo(new long[] { 2, 3 });
+        await Assert.That(Shown.SetAside).IsEmpty();
+    }
+
+    [Test]
+    public async Task The_hash_of_a_text_follows_its_included_files_but_not_where_they_are()
+    {
+        static string Hash(string text, params (string Path, string Text)[] files) =>
+            new StateHeader { Text = text, Includes = files.ToDictionary(f => f.Path, f => f.Text) }.TextHash;
+        await Assert.That(Hash("a", ("/one/x", "b"))).IsEqualTo(Hash("a", ("/two/x", "b")));
+        string[] others = [Hash("a"), Hash("ab"), Hash("a", ("x", "b")), Hash("a", ("x", "c")), Hash("a", ("x", "b"), ("y", "c")), Hash("a", ("x", "bc")), Hash("a", ("x", "c"), ("y", "b"))];
+        await Assert.That(others.Distinct().Count()).IsEqualTo(others.Length);
+    }
 }

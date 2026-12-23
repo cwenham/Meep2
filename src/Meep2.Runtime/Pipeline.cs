@@ -203,10 +203,25 @@ public sealed class Pipeline : IAsyncDisposable
     /// Merges chunks another member of its group wrote into the running containers, each on its module's turn; holds
     /// those for containers not opened yet (merging.md).
     /// </summary>
-    internal async Task<int> MergeAsync(IReadOnlyList<ReadOnlyMemory<byte>> chunks, bool whole)
+    internal async Task<int?> MergeAsync(IReadOnlyList<ReadOnlyMemory<byte>> chunks, bool whole, string textHash)
     {
         if (Store is not { } store || store.Merge is null)
             return 0;
+
+        // Not during a live change, which moves the modules' numbers: a chunk goes in by the text it was numbered by.
+        await _changing.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            return store.TextHash == textHash ? await MergeAsync(store, chunks, whole).ConfigureAwait(false) : null;
+        }
+        finally
+        {
+            _changing.Release();
+        }
+    }
+
+    private async Task<int> MergeAsync(State.PipelineStore store, IReadOnlyList<ReadOnlyMemory<byte>> chunks, bool whole)
+    {
         var merged = 0;
         foreach (var memory in chunks)
         {
