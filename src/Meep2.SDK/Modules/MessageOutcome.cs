@@ -18,4 +18,10 @@ public enum MessageOutcome
 
     /// <summary>At least one expired before a module could take it, or while a module was handling it.</summary>
     Expired = 8,
+
+    /// <summary>
+    /// At least one error was made from them, whether or not anything handled it (changed.md, Q695). A module that
+    /// remembers what it has finished with, as <c>Changed</c> does, doesn't count this as done.
+    /// </summary>
+    Errored = 16,
 }

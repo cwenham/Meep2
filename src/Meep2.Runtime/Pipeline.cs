@@ -1073,13 +1073,13 @@ public sealed class Pipeline : IAsyncDisposable
     }
 
     /// <summary>Emits a new message, and reports when it and every message made from it have finished.</summary>
-    internal Task<MessageOutcome> EmitTracked(Node from, ModuleInfo emitter, Message message, Message? defaultParent)
+    internal Task<MessageOutcome> EmitTracked(Node from, ModuleInfo emitter, Message message, Message? defaultParent, Inheritance inheritance = Inheritance.All)
     {
         if (message.IsStamped)
             throw new ArgumentException("Only a new message can be tracked, not one that has been emitted before.", nameof(message));
 
         var outcome = new OutcomeScope();
-        StampAndDeliver(from, emitter, message, defaultParent, outcome);
+        StampAndDeliver(from, emitter, message, defaultParent, outcome, inheritance);
 
         // Any new error was settled first, so an error that went nowhere is counted in the outcome.
         outcome.Release();

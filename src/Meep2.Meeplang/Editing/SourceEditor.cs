@@ -186,7 +186,7 @@ public static class SourceEditor
         }
         // A key is written on the module's line, as by key (Q130), and so are a table and a condition, as into Orders
         // and where "…" (sql.md, Q761).
-        if (name.ToLowerInvariant() is "by" or "into" or "from" or "where")
+        if (name.ToLowerInvariant() is "by" or "into" or "from" or "where" or "per")
         {
             text.Insert(line.Number, line.ParametersEnd, $" {name.ToLowerInvariant()} {value}");
             return;

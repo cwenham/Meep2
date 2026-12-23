@@ -169,7 +169,7 @@ public class GatherTests
     {
         var run = await TestRun.Start("Prose \"x\"\n    Batch by msg.Text\n        Sink", run: false);
 
-        await Assert.That(run.Diagnostics).Contains("takes fam and the name of the module to gather back by");
+        await Assert.That(run.Diagnostics).Contains("takes fam and the name of a module, as in Batch by fam.Chat");
     }
 
     [Test]

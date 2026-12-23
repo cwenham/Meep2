@@ -116,13 +116,13 @@ public static class Graphs
         };
     }
 
-    // A parameter's value as written, from the text after its name and =, or after by.
+    // A parameter's value as written, from the text after its name and =, or after a keyword, as by is.
     private static string ValueText(ArgumentSyntax argument, Files files)
     {
         if (argument.Span is not { } span)
             return files.Text(argument.Value.Span);
         var text = files.Text(span);
-        return argument.Name == "by" && !text.Contains('=', StringComparison.Ordinal) ? text[2..].TrimStart() : AfterEquals(text);
+        return argument.IsKeyword ? text[argument.Name.Length..].TrimStart() : AfterEquals(text);
     }
 
     private static string AfterEquals(string text)

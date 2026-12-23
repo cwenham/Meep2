@@ -1163,7 +1163,7 @@ internal sealed class LineParser(SourceFile source, bool isInclude = false)
         }
         if (token.Kind == TokenKind.Identifier && tokens[position + 1].Is("="))
             return ParseArgument(tokens, position, token.Text, position + 2, module.AddArgument);
-        _diagnostics.Error($"Unexpected {token}. After a module's value, write name=value, by key, into, from or where, as Name, or @modifier.", token.Span);
+        _diagnostics.Error($"Unexpected {token}. After a module's value, write name=value, by key, into, from, where or per, as Name, or @modifier.", token.Span);
         return null;
     }
 
@@ -1225,8 +1225,9 @@ internal sealed class LineParser(SourceFile source, bool isInclude = false)
         return parser.Position;
     }
 
-    // The words that name a parameter without =, as SQL writes them: into a table, from a table, where a condition.
-    private static readonly string[] s_keywordArguments = ["into", "from", "where"];
+    // The words that name a parameter without =: into a table, from a table and where a condition, as SQL writes them,
+    // and per a module, whose messages each bring a whole set (changed.md, Q747).
+    private static readonly string[] s_keywordArguments = ["into", "from", "where", "per"];
 
     private static bool IsKeywordArgument(List<Token> tokens, int position) =>
         tokens[position].Kind == TokenKind.Identifier && s_keywordArguments.Contains(tokens[position].Text) && !tokens[position + 1].Is("=");

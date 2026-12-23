@@ -10,8 +10,9 @@ namespace Meep2.Runtime.Internal;
 /// </summary>
 internal sealed class OriginScope(Message origin) : TrackingScope
 {
-    private readonly List<Action> _waiting = [];
+    private readonly List<Action<MessageOutcome>> _waiting = [];
     private bool _finished;
+    private MessageOutcome _outcome;
 
     /// <summary>The message whose descendants it counts.</summary>
     public Message Origin { get; } = origin;
@@ -27,8 +28,8 @@ internal sealed class OriginScope(Message origin) : TrackingScope
         return null;
     }
 
-    /// <summary>Calls <paramref name="done"/> once nothing made from the origin is left in flight, or now if nothing is.</summary>
-    public void WhenFinished(Action done)
+    /// <summary>Calls <paramref name="done"/> once nothing made from the origin is left in flight, or now if nothing is, with how it all fared.</summary>
+    public void WhenFinished(Action<MessageOutcome> done)
     {
         lock (_waiting)
         {
@@ -38,19 +39,20 @@ internal sealed class OriginScope(Message origin) : TrackingScope
                 return;
             }
         }
-        done();
+        done(_outcome);
     }
 
     protected override void OnFinished(MessageOutcome outcome)
     {
-        Action[] waiting;
+        Action<MessageOutcome>[] waiting;
         lock (_waiting)
         {
             _finished = true;
+            _outcome = outcome;
             waiting = [.. _waiting];
             _waiting.Clear();
         }
         foreach (var done in waiting)
-            done();
+            done(outcome);
     }
 }

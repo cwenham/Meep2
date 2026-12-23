@@ -378,6 +378,8 @@ public sealed class TestRun
             .Add(typeof(QuietEcho))
             .Add(typeof(Tally))
             .Add(typeof(Dawdle))
+            .Add(typeof(RoundsSource))
+            .Add(typeof(Fragile))
             .Add(typeof(Hold))
             .Add(typeof(KeepingTally))
             .Add(typeof(NeedsNotes))

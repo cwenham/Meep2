@@ -75,7 +75,28 @@ public class TrackingTests
         feed.Finish();
         await Wait.For(run);
 
-        await Assert.That(outcome).IsEqualTo(MessageOutcome.UnhandledError);
+        await Assert.That(outcome).IsEqualTo(MessageOutcome.UnhandledError | MessageOutcome.Errored);
+    }
+
+    [Test]
+    public async Task A_tracked_message_reports_an_error_among_its_descendants_that_was_handled()
+    {
+        var builder = Quiet();
+        var feed = new Feed();
+        var errors = new Collect<ErrorMessage>();
+        builder.Chain(
+            builder.AddSource(() => feed),
+            builder.Add(() => new Map<Number>((_, _) => throw new InvalidOperationException("boom"))),
+            builder.Add(() => errors));
+
+        await using var pipeline = builder.Build();
+        var run = pipeline.RunAsync();
+        var outcome = await Wait.For(feed.Send(new Number(1)));
+        feed.Finish();
+        await Wait.For(run);
+
+        await Assert.That(errors.Received.Count).IsEqualTo(1);
+        await Assert.That(outcome).IsEqualTo(MessageOutcome.Errored);
     }
 
     [Test]

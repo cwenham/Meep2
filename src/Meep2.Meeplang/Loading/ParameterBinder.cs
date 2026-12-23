@@ -334,7 +334,7 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
             {
                 MemberSyntax { Target: NameSyntax { Name: "fam" } } member => (Name: member.Member, Span: member.MemberSpan),
                 NameSyntax { Name: not ("msg" or "fam") } bare when !scope.Constants.ContainsKey(bare.Name) => (bare.Name, bare.Span),
-                _ => throw new BindException($"{name} takes fam and the name of the module to gather back by, as in Batch by fam.Chat.", syntax.Span),
+                _ => throw new BindException($"{name} takes fam and the name of a module, as in Batch by fam.Chat or Changed by msg.Key per fam.Tick.", syntax.Span),
             };
             if (!scope.ModuleNames.Contains(module.Name))
                 throw new BindException($"There's no module called {module.Name} for {name}." + Suggestions.For(module.Name, scope.ModuleNames), module.Span);

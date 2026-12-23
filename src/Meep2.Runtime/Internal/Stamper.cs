@@ -53,6 +53,9 @@ internal static class Stamper
 
         if (message is ErrorMessage error)
         {
+            // What it was made from didn't go as it should, even if something handles the error (Q695).
+            tracking.Flag(MessageOutcome.Errored);
+
             // Every error is tracked, so the runtime can tell whether anything handled it.
             var scope = new ErrorScope(error, pipeline);
             (created ??= []).Add(scope);
