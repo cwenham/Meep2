@@ -1,6 +1,7 @@
 using System.Reflection;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
+using Meep2.SDK.Security;
 
 namespace Meep2.Codec;
 
@@ -36,6 +37,14 @@ public sealed record BuildOptions
     /// a recorded proof isn't genuine and a recorded certificate isn't proven, so <c>Verify</c> passes them by.
     /// </summary>
     public bool Vouched { get; init; }
+
+    /// <summary>
+    /// Checks what a verification read back had verified again, here and now, and gives a verification of its own, or null
+    /// to leave the one read, which isn't genuine. Only a pipeline's own saved state has one (state.md, Q416): it's asked
+    /// for verifications that were genuine when they were saved. Null for recordings and messages from elsewhere, whose
+    /// credentials <c>Verify</c> checks downstream instead.
+    /// </summary>
+    public Func<VerifiedMessage, VerifiedMessage?>? VerifyAgain { get; init; }
 }
 
 /// <summary>
@@ -139,7 +148,10 @@ internal sealed class MessageBuilder
         }
         var shape = Shape.Of(type);
         if (shape.Recordable is { } recordable)
-            return recordable.Read(new EntryReader(this, names, fields));
+        {
+            var read = recordable.Read(new EntryReader(this, names, fields));
+            return read is VerifiedMessage { WasGenuine: true } verified && _options.VerifyAgain?.Invoke(verified) is { } again ? again : read;
+        }
         return (Message?)Make(shape, names, fields) ?? throw new FormatException($"{type.Name} has no constructor whose parameters are all its properties");
     }
 

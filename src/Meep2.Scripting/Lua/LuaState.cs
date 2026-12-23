@@ -184,8 +184,9 @@ internal sealed unsafe class LuaState : IDisposable
         PushCallback(&Holds);
         PushCallback(&Exists);
         PushCallback(&List);
+        PushCallback(&Stat);
         PushCallback(&Fetch);
-        if (lua_pcallk(_state, 13, 3, 0, 0, 0) != Ok)
+        if (lua_pcallk(_state, 14, 3, 0, 0, 0) != Ok)
             throw new InvalidOperationException("Meep's Lua sandbox didn't start: " + ToText(_state, -1));
         _viewMeta = luaL_ref(_state, RegistryIndex);
         _functions = luaL_ref(_state, RegistryIndex);
@@ -699,6 +700,25 @@ internal sealed unsafe class LuaState : IDisposable
             PushString(L, names[i]);
             lua_rawseti(L, -2, i + 1);
         }
+        return 2;
+    });
+
+    // meep.stat(path): what's there, without reading it, or nil for nothing: its Path, Size, Modified and IsFolder, named
+    // as a FileEvent's are, so Watch's done= takes one (changed.md, Q792).
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int Stat(nint state) => Callback(state, static (self, L) =>
+    {
+        var path = FullPath(L, "meep.stat");
+        self.ContextFor("meep.stat").DemandFile(MeepPermissions.FilesRead, self.MessageFor("meep.stat"), path, self._holds);
+        FileSystemInfo there = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
+        lua_pushboolean(L, 1);
+        self.Push(L, !there.Exists ? null : new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["Path"] = path,
+            ["Size"] = there is FileInfo file ? file.Length : 0L,
+            ["Modified"] = new DateTimeOffset(there.LastWriteTimeUtc).ToString("O", System.Globalization.CultureInfo.InvariantCulture), // as a script sees any time, and can return it
+            ["IsFolder"] = there is DirectoryInfo,
+        });
         return 2;
     });
 

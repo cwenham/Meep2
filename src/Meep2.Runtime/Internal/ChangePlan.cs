@@ -39,7 +39,7 @@ internal sealed class ChangePlan
     /// <paramref name="sameShape"/> says whether a running module can carry on in place as a new spec, and
     /// <paramref name="newNode"/> makes a module for a spec.
     /// </summary>
-    /// <exception cref="ArgumentException">The change keeps a module as a source and not, or as more than one module.</exception>
+    /// <exception cref="ArgumentException">The change keeps a module as more than one module.</exception>
     public static ChangePlan Of(
         PipelineChange change,
         IReadOnlyDictionary<ModuleInfo, Node> running,
@@ -75,14 +75,13 @@ internal sealed class ChangePlan
     }
 
     // Keeps a running module as a new spec, in place if it can carry on, or marks it to be replaced. Returns it if kept
-    // in place.
+    // in place. A source that becomes a module that takes messages, or the other way about, as a Watch can (changed.md,
+    // Q791), never can.
     private Node? Keep(Node old, ModuleInfo was, NodeSpec spec, bool reconfigure, bool sameShape)
     {
-        if (old.Spec.IsSource != spec.IsSource)
-            throw new ArgumentException($"{was} can't become {spec.Info}: only one of them is a source.", "change");
         if (!Kept.Add(old))
             throw new ArgumentException($"{was} is kept as more than one module.", "change");
-        if (sameShape)
+        if (sameShape && old.Spec.IsSource == spec.IsSource)
         {
             Updates.Add(new KeptNode(old, was, spec, reconfigure));
             return old;

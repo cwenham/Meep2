@@ -1,4 +1,6 @@
+using Meep2.Codec.State;
 using Meep2.Modules;
+using Meep2.Runtime;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Security;
 using Meep2.Tests.Support;
@@ -268,6 +270,152 @@ public class WatchTests
         File.Delete(path);
         await Wait.Until(() => Events(running).Count >= 1);
         await Assert.That(Events(running).Single().Event).IsEqualTo(FileEvents.Deleted);
+    }
+
+    // existing=changed (changed.md, Q693–Q700, Q706).
+
+    private static StateSettings Saved(TemporaryFolder state) => new()
+    {
+        Folder = Path.Combine(state.Path, "p"),
+        Sync = false,
+        Flush = TimeSpan.FromDays(1),
+        ClockSynchronised = () => true,
+    };
+
+    // Runs a pipeline until its Watch has said all it will of the files there at the start, and gives what it said.
+    private static async Task<IReadOnlyList<(string Event, string Relative)>> AtStart(string text, StateSettings? state, int expected, TimeProvider? time = null)
+    {
+        await using var running = TestRun.Begin(text, state: state, time: time);
+        await Wait.Until(() => Events(running).Count >= expected);
+        await Task.Delay(150);
+        return [.. Events(running).Select(e => (e.Event, e.Relative))];
+    }
+
+    [Test]
+    public async Task Existing_changed_reports_only_what_differs_from_the_last_run()
+    {
+        using var folder = new TemporaryFolder();
+        using var state = new TemporaryFolder();
+        foreach (var name in new[] { "same", "longer", "touched", "gone" })
+            Write(Path.Combine(folder.Path, name), "x");
+        var text = $"Watch '{folder.Path}' existing=changed settle=10ms\n    Sink";
+
+        var first = await AtStart(text, Saved(state), 4);
+        await Assert.That(first).IsEquivalentTo(new[] { ("Found", "gone"), ("Found", "longer"), ("Found", "same"), ("Found", "touched") });
+
+        File.AppendAllText(Path.Combine(folder.Path, "longer"), "x");
+        File.SetLastWriteTimeUtc(Path.Combine(folder.Path, "touched"), DateTime.UtcNow.AddMinutes(-5));
+        File.Delete(Path.Combine(folder.Path, "gone"));
+        Write(Path.Combine(folder.Path, "new"), "x");
+        var second = await AtStart(text, Saved(state), 4);
+        await Assert.That(second).IsEquivalentTo(new[] { ("Changed", "longer"), ("Changed", "touched"), ("Deleted", "gone"), ("Found", "new") });
+
+        // Everything is remembered now, and the one that went is forgotten.
+        await Assert.That(await AtStart(text, Saved(state), 0)).IsEmpty();
+    }
+
+    [Test]
+    public async Task What_happens_while_it_runs_is_remembered_too()
+    {
+        using var folder = new TemporaryFolder();
+        using var state = new TemporaryFolder();
+        var kept = Write(Path.Combine(folder.Path, "kept"), "x");
+        var gone = Write(Path.Combine(folder.Path, "gone"), "x");
+        var text = $"Watch '{folder.Path}' existing=changed settle=10ms\n    Sink";
+        await using (var running = TestRun.Begin(text, state: Saved(state)))
+        {
+            await Wait.Until(() => Events(running).Count >= 2);
+            await Task.Delay(100);
+            File.AppendAllText(kept, "x");
+            File.Delete(gone);
+            await Wait.Until(() => Events(running).Count >= 4);
+        }
+        await Assert.That(await AtStart(text, Saved(state), 0)).IsEmpty();
+    }
+
+    [Test]
+    [Arguments("Boom")]
+    [Arguments("Boom\n        Sink as Handled @errors")]
+    public async Task A_file_whose_work_failed_is_reported_again_at_the_next_start(string work)
+    {
+        using var folder = new TemporaryFolder();
+        using var state = new TemporaryFolder();
+        Write(Path.Combine(folder.Path, "a"), "x");
+        var text = $"Watch '{folder.Path}' existing=changed settle=10ms\n    {work}\n    Sink";
+        for (var i = 0; i < 2; i++)
+            await Assert.That(await AtStart(text, Saved(state), 1)).IsEquivalentTo(new[] { ("Found", "a") });
+    }
+
+    [Test]
+    public async Task Files_the_pattern_no_longer_matches_are_kept_for_a_while_and_not_said_to_be_deleted()
+    {
+        using var folder = new TemporaryFolder();
+        using var state = new TemporaryFolder();
+        Write(Path.Combine(folder.Path, "a.txt"), "x");
+        string Text(string pattern) => $"Watch '{folder.Path}/{pattern}' existing=changed settle=10ms\n    Sink";
+        var later = new LaterTime(TimeSpan.Zero);
+
+        await Assert.That(await AtStart(Text("*.txt"), Saved(state), 1)).IsEquivalentTo(new[] { ("Found", "a.txt") });
+        await Assert.That(await AtStart(Text("*.text"), Saved(state), 0)).IsEmpty();
+        await Assert.That(await AtStart(Text("*.txt"), Saved(state), 0)).IsEmpty(); // put right, and still remembered
+
+        await Assert.That(await AtStart(Text("*.text"), Saved(state), 0)).IsEmpty();
+        later.By = TimeSpan.FromDays(31);
+        await Assert.That(await AtStart(Text("*.text"), Saved(state), 0, later)).IsEmpty(); // forgotten here
+        await Assert.That(await AtStart(Text("*.txt"), Saved(state), 1, later)).IsEquivalentTo(new[] { ("Found", "a.txt") });
+    }
+
+    [Test]
+    public async Task Without_saved_state_it_says_it_remembers_nothing_between_runs()
+    {
+        using var folder = new TemporaryFolder();
+        await using var running = TestRun.Begin($"Watch '{folder.Path}' existing=changed settle=10ms\n    Sink");
+        await Wait.Until(() => !running.Run.Notices.IsEmpty);
+        await Assert.That(running.Run.Notices.Single()).Contains("remembers nothing between runs without saved state");
+    }
+
+    [Test]
+    public async Task Existing_changed_isnt_for_a_pipeline_that_merges()
+    {
+        using var folder = new TemporaryFolder();
+        string Text(string existing) => $"defaults\n    merge = on\n\nWatch '{folder.Path}' existing={existing}\n    Sink";
+        var refused = await TestRun.Start(Text("changed"), run: false);
+        var local = await TestRun.Start(Text("changed @state=local"), run: false);
+        var plain = await TestRun.Start(Text("true"), run: false);
+        await Assert.That(refused.Diagnostics).Contains("Watch keeps state that can't merge");
+        await Assert.That(local.Diagnostics).IsEqualTo("");
+        await Assert.That(plain.Diagnostics).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task Existing_is_false_true_or_changed()
+    {
+        var run = await TestRun.Start("Watch '/tmp' existing=sometimes\n    Sink", run: false);
+        await Assert.That(run.Diagnostics).Contains("existing needs one of: false, true, changed.");
+    }
+
+    [Test]
+    public async Task An_edit_while_it_runs_doesnt_report_what_it_knows_again()
+    {
+        using var folder = new TemporaryFolder();
+        Write(Path.Combine(folder.Path, "a"), "x");
+        string Text(string settle) => $"Watch '{folder.Path}' existing=changed settle={settle}\n    Hold '' for=1ms\n        Sink";
+        await using var live = TestRun.BeginLive(Text("10ms"));
+        await Wait.Until(() => live.Run.At("Sink").Count >= 1);
+        var change = await live.Pipeline.ChangeAsync(Text("20ms"));
+        await Assert.That(string.Join("\n", change.Diagnostics)).IsEqualTo("");
+        await Task.Delay(200);
+        await Assert.That(string.Join("; ", live.Run.At("Sink").OfType<FileEvent>().Select(e => $"{e.Event} {e.Name}"))).IsEqualTo("Found a");
+        Write(Path.Combine(folder.Path, "b"), "x");
+        await Wait.Until(() => live.Run.At("Sink").Count >= 2);
+    }
+
+    // The system's clock, some time later.
+    private sealed class LaterTime(TimeSpan by) : TimeProvider
+    {
+        public TimeSpan By { get; set; } = by;
+
+        public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + By;
     }
 
     [Test]

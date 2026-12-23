@@ -32,4 +32,10 @@ internal interface ICheckedComputed
     /// doesn't fit rather than letting them skip it.
     /// </summary>
     bool IsFilter { get; set; }
+
+    /// <summary>
+    /// Whether a message needn't have a value for it (<see cref="WhenGivenAttribute"/>), so one it doesn't fit goes into
+    /// the module all the same.
+    /// </summary>
+    bool WhenGiven { get; set; }
 }

@@ -24,19 +24,26 @@ public sealed class RememberedOnFinish<TKey, TValue>
 {
     private readonly ModuleState _state;
     private readonly IStateMap<TKey, TValue> _remembered;
-    private readonly Dictionary<TKey, Unfinished> _unfinished = [];
-    private readonly Lock _lock = new();
-    private long _number;
-    private int _sweepAt = 64;
+    private readonly Ledger _ledger;
 
     /// <summary>Remembers in <paramref name="remembered"/>, one of <paramref name="state"/>'s containers.</summary>
+    /// <param name="state">The module's state.</param>
+    /// <param name="remembered">The container.</param>
+    /// <param name="carryOn">
+    /// Whether to go on following the messages the module this one replaces sent, when a running pipeline is edited, so
+    /// what they're for isn't sent again. Only for values that mean the same to both: not when an edit changes what's
+    /// compared.
+    /// </param>
     /// <remarks>It takes the state's <see cref="ModuleState.Writing"/>, so what has finished is written at each flush.</remarks>
-    public RememberedOnFinish(ModuleState state, IStateMap<TKey, TValue> remembered)
+    public RememberedOnFinish(ModuleState state, IStateMap<TKey, TValue> remembered, bool carryOn = false)
     {
         ArgumentNullException.ThrowIfNull(state);
         ArgumentNullException.ThrowIfNull(remembered);
         _state = state;
         _remembered = remembered;
+        _ledger = carryOn && state.Writing?.Target is RememberedOnFinish<TKey, TValue> replaced && ReferenceEquals(replaced._remembered, remembered)
+            ? replaced._ledger
+            : new Ledger();
         state.Writing = Settle;
     }
 
@@ -46,7 +53,7 @@ public sealed class RememberedOnFinish<TKey, TValue>
     /// </summary>
     public bool TryGetLatest(TKey key, [MaybeNullWhen(false)] out TValue value)
     {
-        lock (_lock)
+        lock (_ledger.Lock)
         {
             if (SettleKey(key) is { } last)
             {
@@ -66,7 +73,7 @@ public sealed class RememberedOnFinish<TKey, TValue>
     /// <summary>Changes the latest value of a key at once, without a message, such as when it was last seen.</summary>
     public void Update(TKey key, TValue value)
     {
-        lock (_lock)
+        lock (_ledger.Lock)
         {
             if (SettleKey(key) is { } last)
                 last.Value = value;
@@ -78,9 +85,9 @@ public sealed class RememberedOnFinish<TKey, TValue>
     /// <summary>Remembers a value at once, whatever is still being done for the key.</summary>
     public void Remember(TKey key, TValue value)
     {
-        lock (_lock)
+        lock (_ledger.Lock)
         {
-            _unfinished.Remove(key);
+            _ledger.Unfinished.Remove(key);
             _remembered.Set(key, value);
         }
     }
@@ -88,9 +95,9 @@ public sealed class RememberedOnFinish<TKey, TValue>
     /// <summary>Forgets a key at once, whatever is still being done for it. Returns whether anything was known of it.</summary>
     public bool Forget(TKey key)
     {
-        lock (_lock)
+        lock (_ledger.Lock)
         {
-            var sent = _unfinished.Remove(key);
+            var sent = _ledger.Unfinished.Remove(key);
             return _remembered.Remove(key) || sent;
         }
     }
@@ -100,15 +107,15 @@ public sealed class RememberedOnFinish<TKey, TValue>
     {
         get
         {
-            lock (_lock)
-                return _remembered.Count + _unfinished.Keys.Count(key => !_remembered.ContainsKey(key));
+            lock (_ledger.Lock)
+                return _remembered.Count + _ledger.Unfinished.Keys.Count(key => !_remembered.ContainsKey(key));
         }
     }
 
     /// <summary>What's remembered now, by key, once what has finished is counted.</summary>
     public IReadOnlyList<KeyValuePair<TKey, TValue>> Remembered()
     {
-        lock (_lock)
+        lock (_ledger.Lock)
         {
             SettleAll();
             return [.. _remembered];
@@ -118,25 +125,25 @@ public sealed class RememberedOnFinish<TKey, TValue>
     /// <summary>Remembers the values whose messages have finished. The store asks for it before it writes the state.</summary>
     public void Settle()
     {
-        lock (_lock)
+        lock (_ledger.Lock)
             SettleAll();
     }
 
     private void Add(TKey key, TValue? value, bool removes, Task<MessageOutcome> outcome)
     {
         ArgumentNullException.ThrowIfNull(outcome);
-        lock (_lock)
+        lock (_ledger.Lock)
         {
             SettleKey(key);
-            if (!_unfinished.TryGetValue(key, out var unfinished))
-                _unfinished[key] = unfinished = new Unfinished();
-            unfinished.Sent.Add(new Sent(++_number, removes, outcome) { Value = value! });
-            if (_unfinished.Count >= _sweepAt)
+            if (!_ledger.Unfinished.TryGetValue(key, out var unfinished))
+                _ledger.Unfinished[key] = unfinished = new Unfinished();
+            unfinished.Sent.Add(new Sent(++_ledger.Number, removes, outcome) { Value = value! });
+            if (_ledger.Unfinished.Count >= _ledger.SweepAt)
             {
                 // Those finished since, which nothing has asked about: looked for now and then, so they don't pile up
                 // when there's no store to flush them.
                 SettleAll();
-                _sweepAt = Math.Max(64, 2 * _unfinished.Count);
+                _ledger.SweepAt = Math.Max(64, 2 * _ledger.Unfinished.Count);
             }
         }
         // The outcome comes on another thread, so it's only noted here, and taken at the next flush or question.
@@ -145,30 +152,43 @@ public sealed class RememberedOnFinish<TKey, TValue>
 
     private void SettleAll()
     {
-        foreach (var key in _unfinished.Keys.ToList())
+        foreach (var key in _ledger.Unfinished.Keys.ToList())
             SettleKey(key);
     }
 
     // Takes the outcomes that have come for a key, and gives the last message still being done for it, or null.
     private Sent? SettleKey(TKey key)
     {
-        if (!_unfinished.TryGetValue(key, out var unfinished))
+        if (!_ledger.Unfinished.TryGetValue(key, out var unfinished))
             return null;
-        foreach (var sent in unfinished.Sent)
+
+        // Whether each is done is asked once: an outcome can come at any moment, and one that came between two askings
+        // would be let go without being taken.
+        var done = unfinished.Sent.Where(sent => sent.Outcome.IsCompleted).ToList();
+        foreach (var sent in done)
         {
             if (!sent.Outcome.IsCompletedSuccessfully || sent.Outcome.Result != MessageOutcome.Completed || sent.Number < unfinished.Taken)
-                continue; // not done, failed, or older than one that finished before it
+                continue; // failed, or older than one that finished before it
             unfinished.Taken = sent.Number;
             if (sent.Removes)
                 _remembered.Remove(key);
             else
                 _remembered.Set(key, sent.Value);
         }
-        unfinished.Sent.RemoveAll(sent => sent.Outcome.IsCompleted);
+        unfinished.Sent.RemoveAll(done.Contains);
         if (unfinished.Sent.Count > 0)
             return unfinished.Sent[^1].Number > unfinished.Taken ? unfinished.Sent[^1] : null;
-        _unfinished.Remove(key);
+        _ledger.Unfinished.Remove(key);
         return null;
+    }
+
+    // The messages still being done for every key, shared with the module that takes this one's place.
+    private sealed class Ledger
+    {
+        public Dictionary<TKey, Unfinished> Unfinished { get; } = [];
+        public Lock Lock { get; } = new();
+        public long Number { get; set; }
+        public int SweepAt { get; set; } = 64;
     }
 
     // The messages still being done for a key, in the order they were sent, and the number of the last that finished.

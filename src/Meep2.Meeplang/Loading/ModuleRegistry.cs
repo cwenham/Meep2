@@ -132,10 +132,20 @@ public sealed class ModuleRegistry
                 entry.Verbs[registration.Verb] = own = [];
             if (Problem(own, registration) is { } clash)
                 throw new ArgumentException(clash);
-            own.Add(registration);
+            Join(own, registration);
             foreach (var emitted in registration.Emits.Where(t => t.Assembly == assembly))
                 entry.MessageTypes[ExpressionBinder.FriendlyName(emitted)] = emitted;
         }
+    }
+
+    // A verb's sources come before its inflections that take messages, so what's said of the verb as a whole, such as its
+    // role in completions, is what it is at the start of a line.
+    private static void Join(List<ModuleRegistration> inflections, ModuleRegistration registration)
+    {
+        if (registration.IsSource)
+            inflections.Insert(inflections.Count(r => r.IsSource), registration);
+        else
+            inflections.Add(registration);
     }
 
     // Then they join everyone's, unless the name is taken.
@@ -147,7 +157,7 @@ public sealed class ModuleRegistry
                 _verbs[registration.Verb] = inflections = [];
             var existing = inflections.FirstOrDefault(r => r.Inflection == registration.Inflection);
             if (existing is null && Problem(inflections, registration) is null)
-                inflections.Add(registration);
+                Join(inflections, registration);
             else if (existing?.ModuleType != registration.ModuleType && (existing ?? inflections[0]).Plugin is { } other)
                 Share(existing is null ? registration.Verb : $"{registration.Verb}.{registration.Inflection}", other, name);
             foreach (var emitted in registration.Emits.Where(t => t.Assembly != assembly))
@@ -431,7 +441,7 @@ public sealed class ModuleRegistry
         else if (Problem(inflections, registration) is { } problem)
             throw new ArgumentException(problem);
         else
-            inflections.Add(registration);
+            Join(inflections, registration);
 
         foreach (var emitted in registration.Emits)
             AddMessageType(emitted);
@@ -443,11 +453,12 @@ public sealed class ModuleRegistry
     {
         if (inflections.FirstOrDefault(r => r.Inflection == registration.Inflection) is { } same)
             return $"{registration.Verb}.{registration.Inflection} is already provided by {same.ModuleType.Name}. Give one of them another inflection name.";
+        // A verb's sources and its inflections that take messages are never chosen between: where the module is written
+        // says which it means (changed.md, Q791). So only those of its own kind need to agree with it.
+        inflections = [.. inflections.Where(r => r.IsSource == registration.IsSource)];
         if (inflections.Count == 0)
             return null;
         var first = inflections[0];
-        if (first.IsSource != registration.IsSource)
-            return $"{registration.Verb}'s inflections have to be all sources or none, but {first.Inflection} and {registration.Inflection} differ.";
         if (first.IsPassthrough != registration.IsPassthrough)
             return $"{registration.Verb}'s inflections have to be all passthrough modules or none, but {first.Inflection} and {registration.Inflection} differ.";
         if (first.Role != registration.Role)

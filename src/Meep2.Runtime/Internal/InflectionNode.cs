@@ -166,9 +166,25 @@ internal sealed class InflectionNode : Node
     /// <summary>Starts the loop that handles messages.</summary>
     public Task Start()
     {
+        // Held until its instances have started, so a pipeline whose sources finish at once can't halt before a module
+        // that holds it open as it starts, as Watch does, has had the chance.
+        var held = Pipeline.TryHold();
         Loop = Task.Run(RunLoopAsync);
-        _ = RunBetweenMessagesAsync(StartInstancesAsync);
+        _ = StartAsync();
         return Loop;
+
+        async Task StartAsync()
+        {
+            try
+            {
+                await RunBetweenMessagesAsync(StartInstancesAsync).ConfigureAwait(false);
+            }
+            finally
+            {
+                if (held)
+                    Pipeline.ReleaseHold();
+            }
+        }
     }
 
     // Starts each instance not yet started (AInflection.StartAsync), between messages.

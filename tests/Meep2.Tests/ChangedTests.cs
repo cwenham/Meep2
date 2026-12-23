@@ -72,6 +72,25 @@ public class ChangedTests
     }
 
     [Test]
+    public async Task An_outcome_that_comes_as_its_looked_for_isnt_lost()
+    {
+        // Each outcome comes on one thread while another asks for what has finished, as a flush does.
+        for (var round = 0; round < 200; round++)
+        {
+            var state = ModuleState.InMemory();
+            var remembered = new RememberedOnFinish<int, int>(state, state.Map<int, int>("seen"));
+            var outcomes = Enumerable.Range(0, 200).Select(_ => new TaskCompletionSource<MessageOutcome>()).ToList();
+            for (var key = 0; key < outcomes.Count; key++)
+                remembered.Passing(key, key, outcomes[key].Task);
+            var finishing = Task.Run(() => outcomes.ForEach(outcome => outcome.SetResult(MessageOutcome.Completed)));
+            while (!finishing.IsCompleted)
+                remembered.Settle();
+            await finishing;
+            await Assert.That(remembered.Remembered().Count).IsEqualTo(outcomes.Count);
+        }
+    }
+
+    [Test]
     public async Task What_it_remembers_carries_on_through_a_restart_with_saved_state()
     {
         using var temp = new TemporaryFolder();

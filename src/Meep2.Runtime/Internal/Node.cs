@@ -38,10 +38,12 @@ internal abstract class Node(Pipeline pipeline, NodeSpec spec)
 
     /// <summary>
     /// The state of the module's inflection <paramref name="inflection"/>: saved with the pipeline's if the pipeline
-    /// saves its state and the module doesn't say <c>@state=none</c>, otherwise in memory (state-store.md).
+    /// saves its state and the module doesn't say <c>@state=none</c>, otherwise in memory (state-store.md). An
+    /// inflection that keeps its state as another does gets that one's (<see cref="KeepsStateAsAttribute"/>).
     /// </summary>
     public Meep2.SDK.State.ModuleState StateFor(string? inflection)
     {
+        inflection = Array.Find(Spec.Inflections, i => i.Info.Inflection == inflection)?.StateName ?? inflection;
         lock (_states)
         {
             if (!_states.TryGetValue(inflection ?? "", out var state))
@@ -65,7 +67,7 @@ internal abstract class Node(Pipeline pipeline, NodeSpec spec)
     /// <summary>Whether any of the module's state was filled from what was saved.</summary>
     public bool Restored => SavedStates().Any(s => s.Restored);
 
-    /// <summary>Whether the module has used its state, for this inflection.</summary>
+    /// <summary>Whether the module has used the state kept under this inflection's name.</summary>
     public bool Touched(string? inflection)
     {
         lock (_states)

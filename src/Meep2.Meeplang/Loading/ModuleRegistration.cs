@@ -126,6 +126,9 @@ public sealed class ModuleRegistration
     /// <summary>Whether it passes on the messages it receives.</summary>
     public bool EmitsInput { get; }
 
+    /// <summary>The inflection's name its state is kept under, if not its own (<see cref="KeepsStateAsAttribute"/>).</summary>
+    public string? StateName => ModuleType.GetCustomAttribute<KeepsStateAsAttribute>(inherit: false)?.Inflection;
+
     /// <summary>Whether its state can merge with other daemons' in a pipeline that says <c>merge = on</c> (<see cref="StateMergesAttribute"/>).</summary>
     public bool StateMerges { get; }
 
