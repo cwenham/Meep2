@@ -349,6 +349,8 @@ Since every message keeps its parents, whatever holds a message holds all its an
 
 A message's `Expires` is set to the earliest of its own and its parents' when it's emitted. A module can bring a deadline forward by setting `Expires` but can't put it back.
 
+`expires` under `defaults` gives a source's messages a lifetime, unless they have or inherit one, and `@expires` replaces what a module's messages would have. Either is counted from when the message is emitted. A parent that's new with it gets one too, so a source shouldn't make one new message and descend many later ones from it: with a default lifetime, they'd all expire with the first. What proved a connection is the exception, since every message from the connection descends from it: a `ConnectionProof` or a certificate marked `ProvenByTls` gets no lifetime of its own.
+
 ## Errors
 
 There are two ways for a module to fail:

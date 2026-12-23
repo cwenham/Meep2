@@ -429,6 +429,34 @@ public sealed class MeepTransportTests
     }
 
     [Test]
+    public async Task Each_message_from_a_peer_has_the_receivers_default_lifetime_from_when_it_arrives()
+    {
+        Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
+        using var peers = await PeerPair.CreateAsync();
+        var port = TestServer.FreePort();
+        await using var receiver = TestRun.Begin($"""
+            defaults
+                expires = 1h
+            Listen "meep://127.0.0.1:{port}/Steady"
+                Sink
+            """, trust: peers.ReceiverTrust);
+        await ListeningAsync(port);
+        await using var sender = TestRun.Begin($"""
+            Interval 50ms
+                Send "meep://127.0.0.1:{port}/Steady" connections=true
+                    Sink
+            """, trust: peers.SenderTrust);
+
+        await Until(() => receiver.Run.At("Sink").Count >= 1, because: () => Said(receiver, sender));
+        var earliest = Deadline.After(TimeSpan.FromHours(1)); // the least a message that arrives from now on may have
+        var before = receiver.Run.At("Sink").Count;
+        await Until(() => receiver.Run.At("Sink").Count >= before + 5, because: () => Said(receiver, sender));
+
+        await Assert.That(receiver.Run.At("Sink")[^1].Expires!.Value >= earliest).IsTrue().Because("its hour starts when it arrives, not when the first message did");
+        await Assert.That(sender.Run.At("Sink").OfType<MeepConnected>().Count()).IsEqualTo(1).Because("they all came on one connection");
+    }
+
+    [Test]
     public async Task With_deadlines_utc_a_deadline_is_read_on_the_receivers_clock()
     {
         Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");

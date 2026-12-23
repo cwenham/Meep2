@@ -1,5 +1,6 @@
 using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
+using Meep2.SDK.Security;
 
 namespace Meep2.Runtime.Internal;
 
@@ -12,7 +13,10 @@ internal static class Stamper
     /// <param name="message">The message being emitted.</param>
     /// <param name="stamping">Who emitted it, and what it inherits from its parents.</param>
     /// <param name="created">Collects tracking scopes made for new errors. The caller releases them after delivery.</param>
-    public static void Stamp(Message message, Stamping stamping, ref List<TrackingScope>? created)
+    public static void Stamp(Message message, Stamping stamping, ref List<TrackingScope>? created) =>
+        Stamp(message, stamping, isParent: false, ref created);
+
+    private static void Stamp(Message message, Stamping stamping, bool isParent, ref List<TrackingScope>? created)
     {
         // A message that's been emitted before is passed on as it is.
         if (message.IsStamped)
@@ -36,7 +40,7 @@ internal static class Stamper
         foreach (var parent in message.Parents)
         {
             // A parent the module made but didn't emit, such as an intermediate copy, is stamped first.
-            Stamp(parent, stamping, ref created);
+            Stamp(parent, stamping, isParent: true, ref created);
 
             // A message made later from ones that have finished takes only their lineage (EmitLater).
             if (inheritance == Inheritance.LineageOnly)
@@ -45,11 +49,17 @@ internal static class Stamper
             tracking = tracking.Union(parent.Tracking);
         }
 
-        // @expires replaces what the message would inherit. A source's own messages get the pipeline's default.
-        if (from.Options.Expires is { } lifetime)
-            expires = lifetime == Timeout.InfiniteTimeSpan ? 0 : Deadline.After(lifetime, clock).Timestamp;
-        else if (expires == 0 && from is SourceNode && pipeline.Options.Expires is { } defaultLifetime)
-            expires = Deadline.After(defaultLifetime, clock).Timestamp;
+        // @expires replaces what the message would inherit. A source's own messages get the pipeline's default. What
+        // proved a connection gets neither: every message from the connection descends from it, and each one's time
+        // starts when it arrives, not when the first did. A deadline it has or inherits still counts.
+        var provesConnection = isParent && message is ConnectionProof or Certificate { ProvenByTls: true };
+        if (!provesConnection)
+        {
+            if (from.Options.Expires is { } lifetime)
+                expires = lifetime == Timeout.InfiniteTimeSpan ? 0 : Deadline.After(lifetime, clock).Timestamp;
+            else if (expires == 0 && from is SourceNode && pipeline.Options.Expires is { } defaultLifetime)
+                expires = Deadline.After(defaultLifetime, clock).Timestamp;
+        }
 
         if (message is ErrorMessage error)
         {
