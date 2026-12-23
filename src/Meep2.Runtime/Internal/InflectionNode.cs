@@ -229,6 +229,7 @@ internal sealed class InflectionNode : Node
         IsRemoved = true;
         Complete();
         await Loop.ConfigureAwait(false);
+        KeepLastState();
         Taps.CloseAll();
         await DisposeModuleAsync().ConfigureAwait(false);
     }

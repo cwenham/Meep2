@@ -135,6 +135,22 @@ public sealed class StateFeed
         }
     }
 
+    /// <summary>
+    /// Cuts every follower off, to join again and start from a snapshot, as when the pipeline's text changed: the frames
+    /// from now on number its modules another way.
+    /// </summary>
+    internal void Restart(string why)
+    {
+        StateFeedReader[] readers;
+        lock (_lock)
+        {
+            readers = [.. _readers];
+            _readers.Clear();
+        }
+        foreach (var reader in readers)
+            reader.End(why);
+    }
+
     /// <summary>Closes it, ending every follower's reading: the pipeline stopped, or the lease was lost.</summary>
     public void Close()
     {

@@ -18,9 +18,10 @@ internal static class StateCommands
           meep state show <pipeline> [--json]   Show each module's saved state: its containers, how many entries
                                                 and bytes each holds, and when it last changed. --json writes it
                                                 all as JSON, entries included.
-          meep state clear <pipeline> [--module <number or verb>]
-                                                Forget a pipeline's saved state, or one module's. A pipeline the
-                                                daemon is running is stopped, cleared and started again.
+          meep state clear <pipeline> [--module <number or verb> | --removed]
+                                                Forget a pipeline's saved state, or one module's, or what's kept
+                                                from modules taken out of it. A pipeline the daemon is running is
+                                                stopped, cleared and started again.
         """;
 
     /// <summary>Runs <c>meep state</c> with what followed it.</summary>
@@ -29,13 +30,14 @@ internal static class StateCommands
         var json = args.Contains("--json");
         var at = Array.IndexOf(args, "--module");
         var module = at >= 0 && at + 1 < args.Length ? args[at + 1] : null;
-        var words = args.Where((word, i) => word != "--json" && (at < 0 || (i != at && i != at + 1))).ToArray();
+        var removed = args.Contains("--removed");
+        var words = args.Where((word, i) => word is not ("--json" or "--removed") && (at < 0 || (i != at && i != at + 1))).ToArray();
         switch (words)
         {
-            case ["show", var name] when module is null && at < 0:
+            case ["show", var name] when at < 0 && !removed:
                 return await ShowAsync(name, json, plugins, output, error, cancellationToken).ConfigureAwait(false);
-            case ["clear", var name] when !json && (at < 0 || module is not null):
-                return await ClearAsync(name, module, plugins, output, error, cancellationToken).ConfigureAwait(false);
+            case ["clear", var name] when !json && (at < 0 || module is not null && !removed):
+                return await ClearAsync(name, module, removed, plugins, output, error, cancellationToken).ConfigureAwait(false);
             default:
                 await error.WriteLineAsync(Usage).ConfigureAwait(false);
                 return 2;
@@ -62,12 +64,12 @@ internal static class StateCommands
         return 0;
     }
 
-    private static async Task<int> ClearAsync(string name, string? module, PluginOptions plugins, TextWriter output, TextWriter error, CancellationToken cancellationToken)
+    private static async Task<int> ClearAsync(string name, string? module, bool removed, PluginOptions plugins, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
         var cleared = await AskAsync(
             plugins,
-            client => client.ClearStateAsync(name, module, cancellationToken),
-            () => new StateCleared(name, StateReports.Clear(Folder(plugins, name), module), false),
+            client => client.ClearStateAsync(name, module, removed, cancellationToken),
+            () => new StateCleared(name, StateReports.Clear(Folder(plugins, name), module, removed), false),
             error).ConfigureAwait(false);
         if (cleared is null)
             return 1;
@@ -126,8 +128,7 @@ internal static class StateCommands
             text.AppendLine("  Nothing is saved.");
         foreach (var c in detail.Containers)
         {
-            var module = $"{c.Verb}{(c.Inflection is null ? "" : "." + c.Inflection)} #{c.Module}";
-            text.Append(CultureInfo.InvariantCulture, $"  {module,-24} {c.Name,-12} {c.Count,8:N0} {(c.Count == 1 ? "entry" : "entries"),-7} {Size(c.Bytes),10}  v{c.Version}  changed {c.Changed:yyyy-MM-dd HH:mm:ss}Z");
+            text.Append(CultureInfo.InvariantCulture, $"  {Module(c),-24} {c.Name,-12} {Entries(c)} {Size(c.Bytes),10}  v{c.Version}  changed {c.Changed:yyyy-MM-dd HH:mm:ss}Z");
             if (c.Kind is "counters" or "latest")
             {
                 text.Append(CultureInfo.InvariantCulture, $"  {c.Kind}");
@@ -144,8 +145,18 @@ internal static class StateCommands
             }
             text.AppendLine();
         }
+        foreach (var group in detail.SetAside)
+        {
+            text.AppendLine(CultureInfo.InvariantCulture, $"  Taken out {group.Since:yyyy-MM-dd HH:mm:ss}Z, kept until {group.Until:yyyy-MM-dd HH:mm:ss}Z in case it's put back:");
+            foreach (var c in group.Containers)
+                text.AppendLine(CultureInfo.InvariantCulture, $"    {Module(c),-22} {c.Name,-12} {Entries(c)} {Size(c.Bytes),10}");
+        }
         return text.ToString().TrimEnd();
     }
+
+    private static string Module(StateContainerDetail c) => $"{c.Verb}{(c.Inflection is null ? "" : "." + c.Inflection)} #{c.Module}";
+
+    private static string Entries(StateContainerDetail c) => string.Create(CultureInfo.InvariantCulture, $"{c.Count,8:N0} {(c.Count == 1 ? "entry" : "entries"),-7}");
 
     private static string Size(long bytes) => bytes switch
     {

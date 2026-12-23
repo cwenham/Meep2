@@ -101,4 +101,35 @@ public sealed class StandbyDaemonTests
         await Assert.That(all).IsEquivalentTo(Enumerable.Range((int)all[0], all.Count).Select(i => (long)i), TUnit.Assertions.Enums.CollectionOrdering.Matching)
             .Because($"{group.Logs()}\na: {a.Output}\nb: {b.Output}");
     }
+
+    [Test]
+    public async Task A_follower_starts_again_from_the_leader_when_a_change_moves_its_modules_and_has_what_was_taken_out()
+    {
+        Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
+        await using var group = await GroupAsync();
+        var (a, b) = (group.Labs[0], group.Labs[1]);
+        await Until(() => Task.FromResult(Indexes(a).Count >= 10), group.Logs);
+        await Until(() => FollowsAsync(a, b, group.Token), group.Logs);
+
+        // A module above, so every number moves, and WriteLine's Enumerate is one of two; then the other goes again.
+        var ticker = Ticker[Ticker.IndexOf("Interval", StringComparison.Ordinal)..];
+        var defaults = Ticker[..Ticker.IndexOf("Interval", StringComparison.Ordinal)];
+        foreach (var text in new[] { $"{defaults}Interval 30ms\n    Enumerate \"US States\"\n{ticker}", $"{defaults}Interval 30ms\n    Where false\n{ticker}" })
+        {
+            foreach (var lab in new[] { a, b })
+            {
+                lab.Write("ticker.meep", text);
+                await lab.Client.ReloadAsync("ticker", cancellationToken: group.Token);
+            }
+            await Task.Delay(300, group.Token);
+        }
+        await Until(() => FollowsAsync(a, b, group.Token), group.Logs);
+        var state = await b.Client.StateAsync("ticker", cancellationToken: group.Token);
+        await Assert.That(state.Containers.Single(c => c.Verb == "Enumerate").Module).IsEqualTo(4).Because(group.Logs());
+        await Assert.That(state.SetAside.Single().Containers.Single().Verb).IsEqualTo("Enumerate");
+
+        await a.Daemon.StopAsync();
+        await Until(() => Task.FromResult(Indexes(b).Count >= 5), group.Logs);
+        await Assert.That(Indexes(b)[0]).IsEqualTo(Indexes(a)[^1] + 1).Because(group.Logs());
+    }
 }

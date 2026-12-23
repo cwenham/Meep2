@@ -127,9 +127,10 @@ public static class MeepCommand
           meep state show <pipeline> [--json]   Show each module's saved state: its containers, how many entries
                                                 and bytes each holds, and when it last changed. --json writes it
                                                 all as JSON, entries included.
-          meep state clear <pipeline> [--module <number or verb>]
-                                                Forget a pipeline's saved state, or one module's. A pipeline the
-                                                daemon is running is stopped, cleared and started again.
+          meep state clear <pipeline> [--module <number or verb> | --removed]
+                                                Forget a pipeline's saved state, or one module's, or what's kept
+                                                from modules taken out of it. A pipeline the daemon is running is
+                                                stopped, cleared and started again.
           meep machines [--model <name>] [--json]
                                                 List the daemon's state machines, and where each is
           meep machines forget <model> [<name>] Forget one machine, or every machine of a model

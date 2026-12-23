@@ -21,10 +21,14 @@ internal sealed class PipelineStore : IAsyncDisposable
     private readonly CancellationTokenSource _closing = new();
     private ITimer? _timer;
     private bool _needSnapshot;
+
+    // Whether the text changed since the last snapshot, so the files number modules another way than the pipeline does.
+    private volatile bool _renumbered;
     private bool _failing;
 
-    private PipelineStore(Pipeline pipeline, StateSettings settings, StateFolder folder, BuildOptions build)
+    private PipelineStore(Pipeline pipeline, StateSettings settings, StateFolder folder, BuildOptions build, bool renumbered)
     {
+        _renumbered = renumbered;
         BuildOptions = build;
         _pipeline = pipeline;
         _settings = settings;
@@ -33,8 +37,9 @@ internal sealed class PipelineStore : IAsyncDisposable
         foreach (var notice in folder.Saved.Notices)
             pipeline.Notify($"State: {notice}.");
 
-        // A log with frames in it is folded into a snapshot at the first flush.
-        _needSnapshot = folder.Saved.FramesApplied > 0;
+        // A log with frames in it is folded into a snapshot at the first flush, and state from another text is written
+        // under this one, before any frame that numbers modules by it.
+        _needSnapshot = renumbered || folder.Saved.FramesApplied > 0;
 
         // Usually the clock is good already, so modules starting find it ready.
         if (settings.ClockSynchronised())
@@ -159,6 +164,13 @@ internal sealed class PipelineStore : IAsyncDisposable
     internal async Task<StateFeedReader> JoinAsync(StateFeed feed, long epoch, long sequence, CancellationToken cancellationToken)
     {
         await _cycle.WaitAsync(cancellationToken).ConfigureAwait(false);
+        while (_renumbered && !_closing.IsCancellationRequested)
+        {
+            // The files are still another text's: by its numbers, a module's @state=local couldn't be told.
+            _cycle.Release();
+            await Task.Delay(TimeSpan.FromMilliseconds(50), cancellationToken).ConfigureAwait(false);
+            await _cycle.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
         try
         {
             if (_closing.IsCancellationRequested)
@@ -202,14 +214,10 @@ internal sealed class PipelineStore : IAsyncDisposable
         try
         {
             var saved = folder.Saved;
-            if (saved.Header is { } header && saved.Containers.Count > 0 && !string.Equals(header.Text, pipeline.Options.Text, StringComparison.Ordinal))
-            {
-                if (settings.Match is { } match)
-                    saved.Renumber(match(header));
-                else
-                    saved.Renumber(new Dictionary<int, int>());
-            }
-            return new PipelineStore(pipeline, settings, folder, options.Build);
+            var renumbered = saved.Header is { } header && !string.Equals(header.Text, pipeline.Options.Text, StringComparison.Ordinal);
+            if (renumbered)
+                saved.Renumber(settings.Match ?? (_ => StateMatches.None), settings.KeepRemoved, pipeline.Options.Time.GetUtcNow().UtcDateTime);
+            return new PipelineStore(pipeline, settings, folder, options.Build, renumbered);
         }
         catch
         {
@@ -228,6 +236,8 @@ internal sealed class PipelineStore : IAsyncDisposable
         _ = WaitForClockAsync();
         var timer = _pipeline.Options.Time.CreateTimer(_ => FlushInBackground(), null, FlushEvery, FlushEvery);
         Interlocked.Exchange(ref _timer, timer)?.Dispose();
+        if (_renumbered)
+            FlushInBackground();
     }
 
     // Flushes off the timer's own thread: a flush syncs the disk, which can take seconds on a busy one, and every
@@ -253,18 +263,41 @@ internal sealed class PipelineStore : IAsyncDisposable
     private int _flushing;
 
     /// <summary>A live change: the next flush writes a snapshot, since numbers may have changed (state-store.md).</summary>
-    public void Changed() => _needSnapshot = true;
+    public void Changed() => _needSnapshot = _renumbered = true;
 
-    /// <summary>Takes a container's saved state, if there is any. Each is taken once.</summary>
-    public SavedContainer? Take(ContainerId id)
+    /// <summary>Takes a container's saved state for a module, or for the pipeline itself, if there is any. Each is taken once.</summary>
+    public SavedContainer? Take(Node? node, ContainerId id)
     {
         // Modules start at once, each taking its own.
         lock (_unclaimed)
-            return _folder.Saved.Containers.Remove(id, out var saved) ? saved : null;
+        {
+            return node?.Unopened is { } unopened
+                ? unopened.Remove((id.Inflection, id.Name), out var own) ? own : null
+                : _folder.Saved.Containers.Remove(id, out var saved) ? saved : null;
+        }
     }
 
     // Guards what's saved and not yet taken by a module.
     private readonly Lock _unclaimed = new();
+
+    /// <summary>What's saved and not yet taken by a module, and what's set aside, under <see cref="Unclaimed"/>.</summary>
+    internal SavedState Saved => _folder.Saved;
+
+    /// <summary>Guards <see cref="Saved"/>.</summary>
+    internal Lock Unclaimed => _unclaimed;
+
+    // Forgets the state of modules that went longer ago than it's kept, which a snapshot then leaves out.
+    private void ForgetOld()
+    {
+        IReadOnlyList<SetAside> gone;
+        lock (_unclaimed)
+            gone = _folder.Saved.Aside.Expire((_pipeline.Options.State ?? _settings).KeepRemoved, Clock.GetUtcNow().UtcDateTime);
+        foreach (var group in gone)
+        {
+            _needSnapshot = true;
+            _pipeline.Notify($"State: {SetAsideStates.Note(group)}.");
+        }
+    }
 
     /// <summary>How messages held in state are written: as Q415 says, with secrets left out.</summary>
     public WriteOptions WriteOptions => new()
@@ -285,8 +318,9 @@ internal sealed class PipelineStore : IAsyncDisposable
         {
             if (_closing.IsCancellationRequested)
                 return;
+            ForgetOld();
             var snapshot = final || _needSnapshot || (_folder.LogBytes > Math.Max(_folder.SnapshotBytes, _settings.SnapshotBytes));
-            if (snapshot && _feed is not null)
+            if (snapshot && _feed is not null && !_renumbered)
             {
                 // A follower gets frames, not snapshots: what changed goes in a frame first, or it would only be in the
                 // snapshot, and never reach the followers (standby.md).
@@ -314,7 +348,19 @@ internal sealed class PipelineStore : IAsyncDisposable
                         }
                     }
                 }
-                _folder.Snapshot(About(_pipeline, _settings), chunks);
+                StateHeader about;
+                lock (_unclaimed)
+                {
+                    chunks.AddRange(_folder.Saved.Aside.Chunks());
+                    about = About(_pipeline, _settings) with { Aside = _folder.Saved.Aside.Origins };
+                }
+                _folder.Snapshot(about, chunks, _renumbered);
+                if (_renumbered)
+                {
+                    // Followers have it by the old text's numbers: they start again from this snapshot.
+                    _renumbered = false;
+                    _feed?.Restart("the pipeline's text changed");
+                }
                 _needSnapshot = false;
             }
             else if (chunks.Count > 0 || _folder.Pending > 0)
@@ -497,7 +543,7 @@ internal sealed class SavedModuleState(PipelineStore store, Node? node, string? 
             }
             return;
         }
-        if (store.Take(id) is { } saved)
+        if (store.Take(node, id) is { } saved)
         {
             if (!string.Equals(saved.Shape, container.Shape, StringComparison.Ordinal))
             {

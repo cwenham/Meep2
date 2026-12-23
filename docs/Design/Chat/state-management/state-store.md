@@ -67,6 +67,7 @@ Each container is named by its module's number, its inflection and its own name:
 - **A live change writes a new snapshot,** so a log never spans two texts. Modules that carry on through a change keep their containers in memory as they are.
 - **A module whose instance is replaced** (new parameters it couldn't take) finds the same containers when it opens them, as long as their shape fits.
 - **Shape.** A container can say what shapes its state: Expect's `by=` and `after=`, and whether it's `every=` or `within=`. If the saved shape differs from the module's, the state is dropped, with a notice (Q501). Parameters that don't change what the state means, such as `every=`'s length, aren't in the shape, so the state carries on.
+- **A module taken out** has its state set aside for `state-keep-removed`, 7 days unless set, and takes it up again if it's put back (Q796 in [changed.md](../changed.md)).
 - **Under Distribute,** a change in the number of copies drops the state of every module in its branch, as Q418 said, since keys would be in the wrong copy.
 
 ## The files

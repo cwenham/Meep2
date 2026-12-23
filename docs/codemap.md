@@ -122,7 +122,7 @@ All in `src/Meep2.Runtime`.
 - **Live edits:** `PipelineChange.cs`, `PipelineChangeReport.cs`, `Internal/ChangePlan.cs`.
 - **Counts, timing, tracing:** `ModuleStats.cs`, `HandlingTimes.cs`, `MeepTelemetry.cs`, `DebugTap.cs`, `Internal/NodeCounters.cs`, `Internal/LinkCount.cs`, `Internal/Tracing.cs`.
 - **Permissions and gates:** `Verifying/Gates.cs` (`@permission`, and every file check refused in Meep's own folder, `MeepsOwn`), `Verifying/PermissionLines.cs` (`#permission`), `Verifying/PipelineCredentials.cs` (what a pipeline holds), `ClientGate.cs`.
-- **State:** `State/PipelineStore.cs` (a saved message's credential is checked again as it's read, by `Verifying/SavedVerification.cs`), `State/Merging.cs`, `State/Standby.cs`; the state types modules use are in `src/Meep2.SDK/State` (`StateMap`, `Crdt`, `HybridClock`); files on disk in `src/Meep2.Codec/State`.
+- **State:** `State/PipelineStore.cs` (a saved message's credential is checked again as it's read, by `Verifying/SavedVerification.cs`), `State/StateChange.cs` (what a live change does to saved state, with `SetAside.cs` in `src/Meep2.Codec/State` for modules taken out and put back), `State/Merging.cs`, `State/Standby.cs`; the state types modules use are in `src/Meep2.SDK/State` (`StateMap`, `Crdt`, `HybridClock`); files on disk in `src/Meep2.Codec/State`.
 - **Machines:** `Machines/LocalMachines.cs`.
 
 ## The daemon

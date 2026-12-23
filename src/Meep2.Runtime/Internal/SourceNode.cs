@@ -132,6 +132,7 @@ internal sealed class SourceNode : Node
             _instance?.Cancel();
         }
         await _ended.Task.ConfigureAwait(false);
+        KeepLastState();
         Taps.CloseAll();
         await DisposeModuleAsync().ConfigureAwait(false);
     }

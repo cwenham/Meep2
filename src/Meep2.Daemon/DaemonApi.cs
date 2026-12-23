@@ -232,15 +232,16 @@ internal sealed class DaemonApi(MeepDaemon daemon)
         return Answer.Json(200, report, DaemonJson.Default.StateDetail);
     }
 
-    // DELETE /pipelines/<name>/state: forgets its state, or ?module=<number or verb>'s. One running is stopped, cleared
-    // and started again (Q506).
+    // DELETE /pipelines/<name>/state: forgets its state, or ?module=<number or verb>'s, or with ?removed=true what's set
+    // aside from modules taken out of it. One running is stopped, cleared and started again (Q506).
     private async Task<Answer> ClearStateAsync(string name, ApiRequest request)
     {
         var module = request.Query.GetValueOrDefault("module");
+        var removed = request.Query.GetValueOrDefault("removed") is "true" or "1";
         var folder = daemon.StateFolderOf(name);
         var hosted = daemon.Hosted.FirstOrDefault(h => h.Name == name && h.Ended is null);
         if (hosted is null)
-            return Answer.Json(200, new StateCleared(name, Clear(folder, module, name), false), DaemonJson.Default.StateCleared);
+            return Answer.Json(200, new StateCleared(name, Clear(folder, module, removed, name), false), DaemonJson.Default.StateCleared);
         if (hosted.Edited)
             throw new DaemonException(409, $"{name} has edits that aren't in its file, which starting it again would lose. Save them, or stop it first.");
         var text = hosted.Address.Origin == PipelineOrigin.Text ? hosted.SourceText : null;
@@ -248,21 +249,21 @@ internal sealed class DaemonApi(MeepDaemon daemon)
         IReadOnlyList<string> forgotten;
         try
         {
-            forgotten = Clear(folder, module, name);
+            forgotten = Clear(folder, module, removed, name);
         }
         finally
         {
             await daemon.StartPipelineAsync(hosted.Address, hosted.Plugins.DeveloperMode, hosted.Watching, text, name, hosted.Starter, CancellationToken.None).ConfigureAwait(false);
         }
-        daemon.Log($"[{name}] was started again with its state {(module is null ? "cleared" : $"for module {module} cleared")}, by {request.Access.Who}");
+        daemon.Log($"[{name}] was started again with its state {(removed ? "set aside from removed modules cleared" : module is null ? "cleared" : $"for module {module} cleared")}, by {request.Access.Who}");
         return Answer.Json(200, new StateCleared(name, forgotten, true), DaemonJson.Default.StateCleared);
     }
 
-    private static IReadOnlyList<string> Clear(string folder, string? module, string name)
+    private static IReadOnlyList<string> Clear(string folder, string? module, bool removed, string name)
     {
         try
         {
-            return StateReports.Clear(folder, module);
+            return StateReports.Clear(folder, module, removed);
         }
         catch (StateFolderLockedException exception)
         {

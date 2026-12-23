@@ -214,6 +214,8 @@ public sealed class Pipeline : IAsyncDisposable
             Meep2.Codec.State.ContainerId id;
             try
             {
+                if (Meep2.Codec.State.StateFrames.IsSetAside(chunk, out _))
+                    continue; // of a module neither has now
                 id = Meep2.Codec.State.StateFrames.IdOf(chunk);
             }
             catch (Meep2.Codec.RecordingFormatException)
@@ -662,8 +664,17 @@ public sealed class Pipeline : IAsyncDisposable
         foreach (var (old, replacement) in plan.Replacements)
             replacement.AdoptStates(old);
         Store?.Changed();
+        var stateChange = Store is null ? null : new State.StateChange(Store, plan, Options, options);
         Adopt(change.Next.Resources);
-        await CreateAllAsync(plan.Created).ConfigureAwait(false);
+        try
+        {
+            await CreateAllAsync(plan.Created).ConfigureAwait(false);
+        }
+        catch
+        {
+            stateChange?.Undo();
+            throw;
+        }
         var removed = _nodes.Where(node => !plan.Kept.Contains(node)).ToList();
 
         // New modules are ready before anything feeds them, then everything is connected as the change says.
@@ -699,6 +710,12 @@ public sealed class Pipeline : IAsyncDisposable
             source.Start(StoppingToken);
         }
         await RemoveAsync(removed).ConfigureAwait(false);
+        if (Store is not null)
+        {
+            // Written now, not at the next flush, so the files never have frames numbered by one text after a snapshot of another.
+            stateChange!.Complete(removed);
+            await Store.CycleAsync(_nodes, final: false).ConfigureAwait(false);
+        }
 
         // The pipeline's credential, its #holds and its #permission lines may have changed under running sources (Q319).
         CheckSourcesAgain();
