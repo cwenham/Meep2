@@ -43,7 +43,6 @@ public sealed class MergedPipeline
     {
         _pipeline = pipeline;
         Store = store;
-        TextHash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(pipeline.Options.Text ?? "")));
     }
 
     internal State.PipelineStore Store { get; }
@@ -51,8 +50,11 @@ public sealed class MergedPipeline
     /// <summary>The pipeline's name, which is the same on every member.</summary>
     public string Name => _pipeline.Name;
 
-    /// <summary>A hash of the pipeline's text: members merge only while they run the same text (Q599).</summary>
-    public string TextHash { get; }
+    /// <summary>
+    /// A hash of the pipeline's text and the files it includes, as they are now: members merge only while they run the
+    /// same text (Q599), and a live change makes it another.
+    /// </summary>
+    public string TextHash => Store.TextHash;
 
     /// <summary>The frames the pipeline's store writes, which other members pull.</summary>
     public StateFeed Feed => Store.Feed;
@@ -62,8 +64,11 @@ public sealed class MergedPipeline
     /// own turn. Chunks of containers that don't merge here are passed over. With <paramref name="whole"/>, the chunks
     /// are that member's whole state, so what's too old to have a tombstone there and isn't in it is forgotten (Q596).
     /// </summary>
-    /// <returns>How many entries were merged.</returns>
-    public Task<int> MergeAsync(IReadOnlyList<ReadOnlyMemory<byte>> chunks, bool whole) => _pipeline.MergeAsync(chunks, whole);
+    /// <param name="chunks">The chunks.</param>
+    /// <param name="whole">Whether they're the member's whole state.</param>
+    /// <param name="textHash">The <see cref="TextHash"/> of the text whose numbers the chunks name modules by.</param>
+    /// <returns>How many entries were merged, or null if the pipeline runs another text now, so none could be.</returns>
+    public Task<int?> MergeAsync(IReadOnlyList<ReadOnlyMemory<byte>> chunks, bool whole, string textHash) => _pipeline.MergeAsync(chunks, whole, textHash);
 
     /// <summary>Says something about merging in the pipeline's notices.</summary>
     public void Notify(string text) => _pipeline.Notify(text);

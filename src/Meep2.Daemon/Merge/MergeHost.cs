@@ -205,13 +205,21 @@ internal sealed class MergeHost : IMergeGroup, IAsyncDisposable
             return;
         }
         var hash = StandbyWire.ReadText(join.Body);
+        var another = $"this daemon runs another text of {join.Pipeline}, so they don't merge until the texts are the same (Q599)";
         if (hash != entry.Pipeline.TextHash)
         {
-            await NotActiveAsync($"this daemon runs another text of {join.Pipeline}, so they don't merge until the texts are the same (Q599)").ConfigureAwait(false);
+            await NotActiveAsync(another).ConfigureAwait(false);
             return;
         }
 
+        // The text may have changed since, so what's served is checked too, by the text its files are numbered by. A
+        // change after this ends the reader (StateFeed.Restart).
         using var reader = await entry.Pipeline.Feed.JoinAsync(-1, -1, token).ConfigureAwait(false);
+        if (hash != reader.Snapshot?.Header.TextHash)
+        {
+            await NotActiveAsync(another).ConfigureAwait(false);
+            return;
+        }
         Interlocked.Increment(ref entry.Serving);
         using var ending = CancellationTokenSource.CreateLinkedTokenSource(token);
         var reading = Task.Run(async () =>

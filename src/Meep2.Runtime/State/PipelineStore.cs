@@ -110,6 +110,27 @@ internal sealed class PipelineStore : IAsyncDisposable
         }
     }
 
+    private (PipelineOptions Options, string Hash)? _textHash;
+
+    /// <summary>The hash of the text the pipeline runs now, with the files it includes, which says how its modules are numbered.</summary>
+    public string TextHash
+    {
+        get
+        {
+            var options = _pipeline.Options;
+            lock (_unclaimed)
+            {
+                if (_textHash is not { } known || !ReferenceEquals(known.Options, options))
+                    _textHash = known = (options, HashOf(options));
+                return known.Hash;
+            }
+        }
+    }
+
+    /// <summary>The hash of the text a pipeline with <paramref name="options"/> runs.</summary>
+    public string HashOf(PipelineOptions options) =>
+        new StateHeader { Text = options.Text, Includes = (options.State ?? _settings).Includes }.TextHash;
+
     // Chunks from other members for containers not opened yet, merged into them when they are.
     private readonly Dictionary<ContainerId, List<(byte[] Chunk, bool Whole)>> _pendingMerges = [];
 
@@ -132,6 +153,21 @@ internal sealed class PipelineStore : IAsyncDisposable
     {
         lock (_unclaimed)
             return _pendingMerges.Remove(id, out var held) ? held : null;
+    }
+
+    /// <summary>
+    /// Takes every chunk held for a module: a live change is about to give the modules other numbers, so they'd be merged
+    /// into the wrong ones. The member they're from sends its whole state again once it runs the new text too.
+    /// </summary>
+    public IReadOnlyList<(ContainerId Id, byte[] Chunk, bool Whole)> TakeAllHeld()
+    {
+        lock (_unclaimed)
+        {
+            var taken = _pendingMerges.Where(p => p.Key.Number != SavedModuleState.SharedNumber).ToList();
+            foreach (var (id, _) in taken)
+                _pendingMerges.Remove(id);
+            return [.. taken.SelectMany(p => p.Value.Select(h => (p.Key, h.Chunk, h.Whole)))];
+        }
     }
 
     /// <summary>The sequence number of the last frame it wrote.</summary>
@@ -214,7 +250,7 @@ internal sealed class PipelineStore : IAsyncDisposable
         try
         {
             var saved = folder.Saved;
-            var renumbered = saved.Header is { } header && !string.Equals(header.Text, pipeline.Options.Text, StringComparison.Ordinal);
+            var renumbered = saved.Header is { } header && header.TextHash != options.About.TextHash;
             if (renumbered)
                 saved.Renumber(settings.Match ?? (_ => StateMatches.None), settings.KeepRemoved, pipeline.Options.Time.GetUtcNow().UtcDateTime);
             return new PipelineStore(pipeline, settings, folder, options.Build, renumbered);

@@ -1,4 +1,6 @@
 using System.Formats.Cbor;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace Meep2.Codec.State;
 
@@ -37,6 +39,25 @@ public sealed record StateHeader
 
     /// <summary>For a snapshot, the files the pipeline's text includes, by path, with their text.</summary>
     public IReadOnlyDictionary<string, string> Includes { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>
+    /// A hash of the text and of the files it includes, in the order it includes them, but not of their paths, which
+    /// may differ between machines. The same hash means the same modules under the same numbers.
+    /// </summary>
+    public string TextHash
+    {
+        get
+        {
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            hash.AppendData(Encoding.UTF8.GetBytes(Text ?? ""));
+            foreach (var included in Includes.Values)
+            {
+                hash.AppendData([0xFF]); // which UTF-8 never has, so where one file ends and the next starts counts
+                hash.AppendData(Encoding.UTF8.GetBytes(included));
+            }
+            return Convert.ToHexStringLower(hash.GetHashAndReset());
+        }
+    }
 
     /// <summary>For a snapshot, the texts its set-aside state came from, whose containers refer to them by place (Q796).</summary>
     public IReadOnlyList<StateOrigin> Aside { get; init; } = [];

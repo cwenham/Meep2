@@ -15,6 +15,7 @@ internal sealed class StateChange
     private readonly PipelineOptions _before;
     private readonly PipelineOptions _next;
     private readonly IReadOnlyList<StateReturn> _returning;
+    private readonly IReadOnlyList<(ContainerId Id, byte[] Chunk, bool Whole)> _held = [];
 
     /// <summary>
     /// Gives each module the change leaves its own saved state, before new modules are made, so none looks for it by a
@@ -28,6 +29,8 @@ internal sealed class StateChange
     {
         (_store, _plan, _before, _next) = (store, plan, before, next);
         var added = plan.Added.Select(info => info.Number).ToHashSet();
+        if (store.HashOf(next) != store.TextHash)
+            _held = store.TakeAllHeld();
         lock (store.Unclaimed)
         {
             _returning = next.State?.Match is { } match ? store.Saved.Aside.Returning(match, added.Contains, Now) : [];
@@ -58,6 +61,8 @@ internal sealed class StateChange
                 kept.Node.Unopened = null;
             }
         }
+        foreach (var (id, chunk, whole) in _held)
+            _store.Hold(id, chunk, whole);
     }
 
     /// <summary>

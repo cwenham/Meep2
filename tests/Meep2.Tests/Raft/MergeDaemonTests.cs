@@ -192,4 +192,82 @@ public sealed class MergeDaemonTests
             owned += (await lab.Client.StateAsync("heartbeats", cancellationToken: group.Token)).Containers.Single(x => x.Verb == "Expect").OwnedHere ?? 0;
         await Assert.That(owned).IsEqualTo(12);
     }
+
+    private const string Watchers = """
+        defaults
+            merge = on
+            state-flush = 50ms
+        Interval 1h @state=none
+            Where msg is not Tick
+                Expect by msg.Text every=1h as Watcher
+                    Where false
+        """;
+
+    // Another Expect above, so Watcher's number moves, and Newcomer has the number Watcher had.
+    private const string TwoWatchers = """
+        defaults
+            merge = on
+            state-flush = 50ms
+        Interval 1h @state=none
+            Where msg is not Tick
+                Expect by msg.Text every=1h as Newcomer
+                    Where false
+                Expect by msg.Text every=1h as Watcher
+                    Where false
+        """;
+
+    // The keys the Expect with a number holds on a daemon, as its saved state has them.
+    private static async Task<string> KeysAsync(DaemonLab lab, int module, CancellationToken token)
+    {
+        var state = await lab.Client.StateAsync("watchers", entries: true, token);
+        var keys = state.Containers.SingleOrDefault(c => c.Verb == "Expect" && c.Module == module)?.Entries ?? [];
+        return string.Join(",", keys.Select(e => e.Key).Order(StringComparer.Ordinal));
+    }
+
+    private static async Task<string> KeysTextAsync(Trio group) =>
+        string.Join("\n", await Task.WhenAll(group.Labs.Select(async lab =>
+            $"#3: {await KeysAsync(lab, 3, CancellationToken.None)}; #5: {await KeysAsync(lab, 5, CancellationToken.None)}")));
+
+    private static async Task<bool> MergingWithAsync(DaemonLab lab, DaemonLab other, CancellationToken token) =>
+        (await lab.Client.RaftStatusAsync(token)).Merging.Single(m => m.Pipeline == "watchers").Peers.Single(p => p.Member == other.Daemon.Id).Connected;
+
+    private static async Task<string?> ProblemAsync(DaemonLab lab, DaemonLab other, CancellationToken token) =>
+        (await lab.Client.RaftStatusAsync(token)).Merging.Single(m => m.Pipeline == "watchers").Peers.Single(p => p.Member == other.Daemon.Id).Problem;
+
+    [Test]
+    public async Task A_live_change_of_text_stops_merging_with_members_on_the_old_text_and_starts_with_those_on_the_new()
+    {
+        Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
+        await using var group = await GroupAsync("watchers", Watchers);
+        var (a, b, c) = (group.Labs[0], group.Labs[1], group.Labs[2]);
+        string Shown() => $"{group.Logs()}\n{KeysTextAsync(group).Result}\n{MergeStatusText(group, "watchers")}";
+        await b.Client.InjectAsync("watchers", "Watcher", "before");
+        await Until(async () => (await KeysAsync(a, 3, group.Token)).Contains("before", StringComparison.Ordinal), Shown);
+
+        // a changes as it runs: its Watcher is now #5, and #3 is another module, while b and c still run the old text.
+        a.Write("watchers.meep", TwoWatchers);
+        await Assert.That((await a.Client.ReloadAsync("watchers", cancellationToken: group.Token)).Applied).IsTrue();
+        await b.Client.InjectAsync("watchers", "Watcher", "during");
+        await Until(async () => (await KeysAsync(c, 3, group.Token)).Contains("during", StringComparison.Ordinal), Shown); // b and c still merge
+        await a.Client.InjectAsync("watchers", "Newcomer", "new");
+        foreach (var (one, other) in new[] { (a, b), (a, c), (b, a), (c, a) })
+            await Until(async () => (await ProblemAsync(one, other, group.Token))?.Contains("another text", StringComparison.Ordinal) == true, Shown);
+        await Assert.That(await KeysAsync(a, 3, group.Token)).IsEqualTo("new").Because($"what b's Watcher saw isn't Newcomer's\n{Shown()}");
+        await Assert.That(await KeysAsync(a, 5, group.Token)).IsEqualTo("before").Because(Shown());
+        await Assert.That(await KeysAsync(b, 3, group.Token)).IsEqualTo("before,during").Because($"what a's Newcomer saw isn't Watcher's\n{Shown()}");
+
+        // c starts afresh with the new text, which a runs by now.
+        await c.Client.StopAsync("watchers", group.Token);
+        await c.Daemon.StartPipelineAsync(c.Write("watchers.meep", TwoWatchers));
+        await Until(async () => await MergingWithAsync(a, c, group.Token) && await MergingWithAsync(c, a, group.Token), Shown);
+
+        // Once b changes too, they all merge again, and nothing b saw meanwhile is lost.
+        b.Write("watchers.meep", TwoWatchers);
+        await Assert.That((await b.Client.ReloadAsync("watchers", cancellationToken: group.Token)).Applied).IsTrue();
+        foreach (var lab in group.Labs)
+        {
+            await Until(() => MergingWithAllAsync(lab, "watchers", group.Token), Shown);
+            await Until(async () => await KeysAsync(lab, 3, group.Token) == "new" && await KeysAsync(lab, 5, group.Token) == "before,during", Shown);
+        }
+    }
 }
