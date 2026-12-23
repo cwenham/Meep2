@@ -290,7 +290,7 @@ The recipe is written, and its comparison was tested on the four Pis' real lists
 
 *Recommendation: the same as HTTP. It's what the docs already say, and a peer that has proved who it is shouldn't be able to do less than a stranger over HTTP.*
 
-**Answer:**
+**Answer:** As recommended.
 
 On each machine, with its own name in the script:
 
