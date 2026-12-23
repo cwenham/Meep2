@@ -1,6 +1,6 @@
 # Passing only what changed: `Watch existing=changed` and `Changed`
 
-Written 17 December 2026, on the branch `worktree-changed-since` from `main` at ddf076d. Questions are numbered from Q692. All were answered on 23 December 2026 and built the same day, on `claude/changed-roots-b53ca5`: see [As built](#as-built). Q797, which came up in the building, was answered and built after that. Q796, a change to the state store for every verb, was [built last](#as-built-q796), on `keep-removed-state`. Q798 came up in that and is open.
+Written 17 December 2026, on the branch `worktree-changed-since` from `main` at ddf076d. Questions are numbered from Q692. All were answered on 23 December 2026 and built the same day, on `claude/changed-roots-b53ca5`: see [As built](#as-built). Q797, which came up in the building, was answered and built after that. Q796, a change to the state store for every verb, was [built last](#as-built-q796), on `keep-removed-state`. Q798 came up in that, and was answered as built.
 
 ## The problem
 
@@ -222,7 +222,7 @@ Listen "meep:///Folders"
 
 *Recommendation: strictly, as built. State taken up by mistake is hard to notice, as when a `Changed` stays quiet about what it never saw; starting afresh shows at once, and a name avoids it.*
 
-**Answer:**
+**Answer:** As recommended. In `tutorial.md` and `verbs.md` Pipeline authors should be encouraged to name modules that keep state and that they expect to change parameters on later. 
 
 ## On the library's certificate books
 
