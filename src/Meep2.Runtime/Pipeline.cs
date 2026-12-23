@@ -66,7 +66,7 @@ public sealed class Pipeline : IAsyncDisposable
 
         Name = name;
         Options = options;
-        Gates = new Gatekeeper(() => Options);
+        Gates = new Gatekeeper(() => Options, () => Credential);
         Credential = PipelineCredentials.Verify(options, Gates.Store);
         AbortToken = _abort.Token;
         StoppingToken = _stopSources.Token;
@@ -321,7 +321,8 @@ public sealed class Pipeline : IAsyncDisposable
 
     /// <summary>
     /// The pipeline's own credential, as the runtime verified it when the pipeline started or its options last changed
-    /// it (Q252). Every message a source emits descends from it; one sent in from outside doesn't.
+    /// it (Q252). Every message a source emits descends from it; one sent in from outside doesn't. Gates judge messages
+    /// that descend from an earlier one by this one (Q811), so a change sets it before <see cref="Gatekeeper.OptionsChanged"/>.
     /// </summary>
     internal VerifiedMessage Credential { get; private set; }
 

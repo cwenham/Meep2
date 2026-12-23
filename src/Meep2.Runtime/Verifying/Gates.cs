@@ -11,7 +11,8 @@ namespace Meep2.Runtime.Verifying;
 /// store reloads or the pipeline's options change, and otherwise once.
 /// </summary>
 /// <param name="options">The pipeline's options as they are now.</param>
-internal sealed class Gatekeeper(Func<PipelineOptions> options)
+/// <param name="own">The pipeline's own verification as it is now, which every one it had before is judged by (Q811).</param>
+internal sealed class Gatekeeper(Func<PipelineOptions> options, Func<VerifiedMessage?>? own = null)
 {
     private volatile Resolved? _resolved;
     private int _generation;
@@ -27,6 +28,12 @@ internal sealed class Gatekeeper(Func<PipelineOptions> options)
     /// of a signed recording (Q436), or null for now on the system's clock.
     /// </summary>
     public DateTime? VerifyNow => options().VerifyTime?.GetUtcNow().UtcDateTime;
+
+    /// <summary>
+    /// What walks messages' lines for this pipeline. Resolve what's needed first: a requirement made since a live change
+    /// is then never answered, and the answer kept, by what the pipeline held before it.
+    /// </summary>
+    public PermissionLines Lines(TrustStore? store, DateTime? now = null) => new(store, now, own?.Invoke());
 
     /// <summary>Goes up each time the pipeline's options change.</summary>
     public int Generation => Volatile.Read(ref _generation);
@@ -104,14 +111,14 @@ internal sealed class Gatekeeper(Func<PipelineOptions> options)
     private static string? MeepsOwn(LazyFile file, string meepFolder) =>
         Meep2.Shared.MeepsOwnFolder.WhyOutOfReach(file.Path, file.Real, meepFolder);
 
-    /// <summary>Why <paramref name="message"/> doesn't meet <paramref name="requirement"/>, or null if it does.</summary>
-    public static string? WhyNot(Message message, Requirement requirement, TrustStore? store)
+    // Why a message doesn't meet a requirement, or null if it does.
+    private string? WhyNot(Message message, Requirement requirement, TrustStore? store)
     {
         if (requirement.Problem is { } problem)
             return problem;
         if (requirement.Kept && GateAnswers.Find(message, requirement) is { } known)
             return known.WhyNot;
-        return new PermissionLines(store).WhyNotMet(message, requirement);
+        return Lines(store).WhyNotMet(message, requirement);
     }
 
     /// <summary>
@@ -219,7 +226,7 @@ internal sealed class Gate(Gatekeeper keeper, PermissionName[] needed, ProofSet 
             else if (GateAnswers.Find(message, requirement) is { } known)
                 why = known.WhyNot;
             else
-                why = (lines ??= new PermissionLines(store, keeper.VerifyNow)).WhyNotMet(message, requirement);
+                why = (lines ??= keeper.Lines(store, keeper.VerifyNow)).WhyNotMet(message, requirement);
             if (why is null)
                 continue;
             (missing ??= []).Add(requirement.Name);

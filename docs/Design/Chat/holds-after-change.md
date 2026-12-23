@@ -1,6 +1,6 @@
 # What a live change to `#holds` reaches
 
-Written 23 December 2026, on the branch `fed-watch-holds` from `main` at c0202c7. Questions are numbered from Q811 (Q799–Q810 are in web-apis.md, on its own branch). Nothing is built yet, as the answer changes what a permission means once a pipeline has been edited. Please answer inline.
+Written 23 December 2026, on the branch `fed-watch-holds` from `main` at c0202c7. Questions are numbered from Q811 (Q799–Q810 are in web-apis.md, on its own branch). Both were answered and built the same day: see [As built](#as-built).
 
 ## The problem
 
@@ -49,7 +49,7 @@ From reading, `Zip` (the message left without its pair), `Batch by`, `Changed �
 
 *Recommendation: (a). `#holds` then says what the pipeline may do now, which is how it reads, and a live change does what a restart does.*
 
-**Answer:**
+**Answer:** a.
 
 **Q812. Should messages already on their way through at the change keep what they had?**
 
@@ -57,4 +57,13 @@ With (a) or (b) they don't: a message between a `Fetch` and a `Save` when `meep.
 
 *Recommendation: no. Someone who takes a permission away while the pipeline runs wants it to stop, and revoking a key works that way. The refusal is an error like any other, so nothing is lost silently, but the edit can cut a piece of work in half: something fetched, and not saved.*
 
-**Answer:**
+**Answer:** No, as recommended.
+
+## As built
+
+- **The pipeline's verification as it is now** stands in for every one it had before, wherever a walk up a message's family ends at one (`PermissionLines`, given it by `Gatekeeper.Lines`). Gates, the checks verbs make in code, scripts' checks and `Verify` of a permission all ask that walk, so they all follow it. The messages aren't touched: `fam` shows the verification a message was made under.
+- **Answers kept on messages** need nothing new. They're kept for a requirement, and a change to the pipeline makes its requirements again. The new verification is in place before that, so an answer worked out for a new requirement never rests on the old one.
+- **It goes both ways.** A permission added to `#holds` counts for messages from before it. It doesn't undo a `@trust` on their way.
+- **Somebody else's credential** that a `Verify` checked, or a daemon client's that sent the message in, is judged as before.
+- **`UnderPipeline`** (Q797) stays, so a connection's messages descend from the credential the pipeline had when each came. Permissions no longer depend on it.
+- **Tests:** [HoldsAfterChangeTests.cs](../../../tests/Meep2.Tests/HoldsAfterChangeTests.cs).
