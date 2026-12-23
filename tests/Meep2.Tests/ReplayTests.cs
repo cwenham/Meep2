@@ -1,7 +1,11 @@
+using System.Collections.Concurrent;
 using Meep2.Cli;
 using Meep2.Codec;
+using Meep2.Meeplang.Loading;
 using Meep2.Modules;
+using Meep2.Runtime;
 using Meep2.SDK.Messages;
+using Meep2.SDK.Modules;
 using Meep2.Tests.Support;
 
 namespace Meep2.Tests;
@@ -309,6 +313,51 @@ public class ReplayTests
         await Assert.That(string.Join(", ", lines)).IsEqualTo(
             "other 1 at 09:00:00, other 2 at 09:00:45, other 3 at 09:01:30, tick 1 at 09:00:00, tick 2 at 09:01:00, tick 3 at 09:02:00");
         await Assert.That(error.ToString()).Contains("Replayed 3 messages");
+    }
+
+    [Test]
+    public async Task A_replay_waits_for_every_source_to_start_before_it_moves_the_clock()
+    {
+        using var folder = new TemporaryFolder();
+        const string text = """
+            Interval 1m as Ticks
+                Sink
+            SlowToStart
+                Sink
+            """;
+        var session = ReplaySession.Open(TickRecording(folder, text));
+        var received = new ConcurrentQueue<(string Module, Message Message)>();
+        var registry = new ModuleRegistry()
+            .AddAssembly(CoreModules.Assembly)
+            .Add("Sink", () => new TestSink(received))
+            .Add("SlowToStart", () => new SlowToStart());
+        var options = new PipelineOptions
+        {
+            Credential = Meep2.SDK.Security.PipelineCredential.Owner("a test built it"),
+            Time = session.Clock,
+            StandIns = session.StandIns(_ => new Dictionary<int, int> { [1] = 1 }, RecordingTrust.None),
+        };
+        var loaded = new PipelineLoader(registry).Load(Script.Parse(text), options);
+        await using var pipeline = loaded.Pipeline ?? throw new InvalidOperationException(string.Join("\n", loaded.Diagnostics));
+
+        var running = pipeline.RunAsync();
+        await Wait.For(session.RunAsync(pipeline.WhenQuietAsync, CancellationToken.None));
+        pipeline.Stop();
+        await Wait.For(running);
+
+        await Assert.That(received.Count(r => r.Message is Tick)).IsEqualTo(3);
+        await Assert.That(received.Select(r => r.Message).OfType<Number>().Select(n => n.Created)).IsEquivalentTo([Nine.AddSeconds(30)]);
+    }
+
+    // Takes a while to set its timer, as any source may on a busy machine, then emits once half a minute has passed.
+    private sealed class SlowToStart : ASource
+    {
+        protected override async Task RunAsync(ModuleContext context, CancellationToken cancellationToken)
+        {
+            Thread.Sleep(200);
+            await Task.Delay(TimeSpan.FromSeconds(30), context.Time, cancellationToken);
+            context.Emit(new Number(1));
+        }
     }
 
     [Test]
