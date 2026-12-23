@@ -126,12 +126,14 @@ public sealed record ConnectionProof : Message, IRecordable<ConnectionProof>
     }
 
     /// <summary>
-    /// This proof, if it descends from <paramref name="credential"/> alone, or from nothing yet, as it then will; or
-    /// another of the same connection that does. Unlike a copy made with <c>with</c>, that's as genuine as this one.
+    /// This proof, if it descends from <paramref name="credential"/>, or from nothing yet, as it then will; or another
+    /// of the same connection that does. Unlike a copy made with <c>with</c>, that's as genuine as this one. A client
+    /// certificate TLS proved stays between them.
     /// </summary>
     internal ConnectionProof Under(Message credential)
     {
-        if (Parents.Count == 1 && ReferenceEquals(Parents[0], credential))
+        var above = Parent is Certificate { ProvenByTls: true } tls ? tls.Under(credential) : credential;
+        if (Parents.Count == 1 && ReferenceEquals(Parents[0], above))
             return this;
         var proof = Parents.Count == 0
             ? this
@@ -140,7 +142,7 @@ public sealed record ConnectionProof : Message, IRecordable<ConnectionProof>
                 SignatureProblem = SignatureProblem,
                 SignatureChecked = SignatureChecked,
             };
-        proof.SetParents(new Parents(credential));
+        proof.SetParents(new Parents(above));
         return proof;
     }
 
