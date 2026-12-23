@@ -20,7 +20,7 @@ namespace Meep2.SDK.Security;
 /// <c>with</c> loses it, so it can't be moved to another message.
 /// </para>
 /// </remarks>
-public sealed record Certificate : Message, IRecordable<Certificate>
+public sealed record Certificate : Message, IRecordable<Certificate>, ICarriesCertificate
 {
     private Certificate(byte[] der, IReadOnlyList<ReadOnlyMemory<byte>> intermediates)
     {

@@ -116,6 +116,7 @@ public sealed record LearnParameters
     public Computed<string>? Text { get; init; }
 
     /// <summary>The file to save the tree in, instead of the one in <c>~/.meep/trees</c>.</summary>
+    [FilePath]
     public string? File { get; init; }
 
     /// <summary>How many documents to learn between saves. 5 unless set; 0 keeps the tree in memory only.</summary>

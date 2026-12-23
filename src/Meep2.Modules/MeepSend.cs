@@ -211,9 +211,11 @@ public sealed record MeepSendParameters
     /// A credential to prove who this daemon is with, instead of its peer identity: its file, read once the message holds
     /// <c>meep.files.read</c> for it. Needs <see cref="Identity"/>.
     /// </summary>
+    [FilePath]
     public string? Credential { get; init; }
 
     /// <summary>The credential's private key.</summary>
+    [FilePath]
     public string? Identity { get; init; }
 
     /// <summary>How many messages Send holds that the other daemon hasn't acknowledged, beyond which it waits (Q458). 256 unless set.</summary>

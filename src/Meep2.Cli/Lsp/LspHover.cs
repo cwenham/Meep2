@@ -25,9 +25,12 @@ internal sealed class LspHover(LspWorkspace workspace)
             return Markdown(Holds);
         if (word is "trust" && at > 0 && document.Text.Split('\n')[lineNumber][at - 1] == '@')
             return Markdown(ModuleTrust);
+        var notes = NotesAt(document, lineNumber);
         if (word is null || !workspace.RegistryFor(parameters).TryGetVerb(word, out var inflections))
-            return null;
+            return notes.Count > 0 ? Markdown(string.Join("\n\n", notes)) : null;
         var markdown = new StringBuilder($"**{word}** ({inflections[0].Role.ToString().ToLowerInvariant()})");
+        foreach (var note in notes)
+            markdown.Append("\n\n").Append(note);
         if (inflections[0].AliasOf is { } aliasOf)
             markdown.Append($", another name for **{aliasOf}**");
         foreach (var inflection in VerbCatalogue.Describe(inflections))
@@ -45,6 +48,17 @@ internal sealed class LspHover(LspWorkspace workspace)
                 AppendParameter(markdown, parameter);
         }
         return Markdown(markdown.ToString());
+    }
+
+    // What the parameters of the module written on this line say they mean, as Interval's next times (Q745).
+    private static IReadOnlyList<string> NotesAt(LspDocument document, int lineNumber)
+    {
+        if (document.Shape is not { } shape)
+            return [];
+        var line = lineNumber + 1;
+        var module = shape.Modules.FirstOrDefault(m =>
+            m.Syntax.Written.Extent is var extent && extent.File is null && extent.StartLine <= line && line <= extent.EndLine && m.CopyOf is null);
+        return module?.Notes(shape.Describing(TimeProvider.System)) ?? [];
     }
 
     // On a template's name with holes, as Render "mail/{msg.Kind}.html.liquid", the templates it can reach (Q405).

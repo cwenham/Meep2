@@ -13,6 +13,12 @@ namespace Meep2.Meeplang.Editing;
 /// <param name="Links">The links between them, grouped by the module they go to, in the order of its inputs.</param>
 public sealed record PipelineShape(PipelineSyntax Syntax, PipelineSyntax Expanded, IReadOnlyList<ModuleShape> Modules, IReadOnlyList<LinkShape> Links)
 {
+    /// <summary>The day its weeks start on, as <c>week-start</c> under <c>defaults</c> says (Q789).</summary>
+    public DayOfWeek WeekStart { get; init; } = DayOfWeek.Monday;
+
+    /// <summary>What its modules' parameters are described against now: the system clock, and its settings.</summary>
+    public DescriptionContext Describing(TimeProvider time) => new(time) { WeekStart = WeekStart };
+
     /// <summary>The shape of loaded modules, with each module's key.</summary>
     /// <param name="syntax">The text they were loaded from.</param>
     /// <param name="loaded">What the loader made of it.</param>
@@ -34,6 +40,7 @@ public sealed record PipelineShape(PipelineSyntax Syntax, PipelineSyntax Expande
             CopyOf = KeyOf(m.Syntax.CopyOf),
             Permissions = m.Permissions,
             Trust = m.Trust,
+            Parameters = m.Parameters,
         }).ToList();
 
         var links = new List<LinkShape>();
@@ -54,7 +61,7 @@ public sealed record PipelineShape(PipelineSyntax Syntax, PipelineSyntax Expande
                 links.Add(new LinkShape(keys[from.Syntax], keys[to.Syntax], from.Info, to.Info, i + 1, to.Errors, types));
             }
         }
-        return new PipelineShape(syntax, loaded.Expanded, modules, links);
+        return new PipelineShape(syntax, loaded.Expanded, modules, links) { WeekStart = loaded.Builder.Options.WeekStart };
     }
 
     // The module a module is indented under, as built, or null at the left margin.
@@ -103,6 +110,15 @@ public sealed record ModuleShape(string Key, ModuleInfo Info, ModuleSyntax Synta
     /// narrowest.
     /// </summary>
     public IReadOnlyList<SDK.Security.PermissionName>? Trust { get; init; }
+
+    /// <summary>Its parameters as bound, one for each kind of parameters its inflections take.</summary>
+    public IReadOnlyList<object> Parameters { get; init; } = [];
+
+    /// <summary>A short form of what its parameters mean, for a drawing's box, if they say (<see cref="IDescribedParameters"/>).</summary>
+    public string? Summary => Parameters.OfType<IDescribedParameters>().Select(p => p.Summary).FirstOrDefault(s => s is not null);
+
+    /// <summary>What its parameters mean as of now, as sentences, if they say: Interval's next times, for one (Q745).</summary>
+    public IReadOnlyList<string> Notes(DescriptionContext context) => [.. Parameters.OfType<IDescribedParameters>().SelectMany(p => p.Notes(context))];
 }
 
 /// <summary>A link: everything one module emits goes to another.</summary>

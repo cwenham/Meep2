@@ -13,7 +13,8 @@ namespace Meep2.Cli;
 /// <c>#plugin</c> lines name, loaded from the cache and kept loaded while the lines stay the same.
 /// </summary>
 /// <param name="plugins">Where plugins are cached, and the keys you trust; without it, a file with plugins is only parsed.</param>
-internal sealed class LspWorkspace(PluginOptions? plugins) : IDisposable
+/// <param name="verbs">The verbs every file can use; without it, the core modules' and the runtime's.</param>
+internal sealed class LspWorkspace(PluginOptions? plugins, ModuleRegistry? verbs = null) : IDisposable
 {
     /// <summary>The key a document's base keeps its plugins loaded under, beside the document's own.</summary>
     public const string BaseSuffix = "#base";
@@ -22,7 +23,7 @@ internal sealed class LspWorkspace(PluginOptions? plugins) : IDisposable
     public const string EditsSuffix = "#edits";
 
     private readonly Dictionary<string, LspDocument> _documents = new(StringComparer.Ordinal);
-    private readonly ModuleRegistry _registry = new ModuleRegistry().AddAssembly(CoreModules.Assembly).AddAssembly(RuntimeModules.Assembly);
+    private readonly ModuleRegistry _registry = verbs ?? new ModuleRegistry().AddAssembly(CoreModules.Assembly).AddAssembly(RuntimeModules.Assembly);
 
     // Each open file's plugins, kept loaded while its #plugin lines stay the same.
     private readonly PluginRegistries? _plugins = plugins is null ? null : new PluginRegistries(new PluginInstaller(plugins with { Offline = true, DeveloperMode = false }), new PluginCatalog());

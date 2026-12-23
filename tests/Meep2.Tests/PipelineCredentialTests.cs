@@ -414,7 +414,7 @@ public class PipelineCredentialTests
         await Assert.That(PermissionDefinitions.None.Find("meep.file.read")).IsNull();
         var misspelt = PermissionDefinitions.Parse("#permission meep.file.read\n", []);
         await Assert.That(misspelt.Problems.Single()).Contains("Meep has no permission called meep.file.read");
-        await Assert.That(MeepPermissions.All.Count).IsEqualTo(15);
+        await Assert.That(MeepPermissions.All.Count).IsEqualTo(17);
     }
 
     [Test]
@@ -485,24 +485,40 @@ public class PipelineCredentialTests
         File.CreateSymbolicLink(Path.Combine(elsewhere.Path, "into-trust"), Path.Combine(meep.Path, "trust"));
         var authorities = meep.Write(Path.Combine("trust", "authorities"), "");
 
-        var run = await TestRun.Start($"""
+        // Written in full, they're refused when the pipeline loads (Q753)...
+        var refused = await TestRun.Start($"""
             Numbers to=1
                 Save "{authorities}"
-                    Sink as Trust @errors
                 Save "{elsewhere.Path}/into-trust/grants"
-                    Sink as Linked @errors
-                Save "{meep.Path}/trees/mine.txt"
-                    Sink as Trees @errors
                 Fetch "{meep.Path}/trust/authorities"
+                Save "{meep.Path}/daemon/settings"
+            """, meepFolder: meep.Path);
+        await Assert.That(refused.Result.Pipeline).IsNull();
+        await Assert.That(refused.Result.Diagnostics.Count(d => d.Message.Contains("is in the trust store", StringComparison.Ordinal))).IsEqualTo(3);
+        await Assert.That(refused.Result.Diagnostics.Count(d => d.Message.Contains("is in Meep's own folder", StringComparison.Ordinal))).IsEqualTo(1);
+
+        // ...and worked out for each message, when they're used.
+        var run = await TestRun.Start($$"""
+            const Trust = "{{meep.Path}}/trust"
+            const Linked = "{{elsewhere.Path}}/into-trust"
+            Numbers to=1
+                Save "{Trust}/authorities{msg.Value}"
+                    Sink as Trust @errors
+                Save "{Linked}/grants{msg.Value}"
+                    Sink as Linked @errors
+                Save "{{meep.Path}}/trees/mine.txt"
+                    Sink as Trees @errors
+                Fetch "{Trust}/authorities{msg.Value}"
                     Sink as Read @errors
             """, meepFolder: meep.Path);
 
         await Assert.That(run.Diagnostics).IsEmpty();
-        await Assert.That(Denials(run, "Trust").Single().Reasons.Single()).Contains("is in Meep's own folder");
-        await Assert.That(Denials(run, "Linked").Single().Reasons.Single()).Contains("is in Meep's own folder");
+        await Assert.That(Denials(run, "Trust").Single().Reasons.Single()).Contains("is in the trust store");
+        await Assert.That(Denials(run, "Linked").Single().Reasons.Single()).Contains("is in the trust store");
         await Assert.That(Denials(run, "Read").Single().Needed.Single()).IsEqualTo(Name("meep.files.read"));
         await Assert.That(run.At("Trees")).IsEmpty();
         await Assert.That(File.ReadAllText(authorities)).IsEqualTo("");
+        await Assert.That(File.Exists(Path.Combine(meep.Path, "trust", "authorities1"))).IsFalse();
         await Assert.That(File.Exists(Path.Combine(meep.Path, "trees", "mine.txt"))).IsTrue();
 
         // A tree in its own place needs no permission at all (Q314), even in a pipeline that holds none.

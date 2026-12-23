@@ -96,7 +96,7 @@ Two kinds of quotes, for two jobs.
 
 Names are ASCII letters, digits and `_`, starting with a letter or `_`. They're case-sensitive: `msg.Count` and `msg.count` are different members.
 
-These words are reserved and can't be constants: `and`, `or`, `not`, `is`, `as`, `by`, `true`, `false`, `null`, `msg`, `fam`.
+These words are reserved and can't be constants: `and`, `or`, `not`, `is`, `as`, `by`, `true`, `false`, `null`, `msg`, `fam`, `library`.
 
 ### msg
 
@@ -126,6 +126,24 @@ Interval 30s as Clock
 - The loader knows what type each module emits, so `fam.Check.StatusCode` is checked when the pipeline loads, just as `msg` is. A name that isn't a module in the pipeline is an error at load, with a suggestion if one is close.
 - If no ancestor came from that module, working the expression out fails for that message: "No message from Check comes before this one." `fam?.Check` is null instead, so `fam?.Check?.StatusCode ?? 0` works either way.
 - `fam` on its own, without a module's name, is an error.
+
+### library
+
+`library['Book']` is a book from the library, the same books `Enumerate` reads (see [Verbs](verbs.md#enumerate)). The book's name is text written in the pipeline, so the book is found when the pipeline loads, and what follows is checked against its items' fields then:
+
+```
+library['ISO 3166']['GB'].Name             // United Kingdom of Great Britain and Northern Ireland
+library['Countries'][3]                    // the fourth country, wrapping round as Enumerate's index= does
+library['Primes'].Contains(msg.Count)      // whether a number is prime
+library['Fibonacci'][100].Value
+library['Moon Phases'][msg.Created].Phase  // the Moon when the message was made: Waxing Gibbous, say
+library['Tarot'].Find('The Tower')?.Number // null if there's no such card
+```
+
+- `[whole number]` is the item at that place, from 0; `[text]` is the first item with that key (each book says what it's looked up by: a code, an abbreviation, a name), ignoring case. A key that isn't there makes working the expression out fail for that message.
+- `.Find(key)` gives null instead, for `?.` and `??`; `.Contains(key)` says whether it's there; `.FindAll(key)` gives every item with that key; `.Count` is how many items there are, or null for a book without end.
+- A book's blocks are kept in memory a couple of minutes after they were last read, so looking things up in a loop doesn't decompress the book each time.
+- `where=` on `Enumerate` is about each `item` of the book instead of `msg`: `Enumerate "Tarot" where=item.Suit == 'Cups'`.
 
 ### Constants
 

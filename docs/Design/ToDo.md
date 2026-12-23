@@ -4,6 +4,7 @@ Things to come back to, a line or two each, with where they came from.
 
 ## Permissions
 
+- **Follow links on Windows for Meep's own folder (Q759, trust-folder-guard.md).** `RealPaths` resolves `..` on Windows but doesn't follow symbolic links or junctions, so a junction into `%USERPROFILE%\.meep` would pass the check that keeps pipelines out of it. Follow them part by part with `FileSystemInfo.ResolveLinkTarget` when Windows is next looked at. Noted 20 December 2026.
 - **Which grants count (Q276, permissions phase 2).** A recorded grant counts if any authority trusted for `meep-grant` signed it: this machine's own, and any added with `meep trust add-authority --grants`, such as another Meep's. The alternative is to count a recorded grant only if this machine signed it, with other machines' grants counting only where they're carried as messages. Kept as it is for now, 24 November 2026; decide once grants from other machines are in use (phases 5 and 7). Raised again as Q324 in `permissions-phase-7.md`, 27 November 2026.
 - **Update Synesthesia for the permissions work (Q294, permissions phase 4).** `docs/Design/synesthesia-handover.md` lists what changed in what the daemon sends: the new `denied` count, which moves three totals one place along, `permissions` on graph modules, and the new message and error types, and from phase 7, `permissions` and `client` in `GET /` in place of `capabilities`, and how to present a credential and sign requests (`docs/clients.md`). Hand it to a session working in `~/Projects/Synesthesia`. Added 25 November 2026, extended 27 November.
 - **Consent to a grant (Q300, permissions phase 5).** `Authorise` grants to a credential without its holder taking part, so rights can be pushed onto someone's credential unasked, and onto pipelines that use a bearer credential from a file. An optional `consent=required` could need a passing verification of the subject's own credential among the message's ancestors, for a request-then-approve flow. Left for later, 25 November 2026.
@@ -68,6 +69,12 @@ From `Chat/extract.md`, 13 December 2026.
 ## Memory
 
 - **ReadyToRun on a Pi Zero 2 W (`Chat/memory.md`).** .NET 11 runs no precompiled code on Linux arm64 without ARMv8.1's LSE atomics, so on the Zero's Cortex-A53 every method is jitted: 8,900 at idle against the Mac's 1,500. This is so with the 11.0.1 runtime, and with Meep's assemblies compiled by crossgen2 for `armv8-a`. Try again with each servicing release, and find out whether it's meant to apply to code compiled for `armv8-a`. Precompiled code there would save about 7–10 MB, and much of the 4.5 s start. Noted 9 December 2026.
+
+## Databases
+
+- **Adding a property to a built-in message type (sql.md, Q775).** A table Meep made for a type has a column for each property it had then, and storing a message with a property the table has no column for is an error. So after the first release, a property added to a built-in message type breaks every `Insert` into tables Meep made for that type. Before the first release, decide whether each such change gets a note in the release's changes with the `ALTER TABLE` to run, or Meep adds the column itself to tables it made (which needs a note of which tables those are). Raised 20 December 2026.
+- **Engines other than SQLite (Q781).** Column types are pluggable (`ColumnTypes`, Q767), and a plugin's value types can say how they're stored (`[StoredBy]`, Q782); the rest waits for a first engine plugin, probably PostgreSQL, as inflections of the four verbs chosen by the address. Then lift what isn't SQLite's (`MessageValues`, `RowValues`, the batch's transaction) into the SDK. Raised 20 December 2026.
+- **`redact=` on Insert (Q779).** Secret headers are left out of what's stored as JSON, as `Record` leaves them out. Add `redact=` as `Record` has, if someone needs to leave out more or keep them. Raised 20 December 2026.
 
 ## Verbs to come
 

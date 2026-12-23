@@ -15,8 +15,8 @@ Both are security audits, in the spirit of the Common Passwords book. The roots 
 
 - **`Changed` isn't built.** Its design is in `docs/Design/Chat/changed.md` on the branch `worktree-changed-since` (commit 945e6bb, a worktree at `.claude/worktrees/changed-since`): `Watch existing=changed` and a verb `Changed <value> by <key>` that passes a message when the value for its key differs from the last that went through, remembered in the pipeline's state. Its questions **Q692–Q706 are unanswered**. Build nothing of `Changed` until the user has answered them.
 - **The certificate books are being built** on `library-expansion`, in the main checkout. When done they'll be:
-  - **Root Certificates**: the machine's roots from .NET's `X509Store(StoreName.Root, LocalMachine)`, as items deriving from `BookItem` with the certificate's `Subject`, `Issuer`, `NotBefore`, `NotAfter`, `SerialNumber`, `Thumbprint` (SHA-256), DER, and `Revoked`/`RevokedBy` once Q733 is answered. Read through the `LibraryPool`, so an OS update shows within minutes.
-  - Perhaps **CA Certificates** (intermediates) and **Revoked Certificates**, if the user agrees to Q733–Q735.
+  - **Root Certificates**: the machine's roots from .NET's `X509Store(StoreName.Root, LocalMachine)`, as items deriving from `BookItem` with the certificate's `Subject`, `Issuer`, `NotBefore`, `NotAfter`, `SerialNumber`, `Thumbprint` (SHA-256), DER, and `Revoked`/`RevokedBy` once Q749 is answered. Read through the `LibraryPool`, so an OS update shows within minutes.
+  - Perhaps **CA Certificates** (intermediates) and **Revoked Certificates**, if the user agrees to Q749–Q751.
   - `Save … format=pem` for writing certificates as PEM.
 - Until `library-expansion` is merged into `main`, this work has no Root Certificates book. Ask the user before merging `refs/heads/library-expansion` into this branch; never push it.
 
@@ -27,7 +27,7 @@ Both are security audits, in the spirit of the Common Passwords book. The roots 
 3. Once Root Certificates is available, add the two uses, probably as cookbook recipes or examples in `docs/verbs.md`:
    - roots changed: `Interval 1h` → `Enumerate "Root Certificates" all=true` → `Changed` keyed by thumbprint, plus a way to notice a root that's *gone*, which per-key change detection alone doesn't see (a question for the user if `changed.md` doesn't settle it);
    - fleet drift: each daemon's roots gathered over `meep://` (see `docs/Design/Chat/state-management/` for meep:// and `Batch by fam.X`, Q666–Q673) and compared. Test it on the Pis; there's a standing OK to test builds there over SSH.
-4. New design questions continue from the next free number. The library session is using Q714–Q740, so start at **Q741**, and check `grep -rhoE "^[0-9]{3}\. " docs/Design/Chat | sort -n | tail -1` across branches before numbering.
+4. New design questions continue from the next free number. The library session uses Q714–Q732 and Q749–Q756, `interval-calendar.md` uses Q733–Q746 and this session Q747–Q748, so start at **Q757**, and check `grep -rhoE "^[0-9]{3}\. " docs/Design/Chat | sort -n | tail -1` across branches before numbering.
 
 ## Project rules to follow
 

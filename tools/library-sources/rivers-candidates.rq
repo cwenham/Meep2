@@ -1,0 +1,5 @@
+SELECT ?river ?len WHERE {
+  ?river wdt:P31 wd:Q4022 ;
+         wdt:P2043 ?len .
+  FILTER(?len >= 62)
+}

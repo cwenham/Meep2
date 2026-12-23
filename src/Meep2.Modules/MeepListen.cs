@@ -142,9 +142,11 @@ public sealed record MeepListenParameters : ILosslessParameters
     /// The certificate for a port of its own: a PEM file, or a PKCS#12 file without a password. Without it, Listen makes
     /// one for itself, which is enough: both daemons sign its hash, so a machine in the middle can't show its own (Q451).
     /// </summary>
+    [FilePath]
     public string? Certificate { get; init; }
 
     /// <summary>The certificate's private key, as a PEM file, when it isn't in the certificate's own file.</summary>
+    [FilePath]
     public string? Key { get; init; }
 
     /// <summary>How many messages a sender may send past what this Listen has acknowledged (Q458). 256 unless set.</summary>

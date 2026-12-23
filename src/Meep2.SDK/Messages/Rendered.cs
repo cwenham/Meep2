@@ -1,4 +1,5 @@
 using System.Text;
+using Meep2.SDK.Tables;
 
 namespace Meep2.SDK.Messages;
 
@@ -8,6 +9,7 @@ namespace Meep2.SDK.Messages;
 /// </summary>
 /// <param name="Text">The text.</param>
 /// <param name="ContentType">Its media type.</param>
+[Table("Rendered")]
 public sealed record Rendered(string Text, string ContentType) : Message, IHasText, IHasBody
 {
     /// <inheritdoc/>

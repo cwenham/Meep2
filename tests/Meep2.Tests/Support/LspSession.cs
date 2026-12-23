@@ -2,6 +2,7 @@ using System.IO.Pipelines;
 using System.Text;
 using System.Text.Json.Nodes;
 using Meep2.Cli;
+using Meep2.Meeplang.Loading;
 using Meep2.Plugins;
 
 namespace Meep2.Tests.Support;
@@ -22,9 +23,9 @@ public sealed class LspSession : IAsyncDisposable
     private readonly Lock _lock = new();
     private int _next;
 
-    public LspSession(PluginOptions? plugins = null)
+    public LspSession(PluginOptions? plugins = null, ModuleRegistry? verbs = null)
     {
-        var server = new LanguageServer(_toServer.Reader.AsStream(), _fromServer.Writer.AsStream(), plugins);
+        var server = new LanguageServer(_toServer.Reader.AsStream(), _fromServer.Writer.AsStream(), plugins, verbs);
         _server = Task.Run(() => server.RunAsync(CancellationToken.None));
         _writer = _toServer.Writer.AsStream();
         _reading = Task.Run(ReadAsync);

@@ -259,6 +259,7 @@ public sealed record RecordParameters
 {
     /// <summary>The recording to write to, worked out for each message.</summary>
     [Positional]
+    [FilePath(RelativeTo = nameof(Root))]
     public required Computed<string> Path { get; init; }
 
     /// <summary>
@@ -302,6 +303,7 @@ public sealed record RecordParameters
     }
 
     /// <summary>A folder every path has to stay inside, as Save's <c>root=</c>.</summary>
+    [FilePath]
     public string? Root { get; init; }
 
     /// <summary>Lets a message choose any path through a hole, as Save's <c>any-path=</c>.</summary>

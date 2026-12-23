@@ -1,0 +1,182 @@
+/* The graph preview, in the theme's own colours. Roles take VS Code's chart colours, so every theme can set them. */
+:root {
+  --ease: 0.7s cubic-bezier(0.16, 1, 0.3, 1);
+  --background: var(--vscode-editor-background);
+  --foreground: var(--vscode-editor-foreground);
+  --muted: var(--vscode-descriptionForeground);
+  --tree: color-mix(in srgb, var(--foreground) 45%, transparent);
+  --error-line: var(--vscode-charts-red, #e5534b);
+  --role-source: var(--vscode-charts-green, #57ab5a);
+  --role-inlet: var(--vscode-charts-blue, #539bf5);
+  --role-step: var(--vscode-charts-foreground, #adbac7);
+  --role-filter: var(--vscode-terminal-ansiCyan, #56b6c2);
+  --role-router: var(--vscode-charts-purple, #986ee2);
+  --role-outlet: var(--vscode-charts-orange, #e0823d);
+  --role-tap: oklch(0.75 0.1 160);
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--vscode-font-family);
+  font-size: 13px;
+}
+
+svg.graph {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  user-select: none;
+}
+svg.graph.panning { cursor: grabbing; }
+svg.graph.hidden { display: none; }
+svg.graph.stale .viewport { opacity: 0.45; }
+
+.viewport { transform-origin: 0 0; }
+.viewport.easing { transition: transform var(--ease); }
+
+/* Moving to a new layout eases rather than jumps. */
+svg.graph.easing .box,
+svg.graph.easing .head,
+svg.graph.easing .label { transition: transform var(--ease), opacity var(--ease); }
+svg.graph.easing path.halo,
+svg.graph.easing path.stroke,
+svg.graph.easing path.hit,
+svg.graph.easing path.arrow { transition: d var(--ease); }
+.entering { opacity: 0; }
+.box, .line, .stub { transition: opacity var(--ease); }
+
+/* Boxes: a tint of the role's colour, edged in it. */
+.box { cursor: pointer; }
+.box rect {
+  fill: color-mix(in srgb, var(--role) 16%, var(--background));
+  stroke: var(--role);
+  stroke-width: 1.25;
+}
+.box:hover rect { fill: color-mix(in srgb, var(--role) 28%, var(--background)); }
+.box.at-cursor rect { stroke-width: 2.5; fill: color-mix(in srgb, var(--role) 32%, var(--background)); }
+.box.copy rect { stroke-dasharray: 4 3; }
+.box .title { font-weight: 600; font-size: 13px; fill: var(--foreground); }
+.box .detail { font-family: var(--vscode-editor-font-family); font-size: 12px; fill: var(--muted); }
+.box .lock { font-size: 10px; }
+.role-source { --role: var(--role-source); }
+.role-inlet { --role: var(--role-inlet); }
+.role-step { --role: var(--role-step); }
+.role-filter { --role: var(--role-filter); }
+.role-router { --role: var(--role-router); }
+.role-outlet { --role: var(--role-outlet); }
+.role-tap { --role: var(--role-tap); }
+
+/* Lines: a halo in the background's colour keeps crossings apart. */
+.line path { fill: none; }
+.line .halo { stroke: var(--background); stroke-width: 5; }
+.line .stroke { stroke: var(--line); stroke-width: 1.5; }
+.line .head { fill: var(--line); }
+.line .hit { stroke: transparent; stroke-width: 10; pointer-events: stroke; }
+.line .label { font-size: 11px; fill: var(--line); paint-order: stroke; stroke: var(--background); stroke-width: 3px; }
+.line.tree { --line: var(--tree); }
+.line.other { --line: var(--tree); }
+.line.other .stroke { stroke-dasharray: 2 3; }
+.line.tap { --line: var(--tap); }
+.line.tap .stroke { stroke-width: 2.25; }
+.line.errors { --line: var(--error-line); }
+.line.tap.errors { --line: var(--tap); }
+.line.errors .stroke { stroke-dasharray: 5 3; }
+.line:hover .stroke, .line.at-cursor .stroke { stroke-width: 3; }
+
+/* Stubs: a short arrow in from outside or out of the pipeline, labelled with what it carries. */
+.stub .arrow { fill: none; stroke: var(--stub); stroke-width: 1.5; }
+.stub .head { fill: var(--stub); }
+.stub .label { font-size: 11px; fill: var(--stub); font-style: italic; }
+.stub.in { --stub: var(--role-inlet); }
+.stub.out { --stub: var(--role-outlet); }
+
+/* The legend, along the bottom, and the advice about Taps under it. */
+.legend {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 6px 10px 8px;
+  background: color-mix(in srgb, var(--background) 88%, transparent);
+  font-size: 12px;
+  text-align: left;
+}
+.legend .roles { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.legend .role { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
+.legend .role::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  border: 1.25px solid var(--role);
+  background: color-mix(in srgb, var(--role) 25%, var(--background));
+}
+.legend .role-tap::before {
+  border: none;
+  background: linear-gradient(90deg, oklch(0.84 0.11 160), oklch(0.84 0.11 300), oklch(0.5 0.05 55));
+}
+.legend .advice { display: flex; align-items: baseline; gap: 6px; margin-top: 4px; color: var(--muted); cursor: pointer; }
+.legend .advice:hover { color: var(--foreground); }
+.legend .swatch { flex: none; width: 14px; height: 3px; border-radius: 2px; transform: translateY(-3px); }
+
+.banner, .empty { display: none; }
+.banner.shown {
+  display: block;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  padding: 6px 10px;
+  background: var(--vscode-inputValidation-warningBackground, #5a4a1a);
+  border-bottom: 1px solid var(--vscode-inputValidation-warningBorder, #b89500);
+  color: var(--foreground);
+}
+.empty.shown {
+  display: flex;
+  position: absolute;
+  inset: 0;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  color: var(--muted);
+}
+
+.fit {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 3px 10px;
+  border: 1px solid var(--vscode-button-border, transparent);
+  border-radius: 3px;
+  background: var(--vscode-button-secondaryBackground);
+  color: var(--vscode-button-secondaryForeground);
+  font: inherit;
+  cursor: pointer;
+}
+.banner.shown ~ .fit { top: 40px; }
+.fit:hover { background: var(--vscode-button-secondaryHoverBackground); }
+
+.hover {
+  display: none;
+  position: fixed;
+  max-width: 420px;
+  padding: 6px 9px;
+  border: 1px solid var(--vscode-editorHoverWidget-border);
+  border-radius: 4px;
+  background: var(--vscode-editorHoverWidget-background);
+  color: var(--vscode-editorHoverWidget-foreground);
+  font-size: 12px;
+  line-height: 1.45;
+  pointer-events: none;
+  z-index: 10;
+  overflow-wrap: anywhere;
+}
+.hover.shown { display: block; }
+.hover .first { font-weight: 600; }

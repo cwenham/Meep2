@@ -7,6 +7,7 @@ using Meep2.Meeplang.Parsing;
 using Meep2.Meeplang.Syntax;
 using Meep2.Modules;
 using Meep2.Plugins;
+using Meep2.SDK.Messages;
 using Meep2.Tests.Support;
 
 namespace Meep2.Tests;
@@ -55,6 +56,34 @@ public class LanguageServerGraphTests
     }
 
     [Test]
+    public async Task An_Intervals_schedule_is_summed_up_on_its_box_and_its_next_times_shown_on_hover()
+    {
+        // Q745: the drawing's short form, and the hover's next times.
+        const string Uri = "file:///tmp/lights.meep";
+        await using var lsp = new LspSession();
+        await lsp.OpenAsync(Uri, "Interval \"07:00 on weekdays\" zone=UTC\n    WriteLine \"on\"\nInterval 5m\n    WriteLine \"five\"\n");
+
+        var graph = GraphIn((await lsp.RequestAsync("meep/graph", GraphRequest(Uri)))!);
+        var intervals = graph.Modules.Where(m => m.Verb == "Interval").ToList();
+        await Assert.That(intervals[0].Summary).IsEqualTo("07:00 Mon–Fri (UTC)");
+        await Assert.That(intervals[1].Summary).IsNull();
+
+        JsonObject Hover(int line, int character) => new()
+        {
+            ["textDocument"] = LspSession.Document(Uri),
+            ["position"] = new JsonObject { ["line"] = line, ["character"] = character },
+        };
+        var onPhrase = (await lsp.RequestAsync("textDocument/hover", Hover(0, 14)))!["contents"]!["value"]!.GetValue<string>();
+        await Assert.That(onPhrase).StartsWith("Next: ");
+        await Assert.That(onPhrase).EndsWith("07:00 (UTC).");
+        var onVerb = (await lsp.RequestAsync("textDocument/hover", Hover(0, 3)))!["contents"]!["value"]!.GetValue<string>();
+        await Assert.That(onVerb).StartsWith("**Interval**");
+        await Assert.That(onVerb).Contains("Next: ");
+        var onPeriod = (await lsp.RequestAsync("textDocument/hover", Hover(2, 3)))!["contents"]!["value"]!.GetValue<string>();
+        await Assert.That(onPeriod).DoesNotContain("Next: ");
+    }
+
+    [Test]
     [Arguments("watchdog.meep")]
     [Arguments("merge.meep")]
     [Arguments("classify.meep")]
@@ -71,6 +100,49 @@ public class LanguageServerGraphTests
         await Assert.That(answer["builtFrom"]!.GetValue<int>()).IsEqualTo(7);
         await Assert.That(answer["problems"]!.AsArray()).IsEmpty();
         await Assert.That(Json(GraphIn(answer))).IsEqualTo(Json(await DaemonGraphOf(path)));
+    }
+
+    [Test]
+    public async Task A_named_module_in_a_branch_Distribute_copies_has_a_graph()
+    {
+        // Building it once failed, and the failure was lost: no graph and no problems (Q711).
+        const string Uri = "file:///tmp/distribute-named.meep";
+        await using var lsp = new LspSession();
+        await lsp.OpenAsync(Uri, "Interval 1s\n    Distribute 2 by msg.Count\n        WriteLine \"x\" as W\n");
+
+        var answer = (await lsp.RequestAsync("meep/graph", GraphRequest(Uri)))!;
+
+        var named = GraphIn(answer).Modules.Where(m => m.Name == "W").ToList();
+        await Assert.That(answer["current"]!.GetValue<bool>()).IsTrue();
+        await Assert.That(answer["problems"]!.AsArray()).IsEmpty();
+        await Assert.That(named.Count).IsEqualTo(2);
+        await Assert.That(named[1].CopyOf).IsEqualTo(named[0].Key);
+    }
+
+    [Test]
+    public async Task A_fault_while_building_is_a_problem_not_silence()
+    {
+        const string Uri = "file:///tmp/faulty.meep";
+        var verbs = new ModuleRegistry()
+            .AddAssembly(CoreModules.Assembly)
+            .Add<Map<Message>, FaultyParameters>("Faulty", _ => new Map<Message>((_, _) => { }));
+        await using var lsp = new LspSession(verbs: verbs);
+        await lsp.OpenAsync(Uri, "Interval 1s\n    Faulty\n");
+
+        var answer = (await lsp.RequestAsync("meep/graph", GraphRequest(Uri)))!;
+
+        var problem = answer["problems"]!.AsArray().Single()!;
+        var published = lsp.Notifications("textDocument/publishDiagnostics").Last()["diagnostics"]!.AsArray().Single()!;
+        await Assert.That(answer["current"]!.GetValue<bool>()).IsFalse();
+        await Assert.That(problem["message"]!.GetValue<string>()).Contains("Meep couldn't build this pipeline");
+        await Assert.That(problem["range"]!["start"]!["line"]!.GetValue<int>()).IsEqualTo(0);
+        await Assert.That(published["message"]!.GetValue<string>()).IsEqualTo(problem["message"]!.GetValue<string>());
+    }
+
+    // Parameters whose constructor fails in a way loading doesn't expect, as a faulty plugin's might.
+    public sealed class FaultyParameters
+    {
+        public FaultyParameters() => throw new NotSupportedException("these parameters can't be made");
     }
 
     [Test]

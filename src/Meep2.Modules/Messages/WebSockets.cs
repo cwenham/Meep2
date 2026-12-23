@@ -1,5 +1,6 @@
 using System.Text;
 using Meep2.SDK.Messages;
+using Meep2.SDK.Tables;
 
 namespace Meep2.Modules;
 
@@ -9,6 +10,7 @@ namespace Meep2.Modules;
 /// replies through.
 /// </summary>
 /// <param name="Text">The message's text.</param>
+[Table("WebSocketMessages")]
 public sealed record WebSocketText(string Text) : Message, IHasText
 {
     /// <summary>The WebSocket's address: the one the client asked for, or the server Send connected to.</summary>
@@ -35,6 +37,7 @@ public sealed record WebSocketText(string Text) : Message, IHasText
 /// A binary message that arrived over a WebSocket, as <see cref="WebSocketText"/> is a text one. Sent on, it goes as a
 /// binary message again.
 /// </summary>
+[Table("WebSocketBinaryMessages")]
 public sealed record WebSocketBinary : Message, IHasBody
 {
     /// <summary>The message's bytes.</summary>
@@ -73,6 +76,7 @@ public sealed record WebSocketBinary : Message, IHasBody
 /// A WebSocket connection opened, emitted with <c>connections=true</c>: a client connected to Listen, or Send connected
 /// to a server. It carries a lease on the connection, so a Send without an address can greet the other end.
 /// </summary>
+[Table("WebSocketConnections")]
 public sealed record WebSocketConnected : Message
 {
     /// <summary>The WebSocket's address: the one the client asked for, or the server Send connected to.</summary>
@@ -98,6 +102,7 @@ public sealed record WebSocketConnected : Message
 /// A WebSocket connection ended, emitted with <c>connections=true</c>. It carries the connection's lease, though the
 /// connection may have closed already.
 /// </summary>
+[Table("WebSocketDisconnections")]
 public sealed record WebSocketDisconnected : Message
 {
     /// <summary>The WebSocket's address: the one the client asked for, or the server Send connected to.</summary>

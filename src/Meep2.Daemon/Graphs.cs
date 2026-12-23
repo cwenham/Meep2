@@ -112,6 +112,7 @@ public static class Graphs
             Trust = module.Trust is { } trust ? [.. trust.Select(p => p.ToString())] : null,
             Templates = built.TemplateUses.Count == 0 ? null : [.. built.TemplateUses.Select(use => new GraphTemplateUse(use.Verb, files.Span(use.Extent)))],
             Include = file is null ? null : files.IncludeOf(file),
+            Summary = module.Summary,
         };
     }
 

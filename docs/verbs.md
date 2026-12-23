@@ -1,6 +1,6 @@
 # Verbs and inflections
 
-The verbs Meeplang has so far, as of 13 December 2026, from the `[Verb]` attributes in `src/Meep2.Modules`, and the security verbs `Verify`, `Parse`, `Authorise` and `Revoke`, which the runtime provides itself (`src/Meep2.Runtime/Verifying`), since only the runtime may make a verification, and the others work with the trust store beside it. A verb with more than one inflection has a class for each. The runtime picks one by the message's type or by the parameters (usually the address's scheme), and `Verb.Inflection` names one directly, as in `Fetch.HTTP`.
+The verbs Meeplang has so far, as of 19 December 2026, from the `[Verb]` attributes in `src/Meep2.Modules`, and the security verbs `Verify`, `Parse`, `Authorise` and `Revoke`, which the runtime provides itself (`src/Meep2.Runtime/Verifying`), since only the runtime may make a verification, and the others work with the trust store beside it. A verb with more than one inflection has a class for each. The runtime picks one by the message's type or by the parameters (usually the address's scheme), and `Verb.Inflection` names one directly, as in `Fetch.HTTP`.
 
 Parameters are written in kebab case (`max-size`, `save-every`). The positional parameter, written straight after the verb without a name, is shown in the Positional column.
 
@@ -29,6 +29,10 @@ Parameters are written in kebab case (`max-size`, `save-every`). The positional 
 | Run | — | Inflection, and emits its input | step |
 | Render | — | Inflection | step |
 | Forget | — | Emits its input | step |
+| Query | — | Inflection | step |
+| Insert | — | Passthrough | outlet (declared) |
+| Update | — | Passthrough | outlet (declared) |
+| Delete | — | Passthrough | outlet (declared) |
 | Verify | Credential, Certificate, Permission | Inflection | step |
 | Parse | Text | Inflection | step |
 | Authorise (or Authorize) | Permission, Certificate, Authority | Inflection | step |
@@ -41,7 +45,7 @@ Parameters are written in kebab case (`max-size`, `save-every`). The positional 
 | Ack | — | Emits its input | step |
 | Reject | — | Emits its input | step |
 
-32 verbs, 52 inflections in all, counting `Authorise` and `Authorize` once. Plugins add more: MeepQ, for example, adds `Listen.RabbitMQ` and `Send.RabbitMQ`, which `Confirm`, `Ack` and `Reject` work with.
+36 verbs, 56 inflections in all, counting `Authorise` and `Authorize` once. Plugins add more: MeepQ, for example, adds `Listen.RabbitMQ` and `Send.RabbitMQ`, which `Confirm`, `Ack` and `Reject` work with.
 
 Verbs that touch the machine need Meep's own permissions, which every pipeline you run holds unless it starts with less: see [Meep's own permissions](#meeps-own-permissions).
 
@@ -50,12 +54,32 @@ The role says what a verb does with messages, so tools can show it without knowi
 ## Sources
 
 ### Interval
-Emits a `Tick` straight away, then every period, until stopped or until it has emitted `count` ticks. Can be reconfigured while running.
+Emits a `Tick` every period, or at the times a schedule names, until stopped or until it has emitted `count` ticks. Can be reconfigured while running. See [interval-calendar.md](Design/Chat/interval-calendar.md) for the design.
 
-- Positional: `period`
-- Parameters: `count`, `count-start`, `payload`, `missed`
-- Where the pipeline's state is saved (see [Saved state](#saved-state)), a restart carries on the same count and schedule. `missed=` says what happens to the ticks due while it wasn't running: `one` (the default) emits one tick at once, numbered as if none were missed; `skip` carries on with the next tick due; `all` emits every tick missed, at once, up to 1,000. Either way the next tick keeps the old schedule's timing. One that had reached its `count` stays finished.
-- Example: `Interval 500ms count=3`
+- Positional: `schedule`: a period, as in `Interval 5m`, which ticks straight away and then every period; or a schedule in quotes, as in `Interval "07:00 on weekdays"`, which waits for the first time it names.
+- Parameters: `count`, `count-start`, `payload`, `missed`, `missed-within`, `zone`
+- Emits: `Tick` (`Count`, `Payload`, `Due`), where `Due` is when the tick was due, in UTC: a tick emitted late, as after a restart, says which time it stands for.
+- A schedule's clauses can come in any order, each once, and words can be in any case:
+
+  | Clause | Examples |
+  |---|---|
+  | `every …` | `every day`, `every week`, `every other Thursday`, `every 2 weeks`, `every 3rd month`, `every weekday`, `every 15m`, `every 2 hours`; `daily` is `every day` |
+  | `at …` | `at 07:00`, `at 7am`, `at 10:30pm`, `at noon`, `at 07:00 and 19:00`; a time first needs no `at`, as in `07:00 on weekdays` |
+  | `on …` | `on weekdays`, `on weekends`, `on Mon, Wed and Fri`, `on the 1st and 15th`, `on the last day of the month`, `on the first Monday`, `on the last Friday`; days named first need no `on` |
+  | `in …` | `in December`, `in Jun, Jul and Aug` |
+  | `between … and …` | `every 15m between 09:00 and 17:00`: a window for a step, both ends included. It can't cross midnight: write two Intervals, one for each side, each with the days it's for |
+  | `from …` (or `beginning`, `starting`) | `from 2027-01-01`, `from Jan 1st, 2027`, `from 1 January 2027` |
+  | `until …` (or `ending`) | `until 2027-06-30`: the last day it can tick; then it finishes |
+
+- A schedule with no time of day, and no step such as `every 15m`, ticks at midnight. A step counts from midnight, or from the start of its window, so `every 15m` ticks at :00, :15, :30 and :45. Counted in weeks, months or years without naming days, it ticks on the day it starts counting from: `every 2 weeks at 10:00` on the same day of the week.
+- "Every other" and the like count from the first time on or after `from`: `every other Thursday from Jan 1st, 2027` ticks on 7 January, then 21 January. Without `from`, from its first tick after it was first started, kept in its saved state.
+- Weeks run Monday to Sunday unless `week-start` under `defaults` names another day, as in `week-start = sunday`. It only matters to a schedule counted every two or more weeks that names days either side of the start: starting on Monday, `every other week on Sun and Mon` puts that Sunday and Monday in different weeks; starting on Sunday, `every other weekend` ticks on a Sunday and the Saturday after. Where it matters, the hover and `meep check` say where weeks start.
+- Times are in the daemon's time zone unless `zone=` names one, as `zone=UTC` or `zone="Europe/London"`. When the clocks go forward, a time they skip ticks at the first time after it that does happen; when they go back, a time that happens twice ticks the first time. A step such as `every 15m` is elapsed time, and carries on every 15 minutes through a change.
+- Dates are written year first (`2027-01-01`) or with the month's name; numeric dates such as `01/02/2027` are refused, since they mean different days in different countries. `Interval 07:00` is refused too: unquoted, it would be a period of seven hours.
+- Hovering on an Interval in the editor shows the next three times it will tick, and `meep check` prints them; the pipeline drawing shows a short form, such as `07:00 Mon–Fri`. When a schedule starts, and after a change to it, it says what it waits for, as "Interval #1 waits until Mon 21 Dec 07:00 (Europe/London)": `meep run` prints it and the daemon logs it. One past its `until` says it won't tick again.
+- Where the pipeline's state is saved (see [Saved state](#saved-state)), a restart carries on the same count and schedule. `missed=` says what happens to the ticks due while it wasn't running: `one` (the default) emits one tick at once, numbered as if none were missed; `skip` carries on with the next tick due; `all` emits every tick missed, at once, up to 1,000. `missed-within=` leaves out ticks due longer ago than it, so `missed-within=1h` doesn't turn the lights on hours late. Either way the next tick keeps the old schedule's timing. One that had reached its `count` stays finished.
+- A new period or schedule taken while it runs carries on the count; a new schedule works out its next time afresh from now. Changing between a period and a schedule starts it again.
+- Examples: `Interval 500ms count=3`, `Interval "07:00 on weekdays"`, `Interval "every other Thursday at 10am from Jan 1st, 2027" payload="bins"`, `Interval "every 15m between 09:00 and 17:00 on weekdays" zone="Europe/London"`
 
 ### Read
 Reads a text file once and emits it as `FileText`.
@@ -156,19 +180,44 @@ Takes a message's text apart and emits a message for each piece it finds, in ord
 - **Split.** `split=lines` splits at any line end, `\r\n`, `\n` or `\r`; any other text, of one or more characters, splits at itself (`"\t"`, `" | "`, `"\n\n"`). Empty pieces are left out unless `skip-empty=false`. A line end at the very end of the text makes no empty last piece. Pieces keep their spaces: `msg.Text.Trim()` takes them off.
 - **Regex.** Write the pattern in single quotes, so a backslash is itself, and its flags inside it: `(?i)` to ignore case, `(?m)` for `^` and `$` at each line, `(?s)` for `.` to match line ends. It emits each match in the text. Named groups are members, matched ignoring case (`msg.level`), and every group is there by number (`msg[1]`), where `msg[0]` is the whole match; .NET numbers the groups without names first. A group that didn't take part is null. `RegexMatch` also has `Text` (the match), `Position` (where it starts) and `Count` (groups). A mistake in the pattern is reported when the pipeline loads.
 - Text from outside can make a pattern that matches the same text many ways take minutes, so each message gets `timeout=`: past it, Extract emits an error for that message and goes on. `engine=linear` uses .NET's other engine, which is never slow but has no lookarounds or back-references, for patterns on text nobody vouches for.
-- **CSV.** `csv=` is the character between fields. Fields may be quoted, with a quote doubled inside one, and a quoted field may hold separators and line ends (RFC 4180). With a header, fields are members by its names, matched ignoring case (`msg.Zone`, `msg['Station code']` in a hole); without, by position only (`msg[0]`). A name used twice becomes `Name`, `Name 2`; an empty one is reached only by position. A row shorter than the header has nulls for the rest; a longer one has the rest by position. `CsvRow` also has `Text` (the row as written) and `Count`. Every field is text, so compare it with text: `msg.Zone == "1"`. Empty lines aren't rows, and a byte-order mark is skipped. A quote that's never closed is an error naming the row.
+- **CSV.** `csv=` is the character between fields. Fields may be quoted, with a quote doubled inside one, and a quoted field may hold separators and line ends (RFC 4180). With a header, fields are members by its names, matched ignoring case (`msg.Zone`, `msg['Station code']` in a hole); without, by position only (`msg[0]`). A name used twice becomes `Name`, `Name 2`; an empty one is reached only by position. A row shorter than the header has nulls for the rest; a longer one has the rest by position. `CsvRow` also has `Text` (the row as written) and `Count`, but a column of the same name, or called `Id` or `Created`, comes first, as a JSON member does (Q768); `{msg}` is still the row as written. Every field is text, so compare it with text: `msg.Zone == "1"`. Empty lines aren't rows, and a byte-order mark is skipped. A quote that's never closed is an error naming the row.
 - **XPath** reads XPath 1.0. An element's child elements are members by name (`msg.title`, the text of the first) and its attributes by `@` and name (`msg['@href']` in a hole), matched exactly. `XmlNode` also has `Text`, `Xml` (the node as XML) and `Name`. A query that gives a number, text, or true or false, such as `count(//item)`, emits one `XmlNode` with that `Value`.
 - Elements in a namespace are reached only with a prefix, which `namespaces=` gives: `Extract xpath="/a:feed/a:entry" namespaces="a=http://www.w3.org/2005/Atom"`. When a query finds nothing in a document whose elements are in a namespace without a prefix, Extract says once how to reach them.
 - XML with a DTD is refused, and nothing outside the text is fetched, so a document can't read files or grow without end; nor is one longer than `max-size=` read. HTML isn't XML, so most web pages can't be read this way.
 - Example: `Extract split=lines`, then under it `Extract regex='^(?<time>\S+) (?<level>\w+) (?<text>.*)$'`
 
 ### Enumerate
-Emits an item from a book in the library for each message it receives, as a `BookItem`, or every item with `all=true`. Without `index` it steps through the book in order; the index counts from 0 and wraps round both ways. Book names are matched ignoring case. Built-in books: Lorem Ipsum, Common Passwords, Common Last Names, Countries, ISO 3166 Countries, ISO 3166 Codes, US States, US Abbreviations, Reindeer, Encodings. Plugins add more with `[LibraryBook]`. With `all=true`, the loader warns if a module after it has too small a buffer for the book.
+Emits an item from a book in the library for each message it receives, or every item with `all=true`. Each item is a `BookItem` (`Book`, `Index`, `Text`), or the book's own kind of item with fields of its own, such as a `TarotCard`'s `Suit`, which the loader checks below it. Without `index` it steps through the book in order; the index counts from 0 and wraps round both ways. Book names are matched ignoring case. Plugins add more with `[LibraryBook]`. With `all=true`, the loader warns if a module after it has too small a buffer for the book.
+
+| Book | Items | Looked up by |
+|---|---|---|
+| Lorem Ipsum, Common Passwords, Common Last Names, Countries, Reindeer, Encodings | text | text |
+| ISO 3166 | `Name`, `Code` (249 countries and territories) | code or name |
+| US States | `Name`, `Abbreviation` | abbreviation or name |
+| Subdivisions | `Name`, `Code`, `Country`, `Type`, `Within`, `Level`: every country's in ISO 3166-2 (5,045), by country and level; Crimea and Sevastopol are Ukraine's, and Taiwan's are its own | code or name |
+| Cities | `Name`, `AsciiName`, `Country`, `Subdivision`, `Population`, `Latitude`, `Longitude`, `TimeZone`, `GeoNameId`: places of 15,000 people or more (34,295, from GeoNames), largest first | name |
+| Rivers | `Name`, `Length` (km), `Countries`, `Mouth`, `Wikidata`: rivers of 100 km or more (7,011, from Wikidata), longest first | name or Wikidata ID |
+| Tarot | `Name`, `Number`, `Arcana`, `Suit`, `Rank` (78 cards, Rider–Waite–Smith order) | name |
+| I Ching | `Name` (pinyin), `Number`, `Chinese`, `English`, `Symbol`, `Lines`, `Upper`, `Lower` (64 hexagrams, King Wen's order) | any of its names |
+| Fibonacci | `Value`, F(0) to F(4,786) | position |
+| Primes | `Value`, from 2, without end | position; `.Contains(n)` tests a number |
+| Moon Phases | `Phase`, `Time`, `Illumination`, `Age`, `Elongation`: new moons, quarters and full moons without end either way, item 0 the new moon of 6 January 2000 | position, or a time for the Moon then |
+| Root Certificates | `Subject`, `Issuer`, `NotBefore`, `NotAfter`, `SerialNumber`, `Thumbprint`, `KeyAlgorithm`, `KeySize`, `KeyHash`, `Revoked`, `RevokedBy`, `Der`: the roots this machine trusts, for audits | thumbprint or key hash |
+| CA Certificates | as Root Certificates, with `Owner` and `IssuedBy`: every intermediate disclosed to CCADB under the public root programs (about 2,500), fetched | thumbprint or key hash |
+| Revoked Certificates | `Source` (`OneCRL`, `Microsoft` or `system`), and what that list names a certificate by: `Issuer` and `SerialNumber`, `Subject` and `KeyHash`, or `Hash` and `HashOf`; with `Reference` and `Listed` where the list says. Mozilla's OneCRL and Microsoft's disallowed list, fetched, and the machine's own | serial number, key hash or hash |
 
 - Positional: `book`
-- Parameters: `index`, `all`
-- Without `index`, its place in the book is saved with the pipeline's state, so a restart carries on from it.
-- Example: `Enumerate "Countries" index=msg.Count`
+- Parameters: `index`, `all`, `sort`, `sort-by`, `country`, `from`, `to`, `where`, `seed`
+- `sort=ascending` or `descending` orders the book by its own field (its `Number`, say, or the text) or `sort-by=`'s. `from=` and `to=` keep items whose field is at least or at most a number or date; `country=GB` or `country="JP, KR"` keeps a country's items, for books that have countries; `where=` is a condition on each `item`, as in `where=item.Suit == 'Cups'`. They're worked out once when the pipeline loads, and the index and its own place count within what's left. A setting that doesn't fit the book, or leaves nothing, is reported then.
+- `sort=shuffled` puts the book in a new random order for each pass through it, so stepping draws every item once before any comes again, as cards from a deck; with `all=true`, each message deals the whole book in a new order. `seed=42` gives the same orders every time, as for tests; without it, a seed is chosen at random and kept with the pipeline's state, so a restart carries on through the same pass. It can't be used with `sort-by=` or on a book without end.
+- A book fetched from outside Meep makes items marked as a `Fetch`'s are: they can trigger what the pipeline wrote in full, such as a `Save` to a file named in full, but can't choose a file or a host unless the line's `@trust` says so.
+- Without `index`, its place in the book is saved with the pipeline's state, so a restart carries on from it. Changing the sort or a filter starts it again.
+- Primes and Moon Phases have no end: they never wrap, can't be sorted, filtered or brought out with `all=true`, and `from=` says where to start (the first prime at or above a number, the first phase at or after a time). Counting by itself, Moon Phases starts at the next phase after the pipeline starts.
+- Fibonacci stops at F(4,786), the last number with no more than Meeplang's 1,000 digits. An `index` past it is an error; counting by itself, Enumerate wraps back to F(0) after it.
+- Root Certificates are read from the machine and read again a couple of minutes after they were last used, so an OS update shows. They're for audits; no root from here vouches for a Meep peer. `Save … format=pem` writes them as a bundle, as it does CA Certificates.
+- CA Certificates and Revoked Certificates are fetched: from CCADB, Mozilla (OneCRL) and Microsoft, which Windows fetches over plain HTTP, so its list is taken only signed by Microsoft's certificate list CA. Meep keeps the last good copy of each, compressed, in `~/.meep/library`, and fetches again when it's six hours old. If fetching fails, the last copy serves, and the pipeline is warned when it loads how old it is; with no copy at all, that list is left out, with a warning. `MEEP_LIBRARY_OFFLINE=1` stops Meep fetching. Their items come from outside, so they're marked as a `Fetch`'s are. `Revoked` on Root and CA Certificates comes from all three lists. Revoked intermediates leave CCADB's list, so eMudhra's are in Revoked Certificates, not CA Certificates.
+- The bundled books are stored compressed and read a block at a time, kept in memory a couple of minutes after they were last used.
+- Example: `Enumerate "Countries" index=msg.Count`, `Enumerate "Tarot" where=item.Arcana == 'Major'`, `Enumerate "Tarot" sort=shuffled` for a reading, or `Enumerate "Rivers" country=GB from=100 to=200`
 
 ## Flow
 
@@ -250,6 +299,7 @@ Spreads messages across copies of the branch below it; messages with the same ke
 - Without `by`, messages are spread by their ids, so they don't keep their order.
 - A key takes the same copy in every process, on every machine and in a replay of a recording, so two daemons running the same pipeline agree on it. The hash is XXH3 (64 bits, seed 0) over the key's text in UTF-8, or over the message's id when there's no key; the copy is chosen from it by jump consistent hashing. Keys that are equal have the same text: the number 1 and the string "1" are one key, as are 1.5 and 1.50.
 - Changing the number of copies from n to n + 1 moves only about 1/(n + 1) of the keys, all to the new copy; the others stay where they were.
+- It makes at most 256 copies, and the copies a pipeline's Distributes make add at most 2,048 modules to it, nested Distributes included (Q713).
 - Example: `Distribute 4 by msg.CustomerId`
 
 ## State machines
@@ -415,6 +465,28 @@ Makes a named tree forget everything, or one class, then passes the message on.
 
 ## Security
 
+### Audit
+Checks certificates for weaknesses and emits an `AuditFinding` for each one it finds, with the certificate as its parent. A certificate with nothing wrong makes nothing. It takes a `Certificate` or anything that carries one, such as a Root Certificates item, and reads the key from the certificate's own bytes, so a key the platform would refuse to load is still checked.
+
+Each finding has a `Check`, a `Severity` (`broken`, `weak` or `notice`), the certificate's `Subject` and `Thumbprint`, and a sentence saying what's wrong as its text.
+
+| Check | Severity | Finds |
+|---|---|---|
+| `ec-small-key` | broken | An elliptic-curve private key of 4,096 or less (or the curve's order less that), as eMudhra's intermediates' were in 2026 |
+| `ec-off-curve` | broken | A public key that isn't on its curve |
+| `rsa-small-factor` | broken | An RSA modulus with a prime factor below 100,000 |
+| `rsa-close-primes` | broken | RSA primes close enough together for Fermat's method |
+| `rsa-roca` | broken | The fingerprint of Infineon's weak RSA key generator (ROCA, CVE-2017-15361) |
+| `rsa-shared-factor` | broken | With `across=true`, an RSA modulus sharing a prime with one seen earlier |
+| `rsa-exponent` | broken or notice | An exponent of 1 or an even one (broken), or one below 65,537 (notice) |
+| `small-key` | weak or broken | RSA below 2,048 bits (broken below 1,024) |
+| `weak-signature` | weak | Signed by its issuer with MD2, MD5 or SHA-1 (a root's signature on itself is left out) |
+| `expired`, `revoked`, `unknown-curve` | notice | Past its end date, on a revocation list, or on a curve Audit doesn't know (P-256, P-384 and P-521 are checked) |
+
+- Parameters: `across` (compare RSA keys with every one seen before; it keeps them for as long as the pipeline runs)
+- The first elliptic-curve check on each curve works out its small keys once, which takes a moment.
+- Example: `Enumerate "Root Certificates" all=true` → `Audit across=true` → `WriteLine "{msg.Severity} {msg.Check}: {msg.Subject}: {msg}"`
+
 ### Verify
 Checks a credential, a certificate or a permission against this machine's trust store (`~/.meep/trust`, kept by `meep trust`) and emits a `VerifiedMessage` saying whether it passed, every reason it didn't, and the permissions it established. A failed check is a result, not an error, so a pipeline can answer it, such as with a 401. Only Verify can make a `VerifiedMessage`, and a gate (`@permission`, below) counts only one Verify made.
 
@@ -556,6 +628,8 @@ What Meep does on the machine is gated by permissions Meep defines itself, under
 | `meep.files.write` | Save, Record, Learn when it saves, Forget | the file's real path |
 | `meep.network.listen` | every Listen (a Meep Listen only on a port of its own) | its host and port, as written |
 | `meep.network.send` | Fetch.HTTP, and Send.HTTP, Meep, TCP and WebSocket (not a reply, nor a broadcast to a Listen's clients) | the host and port it sends to, and each redirect's |
+| `meep.data.read` | Query, on a database in Meep's folder | the database's name, as in `meep.data.read:shop` |
+| `meep.data.write` | Insert, Update and Delete, on a database in Meep's folder | the database's name |
 | `meep.peer.send`, `.receive`, `.vouch` | a daemon's peer credential, for `meep://`: checked by the other daemon, not held by pipelines | `send`: the inbox; `receive`: the host name the sender wrote |
 | `meep.scripts.run` | Run, and any verb that takes a script, scoped by the script's language | the language, as in `meep.scripts.run:lua` |
 | `meep.daemon.observe`, `.inject`, `.control` | the daemon's clients: see [the daemon's clients](#the-daemons-clients) | — |
@@ -566,11 +640,11 @@ What Meep does on the machine is gated by permissions Meep defines itself, under
 - its signer's, for one signed by a key you trust, unless that key has been revoked in the trust store (`meep trust revoke`), which takes the credential from pipelines already running as well;
 - none, for one nobody vouches for, such as a file, or an include, someone else could have written or changed. It can compute, but not touch files or the network. A pipeline built in code holds none unless the code that builds it says who vouches for it.
 
-The owner's and a signer's hold every `meep.files.*`, `meep.network.*` and `meep.scripts.run` permission, unscoped, but never a name people define: a gate on `ReadNotes` still needs a verified credential of its own, even though a Listen's requests descend from the pipeline too. A message sent in through the daemon's inject descends from whoever sent it: the pipeline's own credential for the daemon's own user, or the verified credential of the client that sent it, so it holds no more than that client's credential does. A pipeline a client starts holds no more of Meep's permissions than the client's credential does, as if `#holds` listed them, and nothing once that client's key is revoked.
+The owner's and a signer's hold every `meep.files.*`, `meep.network.*`, `meep.data.*` and `meep.scripts.run` permission, unscoped, but never a name people define: a gate on `ReadNotes` still needs a verified credential of its own, even though a Listen's requests descend from the pipeline too. A message sent in through the daemon's inject descends from whoever sent it: the pipeline's own credential for the daemon's own user, or the verified credential of the client that sent it, so it holds no more than that client's credential does. A pipeline a client starts holds no more of Meep's permissions than the client's credential does, as if `#holds` listed them, and nothing once that client's key is revoked.
 
 `meep trust init` isn't needed for any of this: Meep's permissions and a pipeline's credential work without a trust store. But a store that's there and can't be read, such as one others could change, holds everything back, Meep's own permissions included, until it's fixed, since it might narrow them.
 
-**Meep's own folder.** No `meep.files.*` permission reaches `~/.meep` (or `MEEP_HOME`), however it's scoped, except its `trees` folder: the trust store, plugins, and the daemon's settings change only through `meep trust`, `Authorise`, `Revoke` and Meep itself. A path is judged by its real form, so a link into `~/.meep` from elsewhere is refused too. A tree in its own place, in `~/.meep/trees`, needs no permission at all.
+**Meep's own folder.** No pipeline may read or write `~/.meep` (or `MEEP_HOME`, or the daemon's home), whatever it holds and however its permissions are scoped, except its `trees` folder: the trust store, plugins, and the daemon's settings change only through `meep trust`, `Authorise`, `Revoke` and Meep itself. Saving a certificate into `~/.meep/trust/roots` would otherwise make it a trust anchor for `Verify.Certificate` and the daemon's client gate. A path is judged by its real form, with `~`, `..` and links followed, so a link into `~/.meep` from elsewhere is refused too, and ignoring case, so `~/.MEEP` is refused even before `~/.meep` exists. A path written in full, such as `Save "~/.meep/trust/roots/x.pem"`, or whose fixed start is in Meep's folder, as in `Save "~/.meep/trust/roots/{msg.Name}.pem"`, stops the pipeline loading; one worked out for each message is refused when it's used, with a `PermissionDenied`. Scripts are refused the same way when they `meep.read`, `meep.list` or `meep.exists` there. A tree in its own place, in `~/.meep/trees`, needs no permission at all. A database in `~/.meep/databases` is reached by its name, with `meep.data.read` and `meep.data.write`, not by its file.
 
 **A pipeline's permissions and `authority=`.** A pipeline's own credential confers Meep's permissions as a reserved authority, `pipeline`, which needs no trust store, and which no authority in one can be called. A definition with no `authority=` allows pipelines. `#permission meep.files.write authority=home` in `permissions.meep` allows only messages whose line passes through a credential `home` conferred it to, and not pipelines on their own; `authority=home authority=pipeline` allows both.
 
@@ -623,6 +697,87 @@ Listen "http://127.0.0.1:8081/inbox/" @trust="meep.files.write:~/inbox/**"
 
 **Gates on them.** A verb checks Meep's permissions in its own code, against what it's about to touch, so only scoped ones cost more than a kept answer. `meep lsp` shows what each verb checks when you hover over it, as in "Checks meep.files.write, on each file it writes". `@permission=meep.files.write` on any module works too, and `@proof=signed` there means only a proven request may cause it, not the pipeline itself.
 
+## Databases
+
+Four verbs read and write SQLite databases, which come with Meep. The lazy way needs nothing but the verb: `Insert` under a source stores each message in a table named after its type, in the pipeline's own database, making both if they aren't there, and `Query` reads them back. A database with a schema of its own works too, made with whatever tool you like; Meep then matches messages to its columns by name. Design: [sql.md](Design/Chat/sql.md).
+
+```
+Interval 1m
+    Insert                                   # each Tick in the table Ticks
+
+Listen "http://localhost:8080/ticks"
+    Query "SELECT * FROM Ticks WHERE Count > {msg.Query['since']}"
+        Send
+
+Interval 1h
+    Delete from Ticks where "Created < datetime('now', '-7 days')"
+```
+
+**Which database.** Without `database=` or `file=`, each pipeline has its own, named after it: `~/.meep/databases/<pipeline>.sqlite`. `database="shop"` names one in the same folder, which any pipeline on the machine, or in the daemon, can name too, so a pipeline that collects and one that answers can share one; `database="collector"` reads the database of the pipeline called `collector`. `file="~/data/shop.db"` names one anywhere else. `database = "shop"` under `defaults` is the one a pipeline's lines use when they name none. A database in Meep's folder needs `meep.data.read` or `meep.data.write`, scoped by its name; a file, `meep.files.read` or `meep.files.write`, as Save's does. Databases Meep makes, and those in its folder, use SQLite's write-ahead log, so a reader never waits for a writer.
+
+**Which table.** `Insert into Orders`, `Update Orders` and `Delete from Orders` name one, as SQL does, by a bare name or, for one with a space, text: `into "Order Lines"`. Without one, a message goes to its type's table: the one its type's `[Table]` attribute names (`Tick` is stored in `Ticks`), or one named after the type. A `Row` that `Query` read goes back to the table it came from, when all its columns came from one.
+
+**The convention.** A table `Insert` makes for a message has a column for each of its type's data properties: its constructor's parameters and the properties it can be given, but not those worked out from others, nor messages inside it, nor live things such as streams. `[Column("…")]` renames one and `[NotStored]` leaves one out. Every message's `Id` and `Created` are stored too, `Id` as the key unless the type marks properties `[Key]`, since a message's `Id` traces where a row came from. `[Indexed]` asks for an index. A message whose members are only known when it arrives, such as JSON or a CSV row, is stored by those members, and a member called `id` is its key. These attributes are in the SDK, in `Meep2.SDK.Tables`, for a plugin's own types.
+
+| .NET type | Column | Stored as |
+|---|---|---|
+| `bool` | `BOOLEAN` | 0 or 1 |
+| whole numbers | `INTEGER` | integer |
+| `double`, `float` | `REAL` | real |
+| `decimal` | `DECIMAL` | a number, exact to 15 digits |
+| `string`, an enum (by name) | `TEXT` | text |
+| `DateTime`, `DateTimeOffset` | `DATETIME` | UTC text, `2026-12-19 10:00:00.5`, which SQLite's date functions read |
+| `Guid` | `UUID` | text |
+| bytes | `BLOB` | bytes |
+| lists, dictionaries, records, JSON | `JSON` | JSON text, which `json_extract` reads |
+
+A value matches a column by SQLite's type affinity: numbers go into number columns (an `INTEGER` one only when the number is whole); text into text columns, and into ones declared as dates, times, UUIDs or JSON; bytes into `BLOB` columns; anything into a column declared without a type; and null anywhere. A value that doesn't match its column is an error that says so.
+
+**Holes are values.** In `Query`'s SQL and in `where`, each `{…}` hole is worked out for the message and passed to SQLite as a parameter, never pasted into the SQL, so nothing a message holds can change what the SQL says. So a hole is written without quotes, `Name = {msg.Name}`: a hole inside quotes is refused when the pipeline loads, since it would only be text there. To put text around one, join it: `Name LIKE '%' || {msg.Name} || '%'`. A hole can't be a table's or column's name. SQL a message chooses, as in `Query msg.Sql`, needs the message itself to hold the permission, so text from outside, from an `[Untrusted]` source such as a Listen, can't choose SQL unless a module above it trusts it with `@trust`. SQL written in the pipeline can be triggered by anything, as a Save to a path written in full can.
+
+**Batches.** A `Batched` message reaching Insert, Update or Delete is taken as its messages, in one transaction: all of them, or, if one fails, none, with an error saying which failed. `Batch 100 within=1s` above an `Insert` stores many messages quickly. This works when nothing on the line reads the message, since `column=value`s and holes are worked out for the message that arrives.
+
+**Errors.** Errors reaching Query are passed on. Update and Delete leave them for the error policy, since they name no row. `Insert` stores an error only on a line with `@errors`, which takes nothing else: `Insert @errors` puts each in its own table, `Errors`, and `Insert into Problems text=msg.Error @errors` where you say. Elsewhere it leaves them for the error policy, so a table is never made from an error.
+
+### Query
+Runs SQL, usually a `SELECT`, and emits a `Row` for each row, in order. Put `Batch` under it to take them as one message.
+
+- Positional: `sql`
+- Parameters: `database`, `file`
+- Example: `Query "SELECT Name, Total FROM Orders WHERE Customer = {msg.Customer} ORDER BY Total DESC"`
+- Emits: `Row`, whose columns are read by name, as `msg.Total`, or by position, as `msg[0]`. A column wins over a member every message has, so `msg.Id` on a row of stored messages is the stored one. Values follow the column's declared type: `BOOLEAN` is true or false, `DECIMAL` a decimal, `DATETIME` a UTC time, `UUID` a UUID, and `JSON` a value whose members can be read in turn (`msg.Address.City`); other values are as SQLite holds them. Its text, as `{msg}` gives it, is the row as a JSON object.
+- Needs: `meep.data.read` for a database in Meep's folder, or `meep.files.read` for a file, for each message.
+- The database is opened read-only, so SQL that would change it fails: change it with Insert, Update and Delete. A database or table that isn't there is an error, not an empty answer. No rows emit nothing.
+
+### Insert
+Adds a row for each message. A passthrough: messages carry on downstream at once.
+
+- Parameters: `into` (written without `=`), `database`, `file`, `existing` (`error`, `ignore` or `update`), and `column=value`s
+- Examples: `Insert`, `Insert into Orders existing=update`, `Insert into Readings sensor=msg.Name value=msg.Value`
+- Needs: `meep.data.write` for a database in Meep's folder, or `meep.files.write` for a file, for each message.
+- Without `column=value`s, the message's values are stored in the columns of their names, and a property with no column there is an error, saying how to add the column, mark the property `[NotStored]`, or name the columns. With them, only those are stored, and each must name a column.
+- A table that isn't there is made, as [the convention](#databases) says; one made from `column=value`s has those columns, typed by the first message's values, and an `Id` key: the message's `Id`, or the value of an `Id=` among them, as in `Insert into Books Id=msg.Isbn title=msg.Title`. Into a table that has no `Id` column, or one the message's `Id` doesn't fit, only the values named are stored.
+- `existing=` says what to do with a row that has the message's key already: `error` (unless set), naming the key; `ignore`, keeping the row; or `update`, changing it to the message's values.
+
+### Update
+Changes rows. A passthrough: messages carry on downstream at once.
+
+- Positional: `table`
+- Parameters: `where` (written without `=`), `database`, `file`, and `column=value`s
+- Examples: `Update`, `Update Orders status="shipped"`, `Update Orders where "Customer = {msg.Customer}" status="on hold"`
+- Needs: as Insert.
+- Without `where`, it changes the row with the message's key: the table's key columns, read from a `column=value` of that name, as in `Update Books Id=msg.Isbn price=msg.Price`, or from the message's members of those names. `where` picks the rows instead, and then a key column named is changed like any other.
+- Without `column=value`s, it sets each column named like one of the message's own values, other than the key, and leaves the rest. With them, it sets only those.
+- Finding no rows isn't an error, as in SQL; `Insert existing=update` adds a row that isn't there. A table that isn't there is an error.
+
+### Delete
+Deletes rows. A passthrough: messages carry on downstream at once.
+
+- Parameters: `from` and `where` (written without `=`), `database`, `file`
+- Examples: `Delete`, `Delete from Orders where "Total = 0"`
+- Needs: as Insert.
+- Without `where`, it deletes the row with the message's key; `where` picks the rows instead. Deleting nothing isn't an error; a table that isn't there is.
+
 ## Output
 
 ### WriteLine
@@ -635,8 +790,9 @@ Writes a line for each message to standard output.
 Saves each message's text to a file, appending by default.
 
 - Positional: `path`
-- Parameters: `mode` (`Append` or `Overwrite`), `root`, `any-path`
+- Parameters: `mode` (`Append` or `Overwrite`), `root`, `any-path`, `format` (`text` or `pem`)
 - Example: `Save "~/bus/{msg.Created:yyyy-MM-dd}.jsonl"`
+- `format=pem` writes a certificate (a `Certificate`, or an item of Root Certificates) as PEM, so appending builds a bundle, such as a trimmed CA bundle for a microcontroller: `Enumerate "Root Certificates" all=true where=item.KeyAlgorithm == 'ECDSA'`, then `Save "roots.pem" format=pem` under it. Any other message becomes an error.
 - Needs: `meep.files.write` for the file, for each message. A message that doesn't hold it isn't saved, becomes a `PermissionDenied`, and carries on downstream all the same, as every message through a passthrough does.
 - What a `{msg…}` hole gives can't make the path absolute, start it with `~` or climb out with `..`, unless `any-path=true`, so behind a Listen, `Save "~/inbox/{msg.Query['name']}.txt"` only writes in `~/inbox`. Holes that don't read the message, such as constants, aren't limited.
 - `root=` keeps every path inside a folder: relative paths start from it, and a path that leads anywhere else becomes an error, as in `Save "{msg.Name}.txt" root="~/inbox"`. It goes by the path as written, so a link inside the folder that points out of it is followed.

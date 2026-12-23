@@ -2,7 +2,9 @@ using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using Meep2.Meeplang.Compilation;
 using Meep2.SDK.Messages;
+using Meep2.SDK.Library;
 using Meep2.SDK.Modules;
+using Meep2.SDK.Tables;
 
 namespace Meep2.Meeplang.Loading;
 
@@ -90,6 +92,7 @@ public sealed class ModuleRegistry
 
         var entry = new PluginEntry(name);
         var books = FindBooks(assembly);
+        ColumnTypes.Learn(assembly);
         var modules = Registrations(entry, assembly);
         AddOwnVerbs(entry, modules, assembly);
         if (entry.Verbs.ContainsKey(name))
@@ -174,7 +177,7 @@ public sealed class ModuleRegistry
         foreach (var (bookName, book) in books)
         {
             entry.Books.Add(bookName);
-            _books[$"{name}.{bookName}"] = book with { Name = $"{name}.{book.Name}" };
+            _books[$"{name}.{bookName}"] = book;
             if (_books.TryAdd(bookName, book))
                 continue;
             if (_plugins.Values.FirstOrDefault(p => p != entry && p.Books.Contains(bookName)) is { } owner)
@@ -234,24 +237,31 @@ public sealed class ModuleRegistry
     public IReadOnlyList<string>? BookSharedBy(string name) => _sharedBooks.TryGetValue(name, out var plugins) ? plugins : null;
 
     /// <summary>
-    /// Finds a book by name, ignoring case, and reads its items: its own name, or <c>Plugin.Book</c> for a plugin's. The
-    /// book found has the name as the library spells it. A name two plugins' books share isn't found.
+    /// Finds a book by name, ignoring case: its own name, or <c>Plugin.Book</c> for a plugin's. A name two plugins'
+    /// books share isn't found. The book is read the first time it's found, and kept.
     /// </summary>
     public bool TryGetBook(string name, [NotNullWhen(true)] out Book? book)
     {
         book = null;
         if (_sharedBooks.ContainsKey(name) || !_books.TryGetValue(name, out var entry))
             return false;
-        book = new Book(entry.Name, entry.Read() ?? []);
-        return true;
+        book = entry.Book;
+        return book is not null;
     }
 
-    /// <summary>Adds a book to the library by hand, replacing one of the same name.</summary>
+    /// <summary>Adds a book of plain text to the library by hand, replacing one of the same name.</summary>
     public ModuleRegistry AddBook(string name, IReadOnlyList<string> items)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(items);
-        _books[name] = new LibraryEntry(name, () => items);
+        return AddBook(ListBook.Of(name, items));
+    }
+
+    /// <summary>Adds a book to the library by hand, under its own name, replacing one of the same name.</summary>
+    public ModuleRegistry AddBook(Book book)
+    {
+        ArgumentNullException.ThrowIfNull(book);
+        _books[book.Name] = new LibraryEntry(book.Name, () => book);
         return this;
     }
 
@@ -265,18 +275,22 @@ public sealed class ModuleRegistry
             {
                 if (member.GetCustomAttribute<LibraryBookAttribute>() is not { } attribute)
                     continue;
-                Func<IReadOnlyList<string>?> read = member switch
+                var (valueType, value) = member switch
                 {
-                    PropertyInfo property when typeof(IReadOnlyList<string>).IsAssignableFrom(property.PropertyType) && property.GetMethod is not null
-                        => () => (IReadOnlyList<string>?)property.GetValue(null),
-                    FieldInfo field when typeof(IReadOnlyList<string>).IsAssignableFrom(field.FieldType)
-                        => () => (IReadOnlyList<string>?)field.GetValue(null),
-                    _ => throw new ArgumentException(
-                        $"{type.Name}.{member.Name} is marked as the book {attribute.Name}, but a book has to be a public static property or field that's a list of strings."),
+                    PropertyInfo property when property.GetMethod is not null => (property.PropertyType, (Func<object?>)(() => property.GetValue(null))),
+                    FieldInfo field => (field.FieldType, () => field.GetValue(null)),
+                    _ => (typeof(void), () => null),
                 };
+                if (!IsBookType(valueType))
+                {
+                    throw new ArgumentException(
+                        $"{type.Name}.{member.Name} is marked as the book {attribute.Name}, but a book has to be a public static property or field that's a Book, or a list of strings or of BookItems.");
+                }
                 if (string.IsNullOrWhiteSpace(attribute.Name))
                     throw new ArgumentException($"{type.Name}.{member.Name} is marked as a book without a name.");
-                if (!books.TryAdd(attribute.Name, new LibraryEntry(attribute.Name, read)))
+                var bookName = attribute.Name;
+                var where = $"{type.Name}.{member.Name}";
+                if (!books.TryAdd(attribute.Name, new LibraryEntry(attribute.Name, () => AsBook(bookName, value(), where))))
                     throw new ArgumentException($"There are two books called {attribute.Name}. Give one of them another name.");
             }
         }
@@ -292,6 +306,7 @@ public sealed class ModuleRegistry
         ArgumentNullException.ThrowIfNull(assembly);
         foreach (var (name, book) in FindBooks(assembly))
             _books[name] = book;
+        ColumnTypes.Learn(assembly);
         foreach (var type in assembly.GetExportedTypes())
         {
             if (type.IsAbstract)
@@ -464,6 +479,39 @@ public sealed class ModuleRegistry
         public HashSet<string> Books { get; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
-    // A book: its name as the library spells it, and how to read its items.
-    private sealed record LibraryEntry(string Name, Func<IReadOnlyList<string>?> Read);
+    // Whether a [LibraryBook] member's type can be a book: a Book, or a list of strings or of BookItems.
+    private static bool IsBookType(Type type) =>
+        typeof(Book).IsAssignableFrom(type)
+        || typeof(IReadOnlyList<string>).IsAssignableFrom(type)
+        || type.GetInterfaces().Append(type).Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IReadOnlyList<>) && typeof(BookItem).IsAssignableFrom(i.GetGenericArguments()[0]));
+
+    // What a [LibraryBook] member holds, as a book called name.
+    private static Book? AsBook(string name, object? value, string where)
+    {
+        switch (value)
+        {
+            case null:
+                return null;
+            case Book book when string.Equals(book.Name, name, StringComparison.OrdinalIgnoreCase):
+                return book;
+            case Book book:
+                throw new InvalidOperationException($"{where} is marked as the book {name}, but the book it holds is called {book.Name}.");
+            case IReadOnlyList<string> texts:
+                return ListBook.Of(name, texts);
+        }
+        var itemType = value.GetType().GetInterfaces()
+            .First(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IReadOnlyList<>) && typeof(BookItem).IsAssignableFrom(i.GetGenericArguments()[0]))
+            .GetGenericArguments()[0];
+        return (Book)Activator.CreateInstance(typeof(ListBook<>).MakeGenericType(itemType), name, value, null, null, false)!;
+    }
+
+    // A book: its name as the library spells it, and how to read it, which is done once, when it's first found.
+    private sealed class LibraryEntry(string name, Func<Book?> read)
+    {
+        private readonly Lazy<Book?> _book = new(read);
+
+        public string Name { get; } = name;
+
+        public Book? Book => _book.Value;
+    }
 }

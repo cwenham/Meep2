@@ -91,14 +91,20 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
 
     private Expression Name(NameSyntax name)
     {
+        if (name.Name == scope.MessageName)
+        {
+            if (messageType is null)
+                throw new BindException("msg is only there when a message arrives, so it can't be used here.", name.Span);
+            return messageType == typeof(Message) ? message : Expression.Convert(message, messageType);
+        }
         switch (name.Name)
         {
-            case "msg":
-                if (messageType is null)
-                    throw new BindException("msg is only there when a message arrives, so it can't be used here.", name.Span);
-                return messageType == typeof(Message) ? message : Expression.Convert(message, messageType);
+            case "msg" or "fam" when scope.MessageName == "item":
+                throw new BindException($"This is worked out for each item of the book when the pipeline loads, so it reads item, not {name.Name}.", name.Span);
             case "fam":
                 throw new BindException("fam needs a module name after it, as in fam.Schedule.", name.Span);
+            case "library":
+                throw new BindException("library needs a book's name after it, as in library[\"Countries\"].", name.Span);
         }
         if (scope.Constants.TryGetValue(name.Name, out var constant))
             return Expression.Constant(constant.Value, constant.Type);
@@ -132,6 +138,8 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
                 });
             case CallSyntax call:
                 throw NotCallable(call);
+            case IndexSyntax { Target: NameSyntax { Name: "library" } } book:
+                return then(LibraryBook(book));
             case IndexSyntax index:
                 return Postfix(index.Target, target => then(IndexOf(target, index)));
             default:
@@ -156,7 +164,7 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
         if (type == typeof(object))
             return Expression.Call(Dynamic.GetMemberMethod, target, Expression.Constant(name));
         if (TypedMember(target, name) is { } typed)
-            return typed;
+            return DynamicFirst(type) ? Expression.Call(Dynamic.GetMemberOrMethod, Box(target), Expression.Constant(name), Box(typed)) : typed;
         if (HasDynamicMembers(type))
             return Expression.Call(Dynamic.GetMemberMethod, Box(target), Expression.Constant(name));
         throw new BindException($"{FriendlyName(type)} has no '{name}'." + Suggestions.For(name, MemberNames(type)), span);
@@ -170,6 +178,8 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
         if (type == typeof(object))
             return IfNotNull(Expression.Call(Dynamic.GetMemberIfAnyMethod, target, Expression.Constant(name)), then);
         var underlying = Nullable.GetUnderlyingType(type) ?? type;
+        if (DynamicFirst(underlying) && FindProperty(underlying, name) is not null)
+            return IfNotNull(target, value => then(Expression.Call(Dynamic.GetMemberOrMethod, Box(value), Expression.Constant(name), Box(TypedMember(value, name)!))));
         if (FindProperty(underlying, name) is not null || underlying.GetField(name, BindingFlags.Public | BindingFlags.Instance) is not null)
             return IfNotNull(target, value => then(TypedMember(value, name)!));
         if (HasDynamicMembers(type))
@@ -187,6 +197,9 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
     }
 
     private static bool HasDynamicMembers(Type type) => typeof(IHasDynamicMembers).IsAssignableFrom(type) || type == typeof(JsonElement);
+
+    // A message whose members by name win over its typed members of the same name (sql.md, Q768).
+    private static bool DynamicFirst(Type type) => HasDynamicMembers(type) && type.IsDefined(typeof(DynamicMembersFirstAttribute), inherit: false);
 
     // Works out the target once and gives null if it's null, without working out what follows; otherwise what access
     // makes of it (its value, for a nullable value type). A value type that can't be null is just accessed.
@@ -225,6 +238,20 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
                 Expression.NewArrayInit(typeof(object), arguments.Select(Box)));
         }
         return TypedCall(target, method.Member, arguments, method.MemberSpan);
+    }
+
+    // library["Book"]: a book from the library, found when the pipeline loads, so the rest of the chain is checked
+    // against its item type (library-expansion.md, Q732).
+    private Expression LibraryBook(IndexSyntax index)
+    {
+        if (scope.Library is not { } library)
+            throw new BindException("library isn't there here: it's for a pipeline's parameters.", index.Target.Span);
+        if (ExpressionCompiler.UsesMessage(index.Index))
+            throw new BindException("A book's name has to be the same for every message, so it can't use msg or fam.", index.Index.Span);
+        if (ExpressionCompiler.Evaluate(index.Index, scope).Value is not string name)
+            throw new BindException("library needs a book's name as text, as in library[\"Countries\"].", index.Index.Span);
+        var found = library(name) ?? throw new BindException($"There's no book called {name} in the library." + Suggestions.For(name, scope.BookNames), index.Index.Span);
+        return Expression.Constant(found, found.GetType());
     }
 
     private static BindException NotCallable(CallSyntax call) => call.Callee switch

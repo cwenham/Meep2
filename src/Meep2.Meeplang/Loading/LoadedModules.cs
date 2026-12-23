@@ -55,6 +55,9 @@ internal sealed record LoadedModule(
     /// narrowest.
     /// </summary>
     public IReadOnlyList<SDK.Security.PermissionName>? Trust { get; init; }
+
+    /// <summary>Its parameters as bound, one for each kind of parameters its inflections take, for describing them (Q745).</summary>
+    public IReadOnlyList<object> Parameters { get; init; } = [];
 }
 
 /// <summary>

@@ -11,6 +11,12 @@ public sealed record ArgumentSyntax(string Name, ExpressionSyntax Value, SourceS
     /// made other than by the parser.
     /// </summary>
     public SourceSpan? Span { get; init; }
+
+    /// <summary>
+    /// Whether it was written as a keyword without <c>=</c>, as <c>by msg.Key</c>, <c>into Orders</c> or
+    /// <c>where "…"</c> are, rather than as <c>name=value</c>.
+    /// </summary>
+    public bool IsKeyword { get; init; }
 }
 
 /// <summary>An <c>@</c> modifier, such as <c>@bypass</c> or <c>@buffer=1000</c>.</summary>

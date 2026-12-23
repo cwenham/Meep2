@@ -25,14 +25,14 @@ The solution is [Meep2.slnx](../Meep2.slnx). Everything targets `net11.0` with n
 
 | Project | What it's for | Depends on |
 |---|---|---|
-| `src/Meep2.SDK` | The public contract for module authors and plugins: base classes, attributes, `Message`, security types, state, `BigDecimal`, `StableHash`. Plugins reference only this. | nothing |
-| `src/Meep2.Shared` | Small helpers every project uses: `ValueOrWhyNot`, `DurationText`, `HomeFolder`, `PrivateFolders`, `ProgramRunner`. | SDK |
+| `src/Meep2.SDK` | The public contract for module authors and plugins: base classes, attributes, `Message`, security types, state, `BigDecimal`, `StableHash`, the table attributes in `Tables/`, and `Scheduling` (schedules such as `"07:00 on weekdays"`). Plugins reference only this. | nothing |
+| `src/Meep2.Shared` | Small helpers every project uses: `ValueOrWhyNot`, `DurationText`, `HomeFolder`, `PrivateFolders`, `ProgramRunner`, `RealPaths`, and `MeepsOwnFolder`, which says whether a path is in Meep's own folder, out of every pipeline's reach (Q321, Q753). | SDK |
 | `src/Meep2.Security` | SSH keys and signatures, the trust store (`~/.meep/trust`), revocations. | SDK, Shared |
 | `src/Meep2.Codec` | CBOR encoding of messages, recordings (`Record`/`Replay` files), state files and frames, the peer wire format, machine tables. | SDK, Security, Shared |
 | `src/Meep2.Runtime` | The engine: `Pipeline`, `PipelineBuilder`, nodes, fan-out, error policy, live changes, telemetry, local state; and the security verbs `Verify`, `Parse`, `Authorise`, `Revoke` with gates. | SDK, Security, Shared, Codec |
 | `src/Meep2.Scripting` | Embedded Lua (`Run`) and Liquid templates (`Render`). | SDK, Shared |
 | `src/Meep2.Meeplang` | The language: lexer, parser, syntax tree, loader, expression compiler, editing support for the LSP, hosting modules. | SDK, Shared, Runtime, Scripting |
-| `src/Meep2.Modules` | The core verbs (all but the security ones) and their message types; the text library for `Enumerate`. | SDK, Security, Shared, Codec |
+| `src/Meep2.Modules` | The core verbs (all but the security ones) and their message types; the library of books for `Enumerate` and `library[…]` (`Books/`, `Library/*.tsv`); SQLite through Microsoft.Data.Sqlite for the SQL verbs. | SDK, Security, Shared, Codec |
 | `src/Meep2.Plugins` | Finding, installing, verifying and loading plugins: folders, GitHub releases, NuGet feeds, the lock file, load contexts. | SDK, Security, Shared, Meeplang |
 | `src/Meep2.Secrets` | The secret store: vault file, Keychain and passphrase wrappers, pipeline secrets. | SDK, Shared |
 | `src/Meep2.Client` | The client library for the daemon's API: connection, request signing, client certificates, JSON contracts. | SDK, Shared, Security |
@@ -44,7 +44,9 @@ The solution is [Meep2.slnx](../Meep2.slnx). Everything targets `net11.0` with n
 | `tests/Meep2.Tests` | All tests (TUnit). | everything |
 | `tests/Meep2.TestPlugin`, `tests/Meep2.TestPlugin.Words` | Small plugins the plugin tests build, sign and load. | SDK |
 | `benchmarks/Meep2.Benchmarks` | BenchmarkDotNet benchmarks, one file per area. | everything |
-| `editors/vscode` | The VS Code extension: TextMate grammar in `syntaxes/`, client in `src/extension.ts`. It starts `meep lsp`. | — |
+| `tools/library-sources` | The scripts that made the Subdivisions, Cities and Rivers books from GeoNames, iso-codes and Wikidata, and how to run them again. | — |
+| `tools/Meep2.BookPacker` | Packs the library's `Library/*.tsv` into compressed `.book` files when `Meep2.Modules` builds; not shipped. | Codec |
+| `editors/vscode` | The VS Code extension: TextMate grammar in `syntaxes/`, client in `src/extension.ts`, which starts `meep lsp`; the pipeline graph preview in `src/graphPreview.ts` (the panel), `src/graphModel.ts` (what to draw) and `src/webview/` (the page, laid out by elkjs). | — |
 | `examples/` | Runnable `.meep` pipelines, and `examples/tutorial/` for the tutorial. | — |
 
 The empty folder `Meep2.SDK/` at the root is a leftover, not a project; the SDK is `src/Meep2.SDK`.
@@ -57,7 +59,7 @@ All in `src/Meep2.Meeplang`.
 |---|---|---|
 | `Parsing/` | Text to syntax. `Lexer` tokenises one line; `MeeplangParser` reads a whole file (indentation, directives such as `#plugin`, `#include`, `#permission`, `#holds`, templates, machine blocks); `ExpressionParser` parses expressions by precedence; `TemplateParser` reads `"…{expr}…"` strings; `MachineParser` reads machine blocks; `Durations` reads `5m` and the like. | `MeeplangParser.cs` |
 | `Syntax/` | The syntax tree records: `PipelineSyntax`, `ModuleSyntax`, `ExpressionSyntax`, `Directives`, `MachineBlock`, `TemplateBlock`, `Diagnostic`, `Source` (spans). | `PipelineSyntax.cs` |
-| `Loading/` | Syntax to a runnable pipeline. `PipelineLoader` runs the steps; `ModuleRegistry` holds the verbs; `VerbResolver` picks inflections; `ParameterBinder` and `OptionsBuilder` fill parameters records; `Wiring` connects modules by indentation, `+` lines and named references; `TypeFlow` works out which message types reach each module and reports mismatches; `TemplateExpander` expands templates; `ErrorPolicyParser` reads `@errors`; `ScriptCatalog`, `TemplateCatalog`, `MachineCatalog` hold what `#include` and machine blocks bring in. | `PipelineLoader.cs` |
+| `Loading/` | Syntax to a runnable pipeline. `PipelineLoader` runs the steps; `ModuleRegistry` holds the verbs; `VerbResolver` picks inflections; `ParameterBinder` and `OptionsBuilder` fill parameters records; `MeepsOwnPaths` refuses a `[FilePath]` parameter written into Meep's own folder (Q753); `Wiring` connects modules by indentation, `+` lines and named references; `TypeFlow` works out which message types reach each module and reports mismatches; `TemplateExpander` expands templates; `ErrorPolicyParser` reads `@errors`; `ScriptCatalog`, `TemplateCatalog`, `MachineCatalog` hold what `#include` and machine blocks bring in. | `PipelineLoader.cs` |
 | `Compilation/` | Expressions to .NET delegates, with gradual typing: `ExpressionCompiler`, `ExpressionBinder` (conversion to parameter types), `Dynamic` (members not known until run time), `TypeTests` (`is`), `MessageCondition` (what `Where` uses, including type narrowing), `Numbers`/`NumberKind` (`BigDecimal` arithmetic), `Suggestions` ("did you mean"). | `ExpressionCompiler.cs` |
 | `Editing/` | Support for the language server and live editing: `SourceEditor` and `DraftEditor` change text, `ModuleMatcher` decides which modules of an edited pipeline are "the same" so state survives, `Highlighter` for semantic tokens, `PipelineShape` for the graph view. | `ModuleMatcher.cs` |
 | `Hosting/` | `Parse`, `Build`, `Host`: the language as modules, used by the daemon to load and run pipelines. | `Host.cs` |
@@ -66,26 +68,27 @@ The user-facing reference for the language is [expressions.md](expressions.md); 
 
 ## Verbs and inflections
 
-How to write one: [writing-verbs.md](writing-verbs.md). What each does: [verbs.md](verbs.md). The base classes and attributes are in `src/Meep2.SDK/Modules`: `AInflection<TIn>`, `APassthrough<TIn>`, `ASource`, `Attributes.cs` (`[Verb]`, `[Emits]`, `[Role]`, `[Untrusted]`, …), `Computed<T>`, `ModuleContext`, `IChosenByParameters`. Message base types are in `src/Meep2.SDK/Messages` (`Message`, `ErrorMessage`, `Family`/`Parents`, `Lease`, `Deadline`).
+How to write one: [writing-verbs.md](writing-verbs.md). What each does: [verbs.md](verbs.md). The base classes and attributes are in `src/Meep2.SDK/Modules`: `AInflection<TIn>`, `APassthrough<TIn>`, `ASource`, `Attributes.cs` (`[Verb]`, `[Emits]`, `[Role]`, `[Untrusted]`, …), `Computed<T>`, `ModuleContext`, `IChosenByParameters`; for parameters, `ICheckedParameters` (checks at load), `IDescribedParameters` (what they mean, for the editor's hover, `meep check` and the drawing), `IReadsDuration<T>` (a type told how a duration was written) and `TextFormatException` (a parse error that says which word). Message base types are in `src/Meep2.SDK/Messages` (`Message`, `ErrorMessage`, `Family`/`Parents`, `Lease`, `Deadline`).
 
 Every public class with `[Verb]` in `src/Meep2.Modules` is registered automatically through `CoreModules.Assembly`; the security verbs through `RuntimeModules` in `src/Meep2.Runtime`.
 
 | Verb | Inflections | File |
 |---|---|---|
-| Interval | — | `src/Meep2.Modules/Interval.cs` |
+| Interval | — | `src/Meep2.Modules/Interval.cs`; its schedules are `src/Meep2.SDK/Scheduling/` (`Schedule`, the phrase's grammar in `ScheduleReader`, the times in a zone in `Timetable`, `Zone`) |
 | Read | — | `src/Meep2.Modules/Read.cs` |
 | Watch | — | `src/Meep2.Modules/Watch.cs` (+ `WatchPattern.cs`) |
 | Listen | HTTP, TCP, WebSocket, Meep | `src/Meep2.Modules/HttpListen.cs`, `TcpListen.cs`, `WebSocketListen.cs`, `MeepListen.cs` (+ `Listens.cs`, `HttpServer.cs`, `CertificatePool.cs`, `CertificateFiles.cs`, `Certificates.cs`) |
 | Replay | — | `src/Meep2.Modules/Replay.cs` (+ `ReplaySession.cs`, `ReplayClock.cs`) |
 | Fetch | HTTP, File | `src/Meep2.Modules/Fetch.cs` |
 | Extract | JSON, Split, Regex, CSV, XPath | `src/Meep2.Modules/Extract/` (`ExtractJson.cs` + `JsonPath.cs`, `ExtractSplit.cs`, `ExtractRegex.cs`, `ExtractCsv.cs`, `ExtractXml.cs`; shared `ExtractText.cs`; messages in `Messages/Extracted.cs`) |
-| Enumerate | — | `src/Meep2.Modules/Enumerate.cs` (+ `Library.cs`, `Library/*.txt`) |
+| Enumerate | — | `src/Meep2.Modules/Enumerate.cs` (+ `Library.cs`; books' sources in `Library/*.tsv`, packed by `tools/Meep2.BookPacker` into `.book` files as the project builds; `Books/` for the pool, packed books, sequences, root certificates and `BookView`, and `Books/Fetched/` for the books made from fetched lists (`FetchedFile` keeps copies in `~/.meep/library`; readers for OneCRL, Microsoft's signed list and CCADB's CSV; Revoked and CA Certificates); `BookItem` and `Book<T>` in `src/Meep2.SDK/Library/`; the `.book` format in `src/Meep2.Codec/Books/`; `library[…]` in `ExpressionBinder.LibraryBook`) |
+| Audit | — | `src/Meep2.Modules/Auditing/` (`Audit.cs` with `AuditFinding`; RSA checks in `RsaKeys.cs`; P-256/384/521 arithmetic in `EllipticCurve.cs`); takes any `ICarriesCertificate` (`src/Meep2.SDK/Security/`) |
 | Where | — | `src/Meep2.Modules/Where.cs` |
 | Tap | — | `src/Meep2.Modules/Tap.cs` |
 | Batch | Origin (`by fam.X`) | `src/Meep2.Modules/Batch.cs`, `BatchByOrigin.cs` |
 | Zip | — | `src/Meep2.Modules/Zip.cs` |
 | Expect | — | `src/Meep2.Modules/Expect.cs` (+ `DueQueue.cs`) |
-| Distribute | — | `src/Meep2.Modules/Distribute.cs` (hashing in `src/Meep2.SDK/Hashing/StableHash.cs`) |
+| Distribute | — | `src/Meep2.Modules/Distribute.cs` (hashing in `src/Meep2.SDK/Hashing/StableHash.cs`; the loader copies the branch in `Loading/Load.cs`, `CopyDistributedBranches`, copies of a named module share its name, Q711, and how many it makes is bounded, Q713) |
 | Change, Check | — | `src/Meep2.Modules/Machines/` (engine in `src/Meep2.SDK/Machines`) |
 | Run | — | `src/Meep2.Modules/Run.cs` (Lua in `src/Meep2.Scripting`) |
 | Render | — | `src/Meep2.Modules/Render.cs` (Liquid in `src/Meep2.Scripting/Templates`) |
@@ -94,6 +97,7 @@ Every public class with `[Verb]` in `src/Meep2.Modules` is registered automatica
 | Record | — | `src/Meep2.Modules/Record.cs` (+ `RecordingFiles.cs`; format in `src/Meep2.Codec`) |
 | Send | HTTP, TCP, WebSocket, Broadcast, Reply, Meep | `src/Meep2.Modules/Send.cs`, `MeepSend.cs` (+ `ConnectionSend.cs`, `*ConnectionLease.cs`) |
 | WriteLine | — | `src/Meep2.Modules/WriteLine.cs` |
+| Query, Insert, Update, Delete | — | `src/Meep2.Modules/Sql/`: the verbs in `Query.cs`, `Insert.cs`, `Update.cs`, `Delete.cs`; which database and its permissions in `SqlDatabase.cs`; holes as SQL parameters, and the check for holes inside quotes, in `SqlText.cs`; making tables and running writes in `TableWriter.cs`, `TableSchema.cs`, `SqlWrites.cs` (batches in one transaction); a message's columns in `MessageValues.cs`; `Row.cs`, what Query emits. A type's table comes from `src/Meep2.SDK/Tables/` (`TableLayout`, `[Table]`, `[Column]`, `[Key]`, `[Indexed]`, `[NotStored]`, and `[StoredBy]` for a plugin's value type, Q782), and how .NET values become a column's and come back from `ColumnTypes.cs` and `SqliteColumnTypes.cs` there, which a plugin for another engine derives from (Q767). The module registry calls `ColumnTypes.Learn` for each plugin it loads. Design: [sql.md](Design/Chat/sql.md) |
 | Confirm | — | `src/Meep2.Modules/Confirm.cs` (receipts: `src/Meep2.SDK/Modules/SendReceipt.cs`, given in `Runtime/Pipeline.cs` `DeliverTo`, settled in `Runtime/Internal/InflectionNode.cs`, marked by `Meeplang/Loading/Confirmations.cs`) |
 | Ack | — | `src/Meep2.Modules/Ack.cs` (leases implement `src/Meep2.SDK/Messages/IAckLease.cs`; settling shared with Reject in `Verdict.cs`) |
 | Reject | — | `src/Meep2.Modules/Reject.cs` (settles through `Verdict.cs`, as Ack does) |
@@ -116,7 +120,7 @@ All in `src/Meep2.Runtime`.
 - **Gathering back (`Batch by fam.X`):** `Internal/OriginScope.cs` counts what's made from a message of a module marked `NodeOptions.Gathered` (by `Meeplang/Loading/Gatherings.cs`, from parameters of type `OriginReference`, which also warns where pieces cross to another daemon); `InflectionContext.KeepUntilDone` keeps a piece out of the count and waits for it to finish.
 - **Live edits:** `PipelineChange.cs`, `PipelineChangeReport.cs`, `Internal/ChangePlan.cs`.
 - **Counts, timing, tracing:** `ModuleStats.cs`, `HandlingTimes.cs`, `MeepTelemetry.cs`, `DebugTap.cs`, `Internal/NodeCounters.cs`, `Internal/LinkCount.cs`, `Internal/Tracing.cs`.
-- **Permissions and gates:** `Verifying/Gates.cs` (`@permission`), `Verifying/PermissionLines.cs` (`#permission`), `Verifying/PipelineCredentials.cs` (what a pipeline holds), `ClientGate.cs`.
+- **Permissions and gates:** `Verifying/Gates.cs` (`@permission`, and every file check refused in Meep's own folder, `MeepsOwn`), `Verifying/PermissionLines.cs` (`#permission`), `Verifying/PipelineCredentials.cs` (what a pipeline holds), `ClientGate.cs`.
 - **State:** `State/PipelineStore.cs`, `State/Merging.cs`, `State/Standby.cs`; the state types modules use are in `src/Meep2.SDK/State` (`StateMap`, `Crdt`, `HybridClock`); files on disk in `src/Meep2.Codec/State`.
 - **Machines:** `Machines/LocalMachines.cs`.
 
@@ -126,6 +130,7 @@ All in `src/Meep2.Daemon`. `MeepDaemon.cs` is the entry and lists the routes; `D
 
 - **Pipelines it hosts:** `HostedPipeline.cs`, `PipelineBootstrap.cs`, `PipelineSources.cs`, `PipelineWatcher.cs` (file changes), `Reloading.cs` (applying an edit).
 - **Who may do what:** `DaemonAccess.cs`, `AccessGrant.cs`, `Capabilities.cs`, `CapabilityNames.cs`, `PeerCredentials.cs`, `SystemAccounts.cs`.
+- **Its log:** `TimestampedWriter.cs` starts each line with the time (Q784); `MeepDaemon.StopAsync` writes why it stops; `ClientOrigin.cs` says where a request came from, for a stop over the socket (Q786); `src/Meep2.Cli/StopSignal.cs` carries a signal's reason from `Program.cs` (Q785). Design: `docs/Design/Chat/daemon-log.md`.
 - **Configuration:** `DaemonConfig.cs`, `DaemonConfigReader.cs`, `DaemonOptions.cs`, `SmallMachine.cs` (settings for Pis), `ServicePlan.cs`/`DaemonService.cs` (systemd and launchd).
 - **Live updates to clients:** `Subscriptions/` (plans, slots, JSON and CBOR writers); `Graphs.cs` for the graph view; `StateReports.cs`.
 - **Several daemons:** `Raft/` (hosting `src/Meep2.Raft` on the wire and disk), `Standby/`, `Merge/`, `RemoteListener.cs`, `DaemonMachines.cs`, `MachineAddresses.cs`.
@@ -134,9 +139,9 @@ Clients reach it through `src/Meep2.Client` (`DaemonClient.cs`; request and repl
 
 ## The command line and editor
 
-- `src/Meep2.Cli/Program.cs` → `MeepCommand.cs`, which builds the command tree. Each group of commands has its own file: `DaemonCommands.cs`, `TrustCommands.cs`, `KeysCommands.cs`, `SecretsCommands.cs`, `FeedsCommands.cs`, `MachinesCommands.cs`, `PeerCommands.cs`, `RaftCommands.cs`, `ReplayCommands.cs`, `StateCommands.cs`, `EditCommand.cs`. `meep run` is `FileRun.cs`.
+- `src/Meep2.Cli/Program.cs` → `MeepCommand.cs`, which builds the command tree. Each group of commands has its own file: `DaemonCommands.cs`, `TrustCommands.cs`, `KeysCommands.cs`, `SecretsCommands.cs`, `FeedsCommands.cs`, `MachinesCommands.cs`, `PeerCommands.cs`, `RaftCommands.cs`, `ReplayCommands.cs`, `StateCommands.cs`, `EditCommand.cs`. `meep run` is `FileRun.cs`; `meep check` is `CheckCommand.cs`, which loads a file as `meep lsp` does and prints its problems and what its modules' parameters say (`IDescribedParameters`).
 - `meep lsp`: `LanguageServer.cs` with the pieces in `Lsp/` (completion, hover, semantic tokens, edits, the graph view, permissions). Its tests are `tests/Meep2.Tests/LanguageServer*.cs`, driven by `Support/LspSession.cs`.
-- The VS Code extension is `editors/vscode`; syntax colouring before the server starts comes from `syntaxes/meeplang.tmLanguage.json`.
+- The VS Code extension is `editors/vscode`; syntax colouring before the server starts comes from `syntaxes/meeplang.tmLanguage.json`. Its graph preview asks `meep lsp` for `meep/graph` with `subscribe: true` (`src/graphPreview.ts`); `src/graphModel.ts` turns the graph into boxes, stubs and lines (roles, Taps' colours, advice) and ELK's input, tested with Node in `src/graphModel.test.ts`; `src/webview/graph.ts` lays it out with elkjs and draws it. `npm run compile` bundles the page with esbuild (`build-webview.mjs`).
 
 ## Plugins, security and secrets
 
@@ -165,16 +170,20 @@ Run with `dotnet test` from the root (the SDK is in `~/.dotnet`; see [global.jso
 | The wrong inflection is chosen | `src/Meep2.Runtime/InflectionOrder.cs`, the inflections' `WhyNot`, `Loading/VerbResolver.cs`. |
 | Messages lost, dropped or piling up | `Runtime/Internal/InflectionNode.cs` (buffers), `Internal/Fanout.cs`, `Loading/Wiring.cs` (the "can emit more than it can hold" warning), counts in `ModuleStats.cs`. |
 | Errors and `@errors` policies | `Runtime/ErrorPolicy.cs`, `ErrorDelivery.cs`, `Loading/ErrorPolicyParser.cs`. |
+| A keyword argument (`by`, `into`, `from`, `where`) | `Parsing/LineParser.cs` (`s_keywordArguments`, `IsKeywordArgument`), `ArgumentSyntax.IsKeyword`, `Editing/SourceEditor.cs` and `Highlighter.cs`; the VS Code grammar's `keyword-arguments`. |
+| A parameter of text with holes, or `name=value`s a verb takes as its own | `TextWithValues` and `NamedValues` in `src/Meep2.SDK/Modules/`, bound in `Loading/ParameterBinder.cs` (`TextWithValuesOf`, `AddNamedValue`). |
 | State lost after editing a running pipeline | `Meeplang/Editing/ModuleMatcher.cs`, `Runtime/PipelineChange.cs`, `IReconfigurable` in the SDK. |
 | Saved state, recordings, file formats | `src/Meep2.Codec` (`State/`, `Recording*.cs`), `src/Meep2.SDK/State`. |
 | A refused message or permission error | `Runtime/Verifying/Gates.cs`, `PipelineCredentials.cs`; `SDK/Security/MeepPermissions.cs` for Meep's own permission names. |
 | A daemon API route, or a `meep` command talking to it | `Daemon/DaemonApi.cs`, `Client/DaemonClient.cs`, `Client/Contracts/`, the matching `Cli/*Commands.cs`. |
-| What Synesthesia or another client sees | `Daemon/Subscriptions/`, `Daemon/Graphs.cs`; `docs/Design/synesthesia-handover.md`. |
+| What Synesthesia or another client sees | `Daemon/Subscriptions/`, `Daemon/Graphs.cs`; `docs/Design/synesthesia-handover.md`; how drawings of a pipeline agree, `docs/drawing-pipelines.md`. |
 | Raft, standby or merging between daemons | `src/Meep2.Raft`, `Daemon/Raft/`, `Daemon/Standby/`, `Daemon/Merge/`; design in `docs/Design/Chat/state-management/`. |
 | A plugin won't install or load | `src/Meep2.Plugins`; [writing-plugins.md](writing-plugins.md#when-it-wont-load). |
 | Lua or templates | `src/Meep2.Scripting` (`Lua/Sandbox.lua` for what scripts may call). |
 | Editor features (completion, hover, graph) | `src/Meep2.Cli/Lsp/`, `src/Meep2.Meeplang/Editing/`. |
+| The editor shows no graph and no problems | `LanguageServer.AnalyseAsync` in `src/Meep2.Cli`: an exception while loading becomes a problem on line 1 that says so (Q711); find what threw and make it a diagnostic where it arose. |
 | The MCP server or gateway | `src/Meep2.Mcp`; [meep-mcp.md](meep-mcp.md). |
+| A new book for the library | A `.tsv` in `src/Meep2.Modules/Library/` (its `#` lines are documented on `BookSource`), an item record in `Books/Items.cs`, a `[LibraryBook]` property in `Library.cs`, its source and licence in `Library/NOTICE.md`; a book worked out rather than stored derives from `Book<T>` (see `Books/Sequences.cs`). |
 | Memory or speed on small machines | `Daemon/SmallMachine.cs`, `benchmarks/Meep2.Benchmarks`; `docs/Design/Chat/state-management/memory.md`. |
 
 ## Environment variables
@@ -186,6 +195,6 @@ Run with `dotnet test` from the root (the SDK is in `~/.dotnet`; see [global.jso
 Decisions are recorded as numbered questions (Q1, Q2, … now past Q600) in `docs/Design/Chat/`. Code comments cite them, as in `(Q105)`; search the folder for the number to find why something is the way it is.
 
 - `initial-design/`: the goals and the first three rounds of questions. `initial-implementation/step-*.md`: how the first version was built.
-- One file per feature since: `expect.md`, `render.md`, `watch.md`, `acknowledgements.md`, `where-narrowing.md`, `scripts.md`, `subscriptions.md`, `lineage-holds.md` (`@trust`), `nuget-feeds.md`, `mcp-discovery.md`, …
+- One file per feature since: `expect.md`, `render.md`, `watch.md`, `acknowledgements.md`, `where-narrowing.md`, `scripts.md`, `subscriptions.md`, `lineage-holds.md` (`@trust`), `trust-folder-guard.md` (Q753, Q757–Q759, Q783), `nuget-feeds.md`, `mcp-discovery.md`, …
 - `permissions/` and `state-management/`: the two larger pieces of work, in phases.
 - `ideas.md`: ideas for verbs not built yet. `docs/Design/ToDo.md`: things left for later, with where they came from.

@@ -50,6 +50,13 @@ public abstract class ModuleContext
     public virtual string? PipelineText => null;
 
     /// <summary>
+    /// Whether only errors reach the module, as its line's <c>@errors</c> says: for a verb that treats an error as one
+    /// of its own messages only when it's asked to, as Insert does, which otherwise leaves errors for the error policy
+    /// rather than make a table of them (sql.md, Q778).
+    /// </summary>
+    public virtual bool TakesOnlyErrors => false;
+
+    /// <summary>
     /// The names the pipeline reads with <c>fam.X</c>, in its modules' parameters and its templates; and
     /// <see cref="AnyFamName"/> if a template reads <c>fam</c> by a value, so it could read any (record-replay.md, Q448).
     /// </summary>
@@ -123,6 +130,18 @@ public abstract class ModuleContext
     /// <c>limit</c> does.
     /// </summary>
     public virtual int KeyLimit => 10_000;
+
+    /// <summary>
+    /// The day weeks start on, as set by <c>week-start</c> under <c>defaults</c>, Monday unless it's set: for schedules
+    /// counted in weeks (interval-calendar.md, Q789).
+    /// </summary>
+    public virtual DayOfWeek WeekStart => DayOfWeek.Monday;
+
+    /// <summary>
+    /// The database in Meep's folder that the SQL verbs use when a line names none, as set by <c>database</c> under
+    /// <c>defaults</c>; or null, for the pipeline's own, named after it (sql.md, Q777).
+    /// </summary>
+    public virtual string? Database => null;
 
     /// <summary>
     /// Sends a message to every module downstream. A module that handles messages can only emit while it's
@@ -312,12 +331,18 @@ public abstract class ModuleContext
     /// <param name="within">
     /// What the part of the module doing this may use, such as a script's <c>holds=</c>, which must allow it too; or null.
     /// </param>
+    /// <param name="writtenInFull">
+    /// Whether the pipeline wrote the target in full, and whatever else decides what's done to it, so no message chose
+    /// them, as a database named on the line with SQL written there (sql.md, Q765). Then a module's <c>@trust</c> above
+    /// the message doesn't narrow the check (lineage-holds.md, Q372). False unless set, so a check that doesn't say is
+    /// narrowed.
+    /// </param>
     /// <exception cref="PermissionDeniedException">The message doesn't hold it.</exception>
     /// <exception cref="FormatException"><paramref name="permission"/> isn't a permission's name.</exception>
-    public void Demand(string permission, Message message, string? target = null, Attenuation? within = null)
+    public void Demand(string permission, Message message, string? target = null, Attenuation? within = null, bool writtenInFull = false)
     {
-        var on = target is null ? null : PermissionTarget.Of(target);
-        if ((WhyNotWithin(within, permission, on) ?? WhyNotHeld(permission, message, target)) is { } why)
+        var on = target is null ? null : PermissionTarget.Of(target) with { WrittenInFull = writtenInFull };
+        if ((WhyNotWithin(within, permission, on) ?? WhyNotHeld(permission, message, on)) is { } why)
             throw new PermissionDeniedException(PermissionName.Parse(permission), why);
     }
 

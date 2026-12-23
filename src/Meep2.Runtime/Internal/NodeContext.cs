@@ -48,12 +48,18 @@ internal abstract class NodeContext<TNode>(TNode node) : ModuleContext, IPipelin
         };
     }
 
+    public override string? Database => node.Pipeline.Options.Database;
+
+    public override bool TakesOnlyErrors => node.Options.Errors == ErrorDelivery.Only;
+
     public override string MeepFolder => Options.MeepFolder
         ?? throw new NotSupportedException("This pipeline has no Meep folder, so a plugin can't read its settings.");
 
     public override TimeProvider Time => node.Pipeline.Options.Time;
 
     public override int KeyLimit => node.Pipeline.Options.KeyLimit;
+
+    public override DayOfWeek WeekStart => node.Pipeline.Options.WeekStart;
 
     public override string? PipelineText => node.Pipeline.Options.Text;
 

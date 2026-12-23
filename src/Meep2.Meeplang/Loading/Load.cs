@@ -1,3 +1,4 @@
+using System.Globalization;
 using Meep2.Scripting;
 using Meep2.Meeplang.Compilation;
 using Meep2.Meeplang.Parsing;
@@ -34,7 +35,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
     /// <summary>The pipeline's settings, with its defaults block applied, once it has loaded.</summary>
     public PipelineOptions Options { get; private set; } = PipelineOptions.Default;
 
-    public Pipeline? Run(PipelineOptions options) => Prepare(options) ? Define(Options).Builder.Build() : null;
+    public Pipeline? Run(PipelineOptions options) => Prepare(options) ? Define(Options)?.Builder.Build() : null;
 
     /// <summary>Resolves, binds, wires and checks every module. Returns false if there were errors.</summary>
     public bool Prepare(PipelineOptions options)
@@ -57,6 +58,8 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
             _verbs.Bind(node, scope, scripts);
             node.Options = _options.For(node);
         }
+        if (options.MeepFolder is { } meepFolder)
+            MeepsOwnPaths.Check(_ordered, meepFolder, diagnostics);
         var gatherings = new Gatherings(_ordered, diagnostics);
         gatherings.Mark();
         if (options.Merge)
@@ -123,7 +126,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
     /// The pipeline as a builder, with each module line's identity in it and what its parameters were made from, for
     /// building it or changing a running one into it.
     /// </summary>
-    internal LoadedModules Define(PipelineOptions options)
+    internal LoadedModules? Define(PipelineOptions options)
     {
         var builder = new PipelineBuilder(Path.GetFileNameWithoutExtension(syntax.Source.Path) is { Length: > 0 } name ? name : "Pipeline", options);
         var infos = new Dictionary<LoadNode, ModuleInfo>();
@@ -135,11 +138,23 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         }
         var stoodIn = standIns.Keys.ToHashSet();
         var lossless = Below([.. _ordered.Where(n => stoodIn.Contains(n) || n.Lossless)], stoodIn);
+        // Distribute's copies of a named module share its name, so fam finds whichever copy a message came through (Q711).
+        foreach (var shared in _ordered.Where(n => n.Syntax.CopyOf is not null).Select(n => n.Syntax.Name).OfType<string>())
+            builder.Sharing(shared);
         foreach (var node in _ordered)
         {
-            infos[node] = standIns.TryGetValue(node, out var standIn)
-                ? AddStandIn(builder, node, standIn)
-                : Add(builder, node, options.Dry, lossless.Contains(node));
+            try
+            {
+                infos[node] = standIns.TryGetValue(node, out var standIn)
+                    ? AddStandIn(builder, node, standIn)
+                    : Add(builder, node, options.Dry, lossless.Contains(node));
+            }
+            catch (ArgumentException exception)
+            {
+                // What the builder refuses is a mistake in the file, on the line that made it (Q711).
+                diagnostics.Error(WithoutParameter(exception), node.Syntax.NameSpan ?? node.Syntax.VerbSpan);
+                return null;
+            }
         }
         foreach (var node in _ordered)
         {
@@ -167,6 +182,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
             {
                 Permissions = [.. node.Options.Permissions.Union(node.Candidates.SelectMany(c => c.Registration.RequiredPermissions))],
                 Trust = node.Options.TrustFor(node.Untrusted),
+                Parameters = [.. node.Candidates.Select(c => c.Parameters.Value).OfType<object>().Distinct()],
             })])
         {
             Templates = _scripts?.Templates.Loaded ?? TemplateFiles.None,
@@ -182,7 +198,11 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         [.. _ordered.Select(n => n.Label).Distinct()],
         name => registry.SharedBy(name) is { } plugins
             ? VerbResolver.SharedMessage(name, plugins)
-            : $"There's no message type called {name}." + Suggestions.For(name, registry.MessageTypeNames));
+            : $"There's no message type called {name}." + Suggestions.For(name, registry.MessageTypeNames))
+    {
+        Library = name => registry.TryGetBook(name, out var book) ? book : null,
+        BookNames = registry.Books,
+    };
 
     private void CreateNodes(IReadOnlyList<ModuleSyntax> modules)
     {
@@ -213,6 +233,10 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
             }
         }
     }
+
+    // An exception's message without the " (Parameter 'name')" .NET adds, which means nothing in a pipeline file.
+    private static string WithoutParameter(ArgumentException exception) =>
+        exception.ParamName is { } parameter ? exception.Message.Replace($" (Parameter '{parameter}')", "", StringComparison.Ordinal) : exception.Message;
 
     // The modules below these, which take what they emit, directly or further down: below a replay, those that never
     // drop (Q447). A stand-in takes nothing in, so nothing leads into one.
@@ -338,13 +362,23 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         protected override Task RunAsync(ModuleContext context, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
-    // Distribute N copies the branch indented under it N times, side by side, before anything else sees it (Q53).
+    /// <summary>The most copies one Distribute makes of its branch (Q713).</summary>
+    internal const int MostCopies = 256;
+
+    /// <summary>The most modules Distribute's copies add to a pipeline, all its Distributes together (Q713).</summary>
+    internal const int MostCopiedModules = 2048;
+
+    // Distribute N copies the branch indented under it N times, side by side, before anything else sees it (Q53). The
+    // count is checked before anything is copied, so a large one, perhaps typed a digit at a time in an editor that
+    // loads the file at each keystroke, is a mistake rather than a wait (Q713).
     private static IReadOnlyList<ModuleSyntax> CopyDistributedBranches(IReadOnlyList<ModuleSyntax> modules, Diagnostics diagnostics)
     {
         static bool IsDistribute(ModuleSyntax m) => m.Verb == "Distribute" && m.Plugin is null;
         static bool Any(IEnumerable<ModuleSyntax> list) => list.Any(m => IsDistribute(m) || Any(m.Children));
+        static int Count(IEnumerable<ModuleSyntax> list) => list.Sum(m => 1 + Count(m.Children));
         if (!Any(modules))
             return modules;
+        var added = 0;
         return Copy(modules);
 
         List<ModuleSyntax> Copy(IReadOnlyList<ModuleSyntax> list)
@@ -361,11 +395,31 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
                         copies = 1;
                     }
                     var originals = children.ToList();
+                    copies = Bounded(module, copies, Count(originals));
                     children = Enumerable.Range(0, copies).SelectMany(lane => lane == 0 ? originals : originals.Select(DeepCopy));
                 }
                 copied.Add(module.Copy(e => e, children));
             }
             return copied;
+        }
+
+        // The copies to make, or 1, having said why, if they'd be more than Distribute makes.
+        int Bounded(ModuleSyntax distribute, int copies, int branch)
+        {
+            var span = distribute.Positional?.Span ?? distribute.VerbSpan;
+            if (copies > MostCopies)
+            {
+                diagnostics.Error(string.Create(CultureInfo.InvariantCulture, $"Distribute makes at most {MostCopies} copies of its branch, not {copies:N0}. Each copy handles one message at a time, so more copies than can usefully work at once only cost memory and time to load."), span);
+                return 1;
+            }
+            var adding = (copies - 1) * branch;
+            if (added + adding > MostCopiedModules)
+            {
+                diagnostics.Error(string.Create(CultureInfo.InvariantCulture, $"These copies would add {adding:N0} modules, and Distribute adds at most {MostCopiedModules:N0} to a pipeline{(added > 0 ? $", {added:N0} of them already" : "")}. Make fewer copies, or a shorter branch, as by distributing only the slow part of it."), span);
+                return 1;
+            }
+            added += adding;
+            return copies;
         }
 
         static ModuleSyntax DeepCopy(ModuleSyntax module)

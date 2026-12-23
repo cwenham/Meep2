@@ -184,10 +184,11 @@ public static class SourceEditor
             text.Replace(argument.Value.Span.Line, argument.Value.Span.Column, End(argument.Value.Span), value);
             return;
         }
-        // A key is written on the module's line, as by key (Q130).
-        if (string.Equals(name, "by", StringComparison.OrdinalIgnoreCase))
+        // A key is written on the module's line, as by key (Q130), and so are a table and a condition, as into Orders
+        // and where "…" (sql.md, Q761).
+        if (name.ToLowerInvariant() is "by" or "into" or "from" or "where")
         {
-            text.Insert(line.Number, line.ParametersEnd, $" by {value}");
+            text.Insert(line.Number, line.ParametersEnd, $" {name.ToLowerInvariant()} {value}");
             return;
         }
         // A module whose parameters are on lines of their own gets another such line; otherwise it goes on its line.
