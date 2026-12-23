@@ -1,6 +1,6 @@
 # Passing only what changed: `Watch existing=changed` and `Changed`
 
-Written 17 December 2026, on the branch `worktree-changed-since` from `main` at ddf076d. Questions are numbered from Q692. Nothing is built yet: these are questions first.
+Written 17 December 2026, on the branch `worktree-changed-since` from `main` at ddf076d. Questions are numbered from Q692. All were answered on 23 December 2026 and built the same day, on `claude/changed-roots-b53ca5`: see [As built](#as-built). Q796 is a change of its own, still to come, and comparing roots across machines waits on Q797.
 
 ## The problem
 
@@ -236,3 +236,122 @@ Two smaller things from watch.md's Q478 would tidy agent-chats further, and aren
 With `existing=changed`, `chats.lua` loses `Stale` and `project_of_folder` (about 40 lines), and `chat.md.liquid` loses its `source-bytes` line. Chats started outside `~/Projects` are read once each time they change rather than skipped unread, and `Transcript` drops them as it does now.
 
 **Response:** Agreed.
+
+## As built
+
+**`Changed`** (`src/Meep2.Modules/Changed.cs`)
+
+- It passes on a copy of the message, a new one descended from the original, so its outcome is its own.
+- A null key counts as "". Messages its expressions don't fit go past it.
+- Past `limit=`, messages for new keys go through unremembered, with one error rather than one each.
+- `per` needs `by`. A round with a message dropped, expired or in error before it reached `Changed` says nothing is gone. An error made afterwards, from something `Changed` passed on, doesn't count against the round.
+- A round that brings nothing isn't noticed, since nothing arrives to say it happened.
+- When a key was last seen is kept up to date only with `forget=` or `per`, so without them a repeated value writes nothing.
+
+**`Watch existing=changed`** (`Watch.cs`, `FileWatch.cs`, `WatchMemory.cs`)
+
+- Nothing is reported `Deleted` at the start when the folder watched can't be seen, as when a disk isn't mounted.
+- The files there at the start wait for room in the modules below, so a long list doesn't push its own start out of a full buffer.
+- A live edit of the pipeline goes on following the events already in flight.
+
+**`Watch` taking messages** (`FedWatch.cs`)
+
+- The loader chooses by where the line is. The two keep their state under one name, so an edit that turns one into the other keeps what's remembered.
+- Within a message, `done=` comes first, then `not-done=`, `remove=` and `add=`.
+- A message naming any path it may not read is refused whole.
+- `remove=` of the pipeline's own path is an error; of something not watched, a notice. `done=` given a `Deleted` event forgets the file.
+- An added folder that isn't there is an error when it's added, and a notice after a restart, when it stays saved.
+- **Q795 needed a change to saved state.** A verification saved with a message wasn't believed when read back, so every added path would have been dropped at a restart. The pipeline's own saved state now has its credentials checked again, against the trust store as it is then: one that has expired, been revoked or whose authority is no longer trusted doesn't count. That the holder once proved they had its key is taken from the saved state. State merged in from other daemons, recordings and `meep://` don't get this.
+
+**`Fetch` with no address, and `meep.stat`**
+
+- `Fetch` makes nothing of a `Deleted` event. An error would leave the deletion not dealt with, and `existing=changed` would bring it up at every start.
+- `meep.stat` gives `Modified` as ISO text, since a script can't return a time.
+
+**Fixed on the way**
+
+- `RememberedOnFinish` could lose an outcome that came just as it was looking.
+- A pipeline whose sources finished at once could halt before a module that holds it open had started.
+- The loader warned that `per` or `Batch by` couldn't count what comes from another daemon even when it came in above the module named, where it makes no difference.
+
+**A machine's roots** ([roots-changed.meep](../../../examples/roots-changed.meep)) was tested on four Pis (two Pi 4s and two Zero 2 Ws): the first run listed every root (151 or 148), the next none, one with a root taken away exactly that one, and one with it put back that one again.
+
+## Comparing roots across machines
+
+The recipe is written, and its comparison was tested on the four Pis' real lists: it names each root that only some trust, once, says nothing while that stays the same, and says when every machine agrees again. It found three roots that only strawberry trusts. But it doesn't run as written, because the daemon that compares them may not run a script on what another daemon sent.
+
+**Q797. What may a pipeline do with a message from another daemon?**
+
+`verbs.md` says text from outside "can trigger a target the pipeline names in full" and "can run a script", because the pipeline's own credential vouches for those. That holds under an HTTP `Listen`, but not under `Listen "meep://…"`: a `Run` is refused, and so is a `Save` to a file written in full, with "Nothing on one of the lines of this message's family is a verified credential". `@trust` on the `Listen` makes no difference. A message over HTTP descends from the pipeline's own credential. One over `meep://` descends from the sender's modules, whose verifications aren't believed here, and from the proof of the connection. So only a `Verify` whose credential holds the permission lets it do anything, and a peer credential holds only `meep.peer.*`.
+
+- **The same as HTTP:** a message from a peer descends from the receiving pipeline's credential too, narrowed as any `Listen`'s is. It can then run the pipeline's scripts and trigger targets written in full, but can't choose a target or pass a gate unless `@trust` or a `Verify` says so.
+- **Only with `@trust`:** nothing until the `Listen`'s line lists it, as `@trust="meep.scripts.run:lua"`. Stricter than HTTP, though a peer has proved who it is and an HTTP client may not have.
+- **As it is,** with the docs corrected, and each peer issued a credential that holds what it may do here.
+
+*Recommendation: the same as HTTP. It's what the docs already say, and a peer that has proved who it is shouldn't be able to do less than a stranger over HTTP.*
+
+**Answer:**
+
+On each machine, with its own name in the script:
+
+```
+// Runs on each machine: sends the root certificates it trusts, every hour on the hour, to the one that compares them
+// (compare.meep). The two daemons must trust each other first: meep peer add <the other host>.
+const Compare = "meep://blackberry.local/Roots"
+
+Interval "every hour" as Hour
+    Enumerate "Root Certificates" all=true
+        Batch by fam.Hour
+            Run as Roots
+                script = lua:
+                    local roots = {}
+                    for _, root in ipairs(msg.Items) do
+                        roots[root.Thumbprint] = root.Subject
+                    end
+                    return { Host = "strawberry", Roots = roots }  -- this machine's name
+                Send Compare
+```
+
+On the one that compares them:
+
+```
+// Runs on one machine: says which root certificates only some of the others trust, as when one is behind on its updates
+// (send.meep). It says so once, and again only when the machines that lack a root change, or none do any more.
+const Machines = 4
+
+Listen "meep:///Roots"
+    // Every machine sends on the hour, so a round is one from each. One that's short, as when a machine is off, isn't
+    // compared: it would look as if the missing machine's roots had come back into step.
+    Batch Machines within=15m as Round
+        Where msg.Count == Machines
+            Run as Drift
+                script = lua:
+                    local sent, subjects = {}, {}
+                    for _, machine in ipairs(msg.Items) do
+                        sent[machine.Host] = machine.Roots
+                        for thumbprint, subject in pairs(machine.Roots) do
+                            subjects[thumbprint] = subject
+                        end
+                    end
+                    -- Changed never hears of a round that brings nothing, so there's always this first one.
+                    local drift = { { Subject = "", Thumbprint = "", Missing = "" } }
+                    for thumbprint, subject in pairs(subjects) do
+                        local missing = {}
+                        for host, roots in pairs(sent) do
+                            if not roots[thumbprint] then missing[#missing + 1] = host end
+                        end
+                        if #missing > 0 then
+                            table.sort(missing)
+                            drift[#drift + 1] = { Thumbprint = thumbprint, Subject = subject, Missing = table.concat(missing, ", ") }
+                        end
+                    end
+                    return { Drift = drift }
+                Where msg is not Batched
+                    Extract "$.Drift[*]"
+                        Changed msg.Missing by "{msg.Subject} ({msg.Thumbprint})" per fam.Round
+                            Where msg is Gone or msg is ErrorMessage
+                                WriteLine "Every machine agrees again on {msg.Key}"
+                            Where msg is not Gone
+                                Where msg.Thumbprint != ""
+                                    WriteLine "{msg.Subject} ({msg.Thumbprint}) isn't trusted by {msg.Missing}"
+```

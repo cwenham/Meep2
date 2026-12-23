@@ -10,13 +10,14 @@ Parameters are written in kebab case (`max-size`, `save-every`). The positional 
 |---|---|---|---|
 | Interval | — | Source | source |
 | Read | — | Source | source |
-| Watch | — | Source | source |
+| Watch | — (one at the start of a line, one that takes messages) | Source, or Inflection | source |
 | Listen | HTTP, Meep, TCP, WebSocket | Source | inlet (declared) |
 | Replay | — | Source | inlet (declared) |
-| Fetch | HTTP, File | Inflection | step |
+| Fetch | HTTP, File, Event | Inflection | step |
 | Extract | JSON, Split, Regex, CSV, XPath | Inflection | step |
 | Enumerate | — | Inflection | step |
 | Where | — | Filter (emits its input) | filter (declared) |
+| Changed | — | Filter (emits its input, and `Gone` with `per`) | filter (declared) |
 | Tap | — | Emits its input | tap (declared) |
 | Batch | — | Inflection | step |
 | Zip | — | Inflection | step |
@@ -45,7 +46,7 @@ Parameters are written in kebab case (`max-size`, `save-every`). The positional 
 | Ack | — | Emits its input | step |
 | Reject | — | Emits its input | step |
 
-36 verbs, 56 inflections in all, counting `Authorise` and `Authorize` once. Plugins add more: MeepQ, for example, adds `Listen.RabbitMQ` and `Send.RabbitMQ`, which `Confirm`, `Ack` and `Reject` work with.
+37 verbs, 59 inflections in all, counting `Authorise` and `Authorize` once. Plugins add more: MeepQ, for example, adds `Listen.RabbitMQ` and `Send.RabbitMQ`, which `Confirm`, `Ack` and `Reject` work with.
 
 Verbs that touch the machine need Meep's own permissions, which every pipeline you run holds unless it starts with less: see [Meep's own permissions](#meeps-own-permissions).
 
@@ -89,10 +90,10 @@ Reads a text file once and emits it as `FileText`.
 - Needs: `meep.files.read` for the file, held by the pipeline. Without it, Read emits a `PermissionDenied` and stops.
 
 ### Watch
-Watches files, and emits a `FileEvent` when one is created, changed or deleted, and with `existing=true`, one for each file there when it starts. See [watch.md](Design/Chat/watch.md) for the design.
+Watches files, and emits a `FileEvent` when one is created, changed or deleted. With `existing=true` it also emits one for each file there when it starts, and with `existing=changed`, one for each that changed since it was last dealt with. It can also [take messages](#watch-taking-messages) that say what to watch. See [watch.md](Design/Chat/watch.md) and [changed.md](Design/Chat/changed.md) for the design.
 
 - Positional: `path`: a file, a folder (every file under it), or a pattern written as a file scope is (see [Scopes](#meeps-own-permissions)): `*` for any run of characters in a name, `?` for any one, and a part that is only `**` for any number of folders.
-- Parameters: `existing` (`false`), `settle` (`1s`), `max-wait` (`30s`), `poll`, `hidden` (`false`), `limit` (`100000`)
+- Parameters: `existing` (`false`, `true` or `changed`), `settle` (`1s`), `max-wait` (`30s`), `poll`, `hidden` (`false`), `limit` (`100000`)
 - Example: `Watch "~/.claude/projects/**/*.jsonl" existing=true`
 - Emits: `FileEvent` (`Path`, `Event`, `Size`, `Modified`, `Relative`, `Name`), where `Event` is `Found`, `Created`, `Changed` or `Deleted`. `Relative` is the path from the folder watched, `Name` the file's name. A deleted file's `Size` and `Modified` are as last seen. Times are in UTC.
 - Needs: `meep.files.read` for the folder it watches (the pattern's start, up to its first wildcard), held by the pipeline, or it emits a `PermissionDenied` and stops; and for each file, by its real path, or the file is left out without a word. So `#holds` can keep a Watch out of a folder inside the one it watches, and a link can't lead it elsewhere.
@@ -103,7 +104,40 @@ Watches files, and emits a `FileEvent` when one is created, changed or deleted, 
 - The folder watched must be there when it starts, or it emits an error and stops. A single file named without wildcards needn't be there yet, but its folder must.
 - `limit=` is how many files it watches at once. Past it, it says so once, as an error, and watches no more until some are deleted.
 - What it emits isn't text from outside, as `Read`'s isn't, but file names in a folder others write to are theirs to choose: write `@trust=none` on such a Watch.
-- Nothing is saved: a pipeline started again knows nothing of what changed while it was stopped, so use `existing=true` to look at everything again, and compare with what you made last time, as by a file's `Size`.
+- With `existing=false` or `true`, nothing is saved: a pipeline started again knows nothing of what changed while it was stopped.
+
+**Only what changed: `existing=changed`.** Watch remembers each file's `Size` and `Modified` once everything made from its event has finished without an error. When the pipeline starts again, it reports only the files that differ:
+
+```
+Watch "~/invoices/*.csv" existing=changed
+    Fetch
+        Save "~/filed/{fam.Watch.Name}"
+```
+
+- At the start, `Event` is `Found` for a file it doesn't know, `Changed` for one that differs, and `Deleted` for one that has gone. So the first start reports every file, as `existing=true` does.
+- A file whose work failed, was dropped from a full buffer or was cut short when the pipeline stopped isn't remembered, so it's reported again at the next start. It isn't tried again while the pipeline runs, unless it changes.
+- It needs [saved state](#saved-state): the daemon, or `meep run --state`. Without it, it says at the start that it will remember nothing between runs.
+- When the pattern changes, files it no longer matches are remembered for 30 days, in case it's changed back, and aren't reported `Deleted`. They're the first to go when `limit=` is reached.
+- What it remembers follows it when the pipeline's text is edited, even when it moves to another line, or starts or stops taking messages.
+- It can't be used in a [merged](#merging) pipeline without `@state=local`, as each machine's files are its own.
+
+#### Watch, taking messages
+Under another module, or fed by `+` lines, `Watch` takes messages that say what to watch, or which files have been dealt with. Its `path` is then optional: without one, it watches only what messages add.
+
+```
+Read "~/projects.json"
+    Extract "$.folders[*]"
+        Watch add="{msg}/**/*.md" existing=changed
+            Fetch
+                Save "~/notes/{fam.Watch.Name}"
+```
+
+- Parameters: those above, and `add`, `remove`, `done` and `not-done`, of which it needs at least one. Each is worked out for each message, as a path or a list of them. A message with no such value does nothing for it.
+- `add=` watches a file, folder or pattern as well, and `remove=` stops watching one a message added, written as it was then. It can't take away the pipeline's own `path`.
+- `done=` remembers files as dealt with, and `not-done=` forgets them, so they're reported again at once. Both need `existing=changed`. Each takes a path, or something with a `Path`, such as a `FileEvent` or what `meep.stat` returns: with a `Size` and `Modified`, the file is remembered as it was then, and otherwise as it is now. Folders aren't taken.
+- Needs: `meep.files.read` for each path, held by the message that names it. A message naming any path it may not read is refused whole. Text from outside can't choose a path unless `@trust` says so.
+- It keeps the pipeline running, as a source does.
+- Added paths are saved with the message that added them, and its credentials are checked again when they're taken back after a restart. One that has since expired or been revoked no longer counts. Up to `key-limit` paths can be added.
 
 ### Listen
 Receives messages from the network: HTTP, TCP and WebSocket each with a lease so `Send` can reply, and Meep from another daemon's `Send`. Chosen by the address's scheme. HTTP, TCP and WebSocket can be reconfigured while running.
@@ -153,11 +187,13 @@ Fetches something for each message it receives.
 |---|---|---|---|
 | HTTP | `http://`, `https://` (GET) | `HttpResponse` | `timeout`, `stream`, `max-size` |
 | File | file paths, `file://` | `FileText` | `timeout`, `max-size`, `root`, `any-path` |
+| Event | none: the file a `FileEvent` names | `FileText` | `timeout`, `max-size`, `root` |
 
 - Positional: `url`
 - Example: `Fetch "https://api.example.com/stops/{msg.StopId}"`
 - Needs: `meep.network.send` for the host and port (HTTP), checked again for every redirect it follows, or `meep.files.read` for the file (File). A message that doesn't hold it becomes a `PermissionDenied`.
 - What a `{msg…}` hole gives can't make a file path absolute, start it with `~`, climb out of its folder with `..`, or be part of a `file://` address, unless `any-path=true`. So `Fetch "~/stops/{msg.Name}.json"` reads only files in `~/stops`, whatever the message says. Holes that don't read the message, such as constants, aren't limited.
+- With no address, under a `Watch`, it reads the file each `FileEvent` names, wherever it is, with no `any-path=true`. It makes nothing of a `Deleted` event.
 - `root=` keeps every path inside a folder: relative paths start from it, and a path that leads anywhere else becomes an error. A Fetch with `root=` only reads files.
 - HTTP Fetches (and Sends) tell where a message comes from, or ask whether the other end is Meep, only to hosts the daemon's `meep-hosts` names, this machine, and hosts on private addresses. An API on the internet hears nothing about the pipeline calling it. Private means this machine, 10/8, 172.16/12, 192.168/16, link-local, and IPv6's unique-local range; a name is private if every address it has is. The range carriers share, 100.64/10, isn't, though Tailscale gives its machines addresses there: name those in `meep-hosts`, or for `meep run`, with `--meep-hosts`, as in `--meep-hosts studio.local,10.0.0.5:8080`.
 
@@ -228,6 +264,39 @@ Its type tests narrow what reaches the modules under it: below `Where msg is Jso
 
 - Positional: `condition`
 - Example: `Where msg.minutesAway < 30`, or `Where msg is JsonMessage` to keep other types away from the modules under it
+
+### Changed
+Passes on a message only when its value differs from the last one that went through for the same key.
+
+- Positional: `value`. Without it, the whole message is compared, but for its `Id`, `Created` and family.
+- Parameters: `by` (the key), `per`, `forget`, `limit` (`key-limit`, 10,000 unless it's set)
+- Example: `Changed msg.Size by msg.Path`
+- A value is remembered once everything made from its message has finished without an error. If something fails, the next message for the key goes through even if its value is the same.
+- The first message for each key always goes through.
+- It keeps a hash of each value, not the value itself, so it can't say what it was before. What it remembers is [saved](#saved-state), and starts afresh when `value` or `by` changes.
+- Errors go past it, and so do messages its `value` or `by` doesn't fit.
+- `forget=2h` forgets a key that long after its last message, without a word.
+- Past `limit=`, messages for new keys all go through, unremembered, and it says so once, as an error.
+- It can't be used in a [merged](#merging) pipeline without `@state=local`.
+
+**What has gone: `per`.** `per fam.X` says that each message of module `X` brings the whole set. When everything made from one has finished, `Changed` emits a `Gone` (`Key`, `LastSeen`) for each key it remembers that didn't come:
+
+```
+Interval 1h as Hour
+    Enumerate "Root Certificates" all=true
+        Changed msg.Revoked by msg.Thumbprint per fam.Hour
+            Where msg is Gone or msg is ErrorMessage
+                WriteLine "No longer trusted: {msg.Key}"
+            Where msg is not Gone
+                WriteLine "Trusted: {msg.Subject}"
+```
+
+- `per` needs `by`.
+- The key is all that's kept of what has gone, so put what you'll want to read in it, as in `by "{msg.Subject} ({msg.Thumbprint})"`.
+- A round in which something failed or was dropped before it reached `Changed` says nothing is gone, since it may not have come whole.
+- A round that brings nothing at all isn't noticed.
+- `Where msg is Gone` on its own drops errors, and a dropped error isn't reported. Let them through one of the branches, as above.
+- See [roots-changed.meep](../examples/roots-changed.meep) for the whole pipeline.
 
 ### Tap
 Receives everything another named module emits, as if indented under it.
@@ -394,6 +463,7 @@ A script reads the message as `msg`, read-only: its properties, JSON members by 
 | | Needs | Gives |
 |---|---|---|
 | `meep.read(path)` | `meep.files.read` on the file | its bytes |
+| `meep.stat(path)` | `meep.files.read` on the file | its `Path`, `Size`, `Modified` (as ISO text) and `IsFolder`, or nil if nothing is there |
 | `meep.exists(path)` | `meep.files.read` on the path | whether there's a file or folder |
 | `meep.list(folder)` | `meep.files.read` on the folder | its names, sorted, folders with `/` |
 | `meep.fetch(url)` | `meep.network.send` on the host and port | the body and the status, following up to five redirects, each checked |
@@ -926,6 +996,8 @@ What's saved:
 - `Interval`: its count, and when its last tick was due.
 - `Enumerate`: its place in the book.
 - `Expect`: the keys it watches, each with its last message.
+- `Watch` with `existing=changed`: each file's size and time of last change, and the paths messages added.
+- `Changed`: a hash of the last value for each key.
 - `Batch`: the messages in a part-filled batch that carry no lease, as from an `Interval` or a `Fetch`. After a restart they start the batch again, which goes out `within` after the restart.
 - `Zip`: the messages waiting for a partner that carry no lease, with their keys. After a restart they wait again, their `within` counted from the restart. A changed `by` starts afresh.
 
@@ -982,7 +1054,7 @@ defaults
 - Only state made to merge does: counters, which each daemon adds to, and latest values, where the latest write wins. Each write is stamped with a hybrid clock, the wall clock moved past anything already seen from another daemon, and the daemon's ID. A removal is kept for 7 days (`merge-tombstones` under `defaults`), so it beats the writes before it; a member away for longer drops what it had from before that.
 - `Learn`, `Classify` and `Forget` keep their trees in the pipeline's state as counters, one for each word in each class and one for each class's documents, instead of in files. What every member learns adds up, so `Classify` gives the same answer on each once their changes have merged: learn everywhere, classify anywhere. The first time a tree is opened this way, a tree file from before is taken in once as this daemon's own counts, and left where it was; a copy of the same file taken in on two members counts twice. `Forget` takes away what this daemon has seen of a class, so what another member learned meanwhile stays. A tree named `shared:`, or kept in a file of its own with `file=`, can't be used in a merged pipeline, and `save-every` does nothing there.
 - `Expect` keeps the last sighting of each key as a latest value, so a key seen on any member counts as seen on all. Each key has an owner among the group's voters, chosen by rendezvous hashing of the key and the voters' IDs, and only the owner reports it `Missing` or `Late`: once, not once per member. A member that joins or leaves takes or gives up only its own share of the keys. An owner not heard from for 5 seconds is stood in for by the next in line, so during a partition both sides may report a key: at least once, never not at all. So is a member that doesn't run the pipeline yet, 5 seconds after this one started: start a merged pipeline on every member at about the same time, or the first stands in for the rest until they do. `standby-grace` holds reports for that long after the pipeline starts here, as for standby.
-- `Batch`, `Zip`, `Interval` and `Enumerate` can't merge: in a merged pipeline each must say `@state=local`, so each member keeps its own (each member's `Interval` ticks), or `@state=none`. A plugin's verb that keeps state that doesn't merge keeps it on each member, and says so once.
+- `Batch`, `Zip`, `Interval`, `Enumerate`, `Changed` and a `Watch` with `existing=changed` can't merge: in a merged pipeline each must say `@state=local`, so each member keeps its own (each member's `Interval` ticks), or `@state=none`. A plugin's verb that keeps state that doesn't merge keeps it on each member, and says so once.
 - Members merge only while they run the same text of the pipeline. While a rolling upgrade is under way, `meep raft status` says which don't, and they catch up in full when the texts match again.
 - Only members of the group can merge, each proving who it is with its peer identity. Merging needs no grant beyond that; `meep.state.read` and `.write` still guard `meep state show` and `clear`.
 - `meep raft status` lists merged pipelines, each with the members it merges with, when each was last heard from, and how many entries came from each. `meep state show <pipeline>` marks containers `counters` or `latest`, with how many daemons wrote to them, how many removals they hold, and how many of their keys this daemon owns. `meep list` gives whom a merged pipeline merges with as its reason.

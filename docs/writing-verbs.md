@@ -231,6 +231,8 @@ Use `Computed<T>` for anything a pipeline writer might want to take from the mes
 
 `[ForErrors]` marks a `Computed<T>` that's only worked out for errors, as `error-reply` is on a `Send` that replies. When a record has one, its other `Computed<T>` parameters are only for messages that aren't errors, so an expression written for one kind doesn't keep the other kind out of the module.
 
+`[WhenGiven]` marks a `Computed<T>` that a message needn't have a value for, as `add` is on a `Watch` that takes messages. Members it reads that aren't there give null, and a message it doesn't fit still goes into the module, so check `AppliesTo` before `Evaluate`.
+
 `[FilterCondition]` marks a filter's condition, as `Where`'s is. Messages whose type it doesn't fit then go into the module instead of skipping it, so the filter can drop them as it drops those the condition is false for, and the loader warns which types it will drop. Drop them by checking `AppliesTo` before `Evaluate`:
 
 ```csharp
@@ -262,9 +264,11 @@ Checks that need several parameters together belong in `ICheckedParameters`, on 
 
 `IDescribedParameters` lets a parameters record say what it means in plain words: `Summary` is a short form for the pipeline drawing's box, and `Notes(context)` are sentences for the editor's hover and `meep check`, worked out against the clock and the pipeline's settings in a `DescriptionContext`, as Interval's schedule gives its next three times. A parameter type of your own that reads itself from text (`IParsable<T>`) can throw `TextFormatException` with where in the text it went wrong, and the loader underlines that word rather than the whole value. One that also takes a duration, as Interval's `Schedule` takes `5m`, implements `IReadsDuration<T>`, and is told how the duration was written, so it can refuse `07:00` where a time of day was meant.
 
-### The keywords: `by`, `into`, `from` and `where`
+### The keywords: `by`, `into`, `from`, `where` and `per`
 
-A parameter called `By` can be written as a keyword without `=`, as in `Zip by msg.OrderId`. `Zip` and `Distribute` both use it, as a `Computed<object?>?`. `Into`, `From` and `Where` can too, as SQL writes them: `Insert into Orders`, `Delete from Orders where "Total = 0"`. Followed by `=`, each is an ordinary parameter, as `Verify from=` is. The parser's list is `s_keywordArguments` in `LineParser.cs`.
+A parameter called `By` can be written as a keyword without `=`, as in `Zip by msg.OrderId`. `Zip` and `Distribute` both use it, as a `Computed<object?>?`. `Into`, `From` and `Where` can too, as SQL writes them: `Insert into Orders`, `Delete from Orders where "Total = 0"`. `Per` can too, as in `Changed msg.Revoked by msg.Thumbprint per fam.Tick`. Followed by `=`, each is an ordinary parameter, as `Verify from=` is. The parser's list is `s_keywordArguments` in `LineParser.cs`.
+
+Use a phrase for what the verb works on, where it reads clearly and can mean only one thing: `Changed msg.Size by msg.Path` rather than `Changed value=msg.Size key=msg.Path`. Use `key=value` for optional parameters that change how it behaves, such as `forget=2h` and `limit=500`.
 
 ## Messages
 
@@ -433,7 +437,8 @@ public sealed class FileFetch(FetchParameters parameters) : AInflection<Message>
 
 Rules:
 
-- A verb's inflections must agree on whether they're sources, on whether they're passthrough modules, and on their [role](#roles). The registry refuses one that doesn't.
+- A verb can have a source for the start of a line and an inflection that takes messages, as `Watch` does. The loader chooses by where the line is. Both can use one parameters record's settings, and `[KeepsStateAs("Watch")]` on one keeps its state under the other's name, so an edit that turns one into the other loses nothing.
+- A verb's other inflections must agree on whether they're sources, on whether they're passthrough modules, and on their [role](#roles). The registry refuses one that doesn't.
 - Two classes can't give the same verb the same inflection name.
 - They can share a parameters record, as `HttpFetch` and `FileFetch` share `FetchParameters`, or have their own. With records of their own, a line is bound to each and only the inflections whose record it fits are kept, so a required parameter that only one record has chooses that inflection: Extract's `split=`, `regex=`, `xpath=` and `csv=` do this. Give `Usage` on one inflection's `[Verb]` to say how the verb is written when a line fits none of them, or two equally badly, rather than one inflection's complaints: "Extract takes one of a JSONPath, split=, regex=, xpath= or csv=, …".
 
@@ -596,6 +601,21 @@ protected override ValueTask HandleAsync(Message message, ModuleContext context,
 - Each message is saved in its own codec segment inside its entry. A `StateMessage` holds one that's made again only when its `Value` is first read, so a map of 100,000 keys with a message each opens in a fraction of the time, and one never read is written back as it was saved. `new StateMessage(message)` wraps one you have. Use it where the message may never be needed, as for Expect's last message per key.
 - A module whose state changes with every message can write it once a flush rather than at each: set `context.State.Writing` to a method that puts its changes into its containers, and call `context.State.Pending()` when there are some. The store calls `Writing` on the module's own turn, just before it writes. Expect, Batch and Zip do this.
 - Keep in state what you'd want back after a restart. A message that carries a lease (`message.Leases`), as from a queue or an HTTP request, is in flight: whoever gave the lease sends it again, so don't save it. One without a lease, as from an Interval, is lost for good if it isn't saved, as Batch and Zip save theirs. Restored messages you hold should be kept with `context.Keep`, as a message just come would be, so a pipeline that finishes still flushes them. In a flush where `context.Finishing` is true, `context.Stopping.IsCancellationRequested` tells a pipeline being stopped from one whose sources ran out: with state saved, Batch and Zip keep what they hold for the restart then, rather than sending it.
+
+**Remembering only what was dealt with.** A module that skips what it has seen before should remember a message once its work is done, not when it arrives, or a failure is never tried again. `RememberedOnFinish<TKey, TValue>` (`Meep2.SDK.State`) wraps a `StateMap` to do this, as `Changed` and `Watch` do:
+
+```csharp
+var outcome = context.EmitTracked(message with { });
+_known.Passing(key, value, outcome);   // remembered once outcome completes without an error
+```
+
+`TryGetLatest` also sees values still in flight, so two messages with the same value close together don't both go through. `Removing(key, outcome)` forgets a key in the same way.
+
+- `context.EmitLaterTracked(message)` is `EmitTracked` for a message made in a flush.
+- `context.WhenDone(message, origin, done)` calls back once everything made from `origin` has finished. The callback comes on another thread, so queue what it brings and ask for a flush.
+- `context.HoldOpen()` keeps the pipeline running until what it returns is disposed. Hold it from such a callback until the flush, or in `StartAsync` for a module that works without messages coming.
+
+**State that can't merge.** `[StateMerges(false)]` on a class refuses it in a merged pipeline. When that depends on the parameters, implement `IStateMergesByParameters` on their record, as `Watch` does for `existing=changed`.
 
 ## Optional contracts
 

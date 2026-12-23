@@ -157,6 +157,19 @@ public class GatherTests
     }
 
     [Test]
+    public async Task What_came_from_another_daemon_before_the_module_named_is_no_matter()
+    {
+        var run = await TestRun.Start("""
+            Listen "meep:///There"
+                Batch 2 as Round
+                    Changed by msg.Count per fam.Round
+                        Sink
+            """, run: false);
+
+        await Assert.That(run.Diagnostics).IsEqualTo("");
+    }
+
+    [Test]
     public async Task A_module_that_isnt_there_is_refused_at_load()
     {
         var run = await TestRun.Start("Prose \"x\"\n    Batch by fam.Nowhere\n        Sink", run: false);
