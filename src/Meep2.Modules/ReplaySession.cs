@@ -130,7 +130,7 @@ public sealed class ReplaySession
 
     /// <summary>
     /// Replays every recorded message into the pipeline, moving its clock on to each one's time, then waits for it to
-    /// finish with them. Starts once each stand-in has started.
+    /// finish with them. Starts once every source has started.
     /// </summary>
     /// <param name="quiet">Completes once the pipeline has nothing left to do for now (<c>Pipeline.WhenQuietAsync</c>).</param>
     /// <param name="cancellationToken">Stops the replay.</param>
@@ -142,6 +142,8 @@ public sealed class ReplaySession
         try
         {
             await _ready.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            // The pipeline's other sources may still be starting: they set their timers before the clock moves on.
+            await quiet(cancellationToken).ConfigureAwait(false);
             var options = new BuildOptions { Clock = Clock, ToEmit = true };
             for (var index = 0; index < _files.Count; index++)
             {

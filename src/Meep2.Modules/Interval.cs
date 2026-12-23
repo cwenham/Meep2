@@ -2,6 +2,7 @@ using System.Globalization;
 using Meep2.SDK.Modules;
 using Meep2.SDK.Scheduling;
 using Meep2.SDK.State;
+using Meep2.Shared;
 
 namespace Meep2.Modules;
 
@@ -25,11 +26,12 @@ namespace Meep2.Modules;
 public sealed class Interval(IntervalParameters parameters) : ASource, IReconfigurable<IntervalParameters>
 {
     // The longest a schedule waits before looking at the clock again, so a machine that slept, or a clock set right
-    // after boot, doesn't leave it waiting for a time that has passed.
+    // after boot, doesn't leave it waiting for a time that has passed. It's also the step a period too long for .NET's
+    // timers is waited in.
     private static readonly TimeSpan LongestWait = TimeSpan.FromMinutes(1);
 
     private volatile IntervalParameters _parameters = parameters;
-    private volatile PeriodicTimer? _timer;
+    private volatile PeriodWait? _wait;
     private volatile CancellationTokenSource? _changed;
 
     /// <inheritdoc/>
@@ -52,7 +54,7 @@ public sealed class Interval(IntervalParameters parameters) : ASource, IReconfig
             var dueAt = mark.Value.Last + Period;
             var due = dueAt - time.GetUtcNow().UtcDateTime;
             if (due > TimeSpan.Zero)
-                await Task.Delay(due, time, cancellationToken).ConfigureAwait(false);
+                await LongTimer.DelayAsync(due, time, LongestWait, cancellationToken).ConfigureAwait(false);
             EmitTick(context, ++count, dueAt);
             mark.Value = new IntervalMark(count, time.GetUtcNow().UtcDateTime);
         }
@@ -66,10 +68,11 @@ public sealed class Interval(IntervalParameters parameters) : ASource, IReconfig
         if (count >= _parameters.Count)
             return;
 
-        using var timer = new PeriodicTimer(Period, time);
-        _timer = timer;
-        while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
+        using var wait = new PeriodWait(Period, time, LongestWait);
+        _wait = wait;
+        while (true)
         {
+            await wait.NextAsync(cancellationToken).ConfigureAwait(false);
             var now = time.GetUtcNow().UtcDateTime;
             EmitTick(context, ++count, now);
             mark.Value = new IntervalMark(count, now);
@@ -214,17 +217,8 @@ public sealed class Interval(IntervalParameters parameters) : ASource, IReconfig
         if (old.Schedule.IsPeriod != next.Schedule.IsPeriod)
             return false;
         _parameters = next;
-        if (next.Schedule.Period is { } period && period != old.Schedule.Period && _timer is { } timer)
-        {
-            try
-            {
-                timer.Period = period;
-            }
-            catch (ObjectDisposedException)
-            {
-                // It has finished meanwhile.
-            }
-        }
+        if (next.Schedule.Period is { } period && period != old.Schedule.Period)
+            _wait?.Change(period);
         if (!next.Schedule.IsPeriod)
         {
             try

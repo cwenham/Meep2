@@ -3,7 +3,8 @@ namespace Meep2.Tests.Support;
 /// <summary>
 /// A clock that only moves when the test moves it (expect.md, Q388). Give it to a pipeline as
 /// <see cref="Meep2.Runtime.PipelineOptions.Time"/>; its timers, and so the modules' flushes and Interval's ticks, fire
-/// as <see cref="Advance"/> passes their times, in order.
+/// as <see cref="Advance"/> passes their times, in order. Its timers refuse a wait too long for the system's own, so a
+/// test finds one that would fail on a real clock.
 /// </summary>
 public sealed class FakeTime : TimeProvider
 {
@@ -77,8 +78,13 @@ public sealed class FakeTime : TimeProvider
 
         public void Fire() => callback(state);
 
+        // The longest wait the system's timers take, about 49.7 days.
+        private static readonly TimeSpan s_longest = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
+
         public bool Change(TimeSpan dueTime, TimeSpan period)
         {
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(dueTime, s_longest);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(period, s_longest);
             lock (time._lock)
             {
                 DueAt = dueTime == Timeout.InfiniteTimeSpan ? null : time._ticks + Math.Max(dueTime.Ticks, 0);

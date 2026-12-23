@@ -2,6 +2,7 @@ using System.Threading.Channels;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
 using Meep2.SDK.Security;
+using Meep2.Shared;
 
 namespace Meep2.Modules;
 
@@ -153,7 +154,7 @@ internal sealed class FileWatch : IDisposable
         else if (wake - _context.Time.GetUtcNow() is var delay && delay > TimeSpan.Zero)
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            await Task.WhenAny(_waiting, Task.Delay(delay, _context.Time, timeout.Token)).ConfigureAwait(false);
+            await Task.WhenAny(_waiting, LongTimer.DelayAsync(delay, _context.Time, timeout.Token)).ConfigureAwait(false);
             await timeout.CancelAsync().ConfigureAwait(false);
         }
         cancellationToken.ThrowIfCancellationRequested();

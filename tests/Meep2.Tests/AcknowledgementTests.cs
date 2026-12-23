@@ -404,6 +404,20 @@ public class AcknowledgementTests
     }
 
     [Test]
+    public async Task Confirm_can_be_told_to_wait_longer_than_a_timer_can()
+    {
+        var run = await Start("""
+            Queue "a"
+                Publish delay=300ms
+                    Confirm within=60d
+                        Ack
+            """);
+
+        await Assert.That(run.Errors).IsEqualTo("");
+        await Assert.That(run.Log.Text).IsEqualTo("confirm a, ack a");
+    }
+
+    [Test]
     public async Task Confirm_waits_for_the_sending_of_a_batch_let_out_as_the_pipeline_finishes()
     {
         var run = await Start("""

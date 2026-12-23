@@ -26,7 +26,7 @@ The solution is [Meep2.slnx](../Meep2.slnx). Everything targets `net11.0` with n
 | Project | What it's for | Depends on |
 |---|---|---|
 | `src/Meep2.SDK` | The public contract for module authors and plugins: base classes, attributes, `Message`, security types, state, `BigDecimal`, `StableHash`, the table attributes in `Tables/`, and `Scheduling` (schedules such as `"07:00 on weekdays"`). Plugins reference only this. | nothing |
-| `src/Meep2.Shared` | Small helpers every project uses: `ValueOrWhyNot`, `DurationText`, `HomeFolder`, `PrivateFolders`, `ProgramRunner`, `RealPaths`, and `MeepsOwnFolder`, which says whether a path is in Meep's own folder, out of every pipeline's reach (Q321, Q753). | SDK |
+| `src/Meep2.Shared` | Small helpers every project uses: `ValueOrWhyNot`, `DurationText`, `LongTimer` (waits of any length, past the 49.7 days a .NET timer takes), `HomeFolder`, `PrivateFolders`, `ProgramRunner`, `RealPaths`, and `MeepsOwnFolder`, which says whether a path is in Meep's own folder, out of every pipeline's reach (Q321, Q753). | SDK |
 | `src/Meep2.Security` | SSH keys and signatures, the trust store (`~/.meep/trust`), revocations. | SDK, Shared |
 | `src/Meep2.Codec` | CBOR encoding of messages, recordings (`Record`/`Replay` files), state files and frames, the peer wire format, machine tables. | SDK, Security, Shared |
 | `src/Meep2.Runtime` | The engine: `Pipeline`, `PipelineBuilder`, nodes, fan-out, error policy, live changes, telemetry, local state; and the security verbs `Verify`, `Parse`, `Authorise`, `Revoke` with gates. | SDK, Security, Shared, Codec |
