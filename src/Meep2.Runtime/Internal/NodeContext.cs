@@ -187,7 +187,7 @@ internal abstract class NodeContext<TNode>(TNode node) : ModuleContext, IPipelin
         var basis = gates.Resolve(PermissionName.Parse(permission), store, Proofs);
         if (store is null || basis.Problem is not null)
             return [];
-        return new PermissionLines(store).Holders(message, new Requirement(basis.Permission) { Name = basis.Name, Proofs = basis.Proofs });
+        return gates.Lines(store).Holders(message, new Requirement(basis.Permission) { Name = basis.Name, Proofs = basis.Proofs });
     }
 
     // The kinds of proof the module's checks need: its inflection's, or the line's @proof.

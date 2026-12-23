@@ -533,8 +533,8 @@ public abstract class ModuleContext
     /// </summary>
     /// <remarks>
     /// Call it for each message, or batch of them, from a connection that outlasts such changes, and keep what it returns
-    /// for the next. A proof used again as it was goes on descending from the credential the pipeline had when the first
-    /// message was emitted, so its messages could still do what the pipeline no longer holds.
+    /// for the next, so each message descends from the credential the pipeline had when it came. Gates judge a message by
+    /// what the pipeline holds now either way (Q811).
     /// </remarks>
     /// <param name="proof">The connection's proof, from <see cref="ProveConnection"/> or this.</param>
     /// <exception cref="InvalidOperationException">The module isn't a Listen.</exception>

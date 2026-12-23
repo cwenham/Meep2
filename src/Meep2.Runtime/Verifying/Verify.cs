@@ -166,7 +166,7 @@ public sealed class VerifyPermission(VerifyParameters parameters) : VerifyInflec
         var met = Parameters.Against == PermissionAgainst.Credentials
             || (Parameters.Against == PermissionAgainst.Auto && PermissionLines.HasCredentials(message));
         if (met && store.Permissions.Find(permission.Name.Name) is not null
-            && new PermissionLines(store, now).WhyNotMet(message, permission) is { } missing)
+            && new PermissionLines(store, now, context.OwnCredential as VerifiedMessage).WhyNotMet(message, permission) is { } missing)
             verification.Fail(VerificationFailureCode.MissingRequirement, missing);
         if (met)
             verification.Establish(permission.Name);

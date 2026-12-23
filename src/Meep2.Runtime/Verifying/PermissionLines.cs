@@ -22,7 +22,9 @@ namespace Meep2.Runtime.Verifying;
 /// <para>
 /// The pipeline's own verification (<see cref="VerificationKind.Pipeline"/>, Q252), at the top of every line from a
 /// source, counts for Meep's own permissions only; for any other, it's passed by as a message that isn't a verified
-/// credential.
+/// credential. It's judged by what the pipeline holds now, not by what it held when the message was made: a live change
+/// to <c>#holds</c> gives the pipeline another verification, and that one stands in for every one before it, wherever a
+/// line ends at one (Q811).
 /// </para>
 /// <para>
 /// For a requirement that can be kept (<see cref="Requirement.Kept"/>), answers are kept on the messages the walk
@@ -37,7 +39,10 @@ namespace Meep2.Runtime.Verifying;
 /// walk under one trusts a no kept on a message but not a yes, and keeps a yes but not a no.
 /// </para>
 /// </remarks>
-internal sealed class PermissionLines(TrustStore? store, DateTime? now = null)
+/// <param name="store">The trust store as it is now, or null if there's none.</param>
+/// <param name="now">The moment grants are judged at, or null for now.</param>
+/// <param name="own">The pipeline's own verification as it is now, or null to judge by the one a line ends at.</param>
+internal sealed class PermissionLines(TrustStore? store, DateTime? now = null, VerifiedMessage? own = null)
 {
     // The moment grants are judged at: the one given, or now, read only if a verification's grants are looked at.
     private DateTime? _now = now;
@@ -128,6 +133,7 @@ internal sealed class PermissionLines(TrustStore? store, DateTime? now = null)
             string? here = null;
             if (current is VerifiedMessage { IsGenuine: true } verified && verified.IsStamped && Counts(verified, requirement))
             {
+                verified = AsItIsNow(verified);
                 here = WhyNotHeld(verified, requirement.Permission.Name, requirement.Target, requirement.Permission.Authorities, requirement.Permission.Requires, [], narrowing)
                     ?? WhyNotProven(verified, requirement.Proofs);
                 if (here is null)
@@ -174,6 +180,10 @@ internal sealed class PermissionLines(TrustStore? store, DateTime? now = null)
         }
         return answer.WhyNot is not null && nearest is not null ? new LineAnswer(nearest, 0) : answer;
     }
+
+    // The pipeline's own verification as it is now in place of one it had before a live change (Q811), or any other as it is.
+    private VerifiedMessage AsItIsNow(VerifiedMessage verified) =>
+        verified.Kind == VerificationKind.Pipeline ? own ?? verified : verified;
 
     // Whether a verification can hold the requirement: one of a credential, or the pipeline's own for Meep's permissions.
     private static bool Counts(VerifiedMessage verified, Requirement requirement) => verified.Kind switch

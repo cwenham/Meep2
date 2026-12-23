@@ -723,6 +723,8 @@ The owner's and a signer's hold every `meep.files.*`, `meep.network.*`, `meep.da
 
 **Starting with less.** `#holds` at the top of a pipeline, before its modules, keeps only what it lists of what its credential holds, with scopes as narrow as you like; `#holds none` keeps nothing. Lines add up. What it lists but the credential doesn't hold is noted on the verification, not held.
 
+**Changing `#holds` while the pipeline runs** reaches every message at its next gate or check, those made before the change included: one on its way through, one a `Batch` or an `Expect` has kept, or one that gave a `Watch` a path. A message counts on what the pipeline holds now, not on what it held when the message was made, as it would after a restart. So a permission taken away can stop work halfway, with something fetched and not saved, as a `PermissionDenied`. What `@trust` narrowed stays narrowed, and a credential a `Verify` checked holds what it did.
+
 ```
 #holds meep.files.read "meep.files.write:~/notes/**" meep.network.send:api.example.com:443
 ```
