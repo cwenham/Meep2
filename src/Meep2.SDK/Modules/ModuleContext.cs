@@ -526,6 +526,24 @@ public abstract class ModuleContext
         return proof;
     }
 
+    /// <summary>
+    /// The proof for a connection's next messages to descend from, itself descending from the pipeline's own credential
+    /// as it is now (Q797): <paramref name="proof"/>, or once a change to the running pipeline has given it another
+    /// credential, one like it. For a Listen whose messages bring ancestors of their own, which the runtime doesn't look
+    /// past for the proof, and whose connections outlast such changes. Only a Listen may call it.
+    /// </summary>
+    /// <param name="proof">The connection's proof, from <see cref="ProveConnection"/> or this, without a TLS certificate.</param>
+    /// <exception cref="InvalidOperationException">The module isn't a Listen.</exception>
+    public ConnectionProof UnderPipeline(ConnectionProof proof)
+    {
+        ArgumentNullException.ThrowIfNull(proof);
+        ThrowUnlessInlet("make a connection's proof descend from the pipeline's own credential");
+        return OwnCredential is { } own ? proof.Under(own) : proof;
+    }
+
+    /// <summary>The pipeline's own credential, as verified when it started or last changed. The runtime provides it.</summary>
+    internal virtual Message? OwnCredential => null;
+
     /// <summary>Forgets a challenge that won't be answered, as when its connection closed first.</summary>
     public void ForgetChallenge(string nonce) => Challenges.Forget(nonce);
 

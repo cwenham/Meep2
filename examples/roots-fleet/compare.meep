@@ -1,0 +1,39 @@
+// Runs on one machine: says which root certificates only some of the others trust, as when one is behind on its updates
+// (send.meep). It says so once, and again only when the machines that lack a root change, or none do any more.
+const Machines = 4
+
+Listen "meep:///Roots"
+    // Every machine sends on the hour, so a round is one from each. One that's short, as when a machine is off, isn't
+    // compared: it would look as if the missing machine's roots had come back into step.
+    Batch Machines within=15m as Round
+        Where msg.Count == Machines
+            Run as Drift
+                script = lua:
+                    local sent, subjects = {}, {}
+                    for _, machine in ipairs(msg.Items) do
+                        sent[machine.Host] = machine.Roots
+                        for thumbprint, subject in pairs(machine.Roots) do
+                            subjects[thumbprint] = subject
+                        end
+                    end
+                    -- Changed never hears of a round that brings nothing, so there's always this first one.
+                    local drift = { { Subject = "", Thumbprint = "", Missing = "" } }
+                    for thumbprint, subject in pairs(subjects) do
+                        local missing = {}
+                        for host, roots in pairs(sent) do
+                            if not roots[thumbprint] then missing[#missing + 1] = host end
+                        end
+                        if #missing > 0 then
+                            table.sort(missing)
+                            drift[#drift + 1] = { Thumbprint = thumbprint, Subject = subject, Missing = table.concat(missing, ", ") }
+                        end
+                    end
+                    return { Drift = drift }
+                Where msg is not Batched
+                    Extract "$.Drift[*]"
+                        Changed msg.Missing by "{msg.Subject} ({msg.Thumbprint})" per fam.Round
+                            Where msg is Gone or msg is ErrorMessage
+                                WriteLine "Every machine agrees again on {msg.Key}"
+                            Where msg is not Gone
+                                Where msg.Thumbprint != ""
+                                    WriteLine "{msg.Subject} ({msg.Thumbprint}) isn't trusted by {msg.Missing}"

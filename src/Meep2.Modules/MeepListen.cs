@@ -28,6 +28,11 @@ namespace Meep2.Modules;
 /// <c>meep.peer.vouch</c> (Q454).
 /// </para>
 /// <para>
+/// That proof descends in turn from this pipeline's own credential, so a message may do here what one from any other
+/// Listen may: run the pipeline's scripts and trigger what it names in full, but not choose a file or a host, or pass a
+/// gate, unless <c>@trust</c> or a <c>Verify</c> says so (Q797).
+/// </para>
+/// <para>
 /// Messages are taken once each: one whose ID this Listen has taken already, from any sender, is acknowledged and
 /// dropped, as is one sent again after a reconnect. Each sender's come in the order it sent them, though that isn't
 /// promised (Q456, Q460). One is acknowledged once this Listen has emitted it, which waits until the modules under it have room, so a slow
@@ -269,7 +274,7 @@ internal sealed class MeepInboxConnection(WebSocket socket, string inbox, string
         var welcome = new MeepWelcome(session.Through, parameters.Window, [.. context.FamNames.Order(StringComparer.Ordinal)], MeepWire.Now(clock), context.HostId, held);
         await MeepWire.SendLineAsync(socket, welcome.ToLine(), cancellationToken).ConfigureAwait(false);
 
-        var build = new BuildOptions { Clock = clock, Root = proof, ToEmit = true, Vouched = sender.Vouches };
+        var build = new BuildOptions { Clock = clock, ToEmit = true, Vouched = sender.Vouches };
         var limits = CodecLimits.Default with { MaxSegmentBytes = (int)parameters.MaxSize, MaxBlockBytes = (int)parameters.MaxSize };
         using var packer = new PeerPacker();
         using var unpacker = new PeerUnpacker((int)parameters.MaxSize);
@@ -279,7 +284,8 @@ internal sealed class MeepInboxConnection(WebSocket socket, string inbox, string
             switch (frame)
             {
                 case MessagesFrame { Channel: 0 } messages:
-                    await TakeAsync(messages, session, build, limits, ending.Token).ConfigureAwait(false);
+                    proof = context.UnderPipeline(proof);
+                    await TakeAsync(messages, session, build with { Root = proof }, limits, ending.Token).ConfigureAwait(false);
                     await MeepWire.SendFramesAsync(socket, packer, [new AckFrame(0, session.Through, parameters.Window)], ending.Token).ConfigureAwait(false);
                     break;
                 case CloseFrame close:

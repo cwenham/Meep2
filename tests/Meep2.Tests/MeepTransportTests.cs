@@ -201,9 +201,112 @@ public sealed class MeepTransportTests
 
         await Assert.That(verified.All(v => v.Success)).IsTrue().Because(string.Join(" ", verified.SelectMany(v => v.Failures).Select(f => f.Reason)));
         await Assert.That(Ancestors(verified[0]).OfType<ConnectionProof>().Single().IsGenuine).IsTrue().Because("each message descends from this daemon's proof of the connection");
-        await Assert.That(Ancestors(verified[0]).OfType<VerifiedMessage>().Where(v => v != verified[0]).All(v => !v.IsGenuine)).IsTrue().Because("the other daemon's verifications aren't believed here");
+        await Assert.That(Ancestors(verified[0]).OfType<VerifiedMessage>().Where(v => v != verified[0] && v.IsGenuine).Single()).IsSameReferenceAs(receiver.Pipeline.OwnCredential)
+            .Because("the other daemon's verifications aren't believed here, only this pipeline's own");
         await Assert.That(verified.All(v => v.Subject is Credential)).IsTrue().Because("Verify checks the sending daemon's credential");
         await Assert.That(verified.Select(v => Ancestors(v).OfType<Number>().First().Value)).IsEquivalentTo([1, 2, 3]);
+    }
+
+    [Test]
+    public async Task A_message_from_a_peer_may_do_what_one_from_any_Listen_may()
+    {
+        Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
+        using var peers = await PeerPair.CreateAsync();
+        using var folder = new TemporaryFolder();
+        var port = TestServer.FreePort();
+        await using var receiver = TestRun.Begin($"""
+            Listen "meep://127.0.0.1:{port}/Plain"
+                Run
+                    script = lua'return msg.Value * 2'
+                    Sink as Doubled
+                Save "{folder.Path}/written.txt"
+                    Sink as Written
+                Save "{folder.Path}/chosen-{"{msg.Value}"}.txt"
+                    Sink as Chosen @errors
+                Sink as Gated @permission=meep.files.write
+                    Sink as Denied @errors
+            Listen "meep://127.0.0.1:{port}/Trusted" @trust="meep.files.write:{folder.Path}/inbox/**"
+                Save "{folder.Path}/inbox/{"{msg.Value}"}.txt"
+                    Sink as Inside
+                Save "{folder.Path}/outside-{"{msg.Value}"}.txt"
+                    Sink as Outside @errors
+            """, trust: peers.ReceiverTrust);
+        await ListeningAsync(port);
+        await using var sender = TestRun.Begin($"""
+            Numbers to=1
+                Send "meep://127.0.0.1:{port}/Plain"
+                Send "meep://127.0.0.1:{port}/Trusted"
+            """, trust: peers.SenderTrust);
+
+        foreach (var sink in new[] { "Doubled", "Written", "Chosen", "Denied", "Inside", "Outside" })
+            await Until(() => receiver.Run.At(sink).Count >= 1, because: () => $"nothing came to {sink}\n{Said(receiver, sender)}");
+
+        await Assert.That(receiver.Run.At("Doubled").Single().ToText()).IsEqualTo("2").Because(Said(receiver, sender));
+        await Assert.That(File.Exists(Path.Combine(folder.Path, "written.txt"))).IsTrue().Because("the pipeline named the file in full");
+        await Assert.That(File.Exists(Path.Combine(folder.Path, "chosen-1.txt"))).IsFalse();
+        await Assert.That(receiver.Run.At("Chosen").OfType<PermissionDenied>().Single().Reasons.Single()).Contains("brings in text from outside, so what's made from its messages can't choose ");
+        await Assert.That(receiver.Run.At("Gated")).IsEmpty().Because("a gate asks who vouches for the message");
+        await Assert.That(File.Exists(Path.Combine(folder.Path, "inbox", "1.txt"))).IsTrue().Because("@trust lets the message choose a file there");
+        await Assert.That(File.Exists(Path.Combine(folder.Path, "outside-1.txt"))).IsFalse();
+    }
+
+    [Test]
+    public async Task What_the_sending_pipeline_narrowed_stays_narrowed_whatever_the_Listen_trusts()
+    {
+        Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
+        using var peers = await PeerPair.CreateAsync();
+        using var folder = new TemporaryFolder();
+        var port = TestServer.FreePort();
+        await using var receiver = TestRun.Begin($"""
+            Listen "meep://127.0.0.1:{port}/All" @trust=all
+                Save "{folder.Path}/{"{msg.Value}"}.txt"
+                    Sink as Saved
+                    Sink as Refused @errors
+            """, trust: peers.ReceiverTrust);
+        await ListeningAsync(port);
+        await using var sender = TestRun.Begin($"""
+            Numbers to=1
+                Send "meep://127.0.0.1:{port}/All"
+            Numbers to=1 @trust=none
+                Tally step=10
+                    Send "meep://127.0.0.1:{port}/All"
+            """, trust: peers.SenderTrust);
+
+        await Until(() => File.Exists(Path.Combine(folder.Path, "1.txt")) && receiver.Run.At("Refused").Count >= 1, because: () => Said(receiver, sender));
+        await Assert.That(receiver.Run.At("Refused").OfType<PermissionDenied>().Single().Reasons.Single()).Contains("has @trust=none");
+        await Assert.That(File.Exists(Path.Combine(folder.Path, "10.txt"))).IsFalse();
+    }
+
+    [Test]
+    public async Task A_live_change_to_holds_reaches_messages_from_a_peer_already_connected()
+    {
+        Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
+        using var peers = await PeerPair.CreateAsync();
+        using var folder = new TemporaryFolder();
+        var port = TestServer.FreePort();
+        var text = $"""
+            #holds meep.network.listen meep.files.write
+            Listen "meep://127.0.0.1:{port}/Notes"
+                Save "{folder.Path}/written.txt"
+                    Sink as Saved
+                    Sink as Refused @errors
+            """;
+        await using var receiver = TestRun.BeginLive(text, trust: peers.ReceiverTrust);
+        await ListeningAsync(port);
+        await using var sender = TestRun.Begin($"""
+            Interval 50ms
+                Send "meep://127.0.0.1:{port}/Notes" connections=true
+                    Sink
+            """, trust: peers.SenderTrust);
+
+        await Until(() => receiver.Run.At("Saved").Count >= 1, because: () => Said(sender));
+        await Assert.That(receiver.Run.At("Refused")).IsEmpty();
+
+        var change = await receiver.Pipeline.ChangeAsync(text.Replace(" meep.files.write", "", StringComparison.Ordinal));
+        await Assert.That(change.Applied).IsTrue().Because(string.Join("\n", change.Diagnostics));
+
+        await Until(() => receiver.Run.At("Refused").OfType<PermissionDenied>().Any(), because: () => Said(sender));
+        await Assert.That(sender.Run.At("Sink").OfType<MeepConnected>().Count()).IsEqualTo(1).Because("the peer stayed connected through the change");
     }
 
     [Test]

@@ -125,6 +125,25 @@ public sealed record ConnectionProof : Message, IRecordable<ConnectionProof>
         return new ConnectionProof(nonce, address, binding, credential, signature, encrypted);
     }
 
+    /// <summary>
+    /// This proof, if it descends from <paramref name="credential"/> alone, or from nothing yet, as it then will; or
+    /// another of the same connection that does. Unlike a copy made with <c>with</c>, that's as genuine as this one.
+    /// </summary>
+    internal ConnectionProof Under(Message credential)
+    {
+        if (Parents.Count == 1 && ReferenceEquals(Parents[0], credential))
+            return this;
+        var proof = Parents.Count == 0
+            ? this
+            : new ConnectionProof(Nonce, Address, Binding, Credential, Signature.ToArray(), Encrypted, IsGenuine)
+            {
+                SignatureProblem = SignatureProblem,
+                SignatureChecked = SignatureChecked,
+            };
+        proof.SetParents(new Parents(credential));
+        return proof;
+    }
+
     /// <inheritdoc/>
     public override string ToText() => $"{Credential.KeyId}'s answer to a challenge at {Address}";
 }

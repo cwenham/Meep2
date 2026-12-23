@@ -1,6 +1,6 @@
 # Passing only what changed: `Watch existing=changed` and `Changed`
 
-Written 17 December 2026, on the branch `worktree-changed-since` from `main` at ddf076d. Questions are numbered from Q692. All were answered on 23 December 2026 and built the same day, on `claude/changed-roots-b53ca5`: see [As built](#as-built). Q796 is a change of its own, still to come, and comparing roots across machines waits on Q797.
+Written 17 December 2026, on the branch `worktree-changed-since` from `main` at ddf076d. Questions are numbered from Q692. All were answered on 23 December 2026 and built the same day, on `claude/changed-roots-b53ca5`: see [As built](#as-built). Q797, which came up in the building, was answered and built after that. Q796 is a change of its own, still to come.
 
 ## The problem
 
@@ -278,7 +278,7 @@ With `existing=changed`, `chats.lua` loses `Stale` and `project_of_folder` (abou
 
 ## Comparing roots across machines
 
-The recipe is written, and its comparison was tested on the four Pis' real lists: it names each root that only some trust, once, says nothing while that stays the same, and says when every machine agrees again. It found three roots that only strawberry trusts. But it doesn't run as written, because the daemon that compares them may not run a script on what another daemon sent.
+The recipe is two pipelines: [send.meep](../../../examples/roots-fleet/send.meep) on every machine, and [compare.meep](../../../examples/roots-fleet/compare.meep) on one. It names each root that only some trust, once, says nothing while that stays the same, and says when every machine agrees again. As first written it was refused, because the daemon that compares them might not run a script on what another daemon sent.
 
 **Q797. What may a pipeline do with a message from another daemon?**
 
@@ -292,66 +292,11 @@ The recipe is written, and its comparison was tested on the four Pis' real lists
 
 **Answer:** As recommended.
 
-On each machine, with its own name in the script:
+**As built (Q797)**
 
-```
-// Runs on each machine: sends the root certificates it trusts, every hour on the hour, to the one that compares them
-// (compare.meep). The two daemons must trust each other first: meep peer add <the other host>.
-const Compare = "meep://blackberry.local/Roots"
+- The proof of a connection to a `Listen "meep://…"` now descends from the receiving pipeline's own credential (`ModuleContext.UnderPipeline`), so every message from a peer does too. The `Listen` narrows what's above it, as any `Listen` does.
+- Peers stay connected for days, so the proof is made to descend from the pipeline's credential as it is when each batch of messages arrives. A live change to `#holds` then applies to peers already connected.
+- What the sending pipeline narrowed stays narrowed: the modules in a message's family bring their `@trust` with them, so a page a peer fetched can't choose a file here even under `@trust=all`. `Verify` can still vouch for it.
+- Verifications made on the other daemon still aren't believed.
 
-Interval "every hour" as Hour
-    Enumerate "Root Certificates" all=true
-        Batch by fam.Hour
-            Run as Roots
-                script = lua:
-                    local roots = {}
-                    for _, root in ipairs(msg.Items) do
-                        roots[root.Thumbprint] = root.Subject
-                    end
-                    return { Host = "strawberry", Roots = roots }  -- this machine's name
-                Send Compare
-```
-
-On the one that compares them:
-
-```
-// Runs on one machine: says which root certificates only some of the others trust, as when one is behind on its updates
-// (send.meep). It says so once, and again only when the machines that lack a root change, or none do any more.
-const Machines = 4
-
-Listen "meep:///Roots"
-    // Every machine sends on the hour, so a round is one from each. One that's short, as when a machine is off, isn't
-    // compared: it would look as if the missing machine's roots had come back into step.
-    Batch Machines within=15m as Round
-        Where msg.Count == Machines
-            Run as Drift
-                script = lua:
-                    local sent, subjects = {}, {}
-                    for _, machine in ipairs(msg.Items) do
-                        sent[machine.Host] = machine.Roots
-                        for thumbprint, subject in pairs(machine.Roots) do
-                            subjects[thumbprint] = subject
-                        end
-                    end
-                    -- Changed never hears of a round that brings nothing, so there's always this first one.
-                    local drift = { { Subject = "", Thumbprint = "", Missing = "" } }
-                    for thumbprint, subject in pairs(subjects) do
-                        local missing = {}
-                        for host, roots in pairs(sent) do
-                            if not roots[thumbprint] then missing[#missing + 1] = host end
-                        end
-                        if #missing > 0 then
-                            table.sort(missing)
-                            drift[#drift + 1] = { Thumbprint = thumbprint, Subject = subject, Missing = table.concat(missing, ", ") }
-                        end
-                    end
-                    return { Drift = drift }
-                Where msg is not Batched
-                    Extract "$.Drift[*]"
-                        Changed msg.Missing by "{msg.Subject} ({msg.Thumbprint})" per fam.Round
-                            Where msg is Gone or msg is ErrorMessage
-                                WriteLine "Every machine agrees again on {msg.Key}"
-                            Where msg is not Gone
-                                Where msg.Thumbprint != ""
-                                    WriteLine "{msg.Subject} ({msg.Thumbprint}) isn't trusted by {msg.Missing}"
-```
+**Tested on four Pis** (two Pi 4s and two Zero 2 Ws, strawberry comparing), over `meep://`, with a copy of each one's own roots. The first round named the three roots only strawberry trusts. Taking a root away from huckleberry gave one line, the next round none, though the comparing pipeline was restarted before it, and putting the root back gave one line. Each sender ran once and finished, which relies on a finishing pipeline flushing again (`Batch` above a `Send "meep://…"`).
