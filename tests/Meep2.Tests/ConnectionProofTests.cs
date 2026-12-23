@@ -119,19 +119,7 @@ public sealed class ConnectionProofTests
         var challenge = await ReceiveTextAsync(socket);
         await socket.SendAsync(Encoding.UTF8.GetBytes("hello"), WebSocketMessageType.Text, true, CancellationToken.None);
         var closed = await ReceiveTextAsync(socket);
-        using var tcp = new TcpClient();
-        await Wait.Until(async () =>
-        {
-            try
-            {
-                await tcp.ConnectAsync(IPAddress.Loopback, optionalPort);
-                return true;
-            }
-            catch (SocketException)
-            {
-                return false;
-            }
-        });
+        using var tcp = await ConnectTcpAsync(optionalPort);
         var stream = tcp.GetStream();
         var line = await ReadLineAsync(stream);
         await stream.WriteAsync("plain\nsecond\n"u8.ToArray());
@@ -312,6 +300,126 @@ public sealed class ConnectionProofTests
         await Assert.That(verified[1].Failures.Single().Reason).Contains("something in the middle");
     }
 
+    // A pipeline that saves what comes to a Listen at an address, and may only while its #holds says so. Save passes on
+    // what it was refused too, and before it's written, so only the file says what was saved.
+    private static string Saving(string listen, string file) => $"""
+        #holds meep.network.listen meep.files.read meep.files.write
+        Listen {listen}
+            Save "{file}"
+                Sink as Passed @no-errors
+                Sink as Refused @errors
+        """;
+
+    // Sends a message on each open connection, takes meep.files.write out of the running pipeline's #holds, and sends two
+    // more on each, none of which may be saved.
+    private static async Task NarrowsHoldsAsync(TestRun.Live server, string text, string file, params Func<string, Task>[] connections)
+    {
+        var before = connections.Length * "before\n".Length;
+        foreach (var send in connections)
+            await send("before");
+        await Wait.Until(() => Saved() >= before);
+        await Assert.That(server.Run.At("Refused")).IsEmpty();
+
+        var change = await server.Pipeline.ChangeAsync(text.Replace(" meep.files.write", "", StringComparison.Ordinal));
+        await Assert.That(change.Applied).IsTrue().Because(string.Join("\n", change.Diagnostics));
+        foreach (var send in connections)
+        {
+            await send("after");
+            await send("again");
+        }
+        await Wait.Until(() => server.Run.At("Refused").Count >= connections.Length * 2 || Saved() > before);
+
+        await Assert.That(Saved()).IsEqualTo(before).Because("the pipeline no longer holds meep.files.write");
+        await Assert.That(server.Run.At("Refused").OfType<PermissionDenied>().Count()).IsEqualTo(connections.Length * 2);
+
+        // The file's length, without opening it, which could get in Save's way.
+        long Saved() => new FileInfo(file) is { Exists: true } info ? info.Length : 0;
+    }
+
+    // Answers the challenge on a new WebSocket, and returns what sends text on it.
+    private static async Task<Func<string, Task>> ProveAsync(ClientWebSocket socket, string address, string? binding, SshSigner signer, string credential)
+    {
+        ConnectionChallenge.TryReadChallenge((await ReceiveTextAsync(socket))!, out var nonce);
+        var signature = await signer.SignAsync(ConnectionChallenge.SignedData(nonce, address, binding), ConnectionChallenge.Namespace);
+        await SendAsync(socket, ConnectionChallenge.AnswerLine(address, credential, signature.ToBinary()));
+        return text => SendAsync(socket, text);
+    }
+
+    private static Task SendAsync(ClientWebSocket socket, string text) =>
+        socket.SendAsync(Encoding.UTF8.GetBytes(text), WebSocketMessageType.Text, true, CancellationToken.None);
+
+    [Test]
+    public async Task A_live_change_to_holds_reaches_a_websocket_that_has_proved_itself_already()
+    {
+        var (lab, credential) = await LabAsync();
+        using var _ = lab;
+        using var signer = SshSigner.FromFile(lab.Credentials.SubjectPrivateKeyFile);
+        var address = $"ws://127.0.0.1:{TestServer.FreePort()}/feed/";
+        var file = Path.Combine(lab.Home, "saved.txt");
+        var text = Saving($"\"{address}\" challenge=required", file);
+        await using var server = TestRun.BeginLive(text, trust: TrustStoreSource.Of(lab.Store()));
+        using var socket = await ConnectAsync(new Uri(address));
+
+        await NarrowsHoldsAsync(server, text, file, await ProveAsync(socket, address, binding: null, signer, File.ReadAllText(credential)));
+    }
+
+    [Test]
+    public async Task A_live_change_to_holds_reaches_a_tcp_connection_that_has_proved_itself_already()
+    {
+        var (lab, credential) = await LabAsync();
+        using var _ = lab;
+        using var signer = SshSigner.FromFile(lab.Credentials.SubjectPrivateKeyFile);
+        var port = TestServer.FreePort();
+        var address = $"tcp://127.0.0.1:{port}";
+        var file = Path.Combine(lab.Home, "saved.txt");
+        var text = Saving($"\"{address}\" challenge=required", file);
+        await using var server = TestRun.BeginLive(text, trust: TrustStoreSource.Of(lab.Store()));
+        using var tcp = await ConnectTcpAsync(port);
+        var stream = tcp.GetStream();
+        ConnectionChallenge.TryReadChallenge(await ReadLineAsync(stream), out var nonce);
+        var signature = await signer.SignAsync(ConnectionChallenge.SignedData(nonce, address, null), ConnectionChallenge.Namespace);
+        await stream.WriteAsync(Encoding.UTF8.GetBytes(ConnectionChallenge.AnswerLine(address, File.ReadAllText(credential), signature.ToBinary()) + "\n"));
+
+        await NarrowsHoldsAsync(server, text, file, line => stream.WriteAsync(Encoding.UTF8.GetBytes(line + "\n")).AsTask());
+    }
+
+    // One connection that also answers the challenge and one that doesn't, to one Listen, since on macOS each certificate
+    // with a key costs a turn in securityd's queue (Q681).
+    [Test]
+    public async Task A_live_change_to_holds_reaches_websockets_whose_client_certificate_tls_proved()
+    {
+        var (lab, credential) = await LabAsync();
+        using var _ = lab;
+        using var pki = new TestPki("CN=Clients");
+        var serverFile = pki.IssueToFile(Path.Combine(lab.Home, "server.pem"), "CN=localhost", 1, server: true);
+        using var alice = pki.IssueWithKey("CN=alice", 2);
+        using var signer = SshSigner.FromFile(lab.Credentials.SubjectPrivateKeyFile);
+        var address = $"wss://127.0.0.1:{TestServer.FreePort()}/feed/";
+        var file = Path.Combine(lab.Home, "saved.txt");
+        var text = Saving($"\"{address}\" certificate='{serverFile}' client-certificate=required challenge=optional", file);
+        await using var server = TestRun.BeginLive(text, trust: TrustStoreSource.Of(lab.Store()));
+        X509Certificate? seen = null;
+        bool Accept(object sender, X509Certificate? presented, X509Chain? chain, SslPolicyErrors errors)
+        {
+            seen = presented;
+            return true;
+        }
+        using var unproven = await ConnectAsync(new Uri(address), Accept, alice);
+        using var proven = await ConnectAsync(new Uri(address), Accept, alice);
+        var binding = ConnectionChallenge.BindingOf(seen);
+
+        await NarrowsHoldsAsync(server, text, file,
+            await ProveAsync(proven, address, binding, signer, File.ReadAllText(credential)),
+            line => SendAsync(unproven, line));
+
+        // What each connection proved is still there to verify, whatever the pipeline's credential.
+        await Wait.Until(() => server.Run.At("Passed").Count >= 6);
+        var messages = server.Run.At("Passed").ToList();
+        foreach (var message in messages)
+            await Assert.That(Ancestors(message).OfType<Certificate>().Single(c => c.ProvenByTls).Subject).IsEqualTo("CN=alice");
+        await Assert.That(messages.Count(m => Ancestors(m).OfType<ConnectionProof>().Any(p => p.IsGenuine))).IsEqualTo(3);
+    }
+
     [Test]
     public async Task Racing_a_names_addresses_connects_to_the_one_that_answers()
     {
@@ -337,7 +445,7 @@ public sealed class ConnectionProofTests
     }
 
     // A WebSocket to a Listen, waiting until it's listening.
-    private static async Task<ClientWebSocket> ConnectAsync(Uri uri, RemoteCertificateValidationCallback? validate = null)
+    private static async Task<ClientWebSocket> ConnectAsync(Uri uri, RemoteCertificateValidationCallback? validate = null, X509Certificate2? certificate = null)
     {
         ClientWebSocket? connected = null;
         await Wait.Until(async () =>
@@ -345,6 +453,8 @@ public sealed class ConnectionProofTests
             var socket = new ClientWebSocket();
             if (validate is not null)
                 socket.Options.RemoteCertificateValidationCallback = validate;
+            if (certificate is not null)
+                socket.Options.ClientCertificates.Add(certificate);
             try
             {
                 await socket.ConnectAsync(uri, CancellationToken.None);
@@ -354,6 +464,28 @@ public sealed class ConnectionProofTests
             catch (WebSocketException)
             {
                 socket.Dispose();
+                return false;
+            }
+        });
+        return connected!;
+    }
+
+    // A TCP connection to a Listen on this machine, waiting until it's listening.
+    private static async Task<TcpClient> ConnectTcpAsync(int port)
+    {
+        TcpClient? connected = null;
+        await Wait.Until(async () =>
+        {
+            var client = new TcpClient();
+            try
+            {
+                await client.ConnectAsync(IPAddress.Loopback, port);
+                connected = client;
+                return true;
+            }
+            catch (SocketException)
+            {
+                client.Dispose();
                 return false;
             }
         });

@@ -148,6 +148,24 @@ public sealed record Certificate : Message, IRecordable<Certificate>, ICarriesCe
         return this;
     }
 
+    /// <summary>
+    /// This certificate, if it descends from <paramref name="credential"/> alone, or from nothing yet, as it then will;
+    /// or another like it that does. Unlike a copy made with <c>with</c>, that's as proven by TLS as this one.
+    /// </summary>
+    internal Certificate Under(Message credential)
+    {
+        if (Parents.Count == 1 && ReferenceEquals(Parents[0], credential))
+            return this;
+        var certificate = this;
+        if (Parents.Count > 0)
+        {
+            certificate = FromDer(Der.Span, Intermediates);
+            certificate.ProvenByTls = ProvenByTls;
+        }
+        certificate.SetParents(new Parents(credential));
+        return certificate;
+    }
+
     /// <inheritdoc/>
     public override string ToText() => Subject;
 }

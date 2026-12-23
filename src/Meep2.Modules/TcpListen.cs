@@ -116,7 +116,7 @@ public sealed class TcpListen(TcpListenParameters parameters) : ASource, IChosen
         var reason = "The client closed the connection.";
         using (lease.Hold())
         {
-            var (stream, origin) = parameters.Challenge == ChallengeMode.None
+            var (stream, proof) = parameters.Challenge == ChallengeMode.None
                 ? (lease.Stream, null)
                 : await ChallengeAsync(lease, parameters.Challenge, context, cancellationToken).ConfigureAwait(false);
             if (stream is null)
@@ -125,10 +125,12 @@ public sealed class TcpListen(TcpListenParameters parameters) : ASource, IChosen
                 await lease.Closed.ConfigureAwait(false);
                 return;
             }
-            var parents = origin is null ? default : new Parents(origin);
+            // What the next message descends from: the proof, under the pipeline's credential as it is now, since a
+            // connection can outlast a live change to #holds (Q797).
+            Parents From() => proof is null ? default : new Parents(proof = context.UnderPipeline(proof));
             if (parameters.Connections)
             {
-                context.Emit(new TcpConnected { RemoteAddress = lease.Remote, Connection = lease.Number, Parents = parents }, lease);
+                context.Emit(new TcpConnected { RemoteAddress = lease.Remote, Connection = lease.Number, Parents = From() }, lease);
                 emitted = true;
             }
             try
@@ -136,7 +138,7 @@ public sealed class TcpListen(TcpListenParameters parameters) : ASource, IChosen
                 await foreach (var body in framing.ReadAsync(stream, parameters.MaxSize, cancellationToken).ConfigureAwait(false))
                 {
                     lease.From.Count(received: 1);
-                    context.Emit(new TcpMessage(Encoding.UTF8.GetString(body)) { Body = body, RemoteAddress = lease.Remote, Connection = lease.Number, Parents = parents }, lease);
+                    context.Emit(new TcpMessage(Encoding.UTF8.GetString(body)) { Body = body, RemoteAddress = lease.Remote, Connection = lease.Number, Parents = From() }, lease);
                     emitted = true;
                 }
             }
@@ -155,7 +157,7 @@ public sealed class TcpListen(TcpListenParameters parameters) : ASource, IChosen
             }
 
             if (parameters.Connections)
-                context.Emit(new TcpDisconnected { RemoteAddress = lease.Remote, Connection = lease.Number, Reason = reason, Parents = parents }, lease);
+                context.Emit(new TcpDisconnected { RemoteAddress = lease.Remote, Connection = lease.Number, Reason = reason, Parents = From() }, lease);
         }
         if (!emitted)
             await lease.CloseAsync().ConfigureAwait(false);
@@ -164,7 +166,7 @@ public sealed class TcpListen(TcpListenParameters parameters) : ASource, IChosen
 
     // Challenges a new connection, and reads its answer: the stream to read its messages from, and what they descend
     // from, or no stream if it's to be closed.
-    private static async Task<(Stream? Stream, Message? Origin)> ChallengeAsync(TcpConnectionLease lease, ChallengeMode mode, ModuleContext context, CancellationToken cancellationToken)
+    private static async Task<(Stream? Stream, ConnectionProof? Proof)> ChallengeAsync(TcpConnectionLease lease, ChallengeMode mode, ModuleContext context, CancellationToken cancellationToken)
     {
         var nonce = context.Challenge();
         string? why;

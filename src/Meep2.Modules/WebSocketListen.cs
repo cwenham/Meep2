@@ -172,7 +172,7 @@ public sealed class WebSocketListen(WebSocketListenParameters parameters) : ASou
         room.Connections[lease.Number] = lease;
         try
         {
-            var proven = new Provenance(Proving.TlsPeer(connection.ClientCertificate, context), binding);
+            var proven = new Provenance(Proving.TlsPeer(connection.ClientCertificate, context), binding, context);
             await ServeAsync(lease, request, parameters, proven, context, cancellationToken).ConfigureAwait(false);
         }
         finally
@@ -183,14 +183,24 @@ public sealed class WebSocketListen(WebSocketListenParameters parameters) : ASou
 
     // What a connection proved, and what it may yet prove: its TLS client certificate, if it gave one, and the binding
     // to this Listen's certificate under TLS, for its answer to a challenge.
-    private sealed class Provenance(Certificate? tls, string? binding)
+    private sealed class Provenance(Certificate? tls, string? binding, ModuleContext context)
     {
         public string? Binding => binding;
 
-        public Certificate? Tls => tls;
+        public Certificate? Tls { get; private set; } = tls;
 
-        // What its messages descend from: its proof, which descends from its certificate, or its certificate alone.
-        public Message? Origin { get; set; } = tls;
+        // Its answer to the challenge, once it has given a good one.
+        public ConnectionProof? Proof { get; set; }
+
+        // What its next message descends from: its proof, which descends from its certificate, or its certificate alone.
+        // Either is under the pipeline's credential as it is now, since a connection can outlast a live change to
+        // #holds (Q797).
+        public Parents From()
+        {
+            if (Proof is not null)
+                return new Parents(Proof = context.UnderPipeline(Proof));
+            return Tls is null ? default : new Parents(Tls = context.UnderPipeline(Tls));
+        }
     }
 
     private static async Task ServeAsync(WebSocketConnectionLease lease, AspRequest request, WebSocketListenParameters parameters, Provenance proven, ModuleContext context, CancellationToken cancellationToken)
@@ -216,7 +226,7 @@ public sealed class WebSocketListen(WebSocketListenParameters parameters) : ASou
                 lease.Link.TryQueue(Frame.Text(ConnectionChallenge.ChallengeLine(challenge)));
             else if (parameters.Connections)
             {
-                context.Emit(Connected(lease, request, proven.Origin), lease);
+                context.Emit(Connected(lease, request, proven.From()), lease);
                 emitted = true;
             }
             try
@@ -233,7 +243,7 @@ public sealed class WebSocketListen(WebSocketListenParameters parameters) : ASou
                         challenge = null;
                         if (parameters.Connections && !lease.IsClosed)
                         {
-                            context.Emit(Connected(lease, request, proven.Origin), lease);
+                            context.Emit(Connected(lease, request, proven.From()), lease);
                             Volatile.Write(ref emitted, true);
                         }
                         if (answered)
@@ -241,7 +251,7 @@ public sealed class WebSocketListen(WebSocketListenParameters parameters) : ASou
                         if (lease.IsClosed)
                             break;
                     }
-                    context.Emit(Received(frame, lease.Url, lease.Remote, lease.Number, proven.Origin), lease);
+                    context.Emit(Received(frame, lease.Url, lease.Remote, lease.Number, proven.From()), lease);
                     Volatile.Write(ref emitted, true);
                 }
                 if (challenge is not null)
@@ -264,7 +274,7 @@ public sealed class WebSocketListen(WebSocketListenParameters parameters) : ASou
             reading.Cancel();
 
             if (parameters.Connections && !cancellationToken.IsCancellationRequested && Volatile.Read(ref emitted))
-                context.Emit(new WebSocketDisconnected { Url = lease.Url, RemoteAddress = lease.Remote, Connection = lease.Number, Reason = reason, CloseStatus = lease.Link.CloseStatus, Parents = Of(proven.Origin) }, lease);
+                context.Emit(new WebSocketDisconnected { Url = lease.Url, RemoteAddress = lease.Remote, Connection = lease.Number, Reason = reason, CloseStatus = lease.Link.CloseStatus, Parents = proven.From() }, lease);
         }
         hold.Dispose();
         if (!emitted)
@@ -282,7 +292,7 @@ public sealed class WebSocketListen(WebSocketListenParameters parameters) : ASou
         {
             if (Proving.Prove(context, challenge, text, proven.Binding, proven.Tls, out why) is { } proof)
             {
-                proven.Origin = proof;
+                proven.Proof = proof;
                 return true;
             }
         }
@@ -302,12 +312,10 @@ public sealed class WebSocketListen(WebSocketListenParameters parameters) : ASou
         return true;
     }
 
-    private static Parents Of(Message? origin) => origin is null ? default : new Parents(origin);
-
     // The message a client's connecting is, with the request it connected with.
-    private static WebSocketConnected Connected(WebSocketConnectionLease lease, AspRequest request, Message? origin) => new()
+    private static WebSocketConnected Connected(WebSocketConnectionLease lease, AspRequest request, Parents parents) => new()
     {
-        Parents = Of(origin),
+        Parents = parents,
         Url = lease.Url,
         RemoteAddress = lease.Remote,
         Connection = lease.Number,
@@ -323,10 +331,10 @@ public sealed class WebSocketListen(WebSocketListenParameters parameters) : ASou
         : $"The connection failed: {exception.Message}";
 
     /// <summary>A message that arrived on a WebSocket, as Listen and Send emit it.</summary>
-    internal static Message Received(Frame frame, string? url, string? remote, long connection, Message? origin = null) =>
+    internal static Message Received(Frame frame, string? url, string? remote, long connection, Parents parents = default) =>
         frame.Type == WebSocketMessageType.Text
-            ? new WebSocketText(Encoding.UTF8.GetString(frame.Bytes.Span)) { Url = url, RemoteAddress = remote, Connection = connection, Parents = Of(origin) }
-            : new WebSocketBinary { Body = frame.Bytes, Url = url, RemoteAddress = remote, Connection = connection, Parents = Of(origin) };
+            ? new WebSocketText(Encoding.UTF8.GetString(frame.Bytes.Span)) { Url = url, RemoteAddress = remote, Connection = connection, Parents = parents }
+            : new WebSocketBinary { Body = frame.Bytes, Url = url, RemoteAddress = remote, Connection = connection, Parents = parents };
 
     // Closes the connection once nothing has been sent or received on it for the timeout.
     private static IDisposable CloseWhenIdle(WebSocketConnectionLease lease, TimeSpan timeout, CancellationToken cancellationToken)

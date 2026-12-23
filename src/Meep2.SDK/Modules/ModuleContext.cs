@@ -529,16 +529,34 @@ public abstract class ModuleContext
     /// <summary>
     /// The proof for a connection's next messages to descend from, itself descending from the pipeline's own credential
     /// as it is now (Q797): <paramref name="proof"/>, or once a change to the running pipeline has given it another
-    /// credential, one like it. For a Listen whose messages bring ancestors of their own, which the runtime doesn't look
-    /// past for the proof, and whose connections outlast such changes. Only a Listen may call it.
+    /// credential, one like it. A TLS certificate the proof descends from stays between them. Only a Listen may call it.
     /// </summary>
-    /// <param name="proof">The connection's proof, from <see cref="ProveConnection"/> or this, without a TLS certificate.</param>
+    /// <remarks>
+    /// Call it for each message, or batch of them, from a connection that outlasts such changes, and keep what it returns
+    /// for the next. A proof used again as it was goes on descending from the credential the pipeline had when the first
+    /// message was emitted, so its messages could still do what the pipeline no longer holds.
+    /// </remarks>
+    /// <param name="proof">The connection's proof, from <see cref="ProveConnection"/> or this.</param>
     /// <exception cref="InvalidOperationException">The module isn't a Listen.</exception>
     public ConnectionProof UnderPipeline(ConnectionProof proof)
     {
         ArgumentNullException.ThrowIfNull(proof);
         ThrowUnlessInlet("make a connection's proof descend from the pipeline's own credential");
         return OwnCredential is { } own ? proof.Under(own) : proof;
+    }
+
+    /// <summary>
+    /// The client certificate for a connection's next messages to descend from, when TLS proved one and there's no
+    /// <see cref="ConnectionProof"/>, itself descending from the pipeline's own credential as it is now: as
+    /// <see cref="UnderPipeline(ConnectionProof)"/>. Only a Listen may call it.
+    /// </summary>
+    /// <param name="tls">The connection's certificate, from <see cref="ProvenByTls"/> or this.</param>
+    /// <exception cref="InvalidOperationException">The module isn't a Listen.</exception>
+    public Certificate UnderPipeline(Certificate tls)
+    {
+        ArgumentNullException.ThrowIfNull(tls);
+        ThrowUnlessInlet("make a connection's certificate descend from the pipeline's own credential");
+        return OwnCredential is { } own ? tls.Under(own) : tls;
     }
 
     /// <summary>The pipeline's own credential, as verified when it started or last changed. The runtime provides it.</summary>
