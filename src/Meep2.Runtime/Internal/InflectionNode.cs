@@ -160,8 +160,11 @@ internal sealed class InflectionNode : Node
     /// </summary>
     public IRouteMessages? Router { get; private set; }
 
-    /// <summary>How many messages the module keeps (<see cref="ModuleContext.Keep"/>).</summary>
-    public int KeptCount => _context.KeptCount;
+    /// <summary>Whether the module keeps messages that came since it was last flushed as the pipeline finishes.</summary>
+    public bool NeedsLastFlush => _context.NeedsLastFlush;
+
+    /// <summary>Claims the flush <see cref="NeedsLastFlush"/> asks for. False if it no longer does.</summary>
+    public bool TakeLastFlush() => _context.TakeLastFlush();
 
     /// <summary>Starts the loop that handles messages.</summary>
     public Task Start()
@@ -505,6 +508,21 @@ internal sealed class InflectionNode : Node
                 next.Push(below);
         }
         return false;
+    }
+
+    /// <summary>The modules a message from any of these can reach. One of them is among those if it's below another, or in a loop.</summary>
+    internal static HashSet<InflectionNode> Below(IEnumerable<InflectionNode> nodes)
+    {
+        var below = new HashSet<InflectionNode>();
+        var next = new Stack<InflectionNode>(nodes.SelectMany(node => node.Downstream));
+        while (next.TryPop(out var node))
+        {
+            if (!below.Add(node))
+                continue;
+            foreach (var target in node.Downstream)
+                next.Push(target);
+        }
+        return below;
     }
 
     private void OnDropped(Arrival arrival)

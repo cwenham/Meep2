@@ -404,6 +404,24 @@ public class AcknowledgementTests
     }
 
     [Test]
+    public async Task Confirm_waits_for_the_sending_of_a_batch_let_out_as_the_pipeline_finishes()
+    {
+        var run = await Start("""
+            Queue "a"
+                Batch 100
+                    Publish delay=100ms
+                        Confirm
+                            Ack
+                                Sink
+            """);
+
+        await Assert.That(run.Diagnostics).IsEqualTo("");
+        await Assert.That(run.Errors).IsEqualTo("");
+        await Assert.That(run.Log.Entries[^1]).IsEqualTo("ack a");
+        await Assert.That(run.At("Sink").Count).IsEqualTo(1);
+    }
+
+    [Test]
     public async Task Confirm_tells_the_pipeline_stopped_before_a_send_was_confirmed()
     {
         var run = await Start("""
