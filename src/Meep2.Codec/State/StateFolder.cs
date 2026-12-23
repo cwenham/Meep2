@@ -315,6 +315,25 @@ public sealed class StateFolder : IDisposable
     }
 
     /// <summary>
+    /// Forgets the state set aside from modules the pipeline no longer has (Q796), if nothing has the folder open.
+    /// Returns the containers it forgot, by the numbers they had.
+    /// </summary>
+    /// <exception cref="StateFolderLockedException">Something has it open.</exception>
+    public static IReadOnlyList<ContainerId> ForgetSetAside(string path, StateFolderOptions? options = null)
+    {
+        if (!Directory.Exists(path))
+            return [];
+        using var folder = Open(path, options);
+        var gone = folder.Saved.Aside.Groups.SelectMany(g => g.Containers.Keys).ToList();
+        if (gone.Count > 0)
+        {
+            folder.Saved.Aside.Clear();
+            folder.Compact();
+        }
+        return gone;
+    }
+
+    /// <summary>
     /// Writes a frame of <paramref name="chunks"/>, after any frames that couldn't be written before, and syncs it. If the
     /// write fails, as on a full disk, the frame is kept to write next time, and the log cut back to what was whole.
     /// </summary>
@@ -346,7 +365,7 @@ public sealed class StateFolder : IDisposable
             throw new IOException($"The snapshot of generation {Generation} can't be read back: {snapshot.Damage ?? "it isn't whole"}.");
         var header = StateHeader.Decode(snapshot.Read[0].Payload);
         var containers = snapshot.Read.Where(b => b.Kind == ContainerBlock).Select(b => b.Payload)
-            .Where(chunk => keep is null || keep(StateFrames.IdOf(chunk))).ToList();
+            .Where(chunk => keep is null || (StateFrames.IsSetAside(chunk, out var local) ? !local : keep(StateFrames.IdOf(chunk)))).ToList();
         var frames = new List<ReadOnlyMemory<byte>>();
         var log = StateFile.Read(LogPath(Path, Generation), _options.Limits);
         foreach (var block in log.Read.Where(b => b.Kind == FrameBlock))
@@ -365,10 +384,13 @@ public sealed class StateFolder : IDisposable
         ArgumentNullException.ThrowIfNull(header);
         ArgumentNullException.ThrowIfNull(containers);
         var saved = new SavedState();
-        saved.Apply(containers, whole: true, header.Written, _options.Build, _options.Limits);
+        saved.Apply(containers, whole: true, header.Written, _options.Build, _options.Limits, header.Aside);
         Saved.Containers.Clear();
         foreach (var (id, container) in saved.Containers)
             Saved.Containers[id] = container;
+        Saved.Aside.Clear();
+        foreach (var group in saved.Aside.Groups)
+            Saved.Aside.Add(group);
         Saved.Header = header with { Containers = containers.Count };
         Saved.Epoch = Epoch = header.Epoch;
         Saved.Sequence = Sequence = header.Through;
@@ -427,7 +449,7 @@ public sealed class StateFolder : IDisposable
     public void Compact()
     {
         var about = Saved.Header ?? _options.About;
-        Snapshot(about, [.. Saved.Containers.Select(c => StateChunks.Rewrite(c.Key, c.Value))]);
+        Snapshot(about with { Aside = Saved.Aside.Origins }, [.. Saved.Containers.Select(c => StateChunks.Rewrite(c.Key, c.Value)), .. Saved.Aside.Chunks()]);
     }
 
     /// <summary>
@@ -435,13 +457,20 @@ public sealed class StateFolder : IDisposable
     /// The generation before is kept as a fallback, and the one before that deleted. Frames not yet written are dropped,
     /// as the snapshot holds what they did.
     /// </summary>
+    /// <param name="about">What the header says of the pipeline.</param>
+    /// <param name="chunks">The containers.</param>
+    /// <param name="renumbered">
+    /// Whether the modules' numbers may differ from those in the frames before, as after the pipeline's text changed. The
+    /// snapshot then takes a sequence number of its own, so a follower at the last frame doesn't take it for what it has.
+    /// </param>
     /// <exception cref="IOException">It couldn't be written; the generation before is still whole.</exception>
-    public void Snapshot(StateHeader about, IReadOnlyList<byte[]> chunks)
+    public void Snapshot(StateHeader about, IReadOnlyList<byte[]> chunks, bool renumbered = false)
     {
         ArgumentNullException.ThrowIfNull(about);
         ArgumentNullException.ThrowIfNull(chunks);
         var next = Generation + 1;
-        var header = about with { Snapshot = true, Generation = next, Epoch = Epoch, Through = Sequence, Written = _options.Clock.GetUtcNow().UtcDateTime, MeepVersion = _options.MeepVersion };
+        var through = renumbered ? Sequence + 1 : Sequence;
+        var header = about with { Snapshot = true, Generation = next, Epoch = Epoch, Through = through, Written = _options.Clock.GetUtcNow().UtcDateTime, MeepVersion = _options.MeepVersion };
         var blocks = new List<byte[]>(chunks.Count + 2) { StateFile.Block(HeaderBlock, header.Encode()) };
         blocks.AddRange(chunks.Select(chunk => StateFile.Block(ContainerBlock, chunk)));
         blocks.Add(StateFile.Block(EndBlock, End(chunks.Count)));
@@ -453,6 +482,7 @@ public sealed class StateFolder : IDisposable
         old.Dispose();
         _pending.Clear();
         Generation = next;
+        Sequence = through;
         SnapshotBytes = new FileInfo(path).Length;
         foreach (var gone in new[] { SnapshotPath(Path, next - 2), LogPath(Path, next - 2) })
         {
@@ -596,7 +626,7 @@ public sealed class StateFolder : IDisposable
             var containers = read.Skip(1).SkipLast(1).Where(b => b.Kind == ContainerBlock).Select(b => (ReadOnlyMemory<byte>)b.Payload).ToList();
             if (count != containers.Count)
                 return $"says it holds {count} containers, and holds {containers.Count}";
-            saved.Apply(containers, whole: true, header.Written, options.Build, options.Limits);
+            saved.Apply(containers, whole: true, header.Written, options.Build, options.Limits, header.Aside);
             saved.Header = header with { Containers = count };
             saved.Epoch = header.Epoch;
             saved.Sequence = header.Through;

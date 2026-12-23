@@ -65,6 +65,16 @@ public sealed record StateSettings
     /// </summary>
     public StateDamaged Damaged { get; init; } = StateDamaged.CarryOn;
 
+    /// <summary>
+    /// How long the state of a module taken out of the pipeline is kept, in case it's put back
+    /// (<c>state-keep-removed</c>, Q796): 7 days unless set. No time at all forgets it at once.
+    /// </summary>
+    public TimeSpan KeepRemoved
+    {
+        get;
+        init => field = value >= TimeSpan.Zero ? value : throw new ArgumentOutOfRangeException(nameof(KeepRemoved), value, "state-keep-removed can't be less than zero.");
+    } = TimeSpan.FromDays(7);
+
     /// <summary>Whether each write is synced to the disk before it counts as done (Q422). Tests turn it off.</summary>
     public bool Sync { get; init; } = true;
 
@@ -77,9 +87,9 @@ public sealed record StateSettings
     /// <summary>
     /// For a snapshot saved from another text of the pipeline, which module of the running text each of its modules is,
     /// by number (Q418). The loader sets it, matching with <c>ModuleMatcher</c>. Without it, state saved from another
-    /// text is dropped.
+    /// text matches nothing.
     /// </summary>
-    public Func<StateHeader, IReadOnlyDictionary<int, int>>? Match { get; init; }
+    public Func<StateHeader, StateMatches>? Match { get; init; }
 
     /// <summary>The text of each file the pipeline includes, by path, saved with each snapshot for matching later.</summary>
     public IReadOnlyDictionary<string, string> Includes { get; init; } = new Dictionary<string, string>();

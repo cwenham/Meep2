@@ -110,9 +110,12 @@ public sealed class DaemonClient : IDisposable
     public Task<StateDetail> StateAsync(string name, bool entries = false, CancellationToken cancellationToken = default) =>
         SendAsync(HttpMethod.Get, $"pipelines/{Uri.EscapeDataString(name)}/state{(entries ? "?entries=true" : "")}", null, DaemonJson.Default.StateDetail, cancellationToken);
 
-    /// <summary>Forgets a pipeline's saved state, or one module's, by its number or verb. One running is started again.</summary>
-    public Task<StateCleared> ClearStateAsync(string name, string? module = null, CancellationToken cancellationToken = default) =>
-        SendAsync(HttpMethod.Delete, $"pipelines/{Uri.EscapeDataString(name)}/state{(module is null ? "" : $"?module={Uri.EscapeDataString(module)}")}", null, DaemonJson.Default.StateCleared, cancellationToken);
+    /// <summary>
+    /// Forgets a pipeline's saved state; or one module's, by its number or verb; or, with <paramref name="removed"/>, only
+    /// what's set aside from modules taken out of it. One running is started again.
+    /// </summary>
+    public Task<StateCleared> ClearStateAsync(string name, string? module = null, bool removed = false, CancellationToken cancellationToken = default) =>
+        SendAsync(HttpMethod.Delete, $"pipelines/{Uri.EscapeDataString(name)}/state{(module is not null ? $"?module={Uri.EscapeDataString(module)}" : removed ? "?removed=true" : "")}", null, DaemonJson.Default.StateCleared, cancellationToken);
 
     /// <summary>
     /// Reads a running pipeline's file again and changes the pipeline to match, plugins included. It's refused if that

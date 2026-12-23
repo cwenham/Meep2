@@ -457,6 +457,16 @@ Two things work differently in the daemon:
 - Lines from `WriteLine` go to the daemon's output, not the terminal you started the pipeline from.
 - A file path that doesn't start with `/` or `~` is found from the folder the daemon was started in, not yours. Give pipelines you start this way full paths, such as `Read "~/weather/forecast.json"`.
 
+The daemon also remembers. Some modules keep **state**, such as how far an `Interval` has counted or which values a `Changed` has seen, and the daemon saves it, so a pipeline carries on where it was after a restart or an edit. If you comment a module out and put it back within a week, it carries on too.
+
+Give a module that keeps state a name if you think you'll change its parameters later:
+
+```
+Interval 5m as Poll
+```
+
+The name is how Meep knows it's the same module when its parameters are different. Without one, an `Interval 5m` you take out and put back as `Interval 10m` counts as a new module, and starts from the beginning. [verbs.md](verbs.md#saved-state) says which verbs keep state, and how long it's kept.
+
 When you're done:
 
 ```bash
@@ -478,7 +488,7 @@ meep stop 05-github
 | Answer a web request | `Send text="Thanks!"` |
 | Wait for web requests | `Listen "http://127.0.0.1:8080/hook/"` |
 | Do some real programming | `Run lua'return msg.text:upper()'` |
-| Name a module | `… as Name` |
+| Name a module, above all one that keeps state | `… as Name` |
 | Read an earlier message | `fam.Name.Member` |
 | Feed one module from several | `+` at the start of each feeding line |
 | Handle only errors | `… @errors` |

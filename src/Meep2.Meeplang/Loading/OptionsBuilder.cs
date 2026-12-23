@@ -17,7 +17,7 @@ namespace Meep2.Meeplang.Loading;
 /// <param name="diagnostics">Where mistakes are reported.</param>
 internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnostics)
 {
-    private static readonly string[] s_defaults = ["buffer", "expires", "on-error", "keep-finished", "script-timeout", "script-memory", "key-limit", "state-flush", "state-snapshot", "state-memory", "state-damaged", "standby", "standby-grace", "merge", "merge-tombstones", "database", "week-start"];
+    private static readonly string[] s_defaults = ["buffer", "expires", "on-error", "keep-finished", "script-timeout", "script-memory", "key-limit", "state-flush", "state-snapshot", "state-memory", "state-damaged", "state-keep-removed", "standby", "standby-grace", "merge", "merge-tombstones", "database", "week-start"];
     private static readonly string[] s_modifiers = ["buffer", "bypass", "errors", "no-errors", "expires", "accept-expired", "on-error", "permission", "proof", "trust", "state"];
 
     /// <summary>The pipeline's constants, included files' first, so the pipeline's own can't be redeclared by them unnoticed.</summary>
@@ -253,6 +253,12 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
                     return options;
                 }
                 return options.State is { } saved ? options with { State = saved with { Damaged = when } } : options;
+            }
+            case "state-keep-removed":
+            {
+                // none keeps none of it, where none for an expiry means it never expires.
+                var removed = setting.Value is NameSyntax { Name: "none" } ? TimeSpan.Zero : Lifetime(setting.Value, "state-keep-removed = 30d", allowZero: true);
+                return removed is { } time && options.State is { } saved ? options with { State = saved with { KeepRemoved = time } } : options;
             }
             case "state-snapshot" or "state-memory":
                 if (TryConstant(setting.Value, diagnostics, out var amount))

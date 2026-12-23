@@ -501,11 +501,13 @@ Another process has them: a daemon on the same Meep folder, and `meep run --stat
 
 **"… is in use by process …".** Another process has the pipeline's state open: the daemon, or a `meep run --state` of the same pipeline. Only one may run it with its state at a time. Stop the other, or run this one without `--state`.
 
-**"…'s saved state was dropped".** A module's saved state no longer fits it: its parameters changed what it means (Expect's `by`), or no module of the pipeline matches the one it was saved for. It starts afresh.
+**"…'s saved state was dropped".** A module's saved state no longer fits it: its parameters changed what it means (Expect's `by`), or no module of the pipeline matches the one it was saved for and `state-keep-removed` is `none`. It starts afresh.
+
+**"…'s saved … is kept for 7d, as the pipeline no longer has it".** A module with saved state was taken out, renamed to another verb or commented out. Put it back as it was, with its name if it had one or the same parameters if it hadn't, and it carries on from there. `state-keep-removed` under `defaults` says how long it's kept, and `meep state clear <pipeline> --removed` forgets it now.
 
 **"The computer's clock isn't synchronised yet".** After a restart, restored timers such as Interval's wait for the clock, for up to 2 minutes, so that one without a real-time clock, such as a Raspberry Pi, doesn't fire them at the wrong time. They go ahead once it's synchronised.
 
-**Starting a pipeline afresh.** `meep state clear <pipeline>` forgets its state, or one module's with `--module <number or verb>`. `meep state show <pipeline>` lists what's saved first, and `--json` gives every entry's value, with each saved message whole.
+**Starting a pipeline afresh.** `meep state clear <pipeline>` forgets its state, or one module's with `--module <number or verb>`, or what's kept from modules taken out with `--removed`. `meep state show <pipeline>` lists what's saved first, and `--json` gives every entry's value, with each saved message whole.
 
 
 ## Memory

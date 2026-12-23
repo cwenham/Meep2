@@ -1,6 +1,6 @@
 # Passing only what changed: `Watch existing=changed` and `Changed`
 
-Written 17 December 2026, on the branch `worktree-changed-since` from `main` at ddf076d. Questions are numbered from Q692. All were answered on 23 December 2026 and built the same day, on `claude/changed-roots-b53ca5`: see [As built](#as-built). Q797, which came up in the building, was answered and built after that. Q796 is a change of its own, still to come.
+Written 17 December 2026, on the branch `worktree-changed-since` from `main` at ddf076d. Questions are numbered from Q692. All were answered on 23 December 2026 and built the same day, on `claude/changed-roots-b53ca5`: see [As built](#as-built). Q797, which came up in the building, was answered and built after that. Q796, a change to the state store for every verb, was [built last](#as-built-q796), on `keep-removed-state`. Q798 came up in that, and was answered as built.
 
 ## The problem
 
@@ -105,7 +105,7 @@ The shared part is a small class, say `RememberedOnFinish<TKey, TValue>` in the 
 - Entries for paths the pattern no longer matches, after the recipe was edited, are kept for 30 days, not reported as `Deleted`, and then forgotten. So a pattern mistyped, saved, reloaded and put right doesn't bring every file up again. (This said they were forgotten at the start, which would have done just that.) When `limit=` is reached, these go first.
 - State survives edits. This file first said that moving the `Watch` to another line forgets it all, which was wrong. `ContainerId` does hold the module's number, but when the text has changed, `ModuleMatcher` works out which module is which (Q418) and renumbers what was saved, for a live change and for a restart alike. Tried on 23 December with a `Watch`, it was found again after: lines, comments or another source added above it; its pattern edited, even if it moved too; `as` added; a module inserted under it; two Watches swapped; and `Watch` moved under a `Listen`.
 - It's still lost, or can go to the wrong module, when:
-  - `Watch` is removed or commented out and the pipeline reloaded, then put back (Q796);
+  - `Watch` is removed or commented out for longer than `state-keep-removed`, or put back unnamed with other parameters (Q796);
   - of two unnamed Watches, one is deleted and the other's pattern edited in the same save: the one left can take the deleted one's memory. With `as` names it doesn't;
   - its inflection is written out where it wasn't before, or the number of copies a `Distribute` above it makes changes.
 - `Watch` as a source and `Watch` taking messages (Q791) must share one memory. The matcher pairs them, but `ContainerId` also holds the inflection, and a live change refuses to turn a source into a module that isn't one, so both need a change as part of Q791.
@@ -199,6 +199,30 @@ Listen "meep:///Folders"
 *Recommendation: keep it for 7 days, as a change to the state store for every verb, made separately from `Changed` and after it.*
 
 **Answer:** As recommended, but modifiable with a `defaults` setting.
+
+### As built (Q796)
+
+- **The setting** is `state-keep-removed`, `7d` unless set. `none` or `0s` forgets state with its module, as before.
+- **Set aside** by a live change or when a pipeline starts with a changed text, from any module with something saved. Each group keeps the text it was numbered by, so it can be matched to any later text. A live change takes what the module held once it has finished its messages.
+- **Taken up again** only by a module the new text has added, and only if it's surely the same one: the same name, or the same parameters without one (Q798). What was set aside last goes first.
+- **It counts towards nothing:** not `state-memory`, and a pipeline says once what it set aside, gave back or forgot.
+- **`meep state show`** lists it after the rest, with when it will be forgotten, and `meep state clear --removed` forgets it alone.
+- **Other daemons:** standby followers get it with the leader's snapshot, except from a module that said `@state=local`. Merging leaves it out.
+
+**Fixed on the way,** each in how a changed text met saved state:
+
+- A follower that had every frame when a live change moved the modules' numbers was given only the frames after it. They didn't fit what it had, so it asked again, and was given the same again. It now starts from a new snapshot.
+- After starting with a changed text, changes were written under the new text's numbers after a snapshot with the old text's, until the next snapshot. A crash in between could lose them, or give them to the wrong module. The snapshot is now written first (as the pipeline starts), and as part of a live change rather than at the next flush.
+- State saved for a module that hadn't opened it yet kept the module's old number through a live change.
+
+**Q798. How closely must a module match to take its state up again?** A live edit matches generously: an unnamed module whose parameters changed is still the same one, since it's plainly the line that was edited. A module added days after another was taken out isn't so plain.
+
+- **Strictly:** the same name, or the same parameters without one. A module put back with a parameter changed starts afresh, unless it's named.
+- **As a live edit does:** a new `Interval 1h` would take up the count of the `Interval 5m` taken out last week.
+
+*Recommendation: strictly, as built. State taken up by mistake is hard to notice, as when a `Changed` stays quiet about what it never saw; starting afresh shows at once, and a name avoids it.*
+
+**Answer:** As recommended. In `tutorial.md` and `verbs.md` Pipeline authors should be encouraged to name modules that keep state and that they expect to change parameters on later. 
 
 ## On the library's certificate books
 

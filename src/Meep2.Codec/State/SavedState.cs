@@ -48,13 +48,14 @@ public static class StateChunks
 
     /// <summary>
     /// A saved container written whole again, as a snapshot carries what no module has opened yet: its entries as they
-    /// were, messages and all, none of them made.
+    /// were, messages and all, none of them made. One set aside from a module that's gone is written with
+    /// <paramref name="aside"/>, the place in the snapshot's header of the text it came from (Q796).
     /// </summary>
-    public static byte[] Rewrite(ContainerId id, SavedContainer saved)
+    public static byte[] Rewrite(ContainerId id, SavedContainer saved, int? aside = null)
     {
         ArgumentNullException.ThrowIfNull(saved);
         var cbor = new CborWriter(CborConformanceMode.Lax);
-        cbor.WriteStartArray(7);
+        cbor.WriteStartArray(aside is null ? 7 : 9);
         cbor.WriteInt32(id.Number);
         cbor.WriteTextString(id.Verb);
         Text(cbor, id.Inflection);
@@ -65,6 +66,11 @@ public static class StateChunks
         foreach (var entry in saved.Entries.Values)
             cbor.WriteEncodedValue(entry.Span);
         cbor.WriteEndArray();
+        if (aside is { } place)
+        {
+            cbor.WriteInt32(place);
+            cbor.WriteBoolean(saved.Local);
+        }
         cbor.WriteEndArray();
         return cbor.Encode();
     }
@@ -137,6 +143,9 @@ public sealed class SavedContainer
 
     /// <summary>When it last changed, in UTC.</summary>
     public DateTime Changed { get; internal set; }
+
+    /// <summary>For one set aside: whether its module said <c>@state=local</c>, so it never leaves the daemon.</summary>
+    public bool Local { get; set; }
 
     /// <summary>How many entries it holds.</summary>
     public int Count => Entries.Count;
@@ -237,7 +246,10 @@ public sealed class SavedState
     /// <summary>Each container's saved state.</summary>
     public Dictionary<ContainerId, SavedContainer> Containers { get; } = [];
 
-    /// <summary>What was dropped or damaged, for notices.</summary>
+    /// <summary>The state of modules taken out of the pipeline, kept in case they're put back (Q796).</summary>
+    public SetAsideStates Aside { get; } = new();
+
+    /// <summary>What was dropped, set aside or damaged, for notices.</summary>
     public IReadOnlyList<string> Notices => _notices;
 
     /// <summary>The highest epoch the files had.</summary>
@@ -263,22 +275,49 @@ public sealed class SavedState
     }
 
     /// <summary>
-    /// Renumbers the containers by <paramref name="numbers"/>, from the saved text's module numbers to the running
-    /// text's, dropping, with a notice, those of modules that aren't in it.
+    /// Moves the state to a changed text of the pipeline: each container takes its module's number in the running text;
+    /// modules that are back take up what was set aside from them; and what matches no module now is set aside for
+    /// <paramref name="keep"/>, or dropped if that's no time at all, each with a notice.
     /// </summary>
-    public void Renumber(IReadOnlyDictionary<int, int> numbers)
+    /// <param name="match">Matches a saved text's modules to the running text's.</param>
+    /// <param name="keep">How long the state of modules that are gone is kept.</param>
+    /// <param name="now">The time now, in UTC.</param>
+    public void Renumber(Func<StateHeader, StateMatches> match, TimeSpan keep, DateTime now)
     {
-        ArgumentNullException.ThrowIfNull(numbers);
+        ArgumentNullException.ThrowIfNull(match);
+        var header = Header ?? new StateHeader();
+        var (numbers, local) = match(header);
+        var had = numbers.Values.Select(m => m.Number).ToHashSet();
+        foreach (var forgotten in Aside.Expire(keep, now))
+            Note(SetAsideStates.Note(forgotten));
+        var returning = Aside.Returning(match, number => !had.Contains(number), now);
+        var gone = header.Text is { } text && keep > TimeSpan.Zero ? new SetAside(new StateOrigin(text, header.Includes, now, keep)) : null;
         var renumbered = new Dictionary<ContainerId, SavedContainer>();
         foreach (var (id, container) in Containers)
         {
             if (id.Number == 0)
                 renumbered[id] = container; // the state the pipeline's modules share, which has no module
-            else if (numbers.TryGetValue(id.Number, out var number))
-                renumbered[id with { Number = number }] = container;
+            else if (numbers.TryGetValue(id.Number, out var to))
+                renumbered[id with { Number = to.Number }] = container;
+            else if (gone is not null)
+            {
+                if (container.Count == 0)
+                    continue; // nothing to keep
+                container.Local = local.Contains(id.Number);
+                gone.Containers[id] = container;
+                Note(SetAsideStates.Note(id, keep));
+            }
             else
                 Note($"{id.Verb} #{id.Number}'s saved {id.Name} was dropped: the pipeline has no module that matches it now");
         }
+        foreach (var returned in returning)
+        {
+            Aside.Take(returned);
+            renumbered[returned.Id] = returned.Container;
+            Note(SetAsideStates.Note(returned));
+        }
+        if (gone is not null)
+            Aside.Add(gone);
         Containers.Clear();
         foreach (var (id, container) in renumbered)
             Containers[id] = container;
@@ -288,10 +327,18 @@ public sealed class SavedState
     /// Applies a frame's or a snapshot's chunks: a snapshot's set containers whole; a frame's change them. Every chunk is
     /// read and checked before any is applied, so a frame applies whole or not at all.
     /// </summary>
+    /// <param name="chunks">The chunks.</param>
+    /// <param name="whole">Whether they're a snapshot's.</param>
+    /// <param name="written">When they were written.</param>
+    /// <param name="build">How messages in them are made again.</param>
+    /// <param name="limits">The most they may hold.</param>
+    /// <param name="aside">For a snapshot's, the texts its header says state was set aside from.</param>
     /// <exception cref="RecordingFormatException">A chunk can't be read, or its version doesn't follow.</exception>
-    internal void Apply(IReadOnlyList<ReadOnlyMemory<byte>> chunks, bool whole, DateTime written, BuildOptions build, CodecLimits limits)
+    internal void Apply(IReadOnlyList<ReadOnlyMemory<byte>> chunks, bool whole, DateTime written, BuildOptions build, CodecLimits limits, IReadOnlyList<StateOrigin>? aside = null)
     {
         var parsed = chunks.Select(chunk => Parse(chunk, limits)).ToList();
+        if (parsed.FirstOrDefault(c => c.Aside is { } place && (!whole || place < 0 || place >= (aside?.Count ?? 0))) is { } lost)
+            throw new RecordingFormatException($"{lost.Id} was set aside from a text that isn't there.");
         var messages = new SavedMessages(build, limits);
         var versions = new Dictionary<ContainerId, long>();
         foreach (var chunk in parsed)
@@ -303,10 +350,13 @@ public sealed class SavedState
                 throw new RecordingFormatException($"{chunk.Id} changes at version {chunk.Version}, which doesn't follow the {before} saved.");
             versions[chunk.Id] = chunk.Version;
         }
+        if (whole)
+            Aside.Fill(aside ?? []);
         foreach (var chunk in parsed)
         {
-            if (whole || !Containers.TryGetValue(chunk.Id, out var container))
-                Containers[chunk.Id] = container = new SavedContainer(chunk.Shape, chunk.Version, messages);
+            var containers = chunk.Aside is { } place ? Aside.Groups[place].Containers : Containers;
+            if (whole || !containers.TryGetValue(chunk.Id, out var container))
+                containers[chunk.Id] = container = new SavedContainer(chunk.Shape, chunk.Version, messages) { Local = chunk.Local };
             container.Shape = chunk.Shape;
             container.Version = chunk.Version;
             container.Changed = written;
@@ -319,6 +369,7 @@ public sealed class SavedState
                     container.Entries[key] = entry;
             }
         }
+        Aside.Tidy();
     }
 
     private static Parsed Parse(ReadOnlyMemory<byte> chunk, CodecLimits limits)
@@ -326,7 +377,8 @@ public sealed class SavedState
         try
         {
             var reader = new CborReader(chunk, CborConformanceMode.Lax);
-            if (reader.ReadStartArray() is not (>= 7))
+            var items = reader.ReadStartArray();
+            if (items is not (>= 7))
                 throw new RecordingFormatException("A container in the state has too few items.");
             var id = new ContainerId(reader.ReadInt32(), reader.ReadTextString(), TextOrNull(reader), reader.ReadTextString());
             var shape = TextOrNull(reader);
@@ -346,7 +398,8 @@ public sealed class SavedState
                     throw new RecordingFormatException($"A container in the state has more than {limits.MaxEntries:N0} entries.");
             }
             reader.ReadEndArray();
-            return new Parsed(id, shape, version, entries);
+            int? aside = items >= 9 ? reader.ReadInt32() : null;
+            return new Parsed(id, shape, version, entries, aside, aside is not null && reader.ReadBoolean());
         }
         catch (Exception exception) when (exception is CborContentException or InvalidOperationException or OverflowException or ArgumentException || exception is FormatException and not RecordingFormatException)
         {
@@ -354,7 +407,7 @@ public sealed class SavedState
         }
     }
 
-    private sealed record Parsed(ContainerId Id, string? Shape, long Version, List<ReadOnlyMemory<byte>> Entries);
+    private sealed record Parsed(ContainerId Id, string? Shape, long Version, List<ReadOnlyMemory<byte>> Entries, int? Aside, bool Local);
 
     // An entry's key, as the object it reads as, and whether the entry is a deletion.
     private static (object Key, bool Deleted) KeyOf(ReadOnlyMemory<byte> entry)

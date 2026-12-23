@@ -29,16 +29,16 @@ public static class StateMatching
             }
         }
         Gather(syntax);
-        return settings with { Includes = includes, Match = header => Numbers(header, syntax) };
+        return settings with { Includes = includes, Match = header => Matches(header, syntax) };
     }
 
-    /// <summary>For each module of the saved text, by number, the number of the module of <paramref name="next"/> that matches it.</summary>
-    public static IReadOnlyDictionary<int, int> Numbers(StateHeader saved, PipelineSyntax next)
+    /// <summary>Which module of <paramref name="next"/> each module of the saved text is, by number.</summary>
+    public static StateMatches Matches(StateHeader saved, PipelineSyntax next)
     {
         ArgumentNullException.ThrowIfNull(saved);
         ArgumentNullException.ThrowIfNull(next);
         if (saved.Text is not { } text)
-            return new Dictionary<int, int>();
+            return StateMatches.None;
 
         // The saved text is only matched, never run; its includes are the ones saved with it.
         var old = MeeplangParser.Parse(new SourceFile(next.Source.Path, text), path => saved.Includes.GetValueOrDefault(path));
@@ -46,18 +46,21 @@ public static class StateMatching
         var nextModules = Load.Running(next);
         var oldNumbers = Numbered(oldModules);
         var nextNumbers = Numbered(nextModules);
-        var numbers = new Dictionary<int, int>();
+        var numbers = new Dictionary<int, StateMatch>();
         foreach (var match in ModuleMatcher.Match(old.WithModules(oldModules), next.WithModules(nextModules)))
         {
             if (match.Old is { } was && match.Next is { } becomes
                 && oldNumbers.TryGetValue(was, out var from) && nextNumbers.TryGetValue(becomes, out var to)
                 && from.Copies == to.Copies)
             {
-                numbers[from.Number] = to.Number;
+                numbers[from.Number] = new StateMatch(to.Number, AsItWas: match.By == MatchedBy.Name || !match.ParametersChanged);
             }
         }
-        return numbers;
+        return new StateMatches(numbers, oldNumbers.Where(m => IsLocal(m.Key)).Select(m => m.Value.Number).ToHashSet());
     }
+
+    private static bool IsLocal(ModuleSyntax module) =>
+        module.Modifiers.Any(m => m is { Name: "state", Value: NameSyntax { Name: "local" } });
 
     // The modules in the order the pipeline runs them, numbered from 1, each with how many copies the Distributes above
     // it make, as "4" or "4x2" for one inside another.

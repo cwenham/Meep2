@@ -38,6 +38,9 @@ public sealed record StateHeader
     /// <summary>For a snapshot, the files the pipeline's text includes, by path, with their text.</summary>
     public IReadOnlyDictionary<string, string> Includes { get; init; } = new Dictionary<string, string>();
 
+    /// <summary>For a snapshot, the texts its set-aside state came from, whose containers refer to them by place (Q796).</summary>
+    public IReadOnlyList<StateOrigin> Aside { get; init; } = [];
+
     /// <summary>For a snapshot, how many containers it holds, as its end block says.</summary>
     public int Containers { get; init; }
 
@@ -65,13 +68,22 @@ public sealed record StateHeader
         if (Includes.Count > 0)
         {
             w.WriteTextString("includes");
-            w.WriteStartMap(Includes.Count);
-            foreach (var (path, text) in Includes)
+            WriteFiles(w, Includes);
+        }
+        if (Aside.Count > 0)
+        {
+            w.WriteTextString("aside");
+            w.WriteStartArray(Aside.Count);
+            foreach (var origin in Aside)
             {
-                w.WriteTextString(path);
-                w.WriteTextString(text);
+                w.WriteStartArray(4);
+                w.WriteTextString(origin.Text);
+                WriteFiles(w, origin.Includes);
+                w.WriteInt64(origin.Since.ToUniversalTime().Ticks);
+                w.WriteInt64(origin.Kept.Ticks);
+                w.WriteEndArray();
             }
-            w.WriteEndMap();
+            w.WriteEndArray();
         }
         w.WriteEndMap();
         return w.Encode();
@@ -105,7 +117,7 @@ public sealed record StateHeader
                     header = header with { Through = r.ReadInt64() };
                     break;
                 case "written":
-                    header = header with { Written = new DateTime(Math.Clamp(r.ReadInt64(), 0, DateTime.MaxValue.Ticks), DateTimeKind.Utc) };
+                    header = header with { Written = ReadTime(r) };
                     break;
                 case "meep":
                     header = header with { MeepVersion = r.ReadTextString() };
@@ -117,14 +129,10 @@ public sealed record StateHeader
                     header = header with { Text = SavedState.TextOrNull(r) };
                     break;
                 case "includes":
-                    var includes = new Dictionary<string, string>(StringComparer.Ordinal);
-                    var count = r.ReadStartMap();
-                    if (count is null or > 10_000)
-                        throw new RecordingFormatException("The state's header lists too many included files.");
-                    for (var i = 0; i < count; i++)
-                        includes[r.ReadTextString()] = r.ReadTextString();
-                    r.ReadEndMap();
-                    header = header with { Includes = includes };
+                    header = header with { Includes = ReadFiles(r) };
+                    break;
+                case "aside":
+                    header = header with { Aside = ReadOrigins(r) };
                     break;
                 default:
                     r.SkipValue(); // from a later format
@@ -134,6 +142,45 @@ public sealed record StateHeader
         r.ReadEndMap();
         return header;
     }
+
+    private static void WriteFiles(CborWriter w, IReadOnlyDictionary<string, string> files)
+    {
+        w.WriteStartMap(files.Count);
+        foreach (var (path, text) in files)
+        {
+            w.WriteTextString(path);
+            w.WriteTextString(text);
+        }
+        w.WriteEndMap();
+    }
+
+    private static Dictionary<string, string> ReadFiles(CborReader r)
+    {
+        var files = new Dictionary<string, string>(StringComparer.Ordinal);
+        var count = r.ReadStartMap();
+        if (count is null or > 10_000)
+            throw new RecordingFormatException("The state's header lists too many included files.");
+        for (var i = 0; i < count; i++)
+            files[r.ReadTextString()] = r.ReadTextString();
+        r.ReadEndMap();
+        return files;
+    }
+
+    private static List<StateOrigin> ReadOrigins(CborReader r)
+    {
+        var origins = new List<StateOrigin>();
+        r.ReadStartArray();
+        while (r.PeekState() != CborReaderState.EndArray)
+        {
+            r.ReadStartArray();
+            origins.Add(new StateOrigin(r.ReadTextString(), ReadFiles(r), ReadTime(r), new TimeSpan(Math.Max(0, r.ReadInt64()))));
+            r.ReadEndArray();
+        }
+        r.ReadEndArray();
+        return origins;
+    }
+
+    private static DateTime ReadTime(CborReader r) => new(Math.Clamp(r.ReadInt64(), 0, DateTime.MaxValue.Ticks), DateTimeKind.Utc);
 
     private static void Entry(CborWriter w, string key, string? value)
     {

@@ -74,6 +74,24 @@ internal abstract class Node(Pipeline pipeline, NodeSpec spec)
             return _states.ContainsKey(inflection ?? "");
     }
 
+    /// <summary>
+    /// While the pipeline changes: what's saved for the module that it hasn't opened, by inflection and name, whatever
+    /// its number is by then (<see cref="State.StateChange"/>). Null otherwise, when the store has it by number.
+    /// </summary>
+    public Dictionary<(string? Inflection, string Name), Meep2.Codec.State.SavedContainer>? Unopened { get; set; }
+
+    /// <summary>Everything in the module's saved state as it was taken out of the running pipeline, as chunks, once it has finished.</summary>
+    public IReadOnlyList<byte[]>? LastState { get; private set; }
+
+    /// <summary>Keeps the module's saved state as it is now it has finished, before its instances are disposed (<see cref="LastState"/>).</summary>
+    protected void KeepLastState()
+    {
+        if (Pipeline.Store is not { } store)
+            return;
+        var now = Pipeline.Options.Time.GetUtcNow().UtcDateTime;
+        LastState = [.. SavedStates().SelectMany(state => state.Collect(all: true, now, store.WriteOptions))];
+    }
+
     /// <summary>Takes over the state of the module this one replaces, so a module made again with new parameters keeps it, as its shape allows.</summary>
     public void AdoptStates(Node old)
     {

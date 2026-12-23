@@ -76,6 +76,30 @@ public static class StateFrames
     }
 
     /// <summary>
+    /// Whether a snapshot's chunk is state set aside from a module that's gone, rather than a running one's (Q796), and
+    /// if so, whether it must stay on this daemon.
+    /// </summary>
+    /// <exception cref="RecordingFormatException">It isn't a container's chunk.</exception>
+    public static bool IsSetAside(ReadOnlyMemory<byte> chunk, out bool local)
+    {
+        try
+        {
+            var reader = new CborReader(chunk, CborConformanceMode.Lax);
+            local = false;
+            if (reader.ReadStartArray() is not (>= 9))
+                return false;
+            for (var i = 0; i < 8; i++)
+                reader.SkipValue();
+            local = reader.ReadBoolean();
+            return true;
+        }
+        catch (Exception exception) when (exception is CborContentException or InvalidOperationException)
+        {
+            throw new RecordingFormatException($"A container in the state can't be read: {exception.Message}", exception);
+        }
+    }
+
+    /// <summary>
     /// A frame's payload with only the changes <paramref name="keep"/> keeps, or the payload as it is if it keeps them
     /// all: for modules that say <c>@state=local</c>, whose changes never leave the daemon (standby.md, Q580).
     /// </summary>

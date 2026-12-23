@@ -7,6 +7,12 @@ namespace Meep2.Client;
 /// <param name="Containers">Each module's containers, by module number, then name.</param>
 public sealed record StateDetail(string Pipeline, string Folder, bool Running, IReadOnlyList<StateContainerDetail> Containers)
 {
+    /// <summary>
+    /// The state of modules taken out of the pipeline, kept in case they're put back (<c>state-keep-removed</c>, Q796),
+    /// oldest first.
+    /// </summary>
+    public IReadOnlyList<SetAsideDetail> SetAside { get; init; } = [];
+
     /// <summary>When its newest snapshot was written, in UTC, or null if it has none.</summary>
     public DateTime? Snapshot { get; init; }
 
@@ -19,6 +25,12 @@ public sealed record StateDetail(string Pipeline, string Folder, bool Running, I
     /// <summary>For a merged pipeline running here: whom it merges with (merging.md, Q601).</summary>
     public MergeStatus? Merging { get; init; }
 }
+
+/// <summary>State set aside from modules taken out of a pipeline at one time.</summary>
+/// <param name="Since">When they were taken out, in UTC.</param>
+/// <param name="Until">When their state is forgotten, in UTC, unless they're put back.</param>
+/// <param name="Containers">Their containers, by the numbers the modules had.</param>
+public sealed record SetAsideDetail(DateTime Since, DateTime Until, IReadOnlyList<StateContainerDetail> Containers);
 
 /// <summary>One container of a module's state.</summary>
 /// <param name="Module">The module's number in the pipeline's text.</param>
