@@ -345,6 +345,18 @@ public sealed class ConnectionProofTests
         return text => SendAsync(socket, text);
     }
 
+    // The same on a new TCP connection, whose messages are lines.
+    private static async Task<Func<string, Task>> ProveAsync(TcpClient tcp, string address, SshSigner signer, string credential)
+    {
+        var stream = tcp.GetStream();
+        ConnectionChallenge.TryReadChallenge(await ReadLineAsync(stream), out var nonce);
+        var signature = await signer.SignAsync(ConnectionChallenge.SignedData(nonce, address, null), ConnectionChallenge.Namespace);
+        await SendLineAsync(ConnectionChallenge.AnswerLine(address, credential, signature.ToBinary()));
+        return SendLineAsync;
+
+        Task SendLineAsync(string line) => stream.WriteAsync(Encoding.UTF8.GetBytes(line + "\n")).AsTask();
+    }
+
     private static Task SendAsync(ClientWebSocket socket, string text) =>
         socket.SendAsync(Encoding.UTF8.GetBytes(text), WebSocketMessageType.Text, true, CancellationToken.None);
 
@@ -375,12 +387,8 @@ public sealed class ConnectionProofTests
         var text = Saving($"\"{address}\" challenge=required", file);
         await using var server = TestRun.BeginLive(text, trust: TrustStoreSource.Of(lab.Store()));
         using var tcp = await ConnectTcpAsync(port);
-        var stream = tcp.GetStream();
-        ConnectionChallenge.TryReadChallenge(await ReadLineAsync(stream), out var nonce);
-        var signature = await signer.SignAsync(ConnectionChallenge.SignedData(nonce, address, null), ConnectionChallenge.Namespace);
-        await stream.WriteAsync(Encoding.UTF8.GetBytes(ConnectionChallenge.AnswerLine(address, File.ReadAllText(credential), signature.ToBinary()) + "\n"));
 
-        await NarrowsHoldsAsync(server, text, file, line => stream.WriteAsync(Encoding.UTF8.GetBytes(line + "\n")).AsTask());
+        await NarrowsHoldsAsync(server, text, file, await ProveAsync(tcp, address, signer, File.ReadAllText(credential)));
     }
 
     // One connection that also answers the challenge and one that doesn't, to one Listen, since on macOS each certificate
@@ -418,6 +426,93 @@ public sealed class ConnectionProofTests
         foreach (var message in messages)
             await Assert.That(Ancestors(message).OfType<Certificate>().Single(c => c.ProvenByTls).Subject).IsEqualTo("CN=alice");
         await Assert.That(messages.Count(m => Ancestors(m).OfType<ConnectionProof>().Any(p => p.IsGenuine))).IsEqualTo(3);
+    }
+
+    // A pipeline whose messages last two hours unless something says otherwise, while a credential from LabAsync has one
+    // left. Hours, so that a slow machine can't make a message expire: what counts is when each one's time starts.
+    private static string Lasting(string listen) => $"""
+        defaults
+            expires = 2h
+        Listen {listen}
+            Sink as Arrived
+            Verify
+                Sink as Checked
+        """;
+
+    // Sends two messages on a connection that has proved itself, and checks that each has the pipeline's two hours from
+    // when it arrived, that what proved the connection has no deadline, and that verifying a credential still brings
+    // the deadline forward to the credential's end.
+    private static async Task EachHasItsOwnLifetimeAsync(TestRun.Running server, Func<string, Task> send)
+    {
+        var before = server.Run.At("Arrived").Count;
+        await send("one");
+        await Wait.Until(() => server.Run.At("Arrived").Count > before);
+        var earliest = Deadline.After(TimeSpan.FromHours(2)); // the least the second may have, as it hasn't been sent
+        await send("two");
+        await Wait.Until(() => server.Run.At("Arrived").Count > before + 1 && server.Run.At("Checked").Count > before + 1);
+
+        var second = server.Run.At("Arrived")[^1];
+        await Assert.That(second.Expires!.Value >= earliest).IsTrue().Because("its two hours start when it arrives, not when the first message did");
+        var proofs = Ancestors(second).Where(a => a is ConnectionProof or Certificate).ToList();
+        await Assert.That(proofs).IsNotEmpty();
+        await Assert.That(proofs.All(p => p.Expires is null)).IsTrue().Because("it lasts as long as the connection");
+        var verified = (VerifiedMessage)server.Run.At("Checked")[^1];
+        await Assert.That(verified.Success).IsTrue().Because(string.Join(" ", verified.Failures.Select(f => f.Reason)));
+        if (verified.Kind == VerificationKind.Credential)
+            await Assert.That(verified.Expires!.Value.Remaining).IsLessThan(TimeSpan.FromMinutes(61)).Because("the credential has an hour left");
+    }
+
+    [Test]
+    public async Task Each_message_on_a_websocket_that_proved_itself_has_its_own_lifetime()
+    {
+        var (lab, credential) = await LabAsync();
+        using var _ = lab;
+        using var signer = SshSigner.FromFile(lab.Credentials.SubjectPrivateKeyFile);
+        var address = $"ws://127.0.0.1:{TestServer.FreePort()}/feed/";
+        await using var server = TestRun.Begin(Lasting($"\"{address}\" challenge=required"), trust: TrustStoreSource.Of(lab.Store()));
+        using var socket = await ConnectAsync(new Uri(address));
+
+        await EachHasItsOwnLifetimeAsync(server, await ProveAsync(socket, address, binding: null, signer, File.ReadAllText(credential)));
+    }
+
+    [Test]
+    public async Task Each_message_on_a_tcp_connection_that_proved_itself_has_its_own_lifetime()
+    {
+        var (lab, credential) = await LabAsync();
+        using var _ = lab;
+        using var signer = SshSigner.FromFile(lab.Credentials.SubjectPrivateKeyFile);
+        var port = TestServer.FreePort();
+        var address = $"tcp://127.0.0.1:{port}";
+        await using var server = TestRun.Begin(Lasting($"\"{address}\" challenge=required"), trust: TrustStoreSource.Of(lab.Store()));
+        using var tcp = await ConnectTcpAsync(port);
+
+        await EachHasItsOwnLifetimeAsync(server, await ProveAsync(tcp, address, signer, File.ReadAllText(credential)));
+    }
+
+    // With the certificate alone, then with an answer to the challenge too, to one Listen, as for a live change above.
+    [Test]
+    public async Task Each_message_on_a_websocket_with_a_client_certificate_has_its_own_lifetime()
+    {
+        var (lab, credential) = await LabAsync();
+        using var _ = lab;
+        using var pki = new TestPki("CN=Clients");
+        lab.Folder.AddRoot("clients", pki.Root.RawData);
+        var serverFile = pki.IssueToFile(Path.Combine(lab.Home, "server.pem"), "CN=localhost", 1, server: true);
+        using var alice = pki.IssueWithKey("CN=alice", 2);
+        using var signer = SshSigner.FromFile(lab.Credentials.SubjectPrivateKeyFile);
+        var address = $"wss://127.0.0.1:{TestServer.FreePort()}/feed/";
+        await using var server = TestRun.Begin(Lasting($"\"{address}\" certificate='{serverFile}' client-certificate=required challenge=optional"), trust: TrustStoreSource.Of(lab.Store()));
+        X509Certificate? seen = null;
+        bool Accept(object sender, X509Certificate? presented, X509Chain? chain, SslPolicyErrors errors)
+        {
+            seen = presented;
+            return true;
+        }
+        using var unproven = await ConnectAsync(new Uri(address), Accept, alice);
+        await EachHasItsOwnLifetimeAsync(server, line => SendAsync(unproven, line));
+
+        using var proven = await ConnectAsync(new Uri(address), Accept, alice);
+        await EachHasItsOwnLifetimeAsync(server, await ProveAsync(proven, address, ConnectionChallenge.BindingOf(seen), signer, File.ReadAllText(credential)));
     }
 
     [Test]
