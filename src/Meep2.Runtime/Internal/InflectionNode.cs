@@ -6,6 +6,7 @@ using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
 using Meep2.SDK.Secrets;
 using Meep2.SDK.Security;
+using Meep2.Shared;
 
 namespace Meep2.Runtime.Internal;
 
@@ -15,9 +16,6 @@ namespace Meep2.Runtime.Internal;
 /// </summary>
 internal sealed class InflectionNode : Node
 {
-    // The longest delay CancellationTokenSource.CancelAfter accepts.
-    private static readonly TimeSpan s_longestTimer = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
-
     // What the loop is doing, so a change can be applied between two messages (goal 4).
     private const int Busy = 0;
     private const int Waiting = 1;
@@ -33,7 +31,7 @@ internal sealed class InflectionNode : Node
     // Work to do between two messages: changes to the module, and flushes of what it keeps.
     private readonly ConcurrentQueue<Job> _jobs = new();
     private int _jobCount;
-    private ITimer? _flushTimer;
+    private LongTimer? _flushTimer;
     private readonly Queue<long> _failures = new();
 
     // Reasons inflections gave for refusing the message being routed. Only the loop uses it, and it's only turned
@@ -255,7 +253,7 @@ internal sealed class InflectionNode : Node
     /// <summary>Flushes the module after a while, as it asked (<see cref="ModuleContext.FlushAfter"/>). A later request replaces an earlier one.</summary>
     public void FlushAfter(TimeSpan delay)
     {
-        var timer = Pipeline.Options.Time.CreateTimer(_ =>
+        var timer = new LongTimer(Pipeline.Options.Time, delay, () =>
         {
             // A pipeline that has halted has nothing left to flush into.
             if (Pipeline.TryHold())
@@ -267,9 +265,9 @@ internal sealed class InflectionNode : Node
                     Pipeline.ReleaseHold();
                 }, TaskScheduler.Default);
             }
-        }, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        });
         Interlocked.Exchange(ref _flushTimer, timer)?.Dispose();
-        timer.Change(delay < TimeSpan.Zero ? TimeSpan.Zero : delay, Timeout.InfiniteTimeSpan);
+        timer.Start();
     }
 
     /// <summary>Lets go of every message the module keeps, as the pipeline halts or gives up.</summary>
@@ -789,7 +787,7 @@ internal sealed class InflectionNode : Node
             return abort;
         var clock = Pipeline.Options.Time;
         var remaining = clock.GetElapsedTime(clock.GetTimestamp(), message.ExpiresOn(clock));
-        if (remaining >= s_longestTimer)
+        if (remaining >= LongTimer.Longest)
             return abort;
         if (_expiry is null)
         {
