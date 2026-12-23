@@ -473,7 +473,7 @@ An inflection whose choice depends on the message itself, not only on its parame
 | `KeepUntilDone(message, origin, done)` | Keeps a message as `Keep` does, for a module that gathers back what came from `origin`, as `Batch by fam.X` does, and calls `done` once nothing else made from `origin` is in the pipeline. It works when a parameter of type `OriginReference` names `origin`'s module, which makes each message that module emits count what's made from it; otherwise it keeps nothing and returns false. `done` may come on another thread: ask for a flush from it. |
 | `FlushAfter(delay)` | Asks for `FlushAsync` to be called after a while, between messages. A later request replaces an earlier one. |
 | `WaitForRoomAsync()` | Waits until the modules below have room for a few more messages. For a source that can emit faster than they take them, as `Replay speed=max` can, or an inflection that emits many messages for one, as `Extract` does: await it before each, so a burst doesn't make a slow module drop the oldest. |
-| `Finishing` | During `FlushAsync`, true when this is the last chance to emit what the module keeps. |
+| `Finishing` | During `FlushAsync`, true when this is the last chance to emit what the module keeps now. If more comes, it's flushed again: see [Keeping messages and flushing](#keeping-messages-and-flushing). |
 | `Time` | The pipeline's clock, a `TimeProvider`. Read the time, and make timers and delays, with it rather than with `DateTime.UtcNow` or `Stopwatch`, so tests can run the module under a fake clock. `FlushAfter` follows it. |
 | `KeyLimit` | How many keys a module that remembers something for each key may hold: `key-limit` under `defaults`, 10,000 unless it's set. |
 | `Database` | The database in Meep's folder that `database` under `defaults` names, or null, for a verb that keeps data in one (sql.md, Q777). |
@@ -519,7 +519,12 @@ protected override ValueTask FlushAsync(ModuleContext context, CancellationToken
 }
 ```
 
-The runtime also calls `FlushAsync` when nothing else is left for the pipeline to do. Anything still kept after that is let go as the pipeline halts.
+The runtime also calls `FlushAsync`, with `context.Finishing` true, when nothing else is left for the pipeline to do. Anything still kept after that is let go as the pipeline halts.
+
+That can happen more than once. What one module lets out in its last flush, such as a part-filled batch, goes on to the modules below, and one that keeps it, as `Send` does until the other daemon has it, is flushed again so it isn't lost. So don't treat a finishing flush as the end: leave the module able to take more messages after it, and flush those the same way.
+
+- A module below another that needs flushing waits until that one has been, so it has everything the other lets out before its own flush. In a loop, where each is below the other, all are flushed at once.
+- A module is flushed again only if it has kept something new since its last finishing flush. What it keeps while it's being flushed isn't new, and nor is what it let out in a finishing flush, or anything made from it, that comes back round a loop. So finishing always ends, even with a module that never lets go.
 
 A module whose clock should start with the pipeline, before any message comes, overrides `StartAsync` and asks for its first flush there, as Expect does for keys it expects from the start. The runtime calls it once for each instance, between messages, as it starts: when the pipeline starts, or when the instance replaces another. It can't emit, since nothing is being handled.
 

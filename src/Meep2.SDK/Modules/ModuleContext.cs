@@ -252,8 +252,9 @@ public abstract class ModuleContext
 
     /// <summary>
     /// While flushing, whether it's because nothing else is left for the pipeline to do, as when its sources have
-    /// finished or it's stopping: the last chance to emit the messages the module keeps. False for a flush the module
-    /// asked for with <see cref="FlushAfter"/>, and while handling a message.
+    /// finished or it's stopping: the last chance to emit the messages the module keeps now. A module that then keeps
+    /// more, as when one above it lets out a part-filled batch, is flushed again. False for a flush the module asked for
+    /// with <see cref="FlushAfter"/>, and while handling a message.
     /// </summary>
     public virtual bool Finishing => false;
 

@@ -49,7 +49,6 @@ public sealed class Pipeline : IAsyncDisposable
     private long _busy;
     private TaskCompletionSource? _quiet;
     private long _kept;
-    private int _flushedAtEnd;
     private readonly CancellationTokenSource _stopSources = new();
     private readonly CancellationTokenSource _abort = new();
     private readonly TaskCompletionSource _halted = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1333,13 +1332,14 @@ public sealed class Pipeline : IAsyncDisposable
 
     /// <summary>
     /// Releases one count, such as a source's or the startup hold, and halts at zero. Before halting, modules that keep
-    /// messages are flushed once, so a part-filled batch still goes out; what they still keep after that is let go.
+    /// messages are flushed, so a part-filled batch still goes out, and flushed again if that brings them more to keep;
+    /// what they still keep after that is let go.
     /// </summary>
     internal void ReleaseHold()
     {
         if (!_inFlight.Release())
             return;
-        if (Volatile.Read(ref _kept) > 0 && Interlocked.Exchange(ref _flushedAtEnd, 1) == 0 && FlushKept())
+        if (Volatile.Read(ref _kept) > 0 && FlushKept())
             return;
         if (!_inFlight.TryHalt())
             return; // something started meanwhile
@@ -1348,18 +1348,28 @@ public sealed class Pipeline : IAsyncDisposable
         OnHalted();
     }
 
-    // Flushes every module that keeps messages, holding the pipeline open until each has. False if none keeps any.
+    // Flushes modules that keep messages they haven't had a last chance to emit, holding the pipeline open until each
+    // has. False if there are none. Those below another wait for the next time nothing is left to do, so they have what
+    // it lets out before they're flushed: a Zip can pair it, and a batch take it in. In a loop, where each is below the
+    // other, all are flushed. It ends, as a module isn't flushed again for what it kept before, or let out itself.
     private bool FlushKept()
     {
-        var flushing = false;
-        foreach (var node in _inflections)
+        var waiting = _inflections.Where(node => node.NeedsLastFlush).ToList();
+        if (waiting.Count == 0)
+            return false;
+        if (!_inFlight.TryAdd())
+            return true; // it halted meanwhile
+        var below = InflectionNode.Below(waiting);
+        var first = waiting.Where(node => !below.Contains(node)).ToList();
+        foreach (var node in first.Count > 0 ? first : waiting)
         {
-            if (node.KeptCount == 0 || !_inFlight.TryAdd())
-                continue;
-            flushing = true;
+            if (!node.TakeLastFlush())
+                continue; // another thread, which also saw nothing left to do, is flushing it
+            _inFlight.Add();
             _ = node.FlushAsync(finishing: true).ContinueWith(_ => ReleaseHold(), TaskScheduler.Default);
         }
-        return flushing;
+        ReleaseHold();
+        return true;
     }
 
     /// <summary>
