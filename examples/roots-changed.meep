@@ -1,0 +1,18 @@
+// Says when the root certificates this machine trusts change: one added, by an update, a person or malware; one
+// removed; or one that a revocation list now says not to trust.
+//
+// Each hour's roots are compared with the last hour's, so run it with --state, or under the daemon, for it to carry on
+// where it left off. The first run has nothing to compare with, so it lists every root.
+Interval 1h as Hour
+    Enumerate "Root Certificates" all=true
+        // per fam.Hour says each hour brings the whole set, so a root that doesn't come has gone. The key is all that's
+        // kept of one that has, so it has the root's name in it as well as its thumbprint.
+        Changed msg.Revoked by "{msg.Subject} ({msg.Thumbprint})" per fam.Hour
+            // An error goes this way too, to be reported: with "msg is Gone" alone, this would drop it.
+            Where msg is Gone or msg is ErrorMessage
+                WriteLine "No longer trusted: {msg.Key} (last seen {msg.LastSeen:u})"
+            Where msg is not Gone
+                Where msg.Revoked
+                    WriteLine "Revoked, but still trusted here: {msg.Subject} ({msg.Thumbprint})"
+                Where not msg.Revoked
+                    WriteLine "Trusted: {msg.Subject} ({msg.Thumbprint})"

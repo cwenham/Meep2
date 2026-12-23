@@ -170,7 +170,7 @@ public sealed class PipelineBuilder
     internal PipelineDefinition Definition() => new(Name, Options, [.. _specs], [.. _connections], [.. _resources]);
 
     private static InflectionSpec Spec(ModuleInfo info, VerbInflection inflection) =>
-        new(info, inflection.Create, inflection.WhyNot) { Parameters = inflection.Parameters, Reconfigure = inflection.Reconfigure };
+        new(info, inflection.Create, inflection.WhyNot) { Parameters = inflection.Parameters, Reconfigure = inflection.Reconfigure, StateName = inflection.StateName };
 
     // What an inflection's messages are trusted with of what was verified before them, and whether that's its default (Q368).
     private static ModuleTrust? TrustOf(NodeOptions options, bool untrusted) =>

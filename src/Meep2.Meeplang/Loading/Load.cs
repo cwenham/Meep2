@@ -104,7 +104,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         }
         foreach (var node in _ordered)
         {
-            if (node.Options.State != StateKeeping.Saved || node.Registrations.All(r => r.StateMerges))
+            if (node.Options.State != StateKeeping.Saved || node.StateMerges)
                 continue;
             var verb = node.Registration.Verb;
             diagnostics.Error($"{verb} keeps state that can't merge with other daemons', and this pipeline says merge = on. Give it @state=local to keep its state on each daemon (each one runs its own {verb}), or @state=none to keep none.",
@@ -204,19 +204,26 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         BookNames = registry.Books,
     };
 
-    private void CreateNodes(IReadOnlyList<ModuleSyntax> modules)
+    private void CreateNodes(IReadOnlyList<ModuleSyntax> modules, bool under = false)
     {
+        var feeders = false;
         foreach (var module in modules)
         {
             if (_verbs.Resolve(module) is { } registrations)
             {
-                var node = new LoadNode(module, registrations);
+                var node = new LoadNode(module, ByPosition(registrations, fed: !module.IsFeeder && (under || feeders)));
                 _nodes[module] = node;
                 _ordered.Add(node);
             }
-            CreateNodes(module.Children);
+            feeders = module.IsFeeder;
+            CreateNodes(module.Children, under: true);
         }
     }
+
+    // A verb that can start a line or take messages, as Watch can (changed.md, Q791), means its source where nothing
+    // feeds it, and otherwise its inflections that take messages.
+    private static IReadOnlyList<ModuleRegistration> ByPosition(IReadOnlyList<ModuleRegistration> registrations, bool fed) =>
+        registrations.Any(r => r.IsSource) && registrations.Any(r => !r.IsSource) ? [.. registrations.Where(r => r.IsSource != fed)] : registrations;
 
     private void CheckNames()
     {
@@ -286,6 +293,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
                 Parameters = c.Parameters.Value,
                 Reconfigure = c.Registration.Reconfigure,
                 Untrusted = c.Untrusted,
+                StateName = c.Registration.StateName,
             })
             .ToList();
         return builder.AddVerb(node.Registration.Verb, inflections, node.Syntax.Name, lossless ? node.Options with { Lossless = true } : node.Options);

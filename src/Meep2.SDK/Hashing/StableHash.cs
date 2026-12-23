@@ -58,6 +58,14 @@ public static class StableHash
     public static ulong OfKey(object? key) => Of(KeyText(key));
 
     /// <summary>
+    /// The hash of any value by what it holds, such as what <c>Changed</c> compares (changed.md, Q702): text, numbers and
+    /// times as a key's are; lists item by item; JSON objects and dictionaries by name, whatever order they come in;
+    /// bytes; and messages and other records by their data. A message's <c>Id</c>, <c>Created</c> and family aren't
+    /// part of it, so two messages with the same content have the same hash.
+    /// </summary>
+    public static ulong OfValue(object? value) => ValueHash.Of(value);
+
+    /// <summary>
     /// A key as text, so keys that are equal have the same text and hash: the number 1 and the string "1" are one key.
     /// A string is itself and null is empty. Numbers are written without trailing zeros, so 1.50 and 1.5 are one key,
     /// as are 0 and -0. Times are ISO 8601 to the tick, a <see cref="DateTimeOffset"/> in UTC so equal moments match.

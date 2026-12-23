@@ -276,9 +276,11 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
     {
         try
         {
-            var value = Convert(syntax, property.PropertyType, Kebab(property.Name), result);
+            var whenGiven = property.IsDefined(typeof(WhenGivenAttribute));
+            var value = Convert(whenGiven ? IfAny(syntax) : syntax, property.PropertyType, Kebab(property.Name), result);
             if (value is ICheckedComputed computed)
             {
+                computed.WhenGiven = whenGiven;
                 // Parameters for errors, and the rest when there are some, are only worked out for their own kind.
                 computed.ForErrors = property.IsDefined(typeof(ForErrorsAttribute))
                     ? true
@@ -296,6 +298,15 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
             Error(result, $"{Kebab(property.Name)}: {Clean(exception.InnerException.Message)}", syntax.Span);
         }
     }
+
+    // An expression whose members, one after another, are each read as if with ?., so one that isn't there gives null.
+    private static ExpressionSyntax IfAny(ExpressionSyntax syntax) => syntax switch
+    {
+        MemberSyntax { Target: NameSyntax { Name: "fam" } } => syntax,
+        MemberSyntax member => member with { Target = IfAny(member.Target), NullConditional = true },
+        IndexSyntax index => index with { Target = IfAny(index.Target) },
+        _ => syntax,
+    };
 
     private object? Convert(ExpressionSyntax syntax, Type target, string name, BoundParameters result)
     {
@@ -334,7 +345,7 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
             {
                 MemberSyntax { Target: NameSyntax { Name: "fam" } } member => (Name: member.Member, Span: member.MemberSpan),
                 NameSyntax { Name: not ("msg" or "fam") } bare when !scope.Constants.ContainsKey(bare.Name) => (bare.Name, bare.Span),
-                _ => throw new BindException($"{name} takes fam and the name of the module to gather back by, as in Batch by fam.Chat.", syntax.Span),
+                _ => throw new BindException($"{name} takes fam and the name of a module, as in Batch by fam.Chat or Changed by msg.Key per fam.Tick.", syntax.Span),
             };
             if (!scope.ModuleNames.Contains(module.Name))
                 throw new BindException($"There's no module called {module.Name} for {name}." + Suggestions.For(module.Name, scope.ModuleNames), module.Span);
@@ -380,16 +391,23 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
 
         if (type.IsEnum)
         {
-            if (syntax is NameSyntax choice && Enum.TryParse(type, choice.Name, ignoreCase: true, out var parsed))
+            // true and false are values of their own, but some choices have them beside others, as Watch's existing= does.
+            var choice = syntax switch
+            {
+                NameSyntax word => word.Name,
+                LiteralSyntax { Value: bool on } => on ? "true" : "false",
+                _ => null,
+            };
+            if (choice is not null && Enum.TryParse(type, choice, ignoreCase: true, out var parsed))
                 return parsed;
             throw new BindException($"{name} needs one of: {string.Join(", ", Enum.GetNames(type).Select(n => n.ToLowerInvariant()))}.", syntax.Span);
         }
 
         // A type of its own that reads itself from text takes a bare word as that text, as Replay's speed=max does.
-        if (syntax is NameSyntax { Name: not ("msg" or "fam") } word && !scope.Constants.ContainsKey(word.Name)
+        if (syntax is NameSyntax { Name: not ("msg" or "fam") } bareWord && !scope.Constants.ContainsKey(bareWord.Name)
             && !IsStandard(type) && FindParse(type) is not null)
         {
-            return ConvertConstant(new ConstantValue(word.Name, typeof(string)), type, syntax.Span);
+            return ConvertConstant(new ConstantValue(bareWord.Name, typeof(string)), type, syntax.Span);
         }
 
         if (ExpressionCompiler.UsesMessage(syntax))

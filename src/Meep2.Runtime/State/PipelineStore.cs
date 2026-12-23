@@ -1,3 +1,4 @@
+using Meep2.Runtime.Verifying;
 using Meep2.Codec;
 using Meep2.Codec.State;
 using Meep2.Runtime.Internal;
@@ -185,7 +186,13 @@ internal sealed class PipelineStore : IAsyncDisposable
         {
             Sync = settings.Sync,
             Clock = pipeline.Options.Time,
-            Build = new BuildOptions { Clock = pipeline.Options.Time, Root = pipeline.Credential, Vouched = true },
+            Build = new BuildOptions
+            {
+                Clock = pipeline.Options.Time,
+                Root = pipeline.Credential,
+                Vouched = true,
+                VerifyAgain = saved => SavedVerification.Again(saved, pipeline.Gates.Store, (pipeline.Options.VerifyTime ?? TimeProvider.System).GetUtcNow().UtcDateTime),
+            },
             About = About(pipeline, settings),
             Damaged = settings.Damaged,
             Epoch = epoch,
@@ -533,7 +540,9 @@ internal sealed class SavedModuleState(PipelineStore store, Node? node, string? 
     {
         try
         {
-            var saved = SavedContainer.Read(chunk, store.BuildOptions);
+            // What it was trusted with isn't checked again here, only for this pipeline's own state: whether the holder of
+            // a credential proved its key is only that daemon's word.
+            var saved = SavedContainer.Read(chunk, store.BuildOptions with { VerifyAgain = null });
             if (!string.Equals(saved.Shape, container.Shape, StringComparison.Ordinal))
                 return 0; // another shape there: its parameters differ, which a different text would show (Q599)
             return saved.MergeInto(container, whole);

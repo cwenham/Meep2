@@ -12,8 +12,9 @@ internal sealed class WatchPattern
     private readonly PermissionScope _scope;
     private readonly bool _hidden;
 
-    private WatchPattern(string root, string pattern, bool recursive, bool hidden)
+    private WatchPattern(string root, string pattern, bool recursive, bool hidden, bool isFile = false)
     {
+        IsFile = isFile;
         Root = root;
         Pattern = pattern;
         Recursive = recursive;
@@ -26,6 +27,12 @@ internal sealed class WatchPattern
 
     /// <summary>The whole pattern, with <c>~</c> expanded, matched against each file's full path.</summary>
     public string Pattern { get; }
+
+    /// <summary>Whether it names one file alone, rather than those in a folder.</summary>
+    public bool IsFile { get; }
+
+    /// <summary>What must be readable to watch it: the one file, or the folder its files are looked for in.</summary>
+    public string Demanded => IsFile ? Pattern : Root;
 
     /// <summary>Whether files in folders under <see cref="Root"/> can match, so the watch reaches into them.</summary>
     public bool Recursive { get; }
@@ -45,7 +52,7 @@ internal sealed class WatchPattern
             // No wildcards: a folder means everything under it; anything else is one file, there or not yet.
             return Directory.Exists(full)
                 ? new WatchPattern(full, full == "/" ? "/**" : full + "/**", recursive: true, hidden)
-                : new WatchPattern(Path.GetDirectoryName(full) ?? "/", full, recursive: false, hidden: true);
+                : new WatchPattern(Path.GetDirectoryName(full) ?? "/", full, recursive: false, hidden: true, isFile: true);
         }
         var root = first <= 1 ? "/" : string.Join('/', parts[..first]);
         var recursive = parts.Length - first > 1 || parts[first..].Contains("**");

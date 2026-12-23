@@ -12,16 +12,16 @@ namespace Meep2.Meeplang.Loading;
 /// </summary>
 internal sealed class Gatherings(IReadOnlyList<LoadNode> ordered, Diagnostics diagnostics)
 {
-    // Each module with a parameter of type OriginReference, with what that parameter names.
-    private readonly List<(LoadNode Gatherer, OriginReference By)> _gatherers = [];
+    // Each module with a parameter of type OriginReference, with its name and what it names.
+    private readonly List<(LoadNode Gatherer, string Parameter, OriginReference By)> _gatherers = [];
 
     /// <summary>Marks the modules a parameter of type <see cref="OriginReference"/> names (<see cref="NodeOptions.Gathered"/>).</summary>
     public void Mark()
     {
         foreach (var node in ordered)
         {
-            foreach (var by in node.Candidates.Select(c => c.Parameters.Value).SelectMany(References).Distinct())
-                _gatherers.Add((node, by));
+            foreach (var (parameter, by) in node.Candidates.Select(c => c.Parameters.Value).SelectMany(References).Distinct())
+                _gatherers.Add((node, parameter, by));
         }
         foreach (var node in ordered.Where(n => _gatherers.Any(g => Names(g.By, n))))
             node.Options = node.Options with { Gathered = true };
@@ -29,31 +29,32 @@ internal sealed class Gatherings(IReadOnlyList<LoadNode> ordered, Diagnostics di
 
     /// <summary>
     /// Warns of a gathering module that pieces could reach through another daemon: below a <c>Send "meep://…"</c>
-    /// under the module it names, or a <c>Listen "meep://…"</c>, where what comes back isn't counted as from that
-    /// module, so the batch can go without it or be refused.
+    /// under the module it names, or a <c>Listen "meep://…"</c> that leads to it without going through that module, where
+    /// what comes back isn't counted as from that module, so the batch can go without it or be refused.
     /// </summary>
     public void CheckDaemons()
     {
-        foreach (var (gatherer, by) in _gatherers)
+        foreach (var (gatherer, parameter, by) in _gatherers)
         {
             var above = Above(gatherer);
-            var crossing = above.FirstOrDefault(n => Is(n, "Listen") || Is(n, "Send") && above.Any(x => Names(by, x) && Above(n).Contains(x)));
+            var between = Above(gatherer, upTo: n => Names(by, n));
+            var crossing = above.FirstOrDefault(n => Is(n, "Listen") && between.Contains(n) || Is(n, "Send") && above.Any(x => Names(by, x) && Above(n).Contains(x)));
             if (crossing is null)
                 continue;
             diagnostics.Warning(
-                $"{gatherer.Syntax.Verb} by {by} can't count what goes to another daemon and comes back, as through {crossing.Syntax.Verb} on line {crossing.Syntax.VerbSpan.Line}: " +
-                $"the batch could go without it. Gather on the daemon where the pieces end up.",
+                $"{gatherer.Syntax.Verb} {parameter} {by} can't count what goes to another daemon and comes back, as through {crossing.Syntax.Verb} on line {crossing.Syntax.VerbSpan.Line}: " +
+                $"it could go on without it. Gather on the daemon where the pieces end up.",
                 gatherer.Syntax.VerbSpan);
         }
     }
 
-    private static IEnumerable<OriginReference> References(object? parameters) =>
+    private static IEnumerable<(string Parameter, OriginReference By)> References(object? parameters) =>
         parameters is null
             ? []
             : parameters.GetType().GetProperties()
                 .Where(p => p.PropertyType == typeof(OriginReference))
-                .Select(p => p.GetValue(parameters))
-                .OfType<OriginReference>();
+                .Where(p => p.GetValue(parameters) is not null)
+                .Select(p => (p.Name.ToLowerInvariant(), (OriginReference)p.GetValue(parameters)!));
 
     // Whether a module is the one a reference names: by its as name, or its verb or inflection if it has none, as
     // ModuleInfo.IsCalled finds it at run time.
@@ -66,14 +67,14 @@ internal sealed class Gatherings(IReadOnlyList<LoadNode> ordered, Diagnostics di
     private static bool Is(LoadNode node, string verb) =>
         node.Candidates.Any(c => c.Registration.Plugin is null && c.Registration.Verb == verb && c.Registration.Inflection == "Meep");
 
-    // Every module a message can come through on its way to this one.
-    private static HashSet<LoadNode> Above(LoadNode node)
+    // Every module a message can come through on its way to this one, or only those since the last that upTo is true of.
+    private static HashSet<LoadNode> Above(LoadNode node, Func<LoadNode, bool>? upTo = null)
     {
         var seen = new HashSet<LoadNode>();
         var todo = new Stack<LoadNode>(node.Upstream);
         while (todo.TryPop(out var next))
         {
-            if (seen.Add(next))
+            if (upTo?.Invoke(next) != true && seen.Add(next))
             {
                 foreach (var up in next.Upstream)
                     todo.Push(up);

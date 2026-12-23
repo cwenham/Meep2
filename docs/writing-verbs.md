@@ -231,6 +231,8 @@ Use `Computed<T>` for anything a pipeline writer might want to take from the mes
 
 `[ForErrors]` marks a `Computed<T>` that's only worked out for errors, as `error-reply` is on a `Send` that replies. When a record has one, its other `Computed<T>` parameters are only for messages that aren't errors, so an expression written for one kind doesn't keep the other kind out of the module.
 
+`[WhenGiven]` marks a `Computed<T>` that a message needn't have a value for, as `add` is on a `Watch` that takes messages. Members it reads that aren't there give null, and a message it doesn't fit still goes into the module, so check `AppliesTo` before `Evaluate`.
+
 `[FilterCondition]` marks a filter's condition, as `Where`'s is. Messages whose type it doesn't fit then go into the module instead of skipping it, so the filter can drop them as it drops those the condition is false for, and the loader warns which types it will drop. Drop them by checking `AppliesTo` before `Evaluate`:
 
 ```csharp
@@ -262,9 +264,11 @@ Checks that need several parameters together belong in `ICheckedParameters`, on 
 
 `IDescribedParameters` lets a parameters record say what it means in plain words: `Summary` is a short form for the pipeline drawing's box, and `Notes(context)` are sentences for the editor's hover and `meep check`, worked out against the clock and the pipeline's settings in a `DescriptionContext`, as Interval's schedule gives its next three times. A parameter type of your own that reads itself from text (`IParsable<T>`) can throw `TextFormatException` with where in the text it went wrong, and the loader underlines that word rather than the whole value. One that also takes a duration, as Interval's `Schedule` takes `5m`, implements `IReadsDuration<T>`, and is told how the duration was written, so it can refuse `07:00` where a time of day was meant.
 
-### The keywords: `by`, `into`, `from` and `where`
+### The keywords: `by`, `into`, `from`, `where` and `per`
 
-A parameter called `By` can be written as a keyword without `=`, as in `Zip by msg.OrderId`. `Zip` and `Distribute` both use it, as a `Computed<object?>?`. `Into`, `From` and `Where` can too, as SQL writes them: `Insert into Orders`, `Delete from Orders where "Total = 0"`. Followed by `=`, each is an ordinary parameter, as `Verify from=` is. The parser's list is `s_keywordArguments` in `LineParser.cs`.
+A parameter called `By` can be written as a keyword without `=`, as in `Zip by msg.OrderId`. `Zip` and `Distribute` both use it, as a `Computed<object?>?`. `Into`, `From` and `Where` can too, as SQL writes them: `Insert into Orders`, `Delete from Orders where "Total = 0"`. `Per` can too, as in `Changed msg.Revoked by msg.Thumbprint per fam.Tick`. Followed by `=`, each is an ordinary parameter, as `Verify from=` is. The parser's list is `s_keywordArguments` in `LineParser.cs`.
+
+Use a phrase for what the verb works on, where it reads clearly and can mean only one thing: `Changed msg.Size by msg.Path` rather than `Changed value=msg.Size key=msg.Path`. Use `key=value` for optional parameters that change how it behaves, such as `forget=2h` and `limit=500`.
 
 ## Messages
 
@@ -406,6 +410,7 @@ A verb in Meep's own modules that reads, writes, listens or sends must make thes
 - `context.ProvenByTls(peer)`: the client certificate a TLS handshake received (`HttpContext.Connection.ClientCertificate`), as a `Certificate` marked `ProvenByTls`. Only pass the certificate the handshake proved; anything else would let a pipeline vouch for whoever it liked.
 - `context.Challenge()`: a nonce for `ConnectionChallenge.ChallengeLine`, which the client must answer within a minute.
 - `context.ProveConnection(nonce, answer, binding, tls)`: the `ConnectionProof` the client's answer makes, using up the nonce. `binding` is `ConnectionChallenge.BindingOf(yourCertificate)` under TLS, and null otherwise; `tls` the certificate from `ProvenByTls`, if there's one too. It throws `FormatException` for an answer it can't read or a nonce it didn't issue; whether the signature is good is `Verify`'s question. `context.ForgetChallenge(nonce)` lets go of one that won't be answered.
+- `context.UnderPipeline(proof)`: that proof, descending from the pipeline's own credential as it is now. Only a Listen whose messages bring ancestors of their own needs it, as `Listen "meep://…"` does; call it for each batch of messages, since a live change can give the pipeline another credential. For any other, the runtime does this as it stamps what you emit.
 
 `ConnectionChallenge` in `Meep2.SDK.Security` has both sides of the protocol, so a client verb can answer as `Send` does: `TryReadChallenge`, `SignedData`, `AnswerLine` and `BindingOf`, with an SSH signature in the `meep-connection` namespace (`SshSigner` in `Meep2.Security` makes one from a key file). See [clients.md](clients.md#the-connection-challenge).
 
@@ -433,7 +438,8 @@ public sealed class FileFetch(FetchParameters parameters) : AInflection<Message>
 
 Rules:
 
-- A verb's inflections must agree on whether they're sources, on whether they're passthrough modules, and on their [role](#roles). The registry refuses one that doesn't.
+- A verb can have a source for the start of a line and an inflection that takes messages, as `Watch` does. The loader chooses by where the line is. Both can use one parameters record's settings, and `[KeepsStateAs("Watch")]` on one keeps its state under the other's name, so an edit that turns one into the other loses nothing.
+- A verb's other inflections must agree on whether they're sources, on whether they're passthrough modules, and on their [role](#roles). The registry refuses one that doesn't.
 - Two classes can't give the same verb the same inflection name.
 - They can share a parameters record, as `HttpFetch` and `FileFetch` share `FetchParameters`, or have their own. With records of their own, a line is bound to each and only the inflections whose record it fits are kept, so a required parameter that only one record has chooses that inflection: Extract's `split=`, `regex=`, `xpath=` and `csv=` do this. Give `Usage` on one inflection's `[Verb]` to say how the verb is written when a line fits none of them, or two equally badly, rather than one inflection's complaints: "Extract takes one of a JSONPath, split=, regex=, xpath= or csv=, …".
 
@@ -473,7 +479,7 @@ An inflection whose choice depends on the message itself, not only on its parame
 | `KeepUntilDone(message, origin, done)` | Keeps a message as `Keep` does, for a module that gathers back what came from `origin`, as `Batch by fam.X` does, and calls `done` once nothing else made from `origin` is in the pipeline. It works when a parameter of type `OriginReference` names `origin`'s module, which makes each message that module emits count what's made from it; otherwise it keeps nothing and returns false. `done` may come on another thread: ask for a flush from it. |
 | `FlushAfter(delay)` | Asks for `FlushAsync` to be called after a while, between messages. A later request replaces an earlier one. |
 | `WaitForRoomAsync()` | Waits until the modules below have room for a few more messages. For a source that can emit faster than they take them, as `Replay speed=max` can, or an inflection that emits many messages for one, as `Extract` does: await it before each, so a burst doesn't make a slow module drop the oldest. |
-| `Finishing` | During `FlushAsync`, true when this is the last chance to emit what the module keeps. |
+| `Finishing` | During `FlushAsync`, true when this is the last chance to emit what the module keeps now. If more comes, it's flushed again: see [Keeping messages and flushing](#keeping-messages-and-flushing). |
 | `Time` | The pipeline's clock, a `TimeProvider`. Read the time, and make timers and delays, with it rather than with `DateTime.UtcNow` or `Stopwatch`, so tests can run the module under a fake clock. `FlushAfter` follows it. |
 | `KeyLimit` | How many keys a module that remembers something for each key may hold: `key-limit` under `defaults`, 10,000 unless it's set. |
 | `Database` | The database in Meep's folder that `database` under `defaults` names, or null, for a verb that keeps data in one (sql.md, Q777). |
@@ -491,7 +497,7 @@ An inflection whose choice depends on the message itself, not only on its parame
 | `Module` | The module's `ModuleInfo`: its number, verb, inflection and name. |
 | `Demand(permission, message, target)` / `Holds(…)` | Refuses a message that doesn't hold a permission, or asks whether it does, for a check finer than `@permission`. See [Permissions](#permissions). |
 | `DemandFile(permission, message, path)` / `DemandEndpoint(permission, message, host, port)` | The same for a file or a network endpoint, matching scopes by a path's real form or by `host:port`. A source passes `null` for the pipeline's own credential. `writtenInFull: true` says the pipeline wrote the target in full, so `@trust` doesn't narrow the check. See [Permissions](#permissions). |
-| `ProvenByTls(peer)`, `Challenge()`, `ProveConnection(…)` | For a Listen: mark a TLS client certificate as proven, and challenge a connection to prove who opened it. See [Permissions](#permissions). |
+| `ProvenByTls(peer)`, `Challenge()`, `ProveConnection(…)`, `UnderPipeline(proof)` | For a Listen: mark a TLS client certificate as proven, and challenge a connection to prove who opened it. See [Permissions](#permissions). |
 | `CountDenied()` | Counts something refused before it became a message, as a Listen counts the requests it answers with 401 for lack of proof, in the module's `denied` count. |
 | `Listening(address)` / `Listening(address, new ListeningService("mcp", token))` | Says where the module is bound, and what it serves there: a protocol and the vault secret a client must present. The daemon reports it, and `meep-mcp pipelines` can discover `Serve.MCP` endpoints without a config list. |
 
@@ -519,7 +525,12 @@ protected override ValueTask FlushAsync(ModuleContext context, CancellationToken
 }
 ```
 
-The runtime also calls `FlushAsync` when nothing else is left for the pipeline to do. Anything still kept after that is let go as the pipeline halts.
+The runtime also calls `FlushAsync`, with `context.Finishing` true, when nothing else is left for the pipeline to do. Anything still kept after that is let go as the pipeline halts.
+
+That can happen more than once. What one module lets out in its last flush, such as a part-filled batch, goes on to the modules below, and one that keeps it, as `Send` does until the other daemon has it, is flushed again so it isn't lost. So don't treat a finishing flush as the end: leave the module able to take more messages after it, and flush those the same way.
+
+- A module below another that needs flushing waits until that one has been, so it has everything the other lets out before its own flush. In a loop, where each is below the other, all are flushed at once.
+- A module is flushed again only if it has kept something new since its last finishing flush. What it keeps while it's being flushed isn't new, and nor is what it let out in a finishing flush, or anything made from it, that comes back round a loop. So finishing always ends, even with a module that never lets go.
 
 A module whose clock should start with the pipeline, before any message comes, overrides `StartAsync` and asks for its first flush there, as Expect does for keys it expects from the start. The runtime calls it once for each instance, between messages, as it starts: when the pipeline starts, or when the instance replaces another. It can't emit, since nothing is being handled.
 
@@ -596,6 +607,21 @@ protected override ValueTask HandleAsync(Message message, ModuleContext context,
 - Each message is saved in its own codec segment inside its entry. A `StateMessage` holds one that's made again only when its `Value` is first read, so a map of 100,000 keys with a message each opens in a fraction of the time, and one never read is written back as it was saved. `new StateMessage(message)` wraps one you have. Use it where the message may never be needed, as for Expect's last message per key.
 - A module whose state changes with every message can write it once a flush rather than at each: set `context.State.Writing` to a method that puts its changes into its containers, and call `context.State.Pending()` when there are some. The store calls `Writing` on the module's own turn, just before it writes. Expect, Batch and Zip do this.
 - Keep in state what you'd want back after a restart. A message that carries a lease (`message.Leases`), as from a queue or an HTTP request, is in flight: whoever gave the lease sends it again, so don't save it. One without a lease, as from an Interval, is lost for good if it isn't saved, as Batch and Zip save theirs. Restored messages you hold should be kept with `context.Keep`, as a message just come would be, so a pipeline that finishes still flushes them. In a flush where `context.Finishing` is true, `context.Stopping.IsCancellationRequested` tells a pipeline being stopped from one whose sources ran out: with state saved, Batch and Zip keep what they hold for the restart then, rather than sending it.
+
+**Remembering only what was dealt with.** A module that skips what it has seen before should remember a message once its work is done, not when it arrives, or a failure is never tried again. `RememberedOnFinish<TKey, TValue>` (`Meep2.SDK.State`) wraps a `StateMap` to do this, as `Changed` and `Watch` do:
+
+```csharp
+var outcome = context.EmitTracked(message with { });
+_known.Passing(key, value, outcome);   // remembered once outcome completes without an error
+```
+
+`TryGetLatest` also sees values still in flight, so two messages with the same value close together don't both go through. `Removing(key, outcome)` forgets a key in the same way.
+
+- `context.EmitLaterTracked(message)` is `EmitTracked` for a message made in a flush.
+- `context.WhenDone(message, origin, done)` calls back once everything made from `origin` has finished. The callback comes on another thread, so queue what it brings and ask for a flush.
+- `context.HoldOpen()` keeps the pipeline running until what it returns is disposed. Hold it from such a callback until the flush, or in `StartAsync` for a module that works without messages coming.
+
+**State that can't merge.** `[StateMerges(false)]` on a class refuses it in a merged pipeline. When that depends on the parameters, implement `IStateMergesByParameters` on their record, as `Watch` does for `existing=changed`.
 
 ## Optional contracts
 

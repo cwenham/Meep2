@@ -161,6 +161,8 @@ internal abstract class NodeContext<TNode>(TNode node) : ModuleContext, IPipelin
     internal override string? WhyNotHeld(string permission, Message? message, PermissionTarget? target) =>
         node.Pipeline.Gates.WhyNot(message ?? node.Pipeline.Credential, Named(permission), target, Proofs);
 
+    internal override Message? OwnCredential => node.Pipeline.Credential;
+
     internal override bool AllowsWithin(PermissionName held, string name, PermissionTarget target) =>
         Targets.Allows(held, name, Targets.Lazy(target));
 

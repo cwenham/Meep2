@@ -26,4 +26,7 @@ public sealed record VerbInflection(string Name, Func<AInflection> Create, Func<
     /// trusted with nothing verified before it unless <see cref="NodeOptions.Trust"/> or <see cref="NodeOptions.TrustAll"/> says otherwise.
     /// </summary>
     public bool Untrusted { get; init; }
+
+    /// <summary>The inflection's name its state is kept under, if not its own (<see cref="KeepsStateAsAttribute"/>).</summary>
+    public string? StateName { get; init; }
 }

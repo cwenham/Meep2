@@ -11,10 +11,11 @@ internal static class CheckedComputed
 
     /// <summary>
     /// Whether messages of this type can go into the module as far as this parameter is concerned. A filter's
-    /// condition takes every message that isn't an error, and the filter drops those it doesn't fit.
+    /// condition takes every message that isn't an error, and the filter drops those it doesn't fit; one a message needn't
+    /// have a value for (<see cref="ICheckedComputed.WhenGiven"/>) takes any.
     /// </summary>
     public static bool Fits(this ICheckedComputed computed, Type messageType) =>
-        !computed.IsUsedFor(messageType) || computed.AppliesTo(messageType) || computed.Drops(messageType);
+        !computed.IsUsedFor(messageType) || computed.WhenGiven || computed.AppliesTo(messageType) || computed.Drops(messageType);
 
     /// <summary>
     /// Whether a filter drops messages of this type because its condition doesn't fit them (Q362). Errors it doesn't

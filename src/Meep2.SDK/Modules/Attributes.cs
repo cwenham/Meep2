@@ -198,6 +198,16 @@ public sealed class EmitsAttribute(Type messageType) : Attribute
 public sealed class ForErrorsAttribute : Attribute;
 
 /// <summary>
+/// Marks a parameter worked out per message that a message needn't have a value for, such as <c>add</c> on a
+/// <c>Watch</c> that takes messages (changed.md, Q792). Members it reads that aren't there give null, as if written with
+/// <c>?.</c>, and a message whose type it doesn't fit still goes into the module, which checks
+/// <see cref="Computed{T}.AppliesTo"/> before <see cref="Computed{T}.Evaluate"/>. It must still fit some type that can
+/// reach the module, so a mistyped name is reported when the pipeline loads.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property)]
+public sealed class WhenGivenAttribute : Attribute;
+
+/// <summary>
 /// Marks a filter's condition, such as <c>Where</c>'s. A message whose type the condition doesn't fit goes into the
 /// module and is dropped, as one the condition is false for, instead of skipping the module, so a filter only lets
 /// through what passes it (Q362). The module drops it by checking <see cref="Computed{T}.AppliesTo"/> before
@@ -262,10 +272,35 @@ public sealed class LibraryBookAttribute(string name) : Attribute
 /// <c>Interval</c>, is refused in a merged pipeline unless it's given <c>@state=local</c> or <c>@state=none</c>.
 /// Verbs that don't say are taken to merge what can, and keep the rest on each daemon.
 /// </summary>
+/// <remarks>A verb whose parameters decide it says so on them instead, with <see cref="IStateMergesByParameters"/>.</remarks>
 /// <param name="merges">Whether its state merges.</param>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 public sealed class StateMergesAttribute(bool merges) : Attribute
 {
     /// <summary>Whether its state merges.</summary>
     public bool Merges { get; } = merges;
+}
+
+/// <summary>
+/// For parameters that decide whether a verb keeps state that can't merge with other daemons', as
+/// <see cref="StateMergesAttribute"/> says for one that always does: <c>Watch</c> remembers its files only with
+/// <c>existing=changed</c> (changed.md, Q706).
+/// </summary>
+public interface IStateMergesByParameters
+{
+    /// <summary>Whether, with these parameters, its state merges, or it keeps none.</summary>
+    bool StateMerges { get; }
+}
+
+/// <summary>
+/// Says an inflection keeps its state under another inflection's name, so a module that turns from one into the other
+/// when the pipeline is edited keeps what it remembers: <c>Watch</c> does as it starts or stops taking messages
+/// (changed.md, Q791). Both must keep the same things under the same names.
+/// </summary>
+/// <param name="inflection">The other inflection of the verb.</param>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class KeepsStateAsAttribute(string inflection) : Attribute
+{
+    /// <summary>The inflection whose name its state is kept under.</summary>
+    public string Inflection { get; } = inflection;
 }

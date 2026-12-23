@@ -180,6 +180,13 @@ public abstract class ModuleContext
         throw new NotSupportedException("Only a module that handles messages can emit a message made from ones that have finished.");
 
     /// <summary>
+    /// Emits a message made from messages that have already finished, as <see cref="EmitLater"/> does, and reports when
+    /// it, and every message made from it, has left the pipeline, as <see cref="EmitTracked"/> does.
+    /// </summary>
+    public virtual Task<MessageOutcome> EmitLaterTracked(Message message) =>
+        throw new NotSupportedException("Only a module that handles messages can emit a message made from ones that have finished.");
+
+    /// <summary>
     /// Emits an error in place of the message being handled. Modules use this for failures they expect, such as a
     /// server that doesn't answer, so the runtime doesn't have to replace them.
     /// </summary>
@@ -244,6 +251,26 @@ public abstract class ModuleContext
     public virtual bool KeepUntilDone(Message message, Message origin, Action done) => false;
 
     /// <summary>
+    /// Calls <paramref name="done"/> once nothing made from <paramref name="origin"/> is left in the pipeline, with how it
+    /// all fared, as <c>Changed … per fam.Tick</c> needs to know when a tick's messages have all come (changed.md, Q747).
+    /// Unlike <see cref="KeepUntilDone"/>, it keeps nothing. <paramref name="done"/> may be called on another thread, and
+    /// at most once for each origin however often this is asked; ask for a flush from it, and hold the pipeline open
+    /// until then (<see cref="HoldOpen"/>). Returns false when <paramref name="message"/> didn't come from
+    /// <paramref name="origin"/>, or <paramref name="origin"/>'s module isn't one a parameter of type
+    /// <see cref="OriginReference"/> names.
+    /// </summary>
+    public virtual bool WhenDone(Message message, Message origin, Action<MessageOutcome> done) => false;
+
+    /// <summary>
+    /// Holds the pipeline open, so it doesn't halt with nothing in flight while the module has something of its own to
+    /// wait for, as a <c>Watch</c> that's given its files by messages does (changed.md, Q794). Dispose what it returns to
+    /// let go. Stopping the pipeline lets go too, so a module can't keep it from stopping. Does nothing once the pipeline
+    /// has halted.
+    /// </summary>
+    public virtual IDisposable HoldOpen() =>
+        throw new NotSupportedException("Only a module that handles messages can hold the pipeline open.");
+
+    /// <summary>
     /// Asks the runtime to flush the module after a while (<see cref="AInflection.FlushAsync"/>), between messages,
     /// as a batch that's due to go out after a second does. A later request replaces an earlier one.
     /// </summary>
@@ -252,8 +279,9 @@ public abstract class ModuleContext
 
     /// <summary>
     /// While flushing, whether it's because nothing else is left for the pipeline to do, as when its sources have
-    /// finished or it's stopping: the last chance to emit the messages the module keeps. False for a flush the module
-    /// asked for with <see cref="FlushAfter"/>, and while handling a message.
+    /// finished or it's stopping: the last chance to emit the messages the module keeps now. A module that then keeps
+    /// more, as when one above it lets out a part-filled batch, is flushed again. False for a flush the module asked for
+    /// with <see cref="FlushAfter"/>, and while handling a message.
     /// </summary>
     public virtual bool Finishing => false;
 
@@ -497,6 +525,24 @@ public abstract class ModuleContext
             proof.SetParents(new Parents(tls));
         return proof;
     }
+
+    /// <summary>
+    /// The proof for a connection's next messages to descend from, itself descending from the pipeline's own credential
+    /// as it is now (Q797): <paramref name="proof"/>, or once a change to the running pipeline has given it another
+    /// credential, one like it. For a Listen whose messages bring ancestors of their own, which the runtime doesn't look
+    /// past for the proof, and whose connections outlast such changes. Only a Listen may call it.
+    /// </summary>
+    /// <param name="proof">The connection's proof, from <see cref="ProveConnection"/> or this, without a TLS certificate.</param>
+    /// <exception cref="InvalidOperationException">The module isn't a Listen.</exception>
+    public ConnectionProof UnderPipeline(ConnectionProof proof)
+    {
+        ArgumentNullException.ThrowIfNull(proof);
+        ThrowUnlessInlet("make a connection's proof descend from the pipeline's own credential");
+        return OwnCredential is { } own ? proof.Under(own) : proof;
+    }
+
+    /// <summary>The pipeline's own credential, as verified when it started or last changed. The runtime provides it.</summary>
+    internal virtual Message? OwnCredential => null;
 
     /// <summary>Forgets a challenge that won't be answered, as when its connection closed first.</summary>
     public void ForgetChallenge(string nonce) => Challenges.Forget(nonce);

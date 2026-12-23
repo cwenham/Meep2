@@ -1,0 +1,15 @@
+// Runs on each machine: sends the root certificates it trusts, every hour on the hour, to the one that compares them
+// (compare.meep). The two daemons must trust each other first: meep peer add <the other host>.
+const Compare = "meep://blackberry.local/Roots"
+
+Interval "every hour" as Hour
+    Enumerate "Root Certificates" all=true
+        Batch by fam.Hour
+            Run as Roots
+                script = lua:
+                    local roots = {}
+                    for _, root in ipairs(msg.Items) do
+                        roots[root.Thumbprint] = root.Subject
+                    end
+                    return { Host = "strawberry", Roots = roots }  -- this machine's name
+                Send Compare

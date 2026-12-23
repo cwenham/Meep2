@@ -23,6 +23,11 @@ internal sealed class InflectionContext(InflectionNode node) : NodeContext<Infle
     // Messages the module keeps after handling them (Keep), until it emits one made from them or lets them go.
     private readonly HashSet<Message> _kept = new(ReferenceEqualityComparer.Instance);
 
+    // Whether any came since the module was last flushed as the pipeline finishes, so it needs that flush, again if it
+    // has had one; and what it let out in those flushes, so that coming back round a loop doesn't count as new.
+    private bool _needsLastFlush = true;
+    private readonly HashSet<Message> _letOutLast = new(ReferenceEqualityComparer.Instance);
+
     // Of those, the ones kept until what was made from their origin is done (KeepUntilDone), with the origin's scope,
     // which doesn't count them while they're kept; and the scopes this module waits on (gather.md).
     private readonly Dictionary<Message, OriginScope> _gathered = new(ReferenceEqualityComparer.Instance);
@@ -50,12 +55,25 @@ internal sealed class InflectionContext(InflectionNode node) : NodeContext<Infle
 
     public override ValueTask WaitForRoomAsync(CancellationToken cancellationToken) => Node.WaitForRoomAsync(cancellationToken);
 
-    public int KeptCount
+    /// <summary>Whether the module keeps messages that came since it was last flushed as the pipeline finishes.</summary>
+    public bool NeedsLastFlush
     {
         get
         {
             lock (_kept)
-                return _kept.Count;
+                return _needsLastFlush && _kept.Count > 0;
+        }
+    }
+
+    /// <summary>Claims the flush <see cref="NeedsLastFlush"/> asks for. False if it no longer does.</summary>
+    public bool TakeLastFlush()
+    {
+        lock (_kept)
+        {
+            if (!_needsLastFlush || _kept.Count == 0)
+                return false;
+            _needsLastFlush = false;
+            return true;
         }
     }
 
@@ -124,12 +142,34 @@ internal sealed class InflectionContext(InflectionNode node) : NodeContext<Infle
         ArgumentNullException.ThrowIfNull(message);
         if (!message.IsStamped)
             throw new ArgumentException("Only a message the module has received can be kept.", nameof(message));
+        // What it keeps as it's flushed, it had already.
+        var isNew = !_flushing && !WasLetOutLast(message);
         lock (_kept)
         {
             if (!_kept.Add(message))
                 return;
+            _needsLastFlush |= isNew;
         }
         Node.Pipeline.Keep(message);
+    }
+
+    // Whether the module let this message out, or one it was made from, as it was flushed for the pipeline to finish.
+    private bool WasLetOutLast(Message message)
+    {
+        if (_letOutLast.Count == 0)
+            return false;
+        var seen = new HashSet<Message>(ReferenceEqualityComparer.Instance);
+        var next = new Stack<Message>([message]);
+        while (next.TryPop(out var each))
+        {
+            if (!seen.Add(each))
+                continue;
+            if (_letOutLast.Contains(each))
+                return true;
+            foreach (var parent in each.Parents)
+                next.Push(parent);
+        }
+        return false;
     }
 
     public override bool KeepUntilDone(Message message, Message origin, Action done)
@@ -140,27 +180,46 @@ internal sealed class InflectionContext(InflectionNode node) : NodeContext<Infle
         if (OriginScope.In(message, origin) is not { } scope)
             return false;
         Keep(message);
-        bool wait;
         lock (_kept)
         {
             if (!_gathered.TryAdd(message, scope))
                 return true;
-            wait = _waitingOn.Add(scope);
         }
         // Kept, it no longer counts as being worked on from its origin. The message being handled is still counted
         // until its handling ends, so the origin can't finish before the module has had it.
         scope.Release();
-        if (wait)
-        {
-            scope.WhenFinished(() =>
-            {
-                lock (_kept)
-                    _waitingOn.Remove(scope);
-                done();
-            });
-        }
+        WaitFor(scope, _ => done());
         return true;
     }
+
+    public override bool WhenDone(Message message, Message origin, Action<MessageOutcome> done)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        ArgumentNullException.ThrowIfNull(origin);
+        ArgumentNullException.ThrowIfNull(done);
+        if (OriginScope.In(message, origin) is not { } scope)
+            return false;
+        WaitFor(scope, done);
+        return true;
+    }
+
+    // Waits for everything made from an origin to finish, unless this module is waiting for that already.
+    private void WaitFor(OriginScope scope, Action<MessageOutcome> done)
+    {
+        lock (_kept)
+        {
+            if (!_waitingOn.Add(scope))
+                return;
+        }
+        scope.WhenFinished(outcome =>
+        {
+            lock (_kept)
+                _waitingOn.Remove(scope);
+            done(outcome);
+        });
+    }
+
+    public override IDisposable HoldOpen() => new PipelineHold(Node.Pipeline);
 
     public override void LetGo(Message message)
     {
@@ -201,6 +260,8 @@ internal sealed class InflectionContext(InflectionNode node) : NodeContext<Infle
     // A message made from kept messages carries them on, so the module stops keeping them once it's emitted.
     private void LetGoOfParents(Message message)
     {
+        if (Finishing)
+            _letOutLast.Add(message);
         if (message.Parents.Count == 0)
             return;
         List<Message>? released = null;
@@ -265,6 +326,14 @@ internal sealed class InflectionContext(InflectionNode node) : NodeContext<Infle
             throw new ArgumentException("Only a new message can be emitted later, not one that has been emitted before.", nameof(message));
         Node.Pipeline.EmitLater(Node, Module, message, defaultParent: Current());
         LetGoOfParents(message);
+    }
+
+    public override Task<MessageOutcome> EmitLaterTracked(Message message)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        var outcome = Node.Pipeline.EmitTracked(Node, Module, message, defaultParent: Current(), Inheritance.LineageOnly);
+        LetGoOfParents(message);
+        return outcome;
     }
 
     public override void Emit(Message message, Lease lease)

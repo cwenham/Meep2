@@ -17,6 +17,9 @@ internal sealed record InflectionSpec(ModuleInfo Info, Func<AModule> Create, Fun
     /// them (<see cref="IReconfigurable{TParameters}"/>). Null if the module can't take new parameters.
     /// </summary>
     public Func<AModule, object?, object?, bool>? Reconfigure { get; init; }
+
+    /// <summary>The inflection's name its state is kept under, if not its own (<see cref="KeepsStateAsAttribute"/>).</summary>
+    public string? StateName { get; init; }
 }
 
 /// <summary>How a module was added to a pipeline.</summary>

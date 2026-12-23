@@ -76,10 +76,11 @@ Every public class with `[Verb]` in `src/Meep2.Modules` is registered automatica
 |---|---|---|
 | Interval | — | `src/Meep2.Modules/Interval.cs`; its schedules are `src/Meep2.SDK/Scheduling/` (`Schedule`, the phrase's grammar in `ScheduleReader`, the times in a zone in `Timetable`, `Zone`) |
 | Read | — | `src/Meep2.Modules/Read.cs` |
-| Watch | — | `src/Meep2.Modules/Watch.cs` (+ `WatchPattern.cs`) |
+| Watch | —, and one that takes messages | `src/Meep2.Modules/Watch.cs`, `FedWatch.cs`; both drive `FileWatch.cs`, with `WatchMemory.cs` (`existing=changed`), `WatchPattern.cs` and `WatchItem.cs` (what `add=` and `done=` are given) |
+| Changed | — | `src/Meep2.Modules/Changed.cs`; what it and Watch remember is `src/Meep2.SDK/State/RememberedOnFinish.cs` |
 | Listen | HTTP, TCP, WebSocket, Meep | `src/Meep2.Modules/HttpListen.cs`, `TcpListen.cs`, `WebSocketListen.cs`, `MeepListen.cs` (+ `Listens.cs`, `HttpServer.cs`, `CertificatePool.cs`, `CertificateFiles.cs`, `Certificates.cs`) |
 | Replay | — | `src/Meep2.Modules/Replay.cs` (+ `ReplaySession.cs`, `ReplayClock.cs`) |
-| Fetch | HTTP, File | `src/Meep2.Modules/Fetch.cs` |
+| Fetch | HTTP, File, Event | `src/Meep2.Modules/Fetch.cs` |
 | Extract | JSON, Split, Regex, CSV, XPath | `src/Meep2.Modules/Extract/` (`ExtractJson.cs` + `JsonPath.cs`, `ExtractSplit.cs`, `ExtractRegex.cs`, `ExtractCsv.cs`, `ExtractXml.cs`; shared `ExtractText.cs`; messages in `Messages/Extracted.cs`) |
 | Enumerate | — | `src/Meep2.Modules/Enumerate.cs` (+ `Library.cs`; books' sources in `Library/*.tsv`, packed by `tools/Meep2.BookPacker` into `.book` files as the project builds; `Books/` for the pool, packed books, sequences, root certificates and `BookView`, and `Books/Fetched/` for the books made from fetched lists (`FetchedFile` keeps copies in `~/.meep/library`; readers for OneCRL, Microsoft's signed list and CCADB's CSV; Revoked and CA Certificates); `BookItem` and `Book<T>` in `src/Meep2.SDK/Library/`; the `.book` format in `src/Meep2.Codec/Books/`; `library[…]` in `ExpressionBinder.LibraryBook`) |
 | Audit | — | `src/Meep2.Modules/Auditing/` (`Audit.cs` with `AuditFinding`; RSA checks in `RsaKeys.cs`; P-256/384/521 arithmetic in `EllipticCurve.cs`); takes any `ICarriesCertificate` (`src/Meep2.SDK/Security/`) |
@@ -117,11 +118,11 @@ All in `src/Meep2.Runtime`.
 - **Building and running:** `PipelineBuilder.cs` → `Pipeline.cs`. `Internal/Node.cs` is a module's place in the graph; `Internal/SourceNode.cs` runs a source; `Internal/InflectionNode.cs` buffers and hands messages to an inflection; `Internal/Fanout.cs` sends a module's output on.
 - **Choosing an inflection:** `InflectionOrder.cs` (by message type), `VerbInflection.cs`, `Internal/InflectionContext.cs`.
 - **Errors:** `ErrorPolicy.cs`, `ErrorDelivery.cs`, `Internal/ErrorScope.cs`, `Internal/OutcomeScope.cs`.
-- **Gathering back (`Batch by fam.X`):** `Internal/OriginScope.cs` counts what's made from a message of a module marked `NodeOptions.Gathered` (by `Meeplang/Loading/Gatherings.cs`, from parameters of type `OriginReference`, which also warns where pieces cross to another daemon); `InflectionContext.KeepUntilDone` keeps a piece out of the count and waits for it to finish.
+- **Gathering back (`Batch by fam.X`):** `Internal/OriginScope.cs` counts what's made from a message of a module marked `NodeOptions.Gathered` (by `Meeplang/Loading/Gatherings.cs`, from parameters of type `OriginReference`, `Changed`'s `per` included, which also warns where pieces cross to another daemon); `InflectionContext.KeepUntilDone` keeps a piece out of the count and waits for it to finish.
 - **Live edits:** `PipelineChange.cs`, `PipelineChangeReport.cs`, `Internal/ChangePlan.cs`.
 - **Counts, timing, tracing:** `ModuleStats.cs`, `HandlingTimes.cs`, `MeepTelemetry.cs`, `DebugTap.cs`, `Internal/NodeCounters.cs`, `Internal/LinkCount.cs`, `Internal/Tracing.cs`.
 - **Permissions and gates:** `Verifying/Gates.cs` (`@permission`, and every file check refused in Meep's own folder, `MeepsOwn`), `Verifying/PermissionLines.cs` (`#permission`), `Verifying/PipelineCredentials.cs` (what a pipeline holds), `ClientGate.cs`.
-- **State:** `State/PipelineStore.cs`, `State/Merging.cs`, `State/Standby.cs`; the state types modules use are in `src/Meep2.SDK/State` (`StateMap`, `Crdt`, `HybridClock`); files on disk in `src/Meep2.Codec/State`.
+- **State:** `State/PipelineStore.cs` (a saved message's credential is checked again as it's read, by `Verifying/SavedVerification.cs`), `State/Merging.cs`, `State/Standby.cs`; the state types modules use are in `src/Meep2.SDK/State` (`StateMap`, `Crdt`, `HybridClock`); files on disk in `src/Meep2.Codec/State`.
 - **Machines:** `Machines/LocalMachines.cs`.
 
 ## The daemon
@@ -195,6 +196,6 @@ Run with `dotnet test` from the root (the SDK is in `~/.dotnet`; see [global.jso
 Decisions are recorded as numbered questions (Q1, Q2, … now past Q600) in `docs/Design/Chat/`. Code comments cite them, as in `(Q105)`; search the folder for the number to find why something is the way it is.
 
 - `initial-design/`: the goals and the first three rounds of questions. `initial-implementation/step-*.md`: how the first version was built.
-- One file per feature since: `expect.md`, `render.md`, `watch.md`, `acknowledgements.md`, `where-narrowing.md`, `scripts.md`, `subscriptions.md`, `lineage-holds.md` (`@trust`), `trust-folder-guard.md` (Q753, Q757–Q759, Q783), `nuget-feeds.md`, `mcp-discovery.md`, …
+- One file per feature since: `expect.md`, `render.md`, `watch.md`, `changed.md` (`Changed`, `Watch existing=changed` and taking messages), `acknowledgements.md`, `where-narrowing.md`, `scripts.md`, `subscriptions.md`, `lineage-holds.md` (`@trust`), `trust-folder-guard.md` (Q753, Q757–Q759, Q783), `nuget-feeds.md`, `mcp-discovery.md`, …
 - `permissions/` and `state-management/`: the two larger pieces of work, in phases.
 - `ideas.md`: ideas for verbs not built yet. `docs/Design/ToDo.md`: things left for later, with where they came from.

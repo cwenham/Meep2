@@ -15,6 +15,12 @@ internal sealed class LoadNode(ModuleSyntax syntax, IReadOnlyList<ModuleRegistra
     /// <summary>The inflections its parameters fit, in the order the verb tries them.</summary>
     public List<Candidate> Candidates { get; } = [];
 
+    /// <summary>
+    /// The inflections the line doesn't fit, when it fits others, each with why: what to say if no message that reaches
+    /// the module goes to those it does fit, as for a <c>Fetch</c> whose address was forgotten.
+    /// </summary>
+    public List<(ModuleRegistration Registration, Diagnostic Problem)> LeftOut { get; } = [];
+
     /// <summary>What every inflection of the module has in common: whether it's a source, or a passthrough module.</summary>
     public ModuleRegistration Registration => Registrations[0];
 
@@ -26,6 +32,10 @@ internal sealed class LoadNode(ModuleSyntax syntax, IReadOnlyList<ModuleRegistra
     /// </summary>
     public bool Lossless =>
         Registration.Lossless || Registration.IsSource && Candidates is [{ Parameters.Value: ILosslessParameters { Lossless: true } }, ..];
+
+    /// <summary>Whether its state can merge with other daemons' (merging.md, Q598), by its verb and its parameters.</summary>
+    public bool StateMerges =>
+        Registrations.All(r => r.StateMerges) && !Candidates.Any(c => c.Parameters.Value is IStateMergesByParameters { StateMerges: false });
 
     /// <summary>
     /// Whether what it makes may be made from text from outside the pipeline (<see cref="Candidate.Untrusted"/>), going by

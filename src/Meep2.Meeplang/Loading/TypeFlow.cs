@@ -197,6 +197,12 @@ internal sealed class TypeFlow(IReadOnlyList<LoadNode> ordered, Diagnostics diag
 
     private void ReportNeverReceives(LoadNode node, List<Type> arriving)
     {
+        // An inflection that would take what arrives, had the line been written for it, is likely the one meant.
+        if (node.LeftOut.FirstOrDefault(left => arriving.Any(type => (left.Registration.InputType ?? typeof(Message)).IsAssignableFrom(type))) is { Problem: { } problem })
+        {
+            diagnostics.Add(problem);
+            return;
+        }
         var verb = node.Syntax.Verb;
         var input = string.Join(" or ", node.Candidates.Select(c => Friendly(c.InputType)).Distinct());
         var reaching = string.Join(" or ", arriving.Select(Friendly));

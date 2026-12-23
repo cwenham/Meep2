@@ -108,6 +108,12 @@ public sealed record VerifiedMessage : Message, IRecordable<VerifiedMessage>
     /// </summary>
     public bool IsGenuine { get; }
 
+    /// <summary>
+    /// Whether it was genuine where it was recorded, for one read back. It isn't genuine for that: the runtime may check
+    /// what it verified again, for state a pipeline here saved (changed.md, Q795).
+    /// </summary>
+    internal bool WasGenuine { get; private init; }
+
     /// <summary>Recorded with what it verified, and everything it found (Q429).</summary>
     static void IRecordable<VerifiedMessage>.Write(VerifiedMessage message, RecordWriter writer)
     {
@@ -121,6 +127,7 @@ public sealed record VerifiedMessage : Message, IRecordable<VerifiedMessage>
         writer.Write("TrustStoreVersion", message.TrustStoreVersion);
         writer.Write("RevocationVersion", message.RevocationVersion);
         writer.Write("Proof", message.Proof);
+        writer.Write("Genuine", message.IsGenuine);
     }
 
     /// <summary>
@@ -139,6 +146,7 @@ public sealed record VerifiedMessage : Message, IRecordable<VerifiedMessage>
             TrustStoreVersion = reader.Read<long>("TrustStoreVersion"),
             RevocationVersion = reader.Read<long>("RevocationVersion"),
             Proof = reader.Read<Proof>("Proof"),
+            WasGenuine = reader.Read<bool>("Genuine"),
         };
 
     /// <inheritdoc/>

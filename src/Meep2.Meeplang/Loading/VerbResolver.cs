@@ -175,7 +175,11 @@ internal sealed class VerbResolver(ModuleRegistry registry, PipelineSyntax synta
             var bound = new ParameterBinder(scope, problems, syntax, registry, scripts).Bind(node.Syntax, group.First());
             attempts.Add(problems);
             if (bound.Failed)
+            {
+                if (problems.Items.FirstOrDefault(d => d.IsError) is { } problem)
+                    node.LeftOut.AddRange(group.Select(registration => (registration, problem)));
                 continue;
+            }
             foreach (var diagnostic in problems.Items)
                 diagnostics.Add(diagnostic); // its warnings
             foreach (var registration in group)

@@ -423,6 +423,12 @@ public sealed class FileFetch(FetchParameters parameters) : AInflection<Message>
             return;
         }
         context.DemandFile(MeepPermissions.FilesRead, message, path, writtenInFull: pieces.WrittenInFull());
+        await ReadAsync(path, parameters.MaxSize, context, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Reads a file whose path has been checked, and emits it, or an error saying why it can't be read.</summary>
+    internal static async ValueTask ReadAsync(string path, long maxSize, ModuleContext context, CancellationToken cancellationToken)
+    {
         try
         {
             // Checked before opening, since opening a named pipe waits for a writer, and again once it's open, in case
@@ -440,19 +446,19 @@ public sealed class FileFetch(FetchParameters parameters) : AInflection<Message>
                     context.EmitError($"{path} isn't a regular file, such as a device or a named pipe, so it isn't read");
                     return;
                 }
-                if (stream.Length > parameters.MaxSize)
+                if (stream.Length > maxSize)
                 {
-                    context.EmitError($"{path} is {stream.Length} bytes, over the limit of {parameters.MaxSize}");
+                    context.EmitError($"{path} is {stream.Length} bytes, over the limit of {maxSize}");
                     return;
                 }
                 // Read to its end, within the limit, rather than trusting the length: a file can grow while it's read.
-                var bytes = await Bodies.ReadAsync(stream, declaredLength: -1, parameters.MaxSize, cancellationToken).ConfigureAwait(false);
+                var bytes = await Bodies.ReadAsync(stream, declaredLength: -1, maxSize, cancellationToken).ConfigureAwait(false);
                 context.Emit(new FileText(path, Bodies.Decode(bytes)));
             }
         }
         catch (BodyTooLargeException)
         {
-            context.EmitError($"{path} grew past the limit of {parameters.MaxSize} bytes while it was read");
+            context.EmitError($"{path} grew past the limit of {maxSize} bytes while it was read");
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -461,7 +467,55 @@ public sealed class FileFetch(FetchParameters parameters) : AInflection<Message>
     }
 }
 
-/// <summary>Parameters for Fetch's inflections, <see cref="HttpFetch"/> and <see cref="FileFetch"/>.</summary>
+/// <summary>
+/// Fetch's Event inflection: reads the file a <see cref="FileEvent"/> says something happened to, and emits it as
+/// <see cref="FileText"/>, for a <c>Fetch</c> with no address of its own. In Meeplang: <c>Watch "~/notes/**"</c> with
+/// <c>Fetch</c> under it.
+/// </summary>
+/// <remarks>
+/// It reads the path the event gives as it is, so it needs no <c>any-path=true</c>; <c>root=</c> still keeps it inside a
+/// folder, and the event's own lineage must hold <c>meep.files.read</c> for the file. Nothing comes of a file that was
+/// deleted, as there's nothing to read, and that isn't an error: <c>Watch existing=changed</c> would bring the deletion up
+/// again at every start (changed.md, Q695).
+/// </remarks>
+[Verb("Fetch", Inflection = "Event")]
+[StubbedWhenDry(DryRun.All)]
+[ChecksPermission(MeepPermissions.FilesRead, "each file it reads")]
+[Emits(typeof(FileText))]
+public sealed class EventFetch(EventFetchParameters parameters) : AInflection<FileEvent>, IDryTarget
+{
+    /// <summary>The event's file, checked as it would be (Q445, Q446).</summary>
+    public DryAction Dry(Message message, ModuleContext context) =>
+        MessagePath.Dry(MeepPermissions.FilesRead, () => FileOf((FileEvent)message), message, context);
+
+    /// <inheritdoc/>
+    protected override async ValueTask HandleAsync(FileEvent message, ModuleContext context, CancellationToken cancellationToken)
+    {
+        if (message.IsDeleted)
+            return;
+        MessagePath file;
+        try
+        {
+            file = FileOf(message);
+        }
+        catch (PathRefusedException exception)
+        {
+            context.EmitError($"Fetch refused a path: {exception.Message}", exception);
+            return;
+        }
+        file.Demand(MeepPermissions.FilesRead, message, context);
+        await FileFetch.ReadAsync(file.Path, parameters.MaxSize, context, cancellationToken).ConfigureAwait(false);
+    }
+
+    // The message chose the whole path, which it's checked as having done.
+    private MessagePath FileOf(FileEvent message)
+    {
+        IReadOnlyList<TextPiece> pieces = [new TextPiece(message.Path, FromMessage: true)];
+        return new MessagePath(Paths.Resolve(pieces, parameters.Root, anyPath: true), pieces);
+    }
+}
+
+/// <summary>Parameters for Fetch's inflections that take an address, <see cref="HttpFetch"/> and <see cref="FileFetch"/>.</summary>
 public sealed record FetchParameters
 {
     /// <summary>The address to fetch, worked out for each message.</summary>
@@ -501,4 +555,19 @@ public sealed record FetchParameters
     /// <c>~</c>, or one climbing out with <c>..</c>. Off unless set.
     /// </summary>
     public bool AnyPath { get; init; }
+}
+
+/// <summary>Parameters for <see cref="EventFetch"/>, which reads the file its message names.</summary>
+public sealed record EventFetchParameters
+{
+    /// <summary>The largest file to read, in bytes. 16 MiB unless set.</summary>
+    public long MaxSize
+    {
+        get;
+        init => field = value > 0 ? value : throw new ArgumentOutOfRangeException(nameof(MaxSize), "The size limit must be at least 1 byte.");
+    } = 16 * 1024 * 1024;
+
+    /// <summary>A folder the file has to be inside. One anywhere else becomes an error.</summary>
+    [FilePath]
+    public string? Root { get; init; }
 }

@@ -351,6 +351,7 @@ public class GraphTests
             ["Audit"] = VerbRole.Step,
             ["Batch"] = VerbRole.Step,
             ["Change"] = VerbRole.Step,
+            ["Changed"] = VerbRole.Filter,
             ["Check"] = VerbRole.Step,
             ["Classify"] = VerbRole.Step,
             ["Confirm"] = VerbRole.Step,
