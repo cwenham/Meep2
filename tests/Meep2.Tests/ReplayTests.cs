@@ -117,6 +117,27 @@ public class ReplayTests
     }
 
     [Test]
+    public async Task Replay_waits_out_a_gap_longer_than_a_timer_can()
+    {
+        using var folder = new TemporaryFolder();
+        var path = Write(folder, "rec.meeprec", (1, Nine), (2, Nine.AddDays(60)));
+        var time = new FakeTime();
+
+        await using var running = TestRun.Begin($"""
+            Replay "{path}"
+                Sink
+            """, time: time);
+        await Wait.Until(() => running.Run.At("Sink").Count == 1 && time.TimerCount == 1);
+        time.Advance(TimeSpan.FromDays(59));
+        await Task.Delay(30);
+        await Assert.That(running.Run.At("Sink").Count).IsEqualTo(1);
+        time.Advance(TimeSpan.FromDays(1));
+
+        await Wait.Until(() => running.Run.At("Sink").Count == 2);
+        await Assert.That(running.Run.At("Sink").OfType<Number>().Select(n => n.Value)).IsEquivalentTo([1, 2]);
+    }
+
+    [Test]
     public async Task From_and_to_replay_only_what_was_made_between()
     {
         using var folder = new TemporaryFolder();

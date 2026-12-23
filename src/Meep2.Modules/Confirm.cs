@@ -146,7 +146,7 @@ public sealed class Confirm(ConfirmParameters parameters) : AInflection<Message>
             var settled = Task.WhenAll(each.Receipts.Select(r => r.Settled));
             try
             {
-                await Task.WhenAny(settled, Task.Delay(left, context.Time, cancellationToken)).ConfigureAwait(false);
+                await Task.WhenAny(settled, LongTimer.DelayAsync(left, context.Time, cancellationToken)).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {

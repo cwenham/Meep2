@@ -71,13 +71,21 @@ public sealed class LongTimer : IDisposable
     }
 
     /// <summary>Waits as <see cref="Task.Delay(TimeSpan, TimeProvider, CancellationToken)"/> does, for any length of time.</summary>
-    /// <param name="wait">How long to wait.</param>
+    /// <param name="wait">How long to wait. Less than zero is taken as zero.</param>
+    /// <param name="time">The clock to wait on.</param>
+    /// <param name="cancellationToken">Stops waiting.</param>
+    public static Task DelayAsync(TimeSpan wait, TimeProvider time, CancellationToken cancellationToken) =>
+        DelayAsync(wait, time, Longest, cancellationToken);
+
+    /// <summary>Waits as <see cref="DelayAsync(TimeSpan, TimeProvider, CancellationToken)"/> does, in steps no longer than <paramref name="step"/> if it's a long wait.</summary>
+    /// <param name="wait">How long to wait. Less than zero is taken as zero.</param>
     /// <param name="time">The clock to wait on.</param>
     /// <param name="step">The longest step to make a long wait in.</param>
     /// <param name="cancellationToken">Stops waiting.</param>
     public static async Task DelayAsync(TimeSpan wait, TimeProvider time, TimeSpan step, CancellationToken cancellationToken)
     {
-        var due = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Whoever waits goes on at once on the clock's own thread, as after Task.Delay.
+        var due = new TaskCompletionSource();
         using var timer = new LongTimer(time, wait, () => due.TrySetResult()) { Step = step };
         timer.Start();
         await due.Task.WaitAsync(cancellationToken).ConfigureAwait(false);

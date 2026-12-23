@@ -3,6 +3,7 @@ using Meep2.Codec;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
 using Meep2.SDK.Security;
+using Meep2.Shared;
 
 namespace Meep2.Modules;
 
@@ -122,7 +123,7 @@ public sealed class Replay(ReplayParameters parameters) : ASource
             }
             var due = _started + (created - first) / speed.Factor;
             var wait = due - clock.GetUtcNow();
-            return wait > TimeSpan.Zero ? Task.Delay(wait, clock, cancellationToken) : Task.CompletedTask;
+            return wait > TimeSpan.Zero ? LongTimer.DelayAsync(wait, clock, cancellationToken) : Task.CompletedTask;
         }
     }
 }

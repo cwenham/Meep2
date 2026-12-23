@@ -61,6 +61,42 @@ public class WatchTests
     }
 
     [Test]
+    public async Task A_file_can_be_given_longer_to_settle_than_a_timer_can_wait()
+    {
+        using var folder = new TemporaryFolder();
+        var time = new FakeTime();
+        await using var running = TestRun.Begin($$"""
+            Watch '{{folder.Path}}' settle=60d max-wait=60d
+                Sink
+            """, time: time);
+        await Task.Delay(300);
+
+        Write(Path.Combine(folder.Path, "a.txt"), "a");
+        await Wait.Until(() => time.TimerCount >= 1);
+        await Task.Delay(300); // for any more the system says of it
+        time.Advance(TimeSpan.FromDays(59));
+        await Task.Delay(100);
+        await Assert.That(running.Run.At("Sink")).IsEmpty();
+        time.Advance(TimeSpan.FromDays(1));
+        await Wait.Until(() => Events(running).Count >= 1);
+        await Assert.That(running.Run.At("Sink").OfType<ErrorMessage>()).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_poll_can_be_further_off_than_a_timer_can_wait()
+    {
+        using var folder = new TemporaryFolder();
+        await using var running = TestRun.Begin($$"""
+            Watch '{{folder.Path}}' settle=10ms poll=60d
+                Sink
+            """);
+        await Task.Delay(300);
+        Write(Path.Combine(folder.Path, "a.txt"), "a");
+        await Wait.Until(() => Events(running).Count >= 1);
+        await Assert.That(running.Run.At("Sink").OfType<ErrorMessage>()).IsEmpty();
+    }
+
+    [Test]
     public async Task A_file_created_changed_and_deleted_is_reported_once_for_each()
     {
         using var folder = new TemporaryFolder();
