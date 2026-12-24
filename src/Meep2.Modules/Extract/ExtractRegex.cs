@@ -38,36 +38,31 @@ public sealed class ExtractRegex : AInflection<IHasText>
         if (!MemoryMarshal.TryGetString(text, out var searched, out var start, out var length))
             (searched, start, length) = (text.ToString(), 0, text.Length);
 
-        var index = 0L;
-        Match match;
-        try
+        var search = new RegexSearch(_regex, _parameters.Timeout, searched, start, length);
+        for (var index = 0L; ; index++)
         {
-            match = _regex.Match(searched, start, length);
-        }
-        catch (RegexMatchTimeoutException exception)
-        {
-            context.EmitError(TookTooLong(index), exception);
-            return;
-        }
-        while (match.Success)
-        {
-            await context.WaitForRoomAsync(cancellationToken).ConfigureAwait(false);
-            context.Emit(new RegexMatch(searched, match, _names, index++, start));
+            Match? match;
             try
             {
-                match = match.NextMatch();
+                match = search.Next();
             }
             catch (RegexMatchTimeoutException exception)
             {
                 context.EmitError(TookTooLong(index), exception);
                 return;
             }
+            if (match is null)
+                return;
+            await context.WaitForRoomAsync(cancellationToken).ConfigureAwait(false);
+            context.Emit(new RegexMatch(searched, match, _names, index, start));
         }
     }
 
-    private string TookTooLong(long found) =>
-        $"Extract's regex= took longer than its timeout of {_parameters.Timeout.TotalSeconds:0.###} s on this text, so it stopped after {found:N0} matches. "
-        + "A pattern that can match the same text many ways does this; make it more specific, set timeout= longer, or use engine=linear.";
+    private string TookTooLong(long found) => _parameters.Engine == RegexEngine.Linear
+        ? $"Extract's regex= had spent its timeout of {_parameters.Timeout.TotalSeconds:0.###} s on this text after {found:N0} matches, so it stopped, and the rest of the text wasn't searched. "
+          + "A long text with many matches does this; set timeout= longer, or make the pattern more specific."
+        : $"Extract's regex= took longer than its timeout of {_parameters.Timeout.TotalSeconds:0.###} s on this text, so it stopped after {found:N0} matches. "
+          + "A pattern that can match the same text many ways does this; make it more specific, set timeout= longer, or use engine=linear.";
 }
 
 /// <summary>Parameters for <see cref="ExtractRegex"/>.</summary>
@@ -76,7 +71,10 @@ public sealed record ExtractRegexParameters : ICheckedParameters
     /// <summary>The regular expression, as .NET reads it, with its flags written inline.</summary>
     public required RegexPattern Regex { get; init; }
 
-    /// <summary>The longest it may spend on one message before giving up on it. 1 second unless set (Q657).</summary>
+    /// <summary>
+    /// The longest it may spend before giving up on a message. 1 second unless set (Q657). The usual engine keeps it for
+    /// each match; with <c>engine=linear</c> it's for the whole message, checked between matches.
+    /// </summary>
     public TimeSpan Timeout
     {
         get;
@@ -124,7 +122,7 @@ public enum RegexEngine
     /// <summary>The usual engine, with everything .NET's patterns can do, and a time limit for each message.</summary>
     Backtracking,
 
-    /// <summary>.NET's non-backtracking engine: never slow, but without lookarounds or back-references.</summary>
+    /// <summary>.NET's non-backtracking engine: no one match is slow to find, but without lookarounds or back-references.</summary>
     Linear,
 }
 
@@ -139,12 +137,16 @@ public sealed record RegexPattern : IParsable<RegexPattern>
     /// <summary>The pattern.</summary>
     public string Pattern { get; }
 
-    /// <summary>Makes the expression, to be matched against text that ignores the culture it runs in.</summary>
+    /// <summary>
+    /// Makes the expression, to be matched against text that ignores the culture it runs in. Find its matches with a
+    /// <see cref="RegexSearch"/>, which keeps the time limit for both engines. .NET's linear engine isn't given it: with
+    /// any limit, however long, it reads one character in every 100,000 twice, and so misses matches or finds ones that
+    /// aren't there, and says nothing (dotnet/runtime#134653).
+    /// </summary>
     /// <exception cref="NotSupportedException">The linear engine can't do what the pattern asks.</exception>
-    public Regex Compile(RegexEngine engine, TimeSpan timeout) => new(
-        Pattern,
-        RegexOptions.CultureInvariant | (engine == RegexEngine.Linear ? RegexOptions.NonBacktracking : RegexOptions.None),
-        timeout);
+    public Regex Compile(RegexEngine engine, TimeSpan timeout) => engine == RegexEngine.Linear
+        ? new(Pattern, RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout)
+        : new(Pattern, RegexOptions.CultureInvariant, timeout);
 
     /// <summary>Reads a pattern, refusing one .NET can't.</summary>
     public static RegexPattern Parse(string s, IFormatProvider? provider)

@@ -235,6 +235,30 @@ public class ExtractTests
         await Assert.That(Errors(run)).IsEqualTo("");
     }
 
+    // .NET's linear engine loses matches when it's given a time limit of its own (dotnet/runtime#134653).
+    [Test]
+    [Arguments(120_000)] // a match after 100,000 characters without one
+    [Arguments(99_996)]  // a match with the 100,000th character in the middle of it
+    public async Task The_linear_engine_finds_every_match_in_a_long_text(int gap)
+    {
+        var spaces = new string(' ', gap);
+        var run = await Run($"{spaces}10.1.2.3{spaces}10.4.5.6 ", "Extract regex='\\b10\\.\\d\\.\\d\\.\\d\\b' engine=linear timeout=60s\n    Sink");
+
+        await Assert.That(Errors(run)).IsEqualTo("");
+        await Assert.That(string.Join(" ", At<RegexMatch>(run).Select(m => $"{m.Position}:{m.Text}")))
+            .IsEqualTo($"{gap}:10.1.2.3 {gap * 2 + 8}:10.4.5.6");
+    }
+
+    // Each search reads to the end of the text for a b before it settles for an a, so all of them together would take minutes.
+    [Test]
+    public async Task The_linear_engine_stops_between_matches_when_its_time_is_up()
+    {
+        var run = await Run(new string('a', 200_000), "Extract regex='.*b|a' timeout=50ms engine=linear\n    Sink");
+
+        await Assert.That(Errors(run)).Contains("spent its timeout of 0.05 s");
+        await Assert.That(At<RegexMatch>(run).Count).IsBetween(1, 199_999);
+    }
+
     // CSV (Q662, Q663)
 
     [Test]
