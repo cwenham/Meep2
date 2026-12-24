@@ -53,10 +53,12 @@ Opening one, in text messages:
 ```
 receiver: MEEP-CHALLENGE 1 <nonce R>
 sender:   MEEP-PROOF 1 meep://blackberry.local:7380/Frames <credential> <signature over R, the address and the certificate's hash>
-sender:   MEEP-HELLO 1 {"nonce": "<nonce S>", "session": "<id>", "clock": <ms>, …}
+sender:   MEEP-HELLO 1 {"nonce": "<nonce S>", "session": "<id>", "clock": <ms>, "origin": "<daemon>/<pipeline>/<key>", …}
 receiver: MEEP-PROOF 1 meep://blackberry.local:7380/Frames <its credential> <signature over S, the same address and hash>
 receiver: MEEP-WELCOME 1 {"through": <last sequence it has>, "window": 256, "fam": ["Fetch"], "clock": <ms>, …}
 ```
+
+The hello's `origin` is the Send its messages come from, for the Listen to count them by, given only to hosts HTTP would tell ([flows.md](../flows.md), Q813).
 
 The first two lines are [the connection challenge](../../clients.md#the-connection-challenge) as it is. The other two do the same the other way, so each side proves who it is to the other. After the welcome, everything is binary.
 

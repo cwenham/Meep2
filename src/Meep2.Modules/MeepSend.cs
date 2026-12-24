@@ -279,11 +279,16 @@ internal sealed class MeepSender(MeepAddress address, NetworkReach reach, MeepSe
 
     private readonly CancellationTokenSource _stopping = new();
     private readonly Lock _starting = new();
+    private readonly string _endpoint = Peers.Endpoint(address.Host!, address.PortOrDefault);
+    private Tally? _tally;
     private Task? _running;
     private string? _lastProblem;
 
     /// <summary>What it has to send, and has sent without its being acknowledged.</summary>
     public MeepOutbox Outbox { get; } = new(parameters.Window, context.LetGo);
+
+    // The counts for the daemon it sends to: what crosses each connection, so a message sent again counts again, as its bytes do.
+    private Tally Tally => _tally ??= context.Destination(_endpoint);
 
     /// <summary>Starts connecting, if it hasn't.</summary>
     public void Start()
@@ -306,9 +311,15 @@ internal sealed class MeepSender(MeepAddress address, NetworkReach reach, MeepSe
         while (!stopping.IsCancellationRequested)
         {
             string why;
+            var opened = false;
+            var refused = false;
             try
             {
-                why = await ConnectionAsync(backoff.Reset, stopping).ConfigureAwait(false);
+                why = await ConnectionAsync(() =>
+                {
+                    opened = true;
+                    backoff.Reset();
+                }, stopping).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (stopping.IsCancellationRequested)
             {
@@ -321,8 +332,12 @@ internal sealed class MeepSender(MeepAddress address, NetworkReach reach, MeepSe
             catch (Exception exception)
             {
                 // Whatever went wrong, the connection is gone; say why and try again, rather than stop sending.
+                refused = exception is RefusedException;
                 why = exception.InnerException is { } inner && exception is WebSocketException or HttpRequestException ? $"{exception.Message} {inner.Message}" : exception.Message;
             }
+            // One that opened and then dropped isn't a failure: what it hadn't delivered is sent again on the next.
+            if (!opened)
+                Tally.Count(failed: refused ? 0 : 1, rejected: refused ? 1 : 0);
             if (parameters.Connections)
                 report(new MeepDisconnected { Url = address.ToString(), Reason = why, Waiting = Outbox.Count });
             if (why != _lastProblem)
@@ -370,19 +385,21 @@ internal sealed class MeepSender(MeepAddress address, NetworkReach reach, MeepSe
             var trust = context.PeerTrust;
 
             // Answers the receiver's challenge, then challenges it.
-            var challenge = await MeepWire.ReceiveLineAsync(socket, stopping).ConfigureAwait(false) ?? throw new IOException(Closed(socket, "before its challenge"));
+            var challenge = await MeepWire.ReceiveLineAsync(socket, stopping).ConfigureAwait(false) ?? throw Ended(socket, "before its challenge");
             if (!ConnectionChallenge.TryReadChallenge(challenge, out var theirs))
                 throw new IOException("Its first message wasn't a challenge: it may not be a meep:// inbox.");
             await MeepWire.SendLineAsync(socket, await AnswerAsync(theirs, server, binding, trust, stopping).ConfigureAwait(false), stopping).ConfigureAwait(false);
             var ours = trust.Challenge();
             var asked = context.Time.GetTimestamp();
-            await MeepWire.SendLineAsync(socket, new MeepHello(Outbox.Session, ours, MeepWire.Now(context.Time), context.HostId).ToLine(), stopping).ConfigureAwait(false);
+            // It hasn't proved who it is yet, so it's told which pipeline this is only where HTTP would say so (S11).
+            var origin = MeepHosts.MayTell(_endpoint, address.Host!) ? context.Origin : null;
+            await MeepWire.SendLineAsync(socket, new MeepHello(Outbox.Session, ours, MeepWire.Now(context.Time), context.HostId, origin).ToLine(), stopping).ConfigureAwait(false);
             var answer = await MeepWire.ReceiveLineAsync(socket, stopping).ConfigureAwait(false);
             var asking = context.Time.GetElapsedTime(asked); // with the time it took to check ours and sign its own
             if (answer is null)
             {
                 trust.ForgetChallenge(ours);
-                throw new IOException(Closed(socket, "instead of answering this daemon's credential"));
+                throw Ended(socket, "instead of answering this daemon's credential");
             }
             if (!ConnectionChallenge.TryReadAnswer(answer, out var signedFor, out _, out _) || signedFor != address.Signed)
                 throw new InvalidOperationException($"It answered this daemon's challenge for {signedFor}, not {address.Signed}.");
@@ -393,9 +410,10 @@ internal sealed class MeepSender(MeepAddress address, NetworkReach reach, MeepSe
                 throw new InvalidOperationException($"It isn't trusted to receive: {refusal}");
             }
             if (await MeepWire.ReceiveLineAsync(socket, stopping).ConfigureAwait(false) is not { } welcomeLine || MeepWelcome.Read(welcomeLine) is not { } welcome)
-                throw new IOException(Closed(socket, "instead of welcoming this daemon"));
+                throw Ended(socket, "instead of welcoming this daemon");
 
             connected();
+            Tally.Meep(welcome.Daemon);
             _lastProblem = null;
             Outbox.Acknowledge(welcome.Through);
             Outbox.Rewind();
@@ -460,11 +478,14 @@ internal sealed class MeepSender(MeepAddress address, NetworkReach reach, MeepSe
                 var segment = PeerMessages.Write(batch, options);
                 await MeepWire.SendFramesAsync(socket, packer, [new MessagesFrame(0, first, Sent(trip), segment)], stopping).ConfigureAwait(false);
                 context.CountBytes(received: 0, sent: segment.Length);
+                Tally.Count(sent: batch.Count, bytesSent: segment.Length);
                 continue;
             }
             if (await Task.WhenAny(changed, reading).ConfigureAwait(false) == reading)
             {
                 await reading.ConfigureAwait(false); // its exception, if it ended with one
+                if (socket.CloseStatus == WebSocketCloseStatus.InvalidPayloadData)
+                    Tally.Count(rejected: 1); // a frame it couldn't read, or too long for it
                 return closedWith ?? Closed(socket, "");
             }
         }
@@ -481,6 +502,10 @@ internal sealed class MeepSender(MeepAddress address, NetworkReach reach, MeepSe
             _ => now,
         };
     }
+
+    // The handshake ended by the other daemon closing the socket: refused, if it says that's its policy.
+    private static IOException Ended(WebSocket socket, string when) =>
+        socket.CloseStatus == WebSocketCloseStatus.PolicyViolation ? new RefusedException(Closed(socket, when)) : new IOException(Closed(socket, when));
 
     // Why a socket closed, from its close status, for a message.
     private static string Closed(WebSocket socket, string when) =>
@@ -504,6 +529,9 @@ internal sealed class MeepSender(MeepAddress address, NetworkReach reach, MeepSe
         }
         _stopping.Dispose();
     }
+
+    // The other daemon wouldn't take the connection, as when it doesn't trust this one's credential.
+    private sealed class RefusedException(string message) : IOException(message);
 }
 
 /// <summary>How a meep:// Send's deadlines cross to the other daemon (Q462).</summary>

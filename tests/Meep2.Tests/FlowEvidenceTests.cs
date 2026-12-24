@@ -104,6 +104,47 @@ public class FlowEvidenceTests
     }
 
     [Test]
+    public async Task Messages_over_meep_are_declared_and_counted_at_both_ends_by_each_others_ids()
+    {
+        Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
+        var port = TestServer.FreePort();
+        await using var daemons = await PeerDaemons.StartAsync(port);
+        var (receiving, sending) = (daemons.Receiving, daemons.Sending);
+        await receiving.Daemon.StartPipelineAsync(receiving.Write("inbox.meep", """
+            Listen "meep:///Ticks"
+                WriteLine "got {msg.Count}"
+            """));
+        await Listening(receiving);
+        await sending.Daemon.StartPipelineAsync(sending.Write("ticks.meep", $"""
+            Interval 20ms count=3
+                Send "meep://127.0.0.1:{port}/Ticks" drain=1m
+            """));
+        var endpoint = $"127.0.0.1:{port}";
+        await sending.WaitFor("ticks", "finished");
+
+        // The Send counts what it sent by where it went, and knows the daemon there by its ID.
+        long[] to;
+        await using (var socket = await Subscribe(sending, """{"pipelines": {"ticks": {"destinations": {"*": "100ms"}}}}"""))
+        {
+            var pipeline = await Until(socket, p => p.TryGetProperty("destinations", out _), "pipelines", "ticks");
+            to = Counts(pipeline.GetProperty("destinations").GetProperty("m2").GetProperty(endpoint));
+            await Assert.That(pipeline.GetProperty("peers").GetProperty(endpoint).GetString()).IsEqualTo(receiving.Daemon.Id);
+        }
+        await Assert.That(to[1]).IsEqualTo(3);
+        await Assert.That(to[3]).IsGreaterThan(0);
+        await Assert.That(new[] { to[0], to[2], to[4], to[5] }).IsEquivalentTo(new long[] { 0, 0, 0, 0 });
+
+        // The Listen counts them by the Send they came from: its daemon, pipeline and key.
+        await using (var socket = await Subscribe(receiving, """{"pipelines": {"inbox": {"arrivals": {"*": "100ms"}}}}"""))
+        {
+            var places = (await Until(socket, a => a.TryGetProperty("m1", out _), "pipelines", "inbox", "arrivals")).GetProperty("m1");
+            var origin = $"meep://{sending.Daemon.Id}/ticks/m2";
+            await Assert.That(places.EnumerateObject().Select(p => p.Name)).IsEquivalentTo([origin]);
+            await Assert.That(Counts(places.GetProperty(origin))).IsEquivalentTo(new long[] { 3, 0, to[3], 0, 0, 0 });
+        }
+    }
+
+    [Test]
     public async Task Origins_go_only_to_hosts_that_say_they_are_Meep_and_are_remembered()
     {
         var plain = new ConcurrentQueue<(string? Ask, string? Baggage)>();
@@ -469,18 +510,20 @@ public class FlowEvidenceTests
                     Fetch "https://api.example.com/stops/{msg.Count}"
                     Fetch "~/stops.json"
                     Send "tcp://printer.local:9100"
+                    Send "meep://blackberry.local/Frames"
             """));
         await lab.WaitFor("declared", "running");
         IReadOnlyList<SendInfo>? sending = null;
-        await Wait.Until(async () => (sending = (await lab.Client.InfoAsync()).Sending) is { Count: 3 });
+        await Wait.Until(async () => (sending = (await lab.Client.InfoAsync()).Sending) is { Count: 4 });
         await Assert.That(sending!.Select(s => (s.Module, s.Address, s.Computed, s.Endpoint))).IsEquivalentTo([
             ("m3", "http://studio.local:8080/hooks/", false, (string?)"studio.local:8080"),
             ("m4", "\"https://api.example.com/stops/{msg.Count}\"", true, "api.example.com:443"),
             ("m6", "tcp://printer.local:9100", false, "printer.local:9100"),
+            ("m7", "meep://blackberry.local/Frames", false, "blackberry.local:7380"),
         ]);
 
         await using var socket = await Subscribe(lab, """{"host": "100ms"}""");
-        var sends = await Until(socket, s => s.GetArrayLength() == 3, "host", "sends");
+        var sends = await Until(socket, s => s.GetArrayLength() == 4, "host", "sends");
         await Assert.That(sends[1].GetProperty("computed").GetBoolean()).IsTrue();
         await Assert.That(sends[0].GetProperty("endpoint").GetString()).IsEqualTo("studio.local:8080");
     }
@@ -635,8 +678,12 @@ public class FlowEvidenceTests
         await Assert.That(Peers.EndpointOf("https://API.example.com/x")).IsEqualTo("api.example.com:443");
         await Assert.That(Peers.EndpointOf("ws://[::1]:8080/w/")).IsEqualTo("[::1]:8080");
         await Assert.That(Peers.EndpointOf("tcp://printer.local:9100")).IsEqualTo("printer.local:9100");
+        await Assert.That(Peers.EndpointOf("meep://Blackberry.local/Frames")).IsEqualTo("blackberry.local:7380");
+        await Assert.That(Peers.EndpointOf("meep://10.0.0.5:7390/Frames")).IsEqualTo("10.0.0.5:7390");
+        await Assert.That(Peers.EndpointOf("meep:///Frames")).IsNull();
         await Assert.That(Peers.EndpointOf("~/stops.json")).IsNull();
         await Assert.That(Peers.EndpointOfTemplate("\"https://api.example.com/stops/{msg.Id}\"")).IsEqualTo("api.example.com:443");
+        await Assert.That(Peers.EndpointOfTemplate("\"meep://blackberry.local/{msg.Inbox}\"")).IsEqualTo("blackberry.local:7380");
         await Assert.That(Peers.EndpointOfTemplate("\"https://{msg.Host}/stops/\"")).IsNull();
         await Assert.That(Peers.EndpointOfTemplate("\"http://a.example:{msg.Port}/\"")).IsNull();
         await Assert.That(Peers.EndpointOfTemplate("msg.Url")).IsNull();

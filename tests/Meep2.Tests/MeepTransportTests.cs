@@ -133,6 +133,16 @@ public sealed class MeepTransportTests
     }
 
     [Test]
+    public async Task A_hello_says_which_Send_it_is_from_and_junk_there_is_ignored()
+    {
+        var hello = new MeepHello(Guid.NewGuid(), "0123456789abcdef", 1_000, "here", "here/ticks/m2");
+        await Assert.That(MeepHello.Read(hello.ToLine())).IsEqualTo(hello);
+        await Assert.That(MeepHello.Read((hello with { Origin = null }).ToLine())!.Origin).IsNull();
+        foreach (var junk in new[] { "here", "here/ticks", "here//m2", "here/my ticks/m2", new string('a', 300) + "/b/c" })
+            await Assert.That(MeepHello.Read((hello with { Origin = junk }).ToLine())!.Origin).IsNull().Because(junk);
+    }
+
+    [Test]
     public async Task A_message_of_a_type_not_loaded_here_goes_on_as_the_type_it_was()
     {
         var limits = CodecLimits.Default;
@@ -242,11 +252,12 @@ public sealed class MeepTransportTests
             await Until(() => receiver.Run.At(sink).Count >= 1, because: () => $"nothing came to {sink}\n{Said(receiver, sender)}");
 
         await Assert.That(receiver.Run.At("Doubled").Single().ToText()).IsEqualTo("2").Because(Said(receiver, sender));
-        await Assert.That(File.Exists(Path.Combine(folder.Path, "written.txt"))).IsTrue().Because("the pipeline named the file in full");
+        // Save passes a message on without waiting for its file, so the file can come after the message does.
+        await Until(() => File.Exists(Path.Combine(folder.Path, "written.txt")), because: () => $"the pipeline named the file in full\n{Said(receiver, sender)}");
         await Assert.That(File.Exists(Path.Combine(folder.Path, "chosen-1.txt"))).IsFalse();
         await Assert.That(receiver.Run.At("Chosen").OfType<PermissionDenied>().Single().Reasons.Single()).Contains("brings in text from outside, so what's made from its messages can't choose ");
         await Assert.That(receiver.Run.At("Gated")).IsEmpty().Because("a gate asks who vouches for the message");
-        await Assert.That(File.Exists(Path.Combine(folder.Path, "inbox", "1.txt"))).IsTrue().Because("@trust lets the message choose a file there");
+        await Until(() => File.Exists(Path.Combine(folder.Path, "inbox", "1.txt")), because: () => $"@trust lets the message choose a file there\n{Said(receiver, sender)}");
         await Assert.That(File.Exists(Path.Combine(folder.Path, "outside-1.txt"))).IsFalse();
     }
 
@@ -406,6 +417,83 @@ public sealed class MeepTransportTests
     }
 
     [Test]
+    public async Task A_Send_counts_the_tries_that_didnt_connect_and_what_it_sent_once_one_did()
+    {
+        Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
+        using var peers = await PeerPair.CreateAsync();
+        var port = TestServer.FreePort();
+        await using var sender = TestRun.Begin($"""
+            Numbers to=5 as Nums
+                Send "meep://127.0.0.1:{port}/Counted" connections=true drain=1m
+                    Sink
+            """, trust: peers.SenderTrust);
+        await Until(() => sender.Run.At("Sink").OfType<MeepDisconnected>().Any());
+        var down = Places(sender, arrivals: false).Single();
+        await Assert.That(down.Place).IsEqualTo($"127.0.0.1:{port}");
+        await Assert.That(down.Failed).IsGreaterThanOrEqualTo(1).Because("nothing was listening there");
+        await Assert.That((down.Sent, down.Rejected)).IsEqualTo((0L, 0L));
+
+        await using var receiver = TestRun.Begin($"""
+            Listen "meep://127.0.0.1:{port}/Counted"
+                Sink
+            """, trust: peers.ReceiverTrust);
+        await ListeningAsync(port);
+        await Until(() => receiver.Run.At("Sink").Count >= 5, because: () => Said(receiver, sender), timeout: TimeSpan.FromSeconds(45));
+
+        await Until(() => Places(sender, arrivals: false).Single().Sent == 5, because: () => Said(receiver, sender));
+        var from = Places(receiver, arrivals: true).Single();
+        await Assert.That(from.Place).IsEqualTo("127.0.0.1").Because("a Send whose host has no ID has no origin, so it's counted by its address");
+        await Assert.That(from.Received).IsEqualTo(5);
+        await Assert.That(from.BytesReceived).IsEqualTo(Places(sender, arrivals: false).Single().BytesSent).Because("both ends count the same segments");
+    }
+
+    [Test]
+    public async Task A_refused_connection_is_counted_as_rejected_at_both_ends()
+    {
+        Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
+        using var peers = await PeerPair.CreateAsync(senderPermissions: [MeepPermissions.PeerReceive]);
+        var port = TestServer.FreePort();
+        await using var receiver = TestRun.Begin($"""
+            Listen "meep://127.0.0.1:{port}/Refused"
+                Sink
+            """, trust: peers.ReceiverTrust);
+        await ListeningAsync(port);
+        await using var sender = TestRun.Begin($"""
+            Numbers to=1 as Nums
+                Send "meep://127.0.0.1:{port}/Refused" drain=1m
+            """, trust: peers.SenderTrust);
+
+        await Until(() => Places(sender, arrivals: false).Any(p => p.Rejected > 0), because: () => Said(receiver, sender));
+        var to = Places(sender, arrivals: false).Single();
+        await Assert.That((to.Sent, to.Failed)).IsEqualTo((0L, 0L));
+        var from = Places(receiver, arrivals: true).Single();
+        await Assert.That(from.Place).IsEqualTo("127.0.0.1").Because("it said nothing of who it is that can be believed");
+        await Assert.That(from.Rejected).IsGreaterThanOrEqualTo(1);
+        await Assert.That(from.Received).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task A_frame_too_long_for_the_inbox_is_counted_as_rejected_at_both_ends()
+    {
+        Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
+        using var peers = await PeerPair.CreateAsync();
+        var port = TestServer.FreePort();
+        await using var receiver = TestRun.Begin($"""
+            Listen "meep://127.0.0.1:{port}/Short" max-size=200
+                Sink
+            """, trust: peers.ReceiverTrust);
+        await ListeningAsync(port);
+        await using var sender = TestRun.Begin($"""
+            Numbers to=20 as Nums
+                Send "meep://127.0.0.1:{port}/Short" drain=1m
+            """, trust: peers.SenderTrust);
+
+        await Until(() => Places(sender, arrivals: false).Any(p => p.Rejected > 0) && Places(receiver, arrivals: true).Any(p => p.Rejected > 0), because: () => Said(receiver, sender));
+        await Assert.That(Places(sender, arrivals: false).Single().Failed).IsEqualTo(0).Because("the connection opened");
+        await Assert.That(Places(receiver, arrivals: true).Single().Received).IsEqualTo(0);
+    }
+
+    [Test]
     public async Task A_deadline_travels_as_the_time_it_had_left()
     {
         Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
@@ -449,10 +537,9 @@ public sealed class MeepTransportTests
 
         await Until(() => receiver.Run.At("Sink").Count >= 1, because: () => Said(receiver, sender));
         var earliest = Deadline.After(TimeSpan.FromHours(1)); // the least a message that arrives from now on may have
-        var before = receiver.Run.At("Sink").Count;
-        await Until(() => receiver.Run.At("Sink").Count >= before + 5, because: () => Said(receiver, sender));
+        // Not simply the next few: a slow start leaves a backlog, which arrives together and may be here already.
+        await Until(() => receiver.Run.At("Sink")[^1].Expires!.Value >= earliest, because: () => $"a message's hour starts when it arrives, not when the first one did\n{Said(receiver, sender)}");
 
-        await Assert.That(receiver.Run.At("Sink")[^1].Expires!.Value >= earliest).IsTrue().Because("its hour starts when it arrives, not when the first message did");
         await Assert.That(sender.Run.At("Sink").OfType<MeepConnected>().Count()).IsEqualTo(1).Because("they all came on one connection");
     }
 
@@ -542,20 +629,8 @@ public sealed class MeepTransportTests
     {
         Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
         var port = TestServer.FreePort();
-        using var pki = new TestPki("CN=Daemons");
-        using var files = new TemporaryFolder();
-        var serverFile = pki.IssueToFile(Path.Combine(files.Path, "server.pem"), "CN=localhost", 1, server: true);
-        await using var receiving = DaemonLab.Create(options => options with { Remote = new Meep2.Daemon.RemoteAccess($"https://127.0.0.1:{port}", serverFile) });
-        await using var sending = DaemonLab.Create();
-        foreach (var lab in new[] { receiving, sending })
-        {
-            await Cli(lab, "trust", "init", "--name", lab == receiving ? "receiving" : "sending");
-            await Cli(lab, "trust", "peer");
-        }
-        await Cli(receiving, "trust", "add-authority", "sending", TrustFolder.In(sending.Home).AuthorityPublicKey);
-        await Cli(sending, "trust", "add-authority", "receiving", TrustFolder.In(receiving.Home).AuthorityPublicKey);
-        await receiving.Daemon.StartAsync();
-        await sending.Daemon.StartAsync();
+        await using var daemons = await PeerDaemons.StartAsync(port);
+        var (receiving, sending) = (daemons.Receiving, daemons.Sending);
 
         await receiving.Daemon.StartPipelineAsync(receiving.Write("inbox.meep", """
             Listen "meep:///Ticks"
@@ -666,7 +741,7 @@ public sealed class MeepTransportTests
     }
 
     // Runs a meep command against the lab's folder, failing the test if it fails.
-    private static async Task Cli(DaemonLab lab, params string[] args)
+    internal static async Task Cli(DaemonLab lab, params string[] args)
     {
         var output = new SharedText();
         var error = new SharedText();
@@ -719,6 +794,10 @@ public sealed class MeepTransportTests
         }
     }
 
+    // The places the pipeline's one module that counts any has counted: where messages came from, or where they went.
+    private static IReadOnlyList<Meep2.Runtime.PeerCount> Places(TestRun.Running running, bool arrivals) =>
+        running.Pipeline.ReadPeers(arrivals).SingleOrDefault().Places ?? [];
+
     // What both pipelines said, for a test that waited in vain.
     private static string Said(TestRun.Running receiver, TestRun.Running sender) =>
         $"receiver: {Said(receiver)}\nsender: {Said(sender)}";
@@ -741,6 +820,54 @@ public sealed class MeepTransportTests
                 queue.Enqueue(parent);
         }
         return found;
+    }
+}
+
+/// <summary>
+/// Two daemons running with a peer identity each, trusting each other's authority, as <c>meep trust peer</c> and
+/// <c>meep trust add-authority</c> set them up: one with a <c>listen</c> address of its own, for inboxes, and one that
+/// sends to it.
+/// </summary>
+internal sealed class PeerDaemons : IAsyncDisposable
+{
+    private readonly TestPki _pki = new("CN=Daemons");
+    private readonly TemporaryFolder _files = new();
+
+    private PeerDaemons(int port)
+    {
+        var serverFile = _pki.IssueToFile(Path.Combine(_files.Path, "server.pem"), "CN=localhost", 1, server: true);
+        Receiving = DaemonLab.Create(options => options with { Remote = new Meep2.Daemon.RemoteAccess($"https://127.0.0.1:{port}", serverFile) });
+        Sending = DaemonLab.Create();
+    }
+
+    /// <summary>The daemon that listens on the port.</summary>
+    public DaemonLab Receiving { get; }
+
+    /// <summary>The daemon that sends to it.</summary>
+    public DaemonLab Sending { get; }
+
+    public static async Task<PeerDaemons> StartAsync(int port)
+    {
+        var daemons = new PeerDaemons(port);
+        var (receiving, sending) = (daemons.Receiving, daemons.Sending);
+        foreach (var lab in new[] { receiving, sending })
+        {
+            await MeepTransportTests.Cli(lab, "trust", "init", "--name", lab == receiving ? "receiving" : "sending");
+            await MeepTransportTests.Cli(lab, "trust", "peer");
+        }
+        await MeepTransportTests.Cli(receiving, "trust", "add-authority", "sending", TrustFolder.In(sending.Home).AuthorityPublicKey);
+        await MeepTransportTests.Cli(sending, "trust", "add-authority", "receiving", TrustFolder.In(receiving.Home).AuthorityPublicKey);
+        await receiving.Daemon.StartAsync();
+        await sending.Daemon.StartAsync();
+        return daemons;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await Sending.DisposeAsync();
+        await Receiving.DisposeAsync();
+        _files.Dispose();
+        _pki.Dispose();
     }
 }
 

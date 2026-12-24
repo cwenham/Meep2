@@ -306,6 +306,23 @@ Answered 20 November 2026, with one more change asked for at the same time: Fetc
 
      *Done: `rejected` is the sixth count, in `hello`'s order after `failed`, at both ends. Moved from `failed` to `rejected`: bodies refused as too large (413), WebSocket connections refused for their page's origin (403), and WebSocket and TCP messages too long, as the client's mistakes. `Tally.Status` counts an HTTP status as one or the other. A test checks 404 and 503 at both ends.*
 
+## Over meep:// (24 December 2026)
+
+`meep://` came three weeks after this work and counted only its modules' bytes. So `Send "meep://…"` was missing from `sending`, and neither end said where messages went or came from. Now they do, as HTTP's do:
+
+- **Declared:** `Peers.EndpointOf` knows `meep`, with port 7380 when the address gives none, so the Send is in `sending` and `sends` with its endpoint: `blackberry.local:7380` for `meep://blackberry.local/Frames`.
+- **Arrivals:** the sender's `MEEP-HELLO` has an `origin`, the same three parts the `meep.origin` baggage carries, checked for form and length in the same way. The Listen counts by `meep://<origin>`. With no origin, it counts by the client's address.
+- **Destinations:** the Send counts by endpoint, and the receiver's `MEEP-WELCOME` already gives its daemon's ID, so `peers` names it.
+- **What's counted:** each message in each frame that crosses, and the frame's bytes as the module's `bytes` count them (before compression). A message sent again after a reconnect counts again, so `sent` can be more than the pipeline sent. The handshake and acknowledgements aren't counted.
+
+**Q813.** The sender says its origin in its hello, before the receiver has proved who it is. Should it go to any address?
+
+**As built:** only where HTTP would tell it (Q224, S11): hosts `meep-hosts` names, this machine, and private addresses. Anywhere else, such as over Tailscale, the Listen counts the client's address until `meep-hosts` on the sending daemon names the host. The alternative is to send it in a message of its own once both ends have proved who they are, which would need no setting, but means a new step in the handshake that a daemon without it would refuse.
+
+**Q814.** What counts as failed and rejected?
+
+**As built:** each try that ends before the welcome is one `failed` at the Send, or one `rejected` if the other daemon refused it (as when it doesn't trust the credential), which the Listen counts as `rejected` too, by the client's address. A frame the Listen can't read, or too long for its `max-size`, is `rejected` at both ends. A connection that opened and then dropped is neither, since what it hadn't delivered goes again on the next.
+
 ## The test run
 
 After the answers (20 November): the build has no warnings, and the full suite of 615 (the 601 before this work and these 14) passed three times running.

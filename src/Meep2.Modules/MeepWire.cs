@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using Meep2.Codec;
 using Meep2.SDK.Messages;
+using Meep2.SDK.Modules;
 using Meep2.SDK.Tables;
 
 namespace Meep2.Modules;
@@ -18,7 +19,11 @@ namespace Meep2.Modules;
 /// <param name="Nonce">The sender's challenge, for the receiver to answer.</param>
 /// <param name="Clock">The sender's clock, in Unix milliseconds.</param>
 /// <param name="Daemon">The sending daemon's ID, if it has one.</param>
-internal sealed record MeepHello(Guid Session, string Nonce, long Clock, string? Daemon)
+/// <param name="Origin">
+/// The Send its messages come from, as <see cref="Peers.Origin"/> writes it, for the receiver to count them by; null if
+/// it has none, or the receiver's host isn't one to tell (<see cref="MeepHosts.MayTell"/>).
+/// </param>
+internal sealed record MeepHello(Guid Session, string Nonce, long Clock, string? Daemon, string? Origin = null)
 {
     public const string Word = "MEEP-HELLO";
 
@@ -28,6 +33,7 @@ internal sealed record MeepHello(Guid Session, string Nonce, long Clock, string?
         ["nonce"] = Nonce,
         ["clock"] = Clock,
         ["daemon"] = Daemon,
+        ["origin"] = Origin,
     })}";
 
     public static MeepHello? Read(string line)
@@ -36,7 +42,8 @@ internal sealed record MeepHello(Guid Session, string Nonce, long Clock, string?
             return null;
         if (!Guid.TryParse(MeepWire.Text(json, "session"), out var session) || MeepWire.Text(json, "nonce") is not { Length: >= 16 and <= 128 } nonce)
             return null;
-        return new MeepHello(session, nonce, MeepWire.Number(json, "clock"), MeepWire.Text(json, "daemon"));
+        var origin = MeepWire.Text(json, "origin");
+        return new MeepHello(session, nonce, MeepWire.Number(json, "clock"), MeepWire.Text(json, "daemon"), Peers.IsOrigin(origin) ? origin : null);
     }
 }
 
