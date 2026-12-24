@@ -35,6 +35,7 @@ public class MachineSyntaxTests
                     on "push" -> ajar
                 open
             """);
+        await Assert.That(said).Contains("(3,22)");
         await Assert.That(said).Contains("Door has no state called ajar.");
     }
 

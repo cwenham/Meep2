@@ -856,8 +856,9 @@ internal sealed class LineParser(SourceFile source, bool isInclude = false)
         }
         _pendingScript = new PendingScript(indent, "machine", name.Span, body =>
         {
-            var root = new MachineParser(body, _diagnostics).Parse(name.Text, name.Span);
-            _machines.Add(new MachineBlock(name.Text, name.Span, source.Path, body, root));
+            var parser = new MachineParser(body, _diagnostics);
+            var root = parser.Parse(name.Text, name.Span);
+            _machines.Add(new MachineBlock(name.Text, name.Span, source.Path, body, root, parser.ScriptLines));
         });
     }
 

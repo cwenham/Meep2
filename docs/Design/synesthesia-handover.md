@@ -3,7 +3,7 @@
 Started 25 November 2026, for a session that updates Synesthesia (`~/Projects/Synesthesia`) to match Meep2. It lists what changed in what the daemon and `meep lsp` send and accept, so that session needn't read every design doc. Add to it as Meep2 changes more.
 
 - **Phases 1–7, the permissions work** (`docs/Design/Chat/permissions/permissions.md`), are done in Synesthesia: its b1791dd (29 November 2026) follows Meep2's fa6b467, and its de42a26 (1 December) finds daemons that start with the machine. They're kept here for reference.
-- **[Since phase 7](#since-phase-7-29-november-to-24-december-2026)** is what's new for Synesthesia, up to Meep2's 6640a07 (23 December 2026) and `meep://` flows (24 December). Start there.
+- **[Since phase 7](#since-phase-7-29-november-to-24-december-2026)** is what's new for Synesthesia, up to Meep2's 6640a07 (23 December 2026), `meep://` flows and [four of its own asks](#four-of-synesthesias-asks-24-december-2026) (24 December). Start there.
 
 ## Phases 1–3: credentials, the trust store and `Verify`
 
@@ -147,12 +147,22 @@ For an editor that colours or completes Meeplang itself; `meep lsp` knows all of
 - **`Where msg is T` narrows** the types that reach what's under it, and so the `types` on the graph's links.
 - **State follows a module by its name.** When the canvas makes a module that keeps state (`Interval`, `Expect`, `Changed` and others), offering a name helps: a named one keeps its state when its parameters change, or when it's taken out and put back within 7 days.
 
+### Four of Synesthesia's asks (24 December 2026)
+
+Designed in `docs/Design/Chat/synesthesia-asks.md`.
+
+- **The commit a daemon was built from** (prompt 9): `GET /` and `hello`'s `host` have `commit`, in full, and `uncommitted`, true if it was built with changes that weren't in it. Both are absent from a build made without git, and from an older daemon. Put the host's `commit` in place of this Mac's in a module's SourceLink address to read the C# the host runs; with `uncommitted`, it may differ. The commit may not be on GitHub yet, so expect a 404.
+- **`meep lsp`'s version** (prompt 9): `serverInfo` in the answer to `initialize` has `version`, `commit` and `uncommitted`, so there's no need to run `meep --version`.
+- **`machine` blocks have semantic tokens** (prompt 13), with the token types there were: `machine` and the words its lines start with are `keyword`; the machine's name is `type.declaration`; a state is `variable.declaration` where it's declared and `variable` where a move, `start` or `to` names it, chains such as `radio:station2` in one token; an action is `function` and its fields `parameter`. `lua` is a `keyword` in `script = lua:` and `lua'…'`, and a script's own lines have no tokens.
+- **What a gate refuses is counted as `received`**, as well as `denied` (`meep2-security.md`, question 7), so messages into a module include those it turned away. What a Listen turned away before it was a message (its 401s) is still only `denied`.
+- **A second `meep daemon` leaves the first one's socket alone.** It used to delete it, so the running daemon couldn't be reached. `meep daemon status` and the like are now an error rather than a daemon with a pipeline called `status`.
+
 ### Still open from Synesthesia's prompts
 
 From `docs/Design/meep2-prompts.md` there, and its `meep2-security.md`:
 
 - **Prompt 8:** `meep lsp` over the daemon's `/ws`, for the iPad. Not built. Its other half, mutual TLS, came with phase 7.
-- **Prompt 9:** each host's own verb catalogue. `GET /verbs` isn't built (it's a 404). The build's version is, as above, but without its commit.
+- **Prompt 9:** each host's own verb catalogue. `GET /verbs` isn't built (it's a 404). With the host's commit, Meep's own verbs can be read without it, so what's left is mostly plugins this Mac doesn't have.
 - **Prompt 10:** a command that says what a daemon's TLS listener is. Not built.
 - **Sampled traces for tracers** (Q219). Not built; the design is in `docs/Design/Chat/flows.md`.
-- **Counting a refused message as `received`** (its question 7). Not done; it's in `docs/Design/ToDo.md`, so a module that refuses everything still shows `received` 0.
+- **Prompt 12:** which pipeline made an ancestor. Not built.

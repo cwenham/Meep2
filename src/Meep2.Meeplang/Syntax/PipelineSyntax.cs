@@ -99,7 +99,8 @@ public sealed class PipelineSyntax
 
     /// <summary>
     /// The lines of this file that are scripts' own text: named scripts' bodies, and those written under a parameter,
-    /// fences included, but not a one-line <c>lua'…'</c>, which shares its line with Meeplang.
+    /// fences included, but not a one-line <c>lua'…'</c>, which shares its line with Meeplang. Machine blocks' lines
+    /// too: they have a grammar of their own, though <c>Highlighter</c> knows it.
     /// </summary>
     public IReadOnlySet<int> ScriptLines()
     {

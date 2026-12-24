@@ -1,12 +1,12 @@
 using Meep2.SDK.Modules;
 using System.Collections.Concurrent;
-using System.Reflection;
 using Meep2.Daemon.Raft;
 using Meep2.Daemon.Subscriptions;
 using Meep2.Meeplang.Loading;
 using Meep2.Modules;
 using Meep2.Runtime;
 using Meep2.Security;
+using Meep2.Shared;
 
 namespace Meep2.Daemon;
 
@@ -79,6 +79,7 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
     // and zeroed when the daemon stops.
     private readonly Meep2.Secrets.SecretStoreProvider _secrets;
     private ControlSocket? _control;
+    private volatile bool _opened;
     private int _stopped;
     private Task? _stop;
 
@@ -143,14 +144,14 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
     /// <summary>Completes when someone asks the daemon to stop, through the API.</summary>
     public Task StopRequested => _stopRequested.Task;
 
-    internal static string Version =>
-        typeof(MeepDaemon).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "?";
+    /// <summary>Which build of Meep the daemon is.</summary>
+    internal static MeepBuild Build { get; } = MeepBuild.Of(typeof(MeepDaemon).Assembly);
 
     /// <summary>The daemon's lasting ID, kept in <c>daemon/id</c> in Meep's folder (<see cref="HostIdentity"/>).</summary>
     public string Id => ((ISubscriptionHost)this).Identity.Id;
 
     HostInfo ISubscriptionHost.Identity =>
-        _identity ??= new HostInfo(HostIdentity.IdOf(_options.Plugins.Home), [Environment.MachineName], MachineAddresses.Addresses(), Version, Environment.ProcessId);
+        _identity ??= new HostInfo(HostIdentity.IdOf(_options.Plugins.Home), [Environment.MachineName], MachineAddresses.Addresses(), Build, Environment.ProcessId);
 
     IReadOnlyCollection<HostedPipeline> ISubscriptionHost.Listed => Pipelines;
 
@@ -184,7 +185,7 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
         var socket = Path.GetFullPath(SocketPath);
         var group = _options.SocketGroup is { } shared ? SocketSharing.GroupOf(shared) : (uint?)null;
         ControlSocket.Prepare(socket);
-        _identity = new HostInfo(HostIdentity.IdOf(_options.Plugins.Home), await MachineAddresses.NamesAsync(cancellationToken).ConfigureAwait(false), MachineAddresses.Addresses(), Version, Environment.ProcessId);
+        _identity = new HostInfo(HostIdentity.IdOf(_options.Plugins.Home), await MachineAddresses.NamesAsync(cancellationToken).ConfigureAwait(false), MachineAddresses.Addresses(), Build, Environment.ProcessId);
         // Meep hosts the settings name, and those learned before, get origins from the first request (Q213).
         Meep2.Modules.MeepHosts.Configure(_options.MeepHosts);
         // Set, never cleared: it's for the whole process, as meep run's option is, and a daemon without it in the same
@@ -210,9 +211,10 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
         _merge.Start(Meep2.Modules.MeepInboxes.Of(_identity.Id));
         _control = new ControlSocket(Access, new DaemonApi(this).RouteAsync, _stopping.Token) { MeepHost = _identity.Id };
         await _control.StartAsync(socket, _options.Remote, cancellationToken).ConfigureAwait(false);
+        _opened = true;
         if (group is { } groupId && !OperatingSystem.IsWindows())
             SocketSharing.Share(socket, _options.Plugins.Home, _options.SocketGroup!, groupId);
-        Log($"meep daemon {Version} is listening on {socket}{(group is null ? "" : $", shared with the group {_options.SocketGroup}")}");
+        Log($"meep daemon {Build.Version} is listening on {socket}{(group is null ? "" : $", shared with the group {_options.SocketGroup}")}");
         if (_options.Remote is { } remote)
             Log($"meep daemon takes clients with credentials at {remote.Url}{(remote.ClientCertificate == Meep2.Modules.ClientCertificates.Required ? ", which must show a certificate from a root in the trust store" : "")}");
         // The trust store is read and watched from now, so one that can't be read is reported as the daemon starts.
@@ -292,7 +294,9 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
 
     private async Task StopEverythingAsync(string? reason)
     {
-        Log(reason is null ? "meep daemon is stopping" : $"meep daemon is stopping, because {reason}");
+        // One that never opened its socket, such as one that found another daemon on it, has nothing to say it stopped.
+        if (_opened)
+            Log(reason is null ? "meep daemon is stopping" : $"meep daemon is stopping, because {reason}");
         // Standby pipelines that run here go to the member furthest along first, with their last frames (Q581).
         if (_standby is not null)
             await _standby.StopAsync().ConfigureAwait(false);
@@ -312,11 +316,14 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
         if (_control is not null)
             await _control.DisposeAsync().ConfigureAwait(false);
         _inboxes?.Dispose();
-        TryDelete(SocketPath);
+        // Only its own socket: one it found another daemon on is still that daemon's.
+        if (_opened)
+            TryDelete(SocketPath);
         if (_runtime.IsValueCreated)
             _runtime.Value.Dispose();
         _stopRequested.TrySetResult();
-        Log("meep daemon has stopped");
+        if (_opened)
+            Log("meep daemon has stopped");
     }
 
     /// <inheritdoc/>

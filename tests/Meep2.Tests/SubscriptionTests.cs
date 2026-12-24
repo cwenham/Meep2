@@ -122,6 +122,12 @@ public class SubscriptionTests
         var graph = await lab.Client.GraphAsync("tick");
 
         await Assert.That(hello.GetProperty("host").GetProperty("id").GetString()).IsEqualTo(lab.Daemon.Id);
+        await Assert.That(hello.GetProperty("host").GetProperty("version").GetString()).IsEqualTo(MeepDaemon.Build.Version);
+        if (MeepDaemon.Build.Commit is { } commit) // a build made without git has none, and says nothing
+        {
+            await Assert.That(hello.GetProperty("host").GetProperty("commit").GetString()).IsEqualTo(commit);
+            await Assert.That(hello.GetProperty("host").GetProperty("uncommitted").GetBoolean()).IsEqualTo(MeepDaemon.Build.Uncommitted == true);
+        }
         await Assert.That(hello.GetProperty("counts").GetProperty("modules").EnumerateArray().Select(n => n.GetString()!)).IsEquivalentTo(Subscription.ModuleCounts);
         await Assert.That(hello.GetProperty("timing").GetProperty("scale").GetInt32()).IsEqualTo(3);
         await Assert.That(hello.GetProperty("plan").GetProperty("list").GetString()).IsEqualTo("1h");

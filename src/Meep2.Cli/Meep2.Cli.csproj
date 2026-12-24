@@ -4,6 +4,8 @@
     <OutputType>Exe</OutputType>
     <AssemblyName>meep</AssemblyName>
     <RootNamespace>Meep2.Cli</RootNamespace>
+    <!-- meep lsp gives the commit it was built from, and whether everything was committed (Directory.Build.props). -->
+    <SaysItsBuild>true</SaysItsBuild>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="OpenTelemetry" />
