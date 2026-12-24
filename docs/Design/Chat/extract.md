@@ -180,6 +180,10 @@ All seven steps, on 13 December 2026, to the answers below, in one branch rather
 
 **Answer:** The usual engine with a default `timeout=1s`.
 
+**Note, 24 December 2026: how `timeout=` works with `engine=linear`.** .NET's linear engine loses matches when it's given a time limit, however long: at each check of the clock, every 100,000 characters, it reads one character twice, and so can miss a match or find one that isn't there, without an error ([dotnet/runtime#134653](https://github.com/dotnet/runtime/issues/134653), in .NET 9 to 11). So Meep no longer gives it one. `RegexSearch` adds up the time the searches of a message take and checks it before each, giving an error when `timeout=` has passed.
+
+Refusing `timeout=` with `engine=linear` would have been simpler, but "can't be made slow at all" above is true only of one match. Finding all of them can take time in proportion to the square of the text's length, when each search has to read to the end: `.*b|a` took 0.6 s on 10,000 `a`s and 7.7 s on 40,000. So a limit is still worth having on text nobody vouches for. It's for the whole message, where the usual engine's is for each match, since no one search is slow. A plain search of a 15 MB log for addresses, 200,000 matches, took 0.4 s; every word in it, 3.6 million matches, took 1.4 s, and needs a longer `timeout=`.
+
 **Q658. A regular expression's flags.** Written inline, as .NET reads them: `(?i)` to ignore case, `(?m)` for `^` and `$` at each line, `(?s)` for `.` to match line ends, `(?x)` to allow spaces and comments. No parameters for them, since the pattern then says all of what it does in one place. Recommendation: inline only.
 
 **Answer:** Inline only.
