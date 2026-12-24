@@ -1,7 +1,7 @@
 namespace Meep2.Client;
 
 /// <summary>Counts for one module since its pipeline started, as the daemon's API reports them.</summary>
-/// <param name="Received">Messages put in the module's buffer.</param>
+/// <param name="Received">Messages that reached the module for it to handle: those put in its buffer, and those its gate refused.</param>
 /// <param name="Handled">Messages the module handled without throwing.</param>
 /// <param name="Emitted">Messages the module emitted, new ones and errors, not counting ones it passed on unchanged.</param>
 /// <param name="Passed">Messages the module passed on unchanged.</param>
@@ -12,7 +12,7 @@ namespace Meep2.Client;
 /// <param name="Expired">Messages that expired before the module could take them.</param>
 /// <param name="Refused">Messages that none of the module's inflections takes.</param>
 /// <param name="Queued">Messages waiting in the module's buffer now.</param>
-/// <param name="Denied">Messages or requests refused for lack of a permission.</param>
+/// <param name="Denied">Messages refused for lack of a permission, which are in <paramref name="Received"/> too, and requests a Listen refused, which aren't.</param>
 public readonly record struct ModuleStats(
     long Received,
     long Handled,

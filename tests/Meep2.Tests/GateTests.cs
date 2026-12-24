@@ -74,7 +74,23 @@ public class GateTests
         await Assert.That(run.Unhandled.First().Error).Contains("There's no trust store to check against");
         await Assert.That(run.Notices.Any(n => n.Contains("Stopping", StringComparison.Ordinal))).IsFalse();
         await Assert.That(run.Result.Pipeline!.GetStats(Module(run, "Sink")).Denied).IsEqualTo(40);
-        await Assert.That(run.Result.Pipeline!.GetStats(Module(run, "Sink")).Received).IsEqualTo(0);
+        // It reached the module, so it's received as well as denied, and nothing was handled.
+        await Assert.That(run.Result.Pipeline!.GetStats(Module(run, "Sink")).Received).IsEqualTo(40);
+        await Assert.That(run.Result.Pipeline!.GetStats(Module(run, "Sink")).Handled).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task What_a_gate_refuses_before_a_Distribute_is_received_once()
+    {
+        var run = await TestRun.Start("""
+            Numbers to=6
+                Distribute 2 @permission=ReadNotes
+                    Sink
+            """);
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        var stats = run.Result.Pipeline!.GetStats(Module(run, "Distribute"));
+        await Assert.That((stats.Received, stats.Denied, stats.Passed, stats.Emitted)).IsEqualTo((6L, 6L, 0L, 6L));
     }
 
     [Test]
@@ -528,6 +544,7 @@ public class GateTests
         await Assert.That(denied.Reasons.Single()).IsEqualTo("alice's credential doesn't hold WriteNotes for ~/secrets/key.");
         await Assert.That(denied.Gate.Name).IsEqualTo("Outside");
         var stats = run.Result.Pipeline!.GetStats(Module(run, "Outside"));
+        await Assert.That(stats.Received).IsEqualTo(1);
         await Assert.That(stats.Denied).IsEqualTo(1);
         await Assert.That(stats.Failed).IsEqualTo(0);
         await Assert.That(stats.Restarts).IsEqualTo(0);

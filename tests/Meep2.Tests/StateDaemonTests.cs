@@ -44,7 +44,9 @@ public sealed class StateDaemonTests
         await Assert.That(cleared.Restarted).IsTrue();
         await Assert.That(cleared.Forgotten).IsEquivalentTo(["Enumerate.Enumerate #2 next"]);
         await Wait.Until(async () => (await lab.Client.ListAsync()).Any(p => p.Name == "ticker" && p.State == "running"));
-        await Wait.Until(async () => await PlaceAsync(lab.Client, "ticker") is > 0 and < 5);
+        // It counts from the start again, so an early number is written a second time. Its place soon passes where it
+        // was, too soon to catch it lower on a busy computer.
+        await Wait.Until(() => ("\n" + lab.Output).Split("\n1\n").Length > 2);
     }
 
     [Test]

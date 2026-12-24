@@ -279,9 +279,11 @@ internal sealed class DaemonApi(MeepDaemon daemon)
     private Answer About(AccessGrant access)
     {
         var identity = ((ISubscriptionHost)daemon).Identity;
-        return Answer.Json(200, new DaemonInfo(MeepDaemon.Version, Environment.ProcessId, daemon.SocketPath, CapabilityNames.Of(access.Capabilities), [.. daemon.Names.Order()])
+        return Answer.Json(200, new DaemonInfo(identity.Build.Version, Environment.ProcessId, daemon.SocketPath, CapabilityNames.Of(access.Capabilities), [.. daemon.Names.Order()])
         {
             Client = access.Who,
+            Commit = identity.Build.Commit,
+            Uncommitted = identity.Build.Uncommitted,
             Id = identity.Id,
             Names = identity.Names,
             Addresses = identity.Addresses,

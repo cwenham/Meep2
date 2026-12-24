@@ -11,6 +11,18 @@ public sealed record DaemonInfo(string Version, int ProcessId, string Socket, IR
     /// <summary>Who the client is: its credential's key ID, or the daemon's own user.</summary>
     public string? Client { get; init; }
 
+    /// <summary>
+    /// The commit the daemon was built from, in full, or null for a build made without git, or a daemon from before
+    /// it said. Two builds from different branches can share a version, but not a commit.
+    /// </summary>
+    public string? Commit { get; init; }
+
+    /// <summary>
+    /// Whether the daemon was built with changes that weren't in <see cref="Commit"/>, so its source there may not be
+    /// quite what it runs. Null without a commit.
+    /// </summary>
+    public bool? Uncommitted { get; init; }
+
     /// <summary>The daemon's lasting ID, made the first time it ran and kept in <c>daemon/id</c> in Meep's folder.</summary>
     public string? Id { get; init; }
 

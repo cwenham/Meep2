@@ -101,6 +101,17 @@
               "name": "entity.name.namespace.library.meeplang"
             }
           }
+        },
+        {
+          "match": "^(machine)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.machine.meeplang"
+            },
+            "2": {
+              "name": "entity.name.type.machine.meeplang"
+            }
+          }
         }
       ]
     },

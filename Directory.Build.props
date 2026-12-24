@@ -48,4 +48,21 @@
       <PackageVersion>$(Version)</PackageVersion>
     </PropertyGroup>
   </Target>
+
+  <!--
+    The SDK puts the commit after the version in InformationalVersion, as 2.0.64+<commit>. The programs that say which
+    build they are (SaysItsBuild: meep and the daemon) have .uncommitted after that when anything they're built from
+    differs from the commit, which MeepBuild reads. Only those two, since the mark comes and goes with the first change
+    and the commit, and each project that has it is compiled again then.
+  -->
+  <Target Name="MeepUncommitted" AfterTargets="AddSourceRevisionToInformationalVersion" Condition="'$(SaysItsBuild)' == 'true' and $(InformationalVersion.Contains('+'))">
+    <Exec Command="git --no-optional-locks status --porcelain -- src tools/Meep2.BookPacker Directory.Build.props Directory.Packages.props global.json" WorkingDirectory="$(MSBuildThisFileDirectory)"
+          ConsoleToMSBuild="true" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low" EchoOff="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_MeepUncommitted" />
+      <Output TaskParameter="ExitCode" PropertyName="_MeepStatusExit" />
+    </Exec>
+    <PropertyGroup Condition="'$(_MeepStatusExit)' == '0' and '$(_MeepUncommitted)' != ''">
+      <InformationalVersion>$(InformationalVersion).uncommitted</InformationalVersion>
+    </PropertyGroup>
+  </Target>
 </Project>

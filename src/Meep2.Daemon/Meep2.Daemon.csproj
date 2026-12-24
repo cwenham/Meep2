@@ -3,6 +3,10 @@
     The daemon: runs pipelines in the background and answers a control API on a local socket, for the meep command,
     a separate UI, and modules (goal 8, Q40, Q63, Q64). A JIT host, like the meep command, so it can load plugins.
   -->
+  <PropertyGroup>
+    <!-- GET / gives the commit it was built from, and whether everything was committed (Directory.Build.props). -->
+    <SaysItsBuild>true</SaysItsBuild>
+  </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Meep2.Cli;
 using Meep2.Daemon;
 using Meep2.Meeplang.Editing;
 using Meep2.Meeplang.Loading;
@@ -8,6 +9,7 @@ using Meep2.Meeplang.Syntax;
 using Meep2.Modules;
 using Meep2.Plugins;
 using Meep2.SDK.Messages;
+using Meep2.Shared;
 using Meep2.Tests.Support;
 
 namespace Meep2.Tests;
@@ -438,6 +440,10 @@ public class LanguageServerGraphTests
         await using var lsp = new LspSession();
         var initialize = (await lsp.RequestAsync("initialize", new JsonObject()))!;
         var legend = initialize["capabilities"]!["semanticTokensProvider"]!["legend"]!;
+        var build = MeepBuild.Of(typeof(MeepCommand).Assembly);
+        await Assert.That(initialize["serverInfo"]!["version"]!.GetValue<string>()).IsEqualTo(build.Version);
+        await Assert.That(initialize["serverInfo"]!["commit"]?.GetValue<string>()).IsEqualTo(build.Commit);
+        await Assert.That(initialize["serverInfo"]!["uncommitted"]?.GetValue<bool>()).IsEqualTo(build.Uncommitted);
         await lsp.OpenAsync(Uri, Text);
 
         var result = (await lsp.RequestAsync("textDocument/semanticTokens/full", new JsonObject { ["textDocument"] = LspSession.Document(Uri) }))!;

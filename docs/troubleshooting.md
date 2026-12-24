@@ -78,7 +78,7 @@ Look at the result's `Notes`. A grant that applies to the credential is left out
 
 ## Gates and refusals
 
-A module with `@permission`, or a verb that requires a permission, refuses a message that doesn't hold it. The message becomes a `PermissionDenied` error from that module, which says which permissions it lacked (`Needed`) and why, one reason for each (`Reasons`). Its parent is the message refused. Tap the module, or give it an `@errors` branch, to see them; one nothing handles is logged as an unhandled error. The module's `denied` count says how many it has refused.
+A module with `@permission`, or a verb that requires a permission, refuses a message that doesn't hold it. The message becomes a `PermissionDenied` error from that module, which says which permissions it lacked (`Needed`) and why, one reason for each (`Reasons`). Its parent is the message refused. Tap the module, or give it an `@errors` branch, to see them; one nothing handles is logged as an unhandled error. The module's `denied` count says how many it has refused; they're in its `received` count too.
 
 ### A message is refused with `PermissionDenied`
 

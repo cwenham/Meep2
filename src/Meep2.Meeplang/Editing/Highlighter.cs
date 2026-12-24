@@ -15,7 +15,8 @@ public readonly record struct HighlightToken(int Line, int Column, int Length, i
 /// <summary>
 /// Colours Meeplang from its own parser, for editors (<c>meep lsp</c>'s semantic tokens): verbs, inflections and the
 /// plugins they come from, templates, module names, parameters, modifiers, constants, the message types after
-/// <c>is</c>, members, strings with the expressions in their holes, numbers and durations, keywords and comments.
+/// <c>is</c>, members, strings with the expressions in their holes, numbers and durations, keywords and comments; and
+/// machine blocks, with their states, moves and actions.
 /// </summary>
 /// <remarks>
 /// Each line is lexed as the parser lexes it, then what the parser made of the file is laid over that: a word that's
@@ -52,11 +53,17 @@ public static class Highlighter
         var lines = syntax.Source.Text.Split('\n').Select(l => l.TrimEnd('\r')).ToArray();
         var paint = new Painter(lines);
         var tokens = new List<Token>[lines.Length];
+        var machines = syntax.Machines.Where(m => m.Body.File is null).ToList();
+        var machineLines = machines.SelectMany(m => m.MeeplangLines).ToHashSet();
         var scriptLines = syntax.ScriptLines();
         for (var i = 0; i < lines.Length; i++)
         {
+            var inMachine = machineLines.Contains(i + 1);
             // A script's own lines are left for the editor to colour as their language, not lexed as Meeplang.
-            tokens[i] = scriptLines.Contains(i + 1) ? Lexer.LexLine("", i + 1).Tokens : Lexical(lines[i], i + 1, paint);
+            tokens[i] = scriptLines.Contains(i + 1) && !inMachine ? Lexer.LexLine("", i + 1).Tokens : Lexical(lines[i], i + 1, paint);
+            // Words such as on and to are keywords only in a machine block, and machine only where one starts.
+            if (inMachine ? MachineParser.StartsWithKeyword(tokens[i]) : tokens[i] is [{ Column: 1 } first, { Kind: TokenKind.Identifier }, ..] && first.IsWord("machine"))
+                paint.Paint(tokens[i][0], Keyword, 0);
         }
 
         var templates = syntax.Templates.Concat(syntax.Included.SelectMany(i => i.Templates)).Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
@@ -97,6 +104,8 @@ public static class Highlighter
                 walker.Expression(setting.Value, []);
             }
         }
+        foreach (var machine in machines)
+            walker.Machine(machine);
         foreach (var module in syntax.Modules)
             walker.Module(module, []);
         return paint.Tokens();
@@ -208,6 +217,45 @@ public static class Highlighter
             }
             foreach (var child in module.Children)
                 Module(child, parameters);
+        }
+
+        // A machine block: its name and its states' where they're declared, and what each state's lines hold. The
+        // keywords the lines start with are coloured already.
+        public void Machine(MachineBlock machine)
+        {
+            Paint(machine.NameSpan, Type, Declaration);
+            State(machine.Root);
+        }
+
+        private void State(MachineStateSyntax state)
+        {
+            if (state.Start is { } start)
+                Paint(start.Span, Variable, 0);
+            if (state.Unhandled is { } unhandled)
+                Paint(unhandled.Span, Keyword, 0);
+            foreach (var move in state.Moves)
+            {
+                Expression(move.Condition, []);
+                Paint(move.TargetSpan, Variable, 0);
+            }
+            foreach (var action in state.Entry.Concat(state.Exit))
+            {
+                Paint(action.Span, Function, 0);
+                foreach (var field in action.Fields)
+                {
+                    Paint(field.NameSpan, Parameter, 0);
+                    Expression(field.Value, []);
+                }
+            }
+            foreach (var allowed in state.Allowed)
+                Paint(allowed.Span, Variable, 0);
+            if (state.Script is { } script)
+                Expression(script, []);
+            foreach (var child in state.Children)
+            {
+                Paint(child.Span, Variable, Declaration);
+                State(child);
+            }
         }
 
         // The verb and the words dotted onto it: Verb, Verb.Inflection, Plugin.Verb or Plugin.Verb.Inflection, or a

@@ -1267,6 +1267,8 @@ public sealed class Pipeline : IAsyncDisposable
     {
         if (target.GateFor(message) is not { } gate || gate.Check(message) is not { } refusal)
             return false;
+        // It reached the module, so it's received too, as one the module's own check refuses is.
+        target.Counters.Received();
         target.Counters.Denied();
         var denial = message is ErrorMessage ? null : new PermissionDenied(target.Info, refusal.Needed, refusal.Reasons);
         if (Tracing.IsOn)

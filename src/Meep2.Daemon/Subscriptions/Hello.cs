@@ -36,7 +36,7 @@ internal static class Hello
 
     private static void WriteHost(UpdateWriter writer, HostInfo identity)
     {
-        writer.StartMap(5);
+        writer.StartMap(identity.Build.Commit is null ? 5 : 7);
         writer.Property("id", identity.Id);
         writer.Name("names");
         writer.StartArray(identity.Names.Count);
@@ -48,7 +48,12 @@ internal static class Hello
         foreach (var address in identity.Addresses)
             writer.String(address);
         writer.EndArray();
-        writer.Property("version", identity.Version);
+        writer.Property("version", identity.Build.Version);
+        if (identity.Build.Commit is { } commit)
+        {
+            writer.Property("commit", commit);
+            writer.Property("uncommitted", identity.Build.Uncommitted == true);
+        }
         writer.Property("pid", identity.ProcessId);
         writer.EndMap();
     }

@@ -144,8 +144,21 @@ internal sealed class LanguageServer
                 ["meep"] = new JsonObject { ["graph"] = true, ["setBase"] = true, ["verbs"] = true, ["applyEdits"] = true },
             },
         },
-        ["serverInfo"] = new JsonObject { ["name"] = "meep" },
+        ["serverInfo"] = ServerInfo(),
     };
+
+    // Its name and version, as the protocol has them, and the commit it was built from, as GET / gives the daemon's.
+    private static JsonObject ServerInfo()
+    {
+        var build = MeepCommand.Build;
+        var info = new JsonObject { ["name"] = "meep", ["version"] = build.Version };
+        if (build.Commit is { } commit)
+        {
+            info["commit"] = commit;
+            info["uncommitted"] = build.Uncommitted == true;
+        }
+        return info;
+    }
 
     private async Task ShutdownAsync(JsonNode? id, CancellationToken cancellationToken)
     {

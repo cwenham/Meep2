@@ -20,7 +20,17 @@ namespace Meep2.Meeplang.Parsing;
 /// </summary>
 internal sealed class MachineParser(ScriptBody body, Diagnostics diagnostics)
 {
+    private static readonly HashSet<string> s_keywords = ["start", "remember", "on", "entry", "exit", "to", "unhandled", "script"];
+
     private readonly string[] _lines = body.Text.Split('\n');
+    private readonly HashSet<int> _scriptLines = [];
+
+    /// <summary>The lines of the file that are its states' scripts' own text, once it's been read.</summary>
+    public IReadOnlySet<int> ScriptLines => _scriptLines;
+
+    /// <summary>Whether a line of a block starts with one of its keywords, rather than being a state or a mistake.</summary>
+    internal static bool StartsWithKeyword(List<Token> tokens) =>
+        tokens[0].Kind == TokenKind.Identifier && s_keywords.Contains(tokens[0].Text) && !IsStateLine(tokens);
 
     /// <summary>Reads the block into its root, which is named after the model.</summary>
     public MachineStateSyntax Parse(string name, SourceSpan nameSpan)
@@ -78,7 +88,10 @@ internal sealed class MachineParser(ScriptBody body, Diagnostics diagnostics)
                     ParseUnhandled(tokens, owner, root);
                     break;
                 case "script" when first.Kind == TokenKind.Identifier:
-                    i = ParseScript(tokens, owner, i, indent);
+                    var last = ParseScript(tokens, owner, i, indent);
+                    for (var line = i + 1; line <= last; line++)
+                        _scriptLines.Add(body.At(line + 1).Line);
+                    i = last;
                     break;
                 default:
                     diagnostics.Error(
@@ -164,7 +177,7 @@ internal sealed class MachineParser(ScriptBody body, Diagnostics diagnostics)
             rest = rest[..comment];
         var lead = rest.Length - rest.TrimStart().Length;
         var target = rest.Trim();
-        var span = new SourceSpan(after.Line, after.Column + lead, target.Length, after.File);
+        var span = new SourceSpan(after.Line, after.Column + after.Length + lead, target.Length, after.File);
         return (Unquote(target), span);
     }
 

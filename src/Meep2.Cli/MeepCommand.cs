@@ -1,6 +1,6 @@
-using System.Reflection;
 using Meep2.Modules;
 using Meep2.Plugins;
+using Meep2.Shared;
 
 namespace Meep2.Cli;
 
@@ -188,7 +188,7 @@ public static class MeepCommand
         return args switch
         {
             ["--help"] or ["-h"] or ["help"] => await WriteAsync(output, Usage, 0).ConfigureAwait(false),
-            ["--version"] or ["version"] => await WriteAsync(output, $"meep {Version} on .NET {Environment.Version}", 0).ConfigureAwait(false),
+            ["--version"] or ["version"] => await WriteAsync(output, $"meep {Build.Version} on .NET {Environment.Version}", 0).ConfigureAwait(false),
             ["run", .. var rest] => await RunAsync(context, rest).ConfigureAwait(false),
             ["check", .. var files] when files.Length > 0 => await CheckCommand.RunAsync(files, context.Options(), output, cancellationToken).ConfigureAwait(false),
             ["check"] => await WriteAsync(error, CheckCommand.Usage, 2).ConfigureAwait(false),
@@ -280,8 +280,14 @@ public static class MeepCommand
     {
         if (HostSettings.Parse(rest, context.Error) is not { Detach: false } daemon)
             return await WriteAsync(context.Error, "meep daemon takes pipeline files to start, with --dev, --otlp <url>, --sample <share>, --meep-host-public, --meep-hosts <hosts>, --socket-group <group> or --config <file>. To run it in the background, use meep daemon install.", 2).ConfigureAwait(false);
+        // meep daemon status, say: a command there isn't, rather than a pipeline to start a daemon for.
+        if (daemon.Files.FirstOrDefault(IsWordNotFile) is { } word)
+            return await WriteAsync(context.Error, $"There's no command meep daemon {word}, nor a pipeline file called {word}. meep daemon runs the daemon, meep daemon socket says whether it's running and where, and meep list says what it runs.", 2).ConfigureAwait(false);
         return await DaemonCommands.RunAsync(daemon, context.Options(daemon.DeveloperMode), context.Output, context.Error, context.Cancellation).ConfigureAwait(false);
     }
+
+    // A word alone, as a command is, with no file of that name: a pipeline's file has an extension or a folder.
+    private static bool IsWordNotFile(string word) => word.All(c => char.IsAsciiLetter(c) || c == '-') && !File.Exists(word);
 
     // The commands that ask the daemon for something.
     private static async Task<int> ClientAsync(CommandContext context, string[] args)
@@ -298,8 +304,6 @@ public static class MeepCommand
         return await new LanguageServer(input, stdout, context.Options() with { Offline = true }).RunAsync(context.Cancellation).ConfigureAwait(false);
     }
 
-    private static string Version =>
-        typeof(MeepCommand).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0]
-        ?? typeof(MeepCommand).Assembly.GetName().Version?.ToString()
-        ?? "?";
+    /// <summary>Which build of Meep this is.</summary>
+    internal static MeepBuild Build { get; } = MeepBuild.Of(typeof(MeepCommand).Assembly);
 }

@@ -5,6 +5,7 @@ using System.Text.Json;
 using Meep2.Cli;
 using Meep2.Daemon;
 using Meep2.Plugins;
+using Meep2.Shared;
 using Meep2.Tests.Support;
 
 namespace Meep2.Tests;
@@ -278,6 +279,77 @@ public class DaemonTests
         await Assert.That(refused!.Message).StartsWith("A meep daemon is running already, on ");
         await Assert.That(info.Socket).IsEqualTo(stale);
     }
+
+    [Test]
+    public async Task A_daemon_that_finds_another_running_leaves_its_socket_and_folder_as_they_were()
+    {
+        using var home = DaemonLab.ShortFolder();
+        var options = new PluginOptions { Home = home.Path };
+        var folder = Path.Combine(home.Path, "daemon");
+        var socket = Path.Combine(folder, "meep.sock");
+        var file = home.Write("ticker.meep", Ticker);
+        using var stopFirst = new CancellationTokenSource();
+        var first = MeepCommand.RunAsync(["daemon"], new SharedText(), new SharedText(), options, stopFirst.Token);
+        await DaemonLab.UntilAnswering(socket, first);
+        var before = Files();
+
+        var second = await Cli(options, "daemon", file);
+        var after = Files();
+        using var client = new DaemonClient(socket);
+        var info = await client.InfoAsync();
+        var stopped = await Cli(options, "daemon", "stop");
+        var code = await Wait.For(first);
+
+        await Assert.That(second.Code).IsEqualTo(1);
+        await Assert.That(second.Error).Contains($"A meep daemon is running already, on {socket}.");
+        await Assert.That(second.Error).DoesNotContain("has stopped"); // which would read as though the first had
+        await Assert.That(after).IsEquivalentTo(before);
+        await Assert.That(info.Pipelines).IsEmpty();
+        await Assert.That(stopped.Code).IsEqualTo(0);
+        await Assert.That(code).IsEqualTo(0);
+        await Assert.That(File.Exists(socket)).IsFalse();
+
+        // Not meep-hosts: the process keeps one list of hosts, and saves it in every daemon's folder when any test's
+        // Fetch learns of one.
+        List<string?> Files() =>
+            [.. Directory.GetFileSystemEntries(folder).Select(Path.GetFileName).Where(name => !name!.StartsWith("meep-hosts", StringComparison.Ordinal)).Order()];
+    }
+
+    [Test]
+    public async Task A_daemon_command_there_isnt_is_not_taken_for_a_pipeline()
+    {
+        using var home = DaemonLab.ShortFolder();
+        var options = new PluginOptions { Home = home.Path };
+
+        var status = await Cli(options, "daemon", "status");
+
+        await Assert.That(status.Code).IsEqualTo(2);
+        await Assert.That(status.Error).StartsWith("There's no command meep daemon status, nor a pipeline file called status.");
+        await Assert.That(status.Error).Contains("meep daemon socket says whether it's running and where");
+        await Assert.That(Directory.Exists(Path.Combine(home.Path, "daemon"))).IsFalse();
+    }
+
+    [Test]
+    public async Task The_daemon_says_which_build_it_is()
+    {
+        var build = MeepBuild.Of(typeof(MeepDaemon).Assembly);
+        await using var lab = await DaemonLab.StartAsync();
+
+        var info = await lab.Client.InfoAsync();
+
+        await Assert.That(info.Version).IsEqualTo(build.Version);
+        await Assert.That(info.Commit).IsEqualTo(build.Commit);
+        await Assert.That(info.Uncommitted).IsEqualTo(build.Uncommitted);
+    }
+
+    [Test]
+    [Arguments("2.0.64", "2.0.64", null, null)]
+    [Arguments("2.0.64+be4573ff03f6c0994880f249f4c2fee75ebb1b0d", "2.0.64", "be4573ff03f6c0994880f249f4c2fee75ebb1b0d", false)]
+    [Arguments("2.0.64+be4573ff03f6c0994880f249f4c2fee75ebb1b0d.uncommitted", "2.0.64", "be4573ff03f6c0994880f249f4c2fee75ebb1b0d", true)]
+    [Arguments("2.0.64+nightly", "2.0.64", null, null)]
+    [Arguments("2.0.64+", "2.0.64", null, null)]
+    public async Task A_build_is_read_from_its_informational_version(string text, string version, string? commit, bool? uncommitted) =>
+        await Assert.That(MeepBuild.Read(text)).IsEqualTo(new MeepBuild(version, commit, uncommitted));
 
     [Test]
     public async Task Stopping_the_daemon_stops_its_pipelines_and_removes_its_socket()

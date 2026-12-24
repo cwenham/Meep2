@@ -6,8 +6,11 @@ namespace Meep2.Meeplang.Syntax;
 /// </summary>
 public sealed class MachineBlock
 {
-    internal MachineBlock(string name, SourceSpan nameSpan, string path, ScriptBody body, MachineStateSyntax root)
+    private readonly IReadOnlySet<int> _scriptLines;
+
+    internal MachineBlock(string name, SourceSpan nameSpan, string path, ScriptBody body, MachineStateSyntax root, IReadOnlySet<int> scriptLines)
     {
+        _scriptLines = scriptLines;
         Name = name;
         NameSpan = nameSpan;
         Path = path;
@@ -29,6 +32,10 @@ public sealed class MachineBlock
 
     /// <summary>The machine itself, holding its states and what's written for the machine as a whole.</summary>
     public MachineStateSyntax Root { get; }
+
+    /// <summary>The lines of its file under its first that are Meeplang, leaving out its states' scripts' own.</summary>
+    internal IEnumerable<int> MeeplangLines =>
+        Enumerable.Range(Body.FirstCovered, Body.LastCovered - Body.FirstCovered + 1).Where(line => !_scriptLines.Contains(line));
 }
 
 /// <summary>A state as written: its name, the states under it, and its lines.</summary>
