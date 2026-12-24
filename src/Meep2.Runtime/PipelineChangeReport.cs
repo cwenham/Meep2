@@ -17,4 +17,7 @@ public sealed record PipelineChangeReport(
 {
     /// <summary>Whether the change did anything beyond renumbering.</summary>
     public bool ChangedAnything => Added.Count + Removed.Count + Reconfigured.Count + Replaced.Count > 0;
+
+    /// <summary>What the change asks for that waits until the pipeline is started again, for people, or null.</summary>
+    public string? Waiting { get; init; }
 }

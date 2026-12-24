@@ -17,7 +17,7 @@ public sealed class StandbyDaemonTests
             standby = on
             state-flush = 50ms
         Interval 30ms
-            Enumerate "Countries"
+            Enumerate "Primes"
                 WriteLine "{msg.Index}"
         """;
 

@@ -194,7 +194,11 @@ public sealed class Pipeline : IAsyncDisposable
     }
 
     /// <summary>Whether it merges its state with the same pipeline on the other members of its group (merging.md, Q587).</summary>
-    public bool RunsMerged => Options is { Merge: true, MergeGroup: not null, State: not null, Dry: DryRun.Off } && !RunsAsStandby;
+    public bool RunsMerged => Store?.Merge is not null;
+
+    // Whether its settings ask it to merge, and it could. It joins as it starts, so after a live change to merge = on
+    // this isn't what it does until it restarts.
+    private bool AsksToMerge => Options is { Merge: true, MergeGroup: not null, State: not null, Dry: DryRun.Off } && !RunsAsStandby;
 
     /// <summary>Whom it merges with, for people, or null.</summary>
     public string? MergeNote => RunsMerged ? Options.MergeGroup!.Describe(Name) : null;
@@ -692,6 +696,7 @@ public sealed class Pipeline : IAsyncDisposable
             throw;
         }
         var removed = _nodes.Where(node => !plan.Kept.Contains(node)).ToList();
+        var askedToMerge = AsksToMerge;
 
         // New modules are ready before anything feeds them, then everything is connected as the change says.
         foreach (var node in plan.Created.OfType<InflectionNode>())
@@ -735,9 +740,21 @@ public sealed class Pipeline : IAsyncDisposable
 
         // The pipeline's credential, its #holds and its #permission lines may have changed under running sources (Q319).
         CheckSourcesAgain();
-        return new PipelineChangeReport(plan.Added, [.. removed.Where(node => !plan.ReplacedOld.Contains(node)).Select(node => node.Spec.Info)], reconfigured, plan.Replaced, unchanged);
+        return new PipelineChangeReport(plan.Added, [.. removed.Where(node => !plan.ReplacedOld.Contains(node)).Select(node => node.Spec.Info)], reconfigured, plan.Replaced, unchanged) { Waiting = NoteMerging(askedToMerge) };
     }
 
+    // Says that a change to merge = on waits for a restart, as merging starts and ends with the pipeline. Null if it
+    // hasn't changed, or was changed back to what the pipeline does.
+    private string? NoteMerging(bool askedBefore)
+    {
+        if (AsksToMerge == askedBefore || AsksToMerge == RunsMerged)
+            return null;
+        var note = AsksToMerge
+            ? "It starts merging with the group's other members when it's next started: merge = on isn't taken up while it runs."
+            : "It goes on merging with the group's other members until it's stopped and started again: merge = on isn't dropped while it runs.";
+        Notify(note);
+        return note;
+    }
 
     // The new modules' instances are made first, so a factory that throws leaves the pipeline as it was.
     private static async Task CreateAllAsync(List<Node> created)
@@ -914,7 +931,7 @@ public sealed class Pipeline : IAsyncDisposable
             }
             if (Store is not null && Options is { Merge: true } && !RunsAsStandby)
             {
-                if (RunsMerged)
+                if (AsksToMerge)
                 {
                     merge = Options.MergeGroup!.Join(new MergedPipeline(this, Store));
                     Store.Merge = merge;
