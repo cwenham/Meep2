@@ -127,7 +127,8 @@ public sealed class MeepListen(MeepListenParameters parameters) : ASource, IChos
         using (socket)
         {
             var remote = http.Connection.RemoteIpAddress is { } ip ? new IPEndPoint(ip, http.Connection.RemotePort).ToString() : "another daemon";
-            var connection = new MeepInboxConnection(socket, inbox, binding, remote, parameters, sessions, context);
+            var client = http.Connection.RemoteIpAddress is { } address ? Peers.ClientOf(address) : "unknown";
+            var connection = new MeepInboxConnection(socket, inbox, binding, remote, client, parameters, sessions, context);
             await connection.ServeAsync(cancellationToken).ConfigureAwait(false);
         }
     }
@@ -197,8 +198,23 @@ public sealed record MeepListenParameters : ILosslessParameters
 /// One connection to a meep:// inbox: the handshake both ways, then each frame of messages, emitted in order once each,
 /// and acknowledged.
 /// </summary>
-internal sealed class MeepInboxConnection(WebSocket socket, string inbox, string? binding, string remote, MeepListenParameters parameters, MeepSessions sessions, ModuleContext context)
+/// <param name="socket">The connection, just opened.</param>
+/// <param name="inbox">The inbox's name.</param>
+/// <param name="binding">What each daemon's answer is bound to: the hash of the certificate presented.</param>
+/// <param name="remote">The other end's address and port, for notices.</param>
+/// <param name="client">The other end's address, to count it by until it says which Send it is.</param>
+/// <param name="parameters">The Listen's parameters.</param>
+/// <param name="sessions">The sessions the Listen follows.</param>
+/// <param name="context">The Listen's context.</param>
+internal sealed class MeepInboxConnection(WebSocket socket, string inbox, string? binding, string remote, string client, MeepListenParameters parameters, MeepSessions sessions, ModuleContext context)
 {
+    // Where its messages are counted as coming from: the Send at the other end, once it has said (Peers.Origin).
+    private string _from = client;
+    private Tally? _tally;
+
+    // Made when there's something to count, so a client that says its origin isn't listed by its address too.
+    private Tally Tally => _tally ??= context.Arrival(_from);
+
     public async Task ServeAsync(CancellationToken cancellationToken)
     {
         string why;
@@ -218,6 +234,7 @@ internal sealed class MeepInboxConnection(WebSocket socket, string inbox, string
         catch (RecordingFormatException exception)
         {
             why = exception.Message;
+            Tally.Count(rejected: 1);
             context.Notice($"closed a connection from {remote} to inbox {inbox}: {why}");
             await MeepWire.CloseAsync(socket, WebSocketCloseStatus.InvalidPayloadData, why).ConfigureAwait(false);
             return;
@@ -251,6 +268,8 @@ internal sealed class MeepInboxConnection(WebSocket socket, string inbox, string
 
         if (await MeepWire.ReceiveLineAsync(socket, cancellationToken).ConfigureAwait(false) is not { } helloLine || MeepHello.Read(helloLine) is not { } hello)
             return await RefuseAsync("its second line wasn't a MEEP-HELLO with a session and a challenge").ConfigureAwait(false);
+        if (hello.Origin is { } origin)
+            _from = Peers.MeepScheme + origin;
         string ours;
         try
         {
@@ -302,6 +321,7 @@ internal sealed class MeepInboxConnection(WebSocket socket, string inbox, string
     {
         var read = PeerMessages.Read(frame.Segment, limits, build);
         context.CountBytes(received: frame.Segment.Length, sent: 0);
+        Tally.Count(received: read.Messages.Count, bytesReceived: frame.Segment.Length);
         var expired = 0;
         var again = 0;
         var sent = frame.Sent ?? context.Time.GetUtcNow().UtcDateTime; // with no clock of the sender's, deadlines are read on this one's
@@ -342,6 +362,7 @@ internal sealed class MeepInboxConnection(WebSocket socket, string inbox, string
 
     private async Task<string> RefuseAsync(string why)
     {
+        Tally.Count(rejected: 1);
         context.Notice($"refused a connection from {remote} to inbox {inbox}: {why}");
         await MeepWire.CloseAsync(socket, WebSocketCloseStatus.PolicyViolation, why).ConfigureAwait(false);
         return why;

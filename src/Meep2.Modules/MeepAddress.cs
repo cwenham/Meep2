@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using Meep2.SDK.Modules;
 
 namespace Meep2.Modules;
 
@@ -16,7 +17,7 @@ public sealed record MeepAddress(string? Host, int? Port, string Inbox)
     public const string Scheme = "meep";
 
     /// <summary>The port a daemon's <c>listen</c> takes unless its settings say otherwise, which meep:// assumes.</summary>
-    public const int DefaultPort = 7380;
+    public const int DefaultPort = Peers.MeepPort;
 
     /// <summary>The path a daemon takes inboxes under, before the inbox's name.</summary>
     public const string PathPrefix = "/meep/";

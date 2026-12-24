@@ -14,6 +14,10 @@ namespace Meep2.SDK.Modules;
 /// and nothing else learns the origin.
 /// </para>
 /// <para>
+/// A <c>meep://</c> Send says its origin in its handshake instead, to the same hosts HTTP tells it to, and the Listen's
+/// answer gives its host's ID.
+/// </para>
+/// <para>
 /// An origin's parts are each escaped as in a URL, so they never hold <c>/</c>, <c>,</c>, <c>;</c> or spaces.
 /// A Listen counts what arrives from one as <c>meep://&lt;origin&gt;</c>, and what arrives from anywhere else by the
 /// client's address.
@@ -32,6 +36,9 @@ public static class Peers
 
     /// <summary>The prefix of an arrival's key for an origin in Meep, as in <c>meep://&lt;host ID&gt;/site/m3</c>.</summary>
     public const string MeepScheme = "meep://";
+
+    /// <summary>The port a daemon's <c>listen</c> takes unless its settings say otherwise, which a <c>meep://</c> address without one means.</summary>
+    public const int MeepPort = 7380;
 
     /// <summary>The longest origin taken from a request, so a client can't fill a Listen's counts with junk.</summary>
     public const int LongestOrigin = 256;
@@ -66,7 +73,11 @@ public static class Peers
         return null;
     }
 
-    private static bool IsOrigin(ReadOnlySpan<char> value)
+    /// <summary>
+    /// Whether text has an origin's form, as <see cref="Origin"/> writes one: three parts, each non-empty and escaped as
+    /// in a URL, and together no longer than <see cref="LongestOrigin"/>.
+    /// </summary>
+    public static bool IsOrigin(ReadOnlySpan<char> value)
     {
         if (value.Length is 0 or > LongestOrigin)
             return false;
@@ -92,8 +103,9 @@ public static class Peers
 
     /// <summary>
     /// The host and port an address reaches, as destinations are counted and Meep hosts remembered: the host in lower
-    /// case (an IPv6 address in brackets), then the port, with 80 or 443 for web addresses that don't give one, as in
-    /// <c>api.example.com:443</c>. Null for an address with no host, or that isn't http, https, ws, wss or tcp.
+    /// case (an IPv6 address in brackets), then the port, with 80 or 443 for web addresses that don't give one, and
+    /// <see cref="MeepPort"/> for meep:// ones, as in <c>api.example.com:443</c>. Null for an address with no host, or
+    /// that isn't http, https, ws, wss, tcp or meep.
     /// </summary>
     public static string? EndpointOf(string? address) =>
         Uri.TryCreate(address, UriKind.Absolute, out var uri) ? EndpointOf(uri) : null;
@@ -104,9 +116,10 @@ public static class Peers
         ArgumentNullException.ThrowIfNull(uri);
         if (!uri.IsAbsoluteUri || uri.Host.Length == 0)
             return null;
-        if (uri.Scheme is not ("http" or "https" or "ws" or "wss" or "tcp") || uri.Port < 0)
+        if (uri.Scheme is not ("http" or "https" or "ws" or "wss" or "tcp" or "meep"))
             return null;
-        return Endpoint(uri.Host, uri.Port);
+        var port = uri.Port < 0 && uri.Scheme == "meep" ? MeepPort : uri.Port;
+        return port < 0 ? null : Endpoint(uri.Host, port);
     }
 
     /// <summary>A host and port as <see cref="EndpointOf(Uri)"/> writes them.</summary>

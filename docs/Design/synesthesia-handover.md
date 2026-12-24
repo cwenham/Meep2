@@ -3,7 +3,7 @@
 Started 25 November 2026, for a session that updates Synesthesia (`~/Projects/Synesthesia`) to match Meep2. It lists what changed in what the daemon and `meep lsp` send and accept, so that session needn't read every design doc. Add to it as Meep2 changes more.
 
 - **Phases 1–7, the permissions work** (`docs/Design/Chat/permissions/permissions.md`), are done in Synesthesia: its b1791dd (29 November 2026) follows Meep2's fa6b467, and its de42a26 (1 December) finds daemons that start with the machine. They're kept here for reference.
-- **[Since phase 7](#since-phase-7-29-november-to-23-december-2026)** is what's new for Synesthesia, up to Meep2's 6640a07 (23 December 2026). Start there.
+- **[Since phase 7](#since-phase-7-29-november-to-24-december-2026)** is what's new for Synesthesia, up to Meep2's 6640a07 (23 December 2026) and `meep://` flows (24 December). Start there.
 
 ## Phases 1–3: credentials, the trust store and `Verify`
 
@@ -51,9 +51,9 @@ This is the phase that changes how Synesthesia connects. The protocol is written
 - **New Meeplang:** `client-certificate=` on https:// and wss:// Listens, `challenge=` on TCP and WebSocket Listens, and `credential=` and `identity=` on TCP and WebSocket Sends. `meep lsp` knows them. A Listen that closes an unanswered challenge counts it as `denied`.
 - **New daemon settings** (`daemon.meep`): `meep-names`, `listen`, `certificate`, `key`, `client-certificate`.
 
-## Since phase 7 (29 November to 23 December 2026)
+## Since phase 7 (29 November to 24 December 2026)
 
-Nothing here stops Synesthesia connecting: the protocol, the subscription's shape and the order of the counts are as phase 7 left them. `GET /`, the lists, the graph, `meep/verbs`, the subscription and the new `GET` routes were tried against a daemon and a `meep lsp` built from `main` at 5ae3c08. What needs a group of daemons (`standby`, merging, `members` in `GET /raft`), traffic over `meep://`, the routes that change things and the refusals are described from the code and docs.
+Nothing here stops Synesthesia connecting: the protocol, the subscription's shape and the order of the counts are as phase 7 left them. `GET /`, the lists, the graph, `meep/verbs`, the subscription and the new `GET` routes were tried against a daemon and a `meep lsp` built from `main` at 5ae3c08. Flows over `meep://` are tested between two daemons in Meep2's own tests. What needs a group of daemons (`standby`, merging, `members` in `GET /raft`), the routes that change things and the refusals are described from the code and docs.
 
 ### What could look wrong today
 
@@ -62,7 +62,11 @@ Nothing here stops Synesthesia connecting: the protocol, the subscription's shap
 - **The family of a message from another daemon.** Messages that come by `meep://`, or from `Replay`, bring their ancestors, whose `emittedBy` names modules of the pipeline that made them, not this one. A probe that picks out a module by an ancestor's `emittedBy` (`ProbeViews.swift`) could pick out a namesake, or nothing.
 - **Names that aren't unique.** The copies `Distribute` makes of a named module now share its name (Q711); before, such a pipeline didn't load. The graph tells them apart by `key` and `copyOf`. Asking for one by name, as in `/modules/Page/tap`, gets a 400, "x has more than one Page: Page (#4), Page (#5). Say which by number.", so ask by number.
 - **`Interval`'s first parameter is `schedule`**, not `period`, in `meep/verbs`. It takes a period (`5m`) or a schedule in quotes (`"07:00 on weekdays"`), so an editor that takes only a duration there is too strict.
-- **`meep://` flows are nearly invisible.** A `Listen "meep://…"` is in `listening`, but a `Send "meep://…"` isn't in `sending`, and neither counts `arrivals`, `destinations` or `bytes`. So a flow between two daemons over `meep://` can't be drawn, declared or observed, except by reading the Send's address from its parameters in the graph. It's a gap in Meep2 (`Peers.EndpointOf` doesn't know the scheme, and `MeepSend` and `MeepListen` don't tally), to fix there rather than work around.
+- **`meep://` flows look like HTTP's, from 24 December 2026.** A daemon built before then leaves `Send "meep://…"` out of `sending`, and counts only `bytes` at each end.
+  - **Declared:** the Send is in `sending` and `sends`, with its `endpoint` (`blackberry.local:7380` when the address gives no port). Match it with a Listen's `meep://…:7380/Frames` in `listening` by port and by path, the inbox's name.
+  - **Observed:** the Listen's `arrivals` are keyed `meep://<daemon ID>/<pipeline>/<key>`, and the Send's `destinations` by endpoint, with the other daemon's ID in `peers`.
+  - **Not every flow names its origin.** One from an older daemon, or to a host that's neither on a private network nor in the sending daemon's `meep-hosts`, is counted by the client's address. If such an arrival has `received` messages, they still came from a peer whose credential the Listen's daemon trusts, not from outside Meep. One with only `rejected` could be anyone.
+  - **Counts are of what crossed:** a message sent again after a reconnect counts twice in `sent`. A try that can't connect is one `failed`, and one the other daemon refuses is one `rejected` (Q813 and Q814 in `flows.md`).
 
 ### The graph (`GET /pipelines/{name}/graph` and `meep/graph`)
 
