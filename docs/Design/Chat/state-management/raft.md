@@ -495,4 +495,4 @@ Standby's simulation, at 1,000 seeds, found members that never rejoined their gr
 
 The first. It closes the hole without letting a removed member's elections back in, which is what the filter was for. The second leans on PreVote and CheckQuorum being on, which they are by default but needn't be. The third adds a request the protocol doesn't need.
 
-**Answer:**
+**Answer:** The first, as built.

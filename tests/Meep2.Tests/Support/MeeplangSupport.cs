@@ -349,11 +349,11 @@ public sealed class TestRun
     /// <summary>
     /// Loads the text as a pipeline that can be changed while it runs, and starts it. Dispose the result to stop it.
     /// </summary>
-    public static Live BeginLive(string text, TimeProvider? time = null, string? path = null, StateSettings? state = null, Meep2.Security.TrustStoreSource? trust = null)
+    public static Live BeginLive(string text, TimeProvider? time = null, string? path = null, StateSettings? state = null, Meep2.Security.TrustStoreSource? trust = null, IMergeGroup? mergeGroup = null)
     {
         var testRun = new TestRun(new LoadResult(null, []), new(), new(), new(), new SharedText());
         var syntax = path is null ? Script.Parse(text) : Script.Parse(text, path);
-        var (live, diagnostics) = Meep2.Meeplang.Editing.LivePipeline.Load(syntax, testRun.Registry(), testRun.Options with { Time = time ?? TimeProvider.System, State = state, Trust = trust });
+        var (live, diagnostics) = Meep2.Meeplang.Editing.LivePipeline.Load(syntax, testRun.Registry(), testRun.Options with { Time = time ?? TimeProvider.System, State = state, Trust = trust, MergeGroup = mergeGroup });
         if (live is null)
             throw new InvalidOperationException($"The pipeline didn't load:\n{string.Join("\n", diagnostics)}");
         return new Live(testRun, live, live.Pipeline.RunAsync());

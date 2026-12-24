@@ -143,6 +143,9 @@ public sealed class LivePipeline
                 throw;
             }
 
+            if (report.Waiting is { } waiting)
+                diagnostics = [.. diagnostics, new Diagnostic(DiagnosticSeverity.Warning, waiting, MergeSpan(next), next.Source.Path)];
+
             var previous = state.Holds;
             var (keys, nextKey) = Keys(modules, matches, state.Keys, state.NextKey);
             _state = new State(next, registry ?? state.Registry, modules, fingerprints, holds ?? state.Holds, keys, nextKey);
@@ -210,6 +213,10 @@ public sealed class LivePipeline
         }
         return (keys, next);
     }
+
+    // Where the text says merge =, or its start.
+    private static SourceSpan MergeSpan(PipelineSyntax syntax) =>
+        syntax.Defaults.FirstOrDefault(d => d.Name == "merge")?.NameSpan ?? new SourceSpan(1, 1, 0);
 
     private static string Settings(PipelineSyntax syntax) =>
         string.Join(';', syntax.Defaults.Select(d => d.Name + "=" + ExpressionText.Of(d.Value)));

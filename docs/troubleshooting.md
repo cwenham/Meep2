@@ -455,6 +455,10 @@ The two members have different texts of the pipeline, or of a file it `#include`
 
 The other member hasn't loaded the pipeline, or it stopped there. Every member that should merge needs it loaded. Its keys are acted on by the next member in line meanwhile.
 
+### "It starts merging with the group's other members when it's next started"
+
+`merge = on` was added to a pipeline while it ran. The rest of the change is made, but merging starts with the pipeline, so stop it and start it again: `meep stop <pipeline>`, then `meep start <file>`. Its saved state is kept. Taking `merge = on` out says the opposite, that it goes on merging until then.
+
 ### Classify gives different answers on two members
 
 Their changes haven't merged yet, or one isn't merging. `meep raft status` on each says whom each merged pipeline merges with and when each was last heard from; `meep state show <pipeline>` says how many daemons wrote to the tree's counters.

@@ -146,7 +146,11 @@ public class AcknowledgementTests
         public string Errors => string.Join("\n", Received.Select(r => r.Message).OfType<ErrorMessage>().Concat(Unhandled).Select(e => e.Error));
     }
 
-    private static async Task<Run> Start(string text, TimeSpan? stopAfter = null)
+    private static Task<Run> Start(string text, TimeSpan? stopAfter = null) =>
+        Start(text, stopAfter is { } wait ? _ => Task.Delay(wait) : null, TimeProvider.System);
+
+    // Runs a pipeline until it finishes, or until <paramref name="meanwhile"/> has, when it's stopped.
+    private static async Task<Run> Start(string text, Func<Log, Task>? meanwhile, TimeProvider time)
     {
         var log = new Log();
         var received = new ConcurrentQueue<(string, Message)>();
@@ -162,6 +166,7 @@ public class AcknowledgementTests
         {
             UnhandledError = unhandled.Enqueue,
             Credential = Meep2.SDK.Security.PipelineCredential.Owner("a test built it"),
+            Time = time,
         };
         var result = new PipelineLoader(registry).Load(Script.Parse(text), options);
         if (result.Pipeline is { } pipeline)
@@ -169,9 +174,9 @@ public class AcknowledgementTests
             await using (pipeline)
             {
                 var running = pipeline.RunAsync();
-                if (stopAfter is { } wait)
+                if (meanwhile is not null)
                 {
-                    await Task.Delay(wait);
+                    await meanwhile(log);
                     await Stopping.StopAsync(pipeline, running, unhandled);
                 }
                 else
@@ -483,16 +488,24 @@ public class AcknowledgementTests
     [Test]
     public async Task Reject_holds_a_message_for_its_delay_before_rejecting_it()
     {
+        // On a clock the test moves, so a busy computer can't make it late.
+        var time = new FakeTime();
         var run = await Start("""
             Queue "a" open=true
                 Reject requeue=true delay=300ms
                     Sink
-            """, stopAfter: TimeSpan.FromSeconds(1));
+            """, async log =>
+        {
+            await Wait.Until(() => time.TimerCount == 1); // it holds the message
+            time.Advance(TimeSpan.FromMilliseconds(299));
+            await Task.Delay(50);
+            await Assert.That(log.Text).IsEqualTo("").Because("it's held for 300 ms");
+            time.Advance(TimeSpan.FromMilliseconds(1));
+            await Wait.Until(() => log.Text != "");
+        }, time);
 
         await Assert.That(run.Errors).IsEqualTo("");
         await Assert.That(run.Log.Text).IsEqualTo("reject a requeue");
-        await Assert.That(run.Log.When("reject a requeue")).IsGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(300));
-        await Assert.That(run.Log.When("reject a requeue")).IsLessThan(TimeSpan.FromMilliseconds(900));
         await Assert.That(run.At("Sink").Count).IsEqualTo(1);
     }
 
