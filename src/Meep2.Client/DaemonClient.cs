@@ -86,6 +86,10 @@ public sealed class DaemonClient : IDisposable
     public Task<IReadOnlyList<ListenInfo>> McpAsync(CancellationToken cancellationToken = default) =>
         SendAsync(HttpMethod.Get, "mcp", null, DaemonJson.Default.IReadOnlyListListenInfo, cancellationToken);
 
+    /// <summary>Where the daemon takes clients from other machines, and the certificate it shows them.</summary>
+    public Task<ListenerInfo> ListenerAsync(CancellationToken cancellationToken = default) =>
+        SendAsync(HttpMethod.Get, "listener", null, DaemonJson.Default.ListenerInfo, cancellationToken);
+
     /// <summary>Asks the daemon to load a pipeline file and start it. Returns once it's running.</summary>
     public Task<PipelineSummary> StartAsync(string path, bool developerMode = false, CancellationToken cancellationToken = default) =>
         StartAsync(path, developerMode, watch: false, cancellationToken);

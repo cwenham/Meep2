@@ -302,6 +302,59 @@ public class ServerTests
         await Assert.That(answer).IsEqualTo("secure");
     }
 
+    // A certificate file may hold those between the server's certificate and its root, and they're all sent (Q861).
+    [Test]
+    public async Task Secure_listens_send_the_certificates_a_client_with_only_the_root_needs()
+    {
+        using var files = new TemporaryFolder();
+        using var pki = new TestPki();
+        var certificate = pki.IssueChainToFile(Path.Combine(files.Path, "server.pem"), "CN=localhost", 5);
+        var (http, socket) = (TestServer.FreePort(), TestServer.FreePort());
+        await using var running = TestRun.Begin($$"""
+            Listen "https://127.0.0.1:{{http}}/" certificate='{{certificate}}'
+                Send text="secure"
+            Listen "wss://127.0.0.1:{{socket}}/" certificate='{{certificate}}'
+                Send text="secure"
+            """);
+
+        // Nothing here knows the certificate in between: only what the server sends can lead to the root.
+        using var handler = new SocketsHttpHandler
+        {
+            SslOptions =
+            {
+                CertificateChainPolicy = new X509ChainPolicy
+                {
+                    TrustMode = X509ChainTrustMode.CustomRootTrust,
+                    CustomTrustStore = { pki.Root },
+                    RevocationMode = X509RevocationMode.NoCheck,
+                    DisableCertificateDownloads = true,
+                },
+            },
+        };
+        using var client = new HttpClient(handler) { Timeout = Wait.Limit };
+        await Wait.Until(() => TakesConnectionsAsync(http));
+        await Wait.Until(() => TakesConnectionsAsync(socket));
+
+        await Assert.That(await client.GetStringAsync($"https://localhost:{http}/")).IsEqualTo("secure");
+        using var live = new System.Net.WebSockets.ClientWebSocket();
+        await Wait.For(live.ConnectAsync(new Uri($"wss://localhost:{socket}/"), client, CancellationToken.None));
+        await Assert.That(live.State).IsEqualTo(System.Net.WebSockets.WebSocketState.Open);
+    }
+
+    private static async Task<bool> TakesConnectionsAsync(int port)
+    {
+        using var client = new TcpClient();
+        try
+        {
+            await client.ConnectAsync(IPAddress.Loopback, port);
+            return true;
+        }
+        catch (SocketException)
+        {
+            return false;
+        }
+    }
+
     [Test]
     public async Task An_https_address_needs_a_certificate()
     {

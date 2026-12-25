@@ -53,6 +53,11 @@ public static class MeepCommand
           meep daemon socket                    Show the daemon's socket, in full, and its ID, a line each,
                                                 as for ssh host meep daemon socket before ssh -L; MEEP_DAEMON's
                                                 if it's set
+          meep daemon listener [--config <file>] [--json]
+                                                Show where the daemon takes clients from other machines, and the
+                                                certificate it shows them, for setting one up over SSH: the
+                                                running daemon's, or what its settings say if none is running.
+                                                --json has the certificate itself.
           The commands below reach the daemon on its local socket, as its own user. To reach one elsewhere, or
           as anyone else, set MEEP_DAEMON to its https:// address, MEEP_CREDENTIAL and MEEP_IDENTITY to a
           credential holding meep.daemon.observe, .inject or .control and its key, and for mutual TLS,
@@ -197,6 +202,7 @@ public static class MeepCommand
                 : 2,
             ["daemon", "client", var name, .. var rest] => await DaemonCommands.ClientCredentialAsync(name, rest, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
             ["daemon", "socket"] => await DaemonCommands.SocketAsync(context.Options(), output, error, cancellationToken).ConfigureAwait(false),
+            ["daemon", "listener", .. var rest] => await ListenerCommand.RunAsync(rest, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
             ["daemon", "uninstall"] => await DaemonCommands.UninstallAsync(false, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
             ["daemon", "uninstall", "--system"] => await DaemonCommands.UninstallAsync(true, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
             ["daemon", .. var rest] when rest is not ["stop"] => await DaemonAsync(context, rest).ConfigureAwait(false),

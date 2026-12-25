@@ -101,13 +101,16 @@ public sealed class DaemonConnection : IDisposable
         if (ServerAuthority is { } authority)
         {
             var anchors = X509CertificateLoader.LoadCertificateFromFile(Meep2.Shared.HomeFolder.Expand(authority));
-            check = (_, presented, _, errors) =>
+            check = (_, presented, sent, errors) =>
             {
                 if (presented is null || errors.HasFlag(SslPolicyErrors.RemoteCertificateNameMismatch))
                     return false;
                 using var chain = new X509Chain();
                 chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
                 chain.ChainPolicy.CustomTrustStore.Add(anchors);
+                // Those the daemon sent with its own, which lead from it to the root.
+                if (sent is not null)
+                    chain.ChainPolicy.ExtraStore.AddRange(sent.ChainPolicy.ExtraStore);
                 chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
                 using var leaf = new X509Certificate2(presented);
                 return leaf.Thumbprint == anchors.Thumbprint || chain.Build(leaf);

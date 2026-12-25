@@ -98,6 +98,7 @@ New routes, over HTTP and `/ws` alike. None has a subscription, so ask when they
 | `GET /raft` | `meep.daemon.observe` | the group of daemons this one is in: `inGroup`, `leader`, `term`, `members` (`role`, such as `voter` or `learner (to be a voter)`, `address`, `leader`, `connected`, `roundTripMs`, `suspect`), and its `standby` and `merging` pipelines |
 | `GET /raft/notes`; `POST /raft/init`, `members`, `leader`, `notes`, `leave`; `DELETE /raft/members/{id}` | observe to read, `meep.daemon.control` to change | managing the group, as `meep raft` does (`docs/clients.md`) |
 | `GET /mcp` | `meep.daemon.observe` | the pipelines' own MCP servers, as entries of `listening` |
+| `GET /listener` | `meep.daemon.observe` | where the daemon takes clients from other machines, and its certificate ([below](#a-daemons-tls-listener-24-december-2026)) |
 
 - **The `meep.state.*` permissions aren't in `GET /`'s `permissions`**, which still lists only the three `meep.daemon.*` ones. The daemon's own user holds them all; a client with a credential finds out from the 403, "That needs meep.state.read for greenhouse. …". Synesthesia's credentials would need them issued.
 - **`listening` entries may have `protocol` and `token`**, in `GET /` and the subscription's `listens`: `protocol` is `mcp` for a pipeline's MCP server, and `token` the *name* of the vault secret that opens it, never its value. Addresses may be `meep://`.
@@ -157,12 +158,22 @@ Designed in `docs/Design/Chat/synesthesia-asks.md`.
 - **What a gate refuses is counted as `received`**, as well as `denied` (`meep2-security.md`, question 7), so messages into a module include those it turned away. What a Listen turned away before it was a message (its 401s) is still only `denied`.
 - **A second `meep daemon` leaves the first one's socket alone.** It used to delete it, so the running daemon couldn't be reached. `meep daemon status` and the like are now an error rather than a daemon with a pipeline called `status`.
 
+### A daemon's TLS listener (24 December 2026)
+
+Prompt 10, designed in `docs/Design/Chat/daemon-listener.md`.
+
+- **`meep daemon listener --json`**, over SSH, gives `listen`, `addresses`, `names` (`meep-names`), `clientCertificate` (`none`, `optional` or `required`), `certificate` (PEM), `chain` (a list of PEMs), `fingerprint` (SHA-256 in upper-case hex), `expires`, `id` (the daemon's ID) and `from`. A daemon without `listen` gives only `id` and `from`.
+- **`from`** is `daemon` when the running daemon answered, so the certificate is the one it's serving. It's `settings` when none is running, or it's an older one: then a note on standard error says so.
+- **For the Auto tab:** compare the certificate shown with `certificate`, or its SHA-256 with `fingerprint`, and refuse one that differs. `addresses` are guesses for filling in the address: try the host name used for SSH, with `listen`'s port, first.
+- **For a system service** the command has to run as the daemon's user, as in `sudo -u meep -H meep daemon listener --json`, or with `MEEP_DAEMON` and a credential holding `meep.daemon.observe`.
+- **The whole chain is sent** by the daemon and by https:// and wss:// Listens (Q861), when their certificate file has it. So a client that trusts only a private authority's root can check them.
+- **An older `meep`** has no such command. From 2.0.70 it says so and exits with 2, but before that it takes `listener` for a pipeline and starts a daemon, which doesn't end, so check `meep --version` first.
+
 ### Still open from Synesthesia's prompts
 
 From `docs/Design/meep2-prompts.md` there, and its `meep2-security.md`:
 
 - **Prompt 8:** `meep lsp` over the daemon's `/ws`, for the iPad. Not built. Its other half, mutual TLS, came with phase 7.
 - **Prompt 9:** each host's own verb catalogue. `GET /verbs` isn't built (it's a 404). With the host's commit, Meep's own verbs can be read without it, so what's left is mostly plugins this Mac doesn't have.
-- **Prompt 10:** a command that says what a daemon's TLS listener is. Not built.
 - **Sampled traces for tracers** (Q219). Not built; the design is in `docs/Design/Chat/flows.md`.
 - **Prompt 12:** which pipeline made an ancestor. Not built.

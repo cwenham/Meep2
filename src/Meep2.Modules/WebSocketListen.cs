@@ -389,7 +389,10 @@ public sealed record WebSocketListenParameters : ConnectionParameters
     [Positional]
     public required string Url { get; init; }
 
-    /// <summary>The certificate for a wss:// address: a PEM file, or a PKCS#12 file (.pfx or .p12) without a password.</summary>
+    /// <summary>
+    /// The certificate for a wss:// address: a PEM file, or a PKCS#12 file (.pfx or .p12) without a password. The file may
+    /// also have the certificates between it and its root, which are sent with it (Q861).
+    /// </summary>
     [FilePath]
     public string? Certificate { get; init; }
 

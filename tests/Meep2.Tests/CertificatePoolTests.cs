@@ -25,6 +25,29 @@ public class CertificatePoolTests
         await Assert.That(a.Certificate.HasPrivateKey).IsTrue();
     }
 
+    // Both kinds of file may hold the certificates between the server's and its root (Q861).
+    [Test]
+    public async Task A_lease_has_the_certificates_between_the_servers_and_its_root()
+    {
+        using var files = new TemporaryFolder();
+        using var pki = new TestPki();
+        var pem = pki.IssueChainToFile(Path.Combine(files.Path, "server.pem"), "CN=localhost", 1);
+        using var server = X509Certificate2.CreateFromPemFile(pem);
+        var pfx = Path.Combine(files.Path, "server.pfx");
+        // The server's own is put last, since a PKCS#12 file has them in any order.
+        X509Certificate2Collection both = [.. ServerCertificates.Chain(pem).Skip(1), server];
+        File.WriteAllBytes(pfx, both.Export(X509ContentType.Pkcs12)!);
+        var pool = new CertificatePool(new FakeTime(), Idle);
+
+        foreach (var file in new[] { pem, pfx })
+        {
+            using var lease = pool.Rent(file, null);
+            await Assert.That(lease.Certificate.Subject).IsEqualTo("CN=localhost").Because(file);
+            await Assert.That(lease.Certificate.HasPrivateKey).IsTrue().Because(file);
+            await Assert.That(lease.Between.Select(c => c.Subject)).IsEquivalentTo(["CN=Between"]).Because(file);
+        }
+    }
+
     [Test]
     public async Task A_changed_file_is_loaded_afresh()
     {

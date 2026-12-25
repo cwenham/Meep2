@@ -14,7 +14,8 @@ namespace Meep2.Daemon;
 /// </summary>
 /// <param name="Endpoint">Where to listen.</param>
 /// <param name="Https">The TLS settings.</param>
-internal sealed record RemoteListener(IPEndPoint Endpoint, HttpsConnectionAdapterOptions Https)
+/// <param name="Certificates">What it shows clients: its certificate, then those between it and its root that are in the same file.</param>
+internal sealed record RemoteListener(IPEndPoint Endpoint, HttpsConnectionAdapterOptions Https, IReadOnlyList<X509Certificate2> Certificates)
 {
     /// <summary>The listener <paramref name="remote"/> describes, checking client certificates at <paramref name="gate"/>.</summary>
     /// <exception cref="DaemonException">The address isn't an https:// address with an IP host, or the certificate can't be loaded.</exception>
@@ -28,10 +29,10 @@ internal sealed record RemoteListener(IPEndPoint Endpoint, HttpsConnectionAdapte
             address = IPAddress.Loopback;
         else if (!IPAddress.TryParse(host, out address!))
             throw new DaemonException(0, $"The daemon's listen needs an address to bind to, such as 0.0.0.0 for every network or 127.0.0.1, not the name {host}. Put names it's known by in meep-names.");
-        X509Certificate2 certificate;
+        Meep2.Modules.ServerCertificate server;
         try
         {
-            certificate = Meep2.Modules.ServerCertificates.Load(remote.Certificate, remote.Key);
+            server = Meep2.Modules.ServerCertificates.Load(remote.Certificate, remote.Key);
         }
         catch (Exception exception) when (exception is System.Security.Cryptography.CryptographicException or IOException)
         {
@@ -39,7 +40,9 @@ internal sealed record RemoteListener(IPEndPoint Endpoint, HttpsConnectionAdapte
         }
         return new RemoteListener(new IPEndPoint(address, url.Port), new HttpsConnectionAdapterOptions
         {
-            ServerCertificate = certificate,
+            ServerCertificate = server.Certificate,
+            // Those between it and its root go with it, or a client that trusts only the root couldn't reach it.
+            ServerCertificateChain = [.. server.Between],
             ClientCertificateMode = remote.ClientCertificate switch
             {
                 Meep2.Modules.ClientCertificates.Required => ClientCertificateMode.RequireCertificate,
@@ -49,6 +52,6 @@ internal sealed record RemoteListener(IPEndPoint Endpoint, HttpsConnectionAdapte
             // A certificate a client shows must verify against the trust store's roots, whether or not one is required.
             ClientCertificateValidation = (presented, chain, _) =>
                 gate.VerifyCertificate(presented, chain is null ? [] : chain.ChainElements.Skip(1).Select(e => e.Certificate)).Success,
-        });
+        }, [server.Certificate, .. server.Between]);
     }
 }

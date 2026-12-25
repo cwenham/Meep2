@@ -541,8 +541,26 @@ internal sealed class TestPki : IDisposable
         return file;
     }
 
-    // A certificate for this key, without it.
-    private X509Certificate2 IssueFor(ECDsa key, string subject, int serial, bool server)
+    /// <summary>
+    /// As <see cref="IssueToFile"/>, for a server, but issued by an authority between it and the root, whose certificate
+    /// follows it in the file, as a public authority's full chain does.
+    /// </summary>
+    public string IssueChainToFile(string file, string subject, int serial)
+    {
+        using var middleKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var request = new CertificateRequest("CN=Between", middleKey, HashAlgorithmName.SHA256);
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, true, 0, true));
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
+        request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
+        using var middle = request.IssuedBy(Root, _key, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(60), [9, (byte)serial]);
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var issued = IssueFor(key, subject, serial, server: true, middle, middleKey);
+        File.WriteAllText(file, issued.ExportCertificatePem() + "\n" + key.ExportPkcs8PrivateKeyPem() + "\n" + middle.ExportCertificatePem());
+        return file;
+    }
+
+    // A certificate for this key, without it, issued by the root unless an issuer is given.
+    private X509Certificate2 IssueFor(ECDsa key, string subject, int serial, bool server, X509Certificate2? issuer = null, ECDsa? issuerKey = null)
     {
         var request = new CertificateRequest(subject, key, HashAlgorithmName.SHA256);
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
@@ -554,7 +572,7 @@ internal sealed class TestPki : IDisposable
             names.AddDnsName("localhost");
             request.CertificateExtensions.Add(names.Build());
         }
-        return request.IssuedBy(Root, _key, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30), [(byte)(serial >> 8), (byte)serial]);
+        return request.IssuedBy(issuer ?? Root, issuerKey ?? _key, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30), [(byte)(serial >> 8), (byte)serial]);
     }
 
     /// <summary>A CRL from the root revoking these certificates, as DER.</summary>

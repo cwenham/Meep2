@@ -27,6 +27,7 @@ namespace Meep2.Daemon;
 /// <para>The API, with the permission each part needs (observe, inject or control, under <c>meep.daemon.</c>):</para>
 /// <list type="bullet">
 /// <item><c>GET /</c>: the daemon and what you may do.</item>
+/// <item><c>GET /listener</c>: where it takes clients from other machines, and the certificate it shows them (observe).</item>
 /// <item>
 /// <c>GET /pipelines</c>, <c>GET /pipelines/{name}</c>: what's running, each module's counts, and how many messages
 /// each link of its graph has carried, by the link's key (observe). See <see cref="PipelineDetail"/>.
@@ -152,6 +153,9 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
 
     HostInfo ISubscriptionHost.Identity =>
         _identity ??= new HostInfo(HostIdentity.IdOf(_options.Plugins.Home), [Environment.MachineName], MachineAddresses.Addresses(), Build, Environment.ProcessId);
+
+    /// <summary>Where it takes clients from other machines, and the certificate it shows them.</summary>
+    internal ListenerInfo Listener => ListenerReport.Of(_options, _control?.Remote, ((ISubscriptionHost)this).Identity);
 
     IReadOnlyCollection<HostedPipeline> ISubscriptionHost.Listed => Pipelines;
 
