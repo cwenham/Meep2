@@ -98,6 +98,7 @@ New routes, over HTTP and `/ws` alike. None has a subscription, so ask when they
 | `GET /raft` | `meep.daemon.observe` | the group of daemons this one is in: `inGroup`, `leader`, `term`, `members` (`role`, such as `voter` or `learner (to be a voter)`, `address`, `leader`, `connected`, `roundTripMs`, `suspect`), and its `standby` and `merging` pipelines |
 | `GET /raft/notes`; `POST /raft/init`, `members`, `leader`, `notes`, `leave`; `DELETE /raft/members/{id}` | observe to read, `meep.daemon.control` to change | managing the group, as `meep raft` does (`docs/clients.md`) |
 | `GET /mcp` | `meep.daemon.observe` | the pipelines' own MCP servers, as entries of `listening` |
+| `GET /verbs`, `GET /verbs?pipeline={name}` | `meep.daemon.observe` | `verbs`: the entries `meep/verbs` gives, for the daemon's own build, or for a pipeline with its plugins (24 December 2026, below) |
 
 - **The `meep.state.*` permissions aren't in `GET /`'s `permissions`**, which still lists only the three `meep.daemon.*` ones. The daemon's own user holds them all; a client with a credential finds out from the 403, "That needs meep.state.read for greenhouse. …". Synesthesia's credentials would need them issued.
 - **`listening` entries may have `protocol` and `token`**, in `GET /` and the subscription's `listens`: `protocol` is `mcp` for a pipeline's MCP server, and `token` the *name* of the vault secret that opens it, never its value. Addresses may be `meep://`.
@@ -157,12 +158,22 @@ Designed in `docs/Design/Chat/synesthesia-asks.md`.
 - **What a gate refuses is counted as `received`**, as well as `denied` (`meep2-security.md`, question 7), so messages into a module include those it turned away. What a Listen turned away before it was a message (its 401s) is still only `denied`.
 - **A second `meep daemon` leaves the first one's socket alone.** It used to delete it, so the running daemon couldn't be reached. `meep daemon status` and the like are now an error rather than a daemon with a pipeline called `status`.
 
+### Each host's own verbs (prompt 9, 24 December 2026)
+
+Designed in `docs/Design/Chat/host-verbs.md`.
+
+- **`GET /verbs`** gives `{"verbs": […]}`, the same entries as `meep/verbs`, for the daemon's own build. `?pipeline=greenhouse` gives those that pipeline can use, its plugins' included, each with `plugin`. It's about 120 kB, and changes only when the daemon does: keep it by the host's `commit` (when `uncommitted` is false). A pipeline's can change with its graph's version, when a `#plugin` line is added.
+- **It's refused** with 404 for a pipeline that isn't there, and 409 for one that has ended or isn't running yet: its plugins aren't loaded. An older daemon answers 404 to `GET /verbs` itself.
+- **`source` has `path`**, the file's path in its repository, such as `src/Meep2.Modules/Fetch.cs`, or only its name if the assembly has no SourceLink. The daemon leaves out `file`, the path on the machine that built it; `meep lsp` still gives it, so `file` may now be absent.
+- **`source.handler`** is the line of the method that handles each message (`HandleAsync`), or that runs a source (`RunAsync`), so a canvas can open the C# there. It's absent when the class inherits the method, as `Send.TCP` does. `meep/verbs` has it too.
+- **`line` and `handler` may be a few lines late from a daemon.** The declaration's own line is found by reading the file, which a host that didn't build Meep doesn't have, so they're then the first lines of code: `line` that of the class's first method, `handler` that of the method's body. Having the file from `url`, look upwards for `class <name>` or the method's name.
+
 ### Still open from Synesthesia's prompts
 
 From `docs/Design/meep2-prompts.md` there, and its `meep2-security.md`:
 
 - **Prompt 8:** `meep lsp` over the daemon's `/ws`, for the iPad. Not built. Its other half, mutual TLS, came with phase 7.
-- **Prompt 9:** each host's own verb catalogue. `GET /verbs` isn't built (it's a 404). With the host's commit, Meep's own verbs can be read without it, so what's left is mostly plugins this Mac doesn't have.
+- **Prompt 9's last part:** a plugin's source text from the daemon. Not built, and not advised yet (`docs/Design/Chat/host-verbs.md`).
 - **Prompt 10:** a command that says what a daemon's TLS listener is. Not built.
 - **Sampled traces for tracers** (Q219). Not built; the design is in `docs/Design/Chat/flows.md`.
 - **Prompt 12:** which pipeline made an ancestor. Not built.

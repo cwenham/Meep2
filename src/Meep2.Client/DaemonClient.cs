@@ -82,6 +82,13 @@ public sealed class DaemonClient : IDisposable
     public Task<DaemonInfo> InfoAsync(CancellationToken cancellationToken = default) =>
         SendAsync(HttpMethod.Get, "", null, DaemonJson.Default.DaemonInfo, cancellationToken);
 
+    /// <summary>
+    /// The verbs the daemon's own build has, or with <paramref name="pipeline"/>, those that pipeline can use, its
+    /// plugins' included: each inflection's parameters, message types and role, and where its class is written.
+    /// </summary>
+    public async Task<IReadOnlyList<VerbEntry>> VerbsAsync(string? pipeline = null, CancellationToken cancellationToken = default) =>
+        (await SendAsync(HttpMethod.Get, pipeline is null ? "verbs" : $"verbs?pipeline={Uri.EscapeDataString(pipeline)}", null, DaemonJson.Default.VerbList, cancellationToken).ConfigureAwait(false)).Verbs;
+
     /// <summary>The pipeline servers a gateway can discover, with the vault secret names that open them.</summary>
     public Task<IReadOnlyList<ListenInfo>> McpAsync(CancellationToken cancellationToken = default) =>
         SendAsync(HttpMethod.Get, "mcp", null, DaemonJson.Default.IReadOnlyListListenInfo, cancellationToken);

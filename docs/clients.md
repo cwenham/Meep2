@@ -68,6 +68,7 @@ An SSHSIG is, in SSH wire form: the six bytes `SSHSIG`, the number 1, the public
 ### What comes back
 
 - `GET /` answers with `permissions`, the `meep.daemon.*` permissions the client holds, and `client`, its credential's key ID, or "… the daemon's own user". It also says which build the daemon is: `version`, such as `2.0.68`; `commit`, the commit it was built from, in full, which tells apart two builds that share a version; and `uncommitted`, true if it was built with changes that weren't in that commit. A build made without git has neither `commit` nor `uncommitted`.
+- `GET /verbs` lists the verbs the daemon's own build has, or with `?pipeline=<name>`, those a running pipeline can use, its plugins' included: each inflection's parameters, the message types it takes and emits, its role, and where its class is written (`source.path` in its repository, `line`, `handler` and `url`).
 - 401 when the credential or signature doesn't verify, with `details`, one line for each failure: `NoProofOfPossession`, `BadSignature`, `StaleSignature`, `Replayed`, `WrongAudience`, `Expired`, `Revoked`, `UnknownAuthority` and so on, each with a sentence for people.
 - 403 when it verifies but doesn't hold what the route needs: "That needs meep.daemon.inject, and your credential holds meep.daemon.observe."
 

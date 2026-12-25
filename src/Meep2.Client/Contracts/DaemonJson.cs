@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Meep2.Shared;
 
 namespace Meep2.Client;
 
@@ -20,6 +21,7 @@ namespace Meep2.Client;
 [JsonSerializable(typeof(MachineList))]
 [JsonSerializable(typeof(MachinesForgotten))]
 [JsonSerializable(typeof(PipelineGraph))]
+[JsonSerializable(typeof(VerbList))]
 [JsonSerializable(typeof(GraphNotice))]
 [JsonSerializable(typeof(RaftStatus))]
 [JsonSerializable(typeof(RaftInitRequest))]
