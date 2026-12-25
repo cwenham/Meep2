@@ -6,6 +6,7 @@ using Meep2.Codec.State;
 using Meep2.Daemon.Subscriptions;
 using Meep2.Meeplang.Compilation;
 using Meep2.Meeplang.Editing;
+using Meep2.Meeplang.Loading;
 using Meep2.Meeplang.Syntax;
 using Meep2.Modules;
 using Meep2.Plugins;
@@ -13,6 +14,7 @@ using Meep2.Runtime;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
 using Meep2.SDK.Security;
+using Meep2.Shared;
 
 namespace Meep2.Daemon;
 
@@ -38,6 +40,7 @@ internal sealed class DaemonApi(MeepDaemon daemon)
         {
             ("GET", []) => Allowed(request, Capabilities.None, () => About(request.Access)),
             ("GET", ["mcp"]) => Allowed(request, Capabilities.Observe, Mcp),
+            ("GET", ["verbs"]) => Allowed(request, Capabilities.Observe, () => Verbs(request)),
             ("POST", ["subscribe"]) => Allowed(request, Capabilities.Observe, () => Subscribe(request)),
             ("POST", ["stop"]) => Allowed(request, Capabilities.Control, () => Stop(request)),
             ("GET", ["pipelines"]) => Allowed(request, Capabilities.Observe, List),
@@ -274,6 +277,19 @@ internal sealed class DaemonApi(MeepDaemon daemon)
     // GET /mcp: the pipeline servers a gateway can discover, rather than a list it must be configured with.
     private Answer Mcp() =>
         Answer.Json(200, McpServers(daemon.Hosted), DaemonJson.Default.IReadOnlyListListenInfo);
+
+    // GET /verbs: the verbs of the daemon's own build, or with ?pipeline=<name>, those a pipeline has, its plugins'
+    // included. Where each class is written leaves out the path on the machine that built it.
+    private Answer Verbs(ApiRequest request)
+    {
+        var registry = request.Query.GetValueOrDefault("pipeline") is { } name ? RegistryOf(daemon.Find(name)) : MeepDaemon.OwnVerbs();
+        return Answer.Json(200, new VerbList([.. VerbCatalogue.Describe(registry).Select(v => v with { Source = v.Source is { } source ? source with { File = null } : null })]), DaemonJson.Default.VerbList);
+    }
+
+    // The verbs a pipeline has now, which a live change can add a plugin to.
+    private static ModuleRegistry RegistryOf(HostedPipeline hosted) =>
+        hosted.Live?.Registry ?? hosted.Registry
+        ?? throw new DaemonException(409, hosted.Ended is null ? $"{hosted.Name} isn't running yet." : $"{hosted.Name} has ended, and its verbs went with it.");
 
     // GET /: the daemon, and who the client is and what it may do.
     private Answer About(AccessGrant access)

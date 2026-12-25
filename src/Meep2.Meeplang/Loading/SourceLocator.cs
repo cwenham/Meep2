@@ -4,6 +4,7 @@ using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
 using System.Text.Json;
+using Meep2.Shared;
 
 namespace Meep2.Meeplang.Loading;
 
@@ -88,44 +89,80 @@ internal static class SourceLocator
                 }
                 if (file is null)
                     return null;
-                return new SourceLocation(file, Declaration(file, line, type.Name) ?? line, Url(file));
+                var (path, url) = Linked(file);
+                return new SourceLocation(path, Declaration(file, line, type.Name) ?? line, url) { File = file, Handler = HandlerOf(type, file) };
             }
+        }
+
+        // The line the method that handles messages, or runs a source, starts on, if it's the class's own and in this file.
+        private int? HandlerOf(Type type, string file)
+        {
+            var handler = type.GetMethods(BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+                .FirstOrDefault(m => m.Name is "HandleAsync" or "RunAsync" && m.GetBaseDefinition().DeclaringType != type);
+            if (handler is null || FirstLine(handler, file) is not { } line)
+                return null;
+            return LineAbove(file, line, text => text.Contains($" {handler.Name}(", StringComparison.Ordinal)) ?? line;
+        }
+
+        // The first line of a method's code in a file. An async method's code is in the class the compiler makes for it.
+        private int? FirstLine(MethodInfo method, string file)
+        {
+            var code = method.GetCustomAttribute<AsyncStateMachineAttribute>()?.StateMachineType
+                .GetMethod("MoveNext", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance) ?? method;
+            var handle = MetadataTokens.MethodDefinitionHandle(code.MetadataToken);
+            var lines = _pdb!.GetMethodDebugInformation(handle.ToDebugInformationHandle()).GetSequencePoints()
+                .Where(p => !p.IsHidden && _pdb.GetString(_pdb.GetDocument(p.Document).Name) == file)
+                .Select(p => p.StartLine)
+                .ToList();
+            return lines.Count == 0 ? null : lines.Min();
         }
 
         // The line the class is declared on: the nearest line above its first code that declares it.
         private static int? Declaration(string file, int from, string name)
         {
+            var plain = name.Split('`')[0];
+            return LineAbove(file, from, text => ((string[])["class ", "record ", "struct "]).Any(keyword =>
+            {
+                var at = text.IndexOf(keyword + plain, StringComparison.Ordinal);
+                var after = at + keyword.Length + plain.Length;
+                return at >= 0 && (after == text.Length || !(char.IsLetterOrDigit(text[after]) || text[after] == '_'));
+            }));
+        }
+
+        // The nearest line that fits, at or above one of a file's lines, if the file is on this machine.
+        private static int? LineAbove(string file, int from, Func<string, bool> fits)
+        {
             if (!File.Exists(file))
                 return null;
             var lines = File.ReadAllLines(file);
-            var plain = name.Split('`')[0];
             for (var i = Math.Min(from, lines.Length) - 1; i >= 0; i--)
             {
-                var text = lines[i];
-                foreach (var keyword in (string[])["class ", "record ", "struct "])
-                {
-                    var at = text.IndexOf(keyword + plain, StringComparison.Ordinal);
-                    var after = at + keyword.Length + plain.Length;
-                    if (at >= 0 && (after == text.Length || !(char.IsLetterOrDigit(text[after]) || text[after] == '_')))
-                        return i + 1;
-                }
+                if (fits(lines[i]))
+                    return i + 1;
             }
             return null;
         }
 
-        // The file's address from SourceLink, whose map is local paths (ending in * for a folder) to addresses.
-        private string? Url(string file)
+        // The file's path in its repository, and its address, from SourceLink, whose map is local paths (ending in * for
+        // a folder) to addresses. Without it, the file's name alone.
+        private (string Path, string? Url) Linked(string file)
         {
             _links ??= Links(_pdb!);
             foreach (var (local, url) in _links)
             {
                 if (local.EndsWith('*') && file.StartsWith(local[..^1], StringComparison.Ordinal))
-                    return url.Replace("*", file[(local.Length - 1)..].Replace('\\', '/'), StringComparison.Ordinal);
+                {
+                    var path = file[(local.Length - 1)..].Replace('\\', '/');
+                    return (path, url.Replace("*", path, StringComparison.Ordinal));
+                }
                 if (local == file)
-                    return url;
+                    return (NameOf(file), url);
             }
-            return null;
+            return (NameOf(file), null);
         }
+
+        // The name at the end of a path from whichever system built the assembly.
+        private static string NameOf(string file) => file[(file.LastIndexOfAny(['/', '\\']) + 1)..];
 
         private static List<(string Local, string Url)> Links(MetadataReader pdb)
         {

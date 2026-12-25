@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json.Nodes;
 using Meep2.Meeplang.Loading;
+using Meep2.Shared;
 
 namespace Meep2.Cli;
 
