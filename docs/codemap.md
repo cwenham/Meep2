@@ -127,7 +127,7 @@ All in `src/Meep2.Runtime`.
 
 ## The daemon
 
-All in `src/Meep2.Daemon`. `MeepDaemon.cs` is the entry and lists the routes; `DaemonApi.cs` maps each route to a handler and the capability it needs; `ControlSocket.cs` serves it on a Unix socket and optionally HTTPS; `SocketSession.cs` handles a WebSocket.
+All in `src/Meep2.Daemon`. `MeepDaemon.cs` is the entry and lists the routes; `DaemonApi.cs` maps each route to a handler and the capability it needs; `ControlSocket.cs` serves it on a Unix socket and optionally HTTPS (`RemoteListener.cs`, which `ListenerReport.cs` describes); `SocketSession.cs` handles a WebSocket.
 
 - **Pipelines it hosts:** `HostedPipeline.cs`, `PipelineBootstrap.cs`, `PipelineSources.cs`, `PipelineWatcher.cs` (file changes), `Reloading.cs` (applying an edit).
 - **Who may do what:** `DaemonAccess.cs`, `AccessGrant.cs`, `Capabilities.cs`, `CapabilityNames.cs`, `PeerCredentials.cs`, `SystemAccounts.cs`.
@@ -140,7 +140,7 @@ Clients reach it through `src/Meep2.Client` (`DaemonClient.cs`; request and repl
 
 ## The command line and editor
 
-- `src/Meep2.Cli/Program.cs` → `MeepCommand.cs`, which builds the command tree. Each group of commands has its own file: `DaemonCommands.cs`, `TrustCommands.cs`, `KeysCommands.cs`, `SecretsCommands.cs`, `FeedsCommands.cs`, `MachinesCommands.cs`, `PeerCommands.cs`, `RaftCommands.cs`, `ReplayCommands.cs`, `StateCommands.cs`, `EditCommand.cs`. `meep run` is `FileRun.cs`; `meep check` is `CheckCommand.cs`, which loads a file as `meep lsp` does and prints its problems and what its modules' parameters say (`IDescribedParameters`).
+- `src/Meep2.Cli/Program.cs` → `MeepCommand.cs`, which builds the command tree. Each group of commands has its own file: `DaemonCommands.cs`, `TrustCommands.cs`, `KeysCommands.cs`, `SecretsCommands.cs`, `FeedsCommands.cs`, `MachinesCommands.cs`, `PeerCommands.cs`, `RaftCommands.cs`, `ReplayCommands.cs`, `StateCommands.cs`, `EditCommand.cs`, `ListenerCommand.cs`. `meep run` is `FileRun.cs`; `meep check` is `CheckCommand.cs`, which loads a file as `meep lsp` does and prints its problems and what its modules' parameters say (`IDescribedParameters`).
 - `meep lsp`: `LanguageServer.cs` with the pieces in `Lsp/` (completion, hover, semantic tokens, edits, the graph view, permissions). Its tests are `tests/Meep2.Tests/LanguageServer*.cs`, driven by `Support/LspSession.cs`.
 - The VS Code extension is `editors/vscode`; syntax colouring before the server starts comes from `syntaxes/meeplang.tmLanguage.json`. Its graph preview asks `meep lsp` for `meep/graph` with `subscribe: true` (`src/graphPreview.ts`); `src/graphModel.ts` turns the graph into boxes, stubs and lines (roles, Taps' colours, advice) and ELK's input, tested with Node in `src/graphModel.test.ts`; `src/webview/graph.ts` lays it out with elkjs and draws it. `npm run compile` bundles the page with esbuild (`build-webview.mjs`).
 

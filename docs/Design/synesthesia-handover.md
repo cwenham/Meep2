@@ -99,6 +99,7 @@ New routes, over HTTP and `/ws` alike. None has a subscription, so ask when they
 | `GET /raft/notes`; `POST /raft/init`, `members`, `leader`, `notes`, `leave`; `DELETE /raft/members/{id}` | observe to read, `meep.daemon.control` to change | managing the group, as `meep raft` does (`docs/clients.md`) |
 | `GET /mcp` | `meep.daemon.observe` | the pipelines' own MCP servers, as entries of `listening` |
 | `GET /verbs`, `GET /verbs?pipeline={name}` | `meep.daemon.observe` | `verbs`: the entries `meep/verbs` gives, for the daemon's own build, or for a pipeline with its plugins (24 December 2026, below) |
+| `GET /listener` | `meep.daemon.observe` | where the daemon takes clients from other machines, and its certificate ([below](#a-daemons-tls-listener-24-december-2026)) |
 
 - **The `meep.state.*` permissions aren't in `GET /`'s `permissions`**, which still lists only the three `meep.daemon.*` ones. The daemon's own user holds them all; a client with a credential finds out from the 403, "That needs meep.state.read for greenhouse. …". Synesthesia's credentials would need them issued.
 - **`listening` entries may have `protocol` and `token`**, in `GET /` and the subscription's `listens`: `protocol` is `mcp` for a pipeline's MCP server, and `token` the *name* of the vault secret that opens it, never its value. Addresses may be `meep://`.
@@ -184,11 +185,21 @@ Designed in `docs/Design/Chat/host-verbs.md`.
 - **`source.handler`** is the line of the method that handles each message (`HandleAsync`), or that runs a source (`RunAsync`), so a canvas can open the C# there. It's absent when the class inherits the method, as `Send.TCP` does. `meep/verbs` has it too.
 - **`line` and `handler` may be a few lines late from a daemon.** The declaration's own line is found by reading the file, which a host that didn't build Meep doesn't have, so they're then the first lines of code: `line` that of the class's first method, `handler` that of the method's body. Having the file from `url`, look upwards for `class <name>` or the method's name.
 
+### A daemon's TLS listener (24 December 2026)
+
+Prompt 10, designed in `docs/Design/Chat/daemon-listener.md`.
+
+- **`meep daemon listener --json`**, over SSH, gives `listen`, `addresses`, `names` (`meep-names`), `clientCertificate` (`none`, `optional` or `required`), `certificate` (PEM), `chain` (a list of PEMs), `fingerprint` (SHA-256 in upper-case hex), `expires`, `id` (the daemon's ID) and `from`. A daemon without `listen` gives only `id` and `from`.
+- **`from`** is `daemon` when the running daemon answered, so the certificate is the one it's serving. It's `settings` when none is running, or it's an older one: then a note on standard error says so.
+- **For the Auto tab:** compare the certificate shown with `certificate`, or its SHA-256 with `fingerprint`, and refuse one that differs. `addresses` are guesses for filling in the address: try the host name used for SSH, with `listen`'s port, first.
+- **For a system service** the command has to run as the daemon's user, as in `sudo -u meep -H meep daemon listener --json`, or with `MEEP_DAEMON` and a credential holding `meep.daemon.observe`.
+- **The whole chain is sent** by the daemon and by https:// and wss:// Listens (Q861), when their certificate file has it. So a client that trusts only a private authority's root can check them.
+- **An older `meep`** has no such command. From 2.0.70 it says so and exits with 2, but before that it takes `listener` for a pipeline and starts a daemon, which doesn't end, so check `meep --version` first.
+
 ### Still open from Synesthesia's prompts
 
 From `docs/Design/meep2-prompts.md` there, and its `meep2-security.md`:
 
 - **Prompt 8:** `meep lsp` over the daemon's `/ws`, for the iPad. Not built. Its other half, mutual TLS, came with phase 7.
 - **Prompt 9's last part:** a plugin's source text from the daemon. Not built, and not advised yet (`docs/Design/Chat/host-verbs.md`).
-- **Prompt 10:** a command that says what a daemon's TLS listener is. Not built.
 - **Sampled traces for tracers** (Q219). Not built; the design is in `docs/Design/Chat/flows.md`.

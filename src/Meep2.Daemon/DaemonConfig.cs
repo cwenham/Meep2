@@ -81,6 +81,9 @@ public sealed record DaemonConfig
     /// <summary>Whether clients of <see cref="Listen"/> must show a certificate from a root in the trust store (mutual TLS).</summary>
     public Meep2.Modules.ClientCertificates ClientCertificate { get; init; }
 
+    /// <summary><see cref="Listen"/> with its certificate, as a daemon takes them, or null for the local socket alone.</summary>
+    public RemoteAccess? Remote => Listen is { } listen ? new RemoteAccess(listen, Certificate!, Key, ClientCertificate) : null;
+
     /// <summary>A group whose members may connect to the control socket, with credentials, or null for the daemon's user alone.</summary>
     public string? SocketGroup { get; init; }
 
