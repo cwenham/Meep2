@@ -43,6 +43,20 @@ public sealed class ModuleInfo
     internal ModuleTrust? Trust { get; }
 
     /// <summary>
+    /// The key tools know the module by in its own pipeline, such as <c>m3</c>, or null if nothing gave it one, or it
+    /// isn't known. Unlike its number, it never changes and is never used again, so it still tells which module made a
+    /// message after the module has been changed or taken out. Copies that share a name each have their own.
+    /// </summary>
+    public string? Key { get; internal set; }
+
+    /// <summary>Where the module is, if it's in another pipeline or a recording rather than the pipeline that has its messages now.</summary>
+    public ModuleOrigin? Origin { get; private init; }
+
+    /// <summary>This module as one from elsewhere, with the key it had there, if that's known.</summary>
+    internal ModuleInfo From(ModuleOrigin origin, string? key) =>
+        new(Number, Verb, Name, Inflection, Trust) { Origin = origin, Key = key };
+
+    /// <summary>
     /// Whether <paramref name="name"/> refers to this module: its own name if it has one, otherwise its verb or its
     /// inflection (Q74). Names are case-sensitive.
     /// </summary>

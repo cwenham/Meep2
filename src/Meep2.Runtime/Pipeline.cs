@@ -488,8 +488,8 @@ public sealed class Pipeline : IAsyncDisposable
 
     /// <summary>
     /// Gives modules the keys a tool knows them by, such as the daemon's graph keys, which last while their numbers
-    /// change. They go on the modules' spans and metrics as <c>meep.module.key</c>. A module not named keeps the key it
-    /// had.
+    /// change. They go on the modules' spans and metrics as <c>meep.module.key</c>, and on the identities their
+    /// messages record (<see cref="ModuleInfo.Key"/>). A module not named keeps the key it had.
     /// </summary>
     public void NameModules(IReadOnlyDictionary<ModuleInfo, string> keys)
     {
@@ -499,6 +499,9 @@ public sealed class Pipeline : IAsyncDisposable
             if (_nodesByModule.TryGetValue(module, out var node))
                 node.Key = key;
         }
+        // Each identity a module has, one for each inflection and any from before a change, has its key too.
+        foreach (var (module, node) in _nodesByModule)
+            module.Key = node.Key;
     }
 
     /// <summary>

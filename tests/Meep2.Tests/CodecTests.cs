@@ -158,6 +158,35 @@ public class CodecTests
     }
 
     [Test]
+    public async Task A_parent_that_is_also_an_ancestor_of_another_parent_is_written_first()
+    {
+        // As what a module makes of a message from a Listen is: made from the message, and from the proof before it.
+        var proof = Recordings.Emitted(new Number(1), Recordings.Module(1, "Listen"));
+        var taken = Recordings.Emitted(new Number(2), Recordings.Module(1, "Listen"), proof);
+        var made = Recordings.Emitted(new Number(3), Recordings.Module(2, "Tally"), proof, taken);
+
+        var read = Recordings.RoundTrip([made]).Single().Message;
+
+        await Assert.That(read.Parents.Select(p => p.Id)).IsEquivalentTo([proof.Id, taken.Id]);
+        await Assert.That(read.Parents.Single(p => p.Id == taken.Id).Parents.Single().Id).IsEqualTo(proof.Id);
+    }
+
+    [Test]
+    public async Task A_message_can_hold_a_stub_or_one_that_cant_be_written()
+    {
+        var stub = Emitted(new MessageStub(RecordedType.Of(typeof(Number)), "its type is gone"), Module(1, "Listen", "L"));
+        var unwritable = Emitted(new Unwritable("a"), Module(2, "Listen", "R"));
+        var zipped = Emitted(new Zipped(stub, unwritable), Module(3, "Zip"), stub, unwritable);
+
+        var read = (Zipped)RoundTrip([zipped]).Single().Message;
+
+        await Assert.That(read.Left).IsSameReferenceAs(read.Parents[0]);
+        await Assert.That(((MessageStub)read.Left).Why).IsEqualTo("its type is gone");
+        await Assert.That(read.Right).IsSameReferenceAs(read.Parents[1]);
+        await Assert.That(((MessageStub)read.Right).Why).Contains("Unwritable couldn't be written");
+    }
+
+    [Test]
     public async Task A_message_recorded_twice_is_read_back_as_one()
     {
         var message = Emitted(new TextMessage("again"), Module(1, "Listen"));

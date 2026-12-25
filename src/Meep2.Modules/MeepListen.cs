@@ -293,7 +293,13 @@ internal sealed class MeepInboxConnection(WebSocket socket, string inbox, string
         var welcome = new MeepWelcome(session.Through, parameters.Window, [.. context.FamNames.Order(StringComparer.Ordinal)], MeepWire.Now(clock), context.HostId, held);
         await MeepWire.SendLineAsync(socket, welcome.ToLine(), cancellationToken).ConfigureAwait(false);
 
-        var build = new BuildOptions { Clock = clock, ToEmit = true, Vouched = sender.Vouches };
+        var build = new BuildOptions
+        {
+            Clock = clock,
+            ToEmit = true,
+            Vouched = sender.Vouches,
+            Origin = hello.Origin is { } told ? Peers.PipelineIn(told) : new ModuleOrigin(OriginKind.Meep, hello.Daemon, null),
+        };
         var limits = CodecLimits.Default with { MaxSegmentBytes = (int)parameters.MaxSize, MaxBlockBytes = (int)parameters.MaxSize };
         using var packer = new PeerPacker();
         using var unpacker = new PeerUnpacker((int)parameters.MaxSize);
