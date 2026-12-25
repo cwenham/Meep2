@@ -103,7 +103,31 @@ public static class MessageJson
         writer.WriteString("id", message.Id);
         writer.WriteString("created", message.Created.ToString("O", CultureInfo.InvariantCulture));
         if (message.EmittedBy is { } emitter)
+        {
             writer.WriteString("emittedBy", emitter.ToString());
+            WritePlace(writer, emitter);
+        }
+    }
+
+    // Which module emitted it: its key, if it's this pipeline's, or where it is otherwise. Neither for one of this
+    // pipeline's that nothing gave a key, as a message read back from its saved state has.
+    private static void WritePlace(Utf8JsonWriter writer, ModuleInfo emitter)
+    {
+        if (emitter.Origin is not { } origin)
+        {
+            if (emitter.Key is { } key)
+                writer.WriteString("module", key);
+            return;
+        }
+        writer.WriteStartObject("from");
+        writer.WriteString("via", origin.Kind == OriginKind.Recording ? "recording" : "meep");
+        if (origin.Daemon is { } daemon)
+            writer.WriteString("daemon", daemon);
+        if (origin.Pipeline is { } pipeline)
+            writer.WriteString("pipeline", pipeline);
+        if (emitter.Key is { } there)
+            writer.WriteString("module", there);
+        writer.WriteEndObject();
     }
 
     // The nearest ancestors, breadth first, as fam searches them.

@@ -59,7 +59,7 @@ Nothing here stops Synesthesia connecting: the protocol, the subscription's shap
 
 - **A new pipeline state, `standby`**, beside `running`, `restarting` and the rest, in `GET /pipelines`, the subscription's `list` and the host's `states`. The pipeline is loaded, with a graph, but runs on another member of a Raft group; none of its modules are started, so its counts stay at 0. It isn't a fault. `reason` says what it's doing: "following strawberry.local, at frame 1204 of term 3".
 - **`reason` on a `running` pipeline.** A merged pipeline's says whom it merges with. Don't take a reason to mean something failed.
-- **The family of a message from another daemon.** Messages that come by `meep://`, or from `Replay`, bring their ancestors, whose `emittedBy` names modules of the pipeline that made them, not this one. A probe that picks out a module by an ancestor's `emittedBy` (`ProbeViews.swift`) could pick out a namesake, or nothing.
+- **The family of a message from another daemon.** Messages that come by `meep://`, or from `Replay`, bring their ancestors, whose `emittedBy` names modules of the pipeline that made them, not this one. A probe that picks out a module by an ancestor's `emittedBy` (`ProbeViews.swift`) could pick out a namesake, or nothing. The JSON now says which module it was (prompt 12, below).
 - **Names that aren't unique.** The copies `Distribute` makes of a named module now share its name (Q711); before, such a pipeline didn't load. The graph tells them apart by `key` and `copyOf`. Asking for one by name, as in `/modules/Page/tap`, gets a 400, "x has more than one Page: Page (#4), Page (#5). Say which by number.", so ask by number.
 - **`Interval`'s first parameter is `schedule`**, not `period`, in `meep/verbs`. It takes a period (`5m`) or a schedule in quotes (`"07:00 on weekdays"`), so an editor that takes only a duration there is too strict.
 - **`meep://` flows look like HTTP's, from 24 December 2026.** A daemon built before then leaves `Send "meep://…"` out of `sending`, and counts only `bytes` at each end.
@@ -157,6 +157,22 @@ Designed in `docs/Design/Chat/synesthesia-asks.md`.
 - **What a gate refuses is counted as `received`**, as well as `denied` (`meep2-security.md`, question 7), so messages into a module include those it turned away. What a Listen turned away before it was a message (its 401s) is still only `denied`.
 - **A second `meep daemon` leaves the first one's socket alone.** It used to delete it, so the running daemon couldn't be reached. `meep daemon status` and the like are now an error rather than a daemon with a pipeline called `status`.
 
+### Which module made a message (prompt 12, 24 December 2026)
+
+Designed in `docs/Design/Chat/message-origins.md`. In a tap's JSON, a message and each entry of its `fam` has, beside `emittedBy`, one of these:
+
+- **`module`**: the key, such as `"m5"`, of the module of this pipeline that made it. It's the graph's key, so `Distribute`'s copies are told apart, and one that isn't in the graph any more was a module since taken out.
+- **`from`**: where the module is, if it's in another pipeline: `{"via": "meep", "daemon": "<ID>", "pipeline": "greenhouse", "module": "m2"}`. `via` is `meep` or `recording`, for `Replay`. `daemon` is the ID `GET /` gives, and `module` the key there, so the module can be picked out on that host's canvas. In a recording, it's the key it had when it was recorded.
+- **Neither**, when this pipeline's own module can't be told: a message read back from its saved state, or the pipeline's or client's own verification (`emittedBy` `Pipeline` or `Client`), which no module made. An older daemon gives neither for any message.
+
+What to expect:
+
+- **An ancestor from further back keeps its own `from`.** Through three pipelines, the third tells the first's messages from the second's.
+- **A `MessageStub` says as much as any other message**: only its content was left out.
+- **A message straight from a `Listen` or `Replay` has `module`**, since that module emitted it here. Its ancestors have `from`. The message itself doesn't say which pipeline sent it; the Listen's counts by peer do (prompt 11).
+- **`daemon`, `pipeline` and `module` may be missing from `from`.** A Send tells a host which pipeline it is only where HTTP would (S11), and a recording made by `meep run` has no daemon. An older sender doesn't give `module`.
+- **It's what the other end says of itself**, so it's for showing, not for trusting.
+
 ### Still open from Synesthesia's prompts
 
 From `docs/Design/meep2-prompts.md` there, and its `meep2-security.md`:
@@ -165,4 +181,3 @@ From `docs/Design/meep2-prompts.md` there, and its `meep2-security.md`:
 - **Prompt 9:** each host's own verb catalogue. `GET /verbs` isn't built (it's a 404). With the host's commit, Meep's own verbs can be read without it, so what's left is mostly plugins this Mac doesn't have.
 - **Prompt 10:** a command that says what a daemon's TLS listener is. Not built.
 - **Sampled traces for tracers** (Q219). Not built; the design is in `docs/Design/Chat/flows.md`.
-- **Prompt 12:** which pipeline made an ancestor. Not built.

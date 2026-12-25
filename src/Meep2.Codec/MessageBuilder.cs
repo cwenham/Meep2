@@ -24,6 +24,13 @@ public sealed record BuildOptions
     public Message? Root { get; init; }
 
     /// <summary>
+    /// The pipeline the messages came from, for the modules that made them (<see cref="ModuleInfo.Origin"/>), except any
+    /// the segment says are from further back. Null when it's this pipeline, reading its own saved state. A recording
+    /// gives its own.
+    /// </summary>
+    public ModuleOrigin? Origin { get; init; }
+
+    /// <summary>
     /// Whether the recorded messages are to be emitted again, as <c>Replay</c> emits them. Each is then left without
     /// its emitter, so the pipeline stamps it as the replaying module's, and without a deadline until
     /// <see cref="ReadMessage.Renewed"/> starts its recorded lifetime. Their ancestors keep their emitters but not
@@ -60,6 +67,7 @@ internal sealed class MessageBuilder
     private readonly BuildOptions _options;
     private readonly Message?[] _built;
     private readonly Type?[] _types;
+    private readonly ModuleInfo[] _modules;
     private readonly List<string> _problems = [];
 
     private MessageBuilder(Segment segment, BuildOptions options)
@@ -67,6 +75,7 @@ internal sealed class MessageBuilder
         _segment = segment;
         _options = options;
         _built = new Message?[segment.Entries.Count];
+        _modules = [.. segment.Modules.Select(m => m.InfoFrom(options.Origin))];
         _types = new Type?[segment.Types.Count];
         for (var i = 0; i < _types.Length; i++)
             _types[i] = options.FindType(segment.Types[i].Type);
@@ -125,7 +134,7 @@ internal sealed class MessageBuilder
         else if (_options.Root is { } root)
             message.SetParents(new Parents(root));
         if (entry.Emitter is { } emitter && !(_options.ToEmit && entry.IsRecorded))
-            message.EmittedBy = _segment.Modules[emitter].Info;
+            message.EmittedBy = _modules[emitter];
         if (entry.Lifetime is { } lifetime && !_options.ToEmit)
         {
             message.ExpiresTimestamp = Deadlines.On(_options.Clock, entry.Created.AddTicks(lifetime));
@@ -219,7 +228,7 @@ internal sealed class MessageBuilder
     internal Message? Entry(int index) => _built[index];
 
     /// <summary>The module a segment's table holds at <paramref name="index"/>.</summary>
-    internal ModuleInfo Module(int index) => _segment.Modules[index].Info;
+    internal ModuleInfo Module(int index) => _modules[index];
 
     /// <summary>
     /// A record that isn't a message, made as <paramref name="target"/> from its fields: the type it's made as is the
