@@ -2,8 +2,10 @@
 
 Started 25 November 2026, for a session that updates Synesthesia (`~/Projects/Synesthesia`) to match Meep2. It lists what changed in what the daemon and `meep lsp` send and accept, so that session needn't read every design doc. Add to it as Meep2 changes more.
 
+**Since 25 December 2026, one session works in both repositories,** so this is a reference rather than something to pass on. Synesthesia is up to date with everything here, as of Meep2's bdef38a (2.0.74), on its branch `claude/meep-in-step`. What's still open between the two is listed in one place, the top of `docs/Design/meep2-prompts.md` there.
+
 - **Phases 1–7, the permissions work** (`docs/Design/Chat/permissions/permissions.md`), are done in Synesthesia: its b1791dd (29 November 2026) follows Meep2's fa6b467, and its de42a26 (1 December) finds daemons that start with the machine. They're kept here for reference.
-- **[Since phase 7](#since-phase-7-29-november-to-24-december-2026)** is what's new for Synesthesia, up to Meep2's 6640a07 (23 December 2026), `meep://` flows and [four of its own asks](#four-of-synesthesias-asks-24-december-2026) (24 December). Start there.
+- **[Since phase 7](#since-phase-7-29-november-to-24-december-2026)** is what's new for Synesthesia, up to Meep2's 6640a07 (23 December 2026), `meep://` flows and its own asks, from [the first four](#four-of-synesthesias-asks-24-december-2026) to the end (24 December).
 
 ## Phases 1–3: credentials, the trust store and `Verify`
 
@@ -191,15 +193,11 @@ Prompt 10, designed in `docs/Design/Chat/daemon-listener.md`.
 
 - **`meep daemon listener --json`**, over SSH, gives `listen`, `addresses`, `names` (`meep-names`), `clientCertificate` (`none`, `optional` or `required`), `certificate` (PEM), `chain` (a list of PEMs), `fingerprint` (SHA-256 in upper-case hex), `expires`, `id` (the daemon's ID) and `from`. A daemon without `listen` gives only `id` and `from`.
 - **`from`** is `daemon` when the running daemon answered, so the certificate is the one it's serving. It's `settings` when none is running, or it's an older one: then a note on standard error says so.
-- **For the Auto tab:** compare the certificate shown with `certificate`, or its SHA-256 with `fingerprint`, and refuse one that differs. `addresses` are guesses for filling in the address: try the host name used for SSH, with `listen`'s port, first.
+- **For the Auto tab:** compare the certificate shown with `certificate`, or its SHA-256 with `fingerprint`, and refuse one that differs. `addresses` are guesses for filling in the address: try the host name used for SSH, with `listen`'s port, first. On Linux they have the machine's bare name (`workshop`), which other machines may not find. The daemon also answers to that name with `.local`.
 - **For a system service** the command has to run as the daemon's user, as in `sudo -u meep -H meep daemon listener --json`, or with `MEEP_DAEMON` and a credential holding `meep.daemon.observe`.
 - **The whole chain is sent** by the daemon and by https:// and wss:// Listens (Q861), when their certificate file has it. So a client that trusts only a private authority's root can check them.
 - **An older `meep`** has no such command. From 2.0.70 it says so and exits with 2, but before that it takes `listener` for a pipeline and starts a daemon, which doesn't end, so check `meep --version` first.
 
-### Still open from Synesthesia's prompts
+### Still open
 
-From `docs/Design/meep2-prompts.md` there, and its `meep2-security.md`:
-
-- **Prompt 8:** `meep lsp` over the daemon's `/ws`, for the iPad. Not built. Its other half, mutual TLS, came with phase 7.
-- **Prompt 9's last part:** a plugin's source text from the daemon. Not built, and not advised yet (`docs/Design/Chat/host-verbs.md`).
-- **Sampled traces for tracers** (Q219). Not built; the design is in `docs/Design/Chat/flows.md`.
+Synesthesia keeps the list, at the top of its `docs/Design/meep2-prompts.md`: `meep lsp` over the daemon's `/ws` for the iPad (prompt 8), sampled traces (Q219, designed in `docs/Design/Chat/flows.md`), `meep run` joining a daemon (prompt 6), and a plugin's source text (prompt 9, not advised yet).
