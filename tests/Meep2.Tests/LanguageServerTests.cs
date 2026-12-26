@@ -289,7 +289,7 @@ public class LanguageServerTests
         await Assert.That(hover).Contains("`Interval.Interval`: Emits a Tick every period, or at the times a schedule names");
         await Assert.That(hover).Contains("- `schedule` duration or schedule, after the verb, required. How long between ticks, as in 5m, or when to tick");
         await Assert.That(hover).Contains("- `count-start` number, default `1`. The number of the first tick");
-        await Assert.That(hover).Contains("- `payload` text. Text to put in each tick, for telling intervals apart.");
+        await Assert.That(hover).Contains("- `payload` text or UUID. Text to put in each tick, for telling intervals apart, or a UUID keyword");
     }
 
     [Test]

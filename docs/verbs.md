@@ -59,6 +59,7 @@ Emits a `Tick` every period, or at the times a schedule names, until stopped or 
 
 - Positional: `schedule`: a period, as in `Interval 5m`, which ticks straight away and then every period; or a schedule in quotes, as in `Interval "07:00 on weekdays"`, which waits for the first time it names.
 - Parameters: `count`, `count-start`, `payload`, `missed`, `missed-within`, `zone`
+- `payload=` puts text in each tick, or a new UUID (GUID) in each tick when written as a keyword: `UUID` for version 7, or `UUIDv1`, `UUIDv4`, `UUIDv6` or `UUIDv7` for another version. Keywords are case-insensitive; any other text, even one that starts with UUID, is put in each tick as written. Versions 2, 3, 5 and 8 can't be chosen this way: version 2 is obsolete, versions 3 and 5 need a namespace and a name, and version 8 is for a layout of the maker's own.
 - Emits: `Tick` (`Count`, `Payload`, `Due`), where `Due` is when the tick was due, in UTC: a tick emitted late, as after a restart, says which time it stands for.
 - A schedule's clauses can come in any order, each once, and words can be in any case:
 
@@ -80,7 +81,7 @@ Emits a `Tick` every period, or at the times a schedule names, until stopped or 
 - Hovering on an Interval in the editor shows the next three times it will tick, and `meep check` prints them; the pipeline drawing shows a short form, such as `07:00 Mon–Fri`. When a schedule starts, and after a change to it, it says what it waits for, as "Interval #1 waits until Mon 21 Dec 07:00 (Europe/London)": `meep run` prints it and the daemon logs it. One past its `until` says it won't tick again.
 - Where the pipeline's state is saved (see [Saved state](#saved-state)), a restart carries on the same count and schedule. `missed=` says what happens to the ticks due while it wasn't running: `one` (the default) emits one tick at once, numbered as if none were missed; `skip` carries on with the next tick due; `all` emits every tick missed, at once, up to 1,000. `missed-within=` leaves out ticks due longer ago than it, so `missed-within=1h` doesn't turn the lights on hours late. Either way the next tick keeps the old schedule's timing. One that had reached its `count` stays finished.
 - A new period or schedule taken while it runs carries on the count; a new schedule works out its next time afresh from now. Changing between a period and a schedule starts it again.
-- Examples: `Interval 500ms count=3`, `Interval "07:00 on weekdays"`, `Interval "every other Thursday at 10am from Jan 1st, 2027" payload="bins"`, `Interval "every 15m between 09:00 and 17:00 on weekdays" zone="Europe/London"`
+- Examples: `Interval 500ms count=3`, `Interval "07:00 on weekdays"`, `Interval "every other Thursday at 10am from Jan 1st, 2027" payload="bins"`, `Interval "every 15m between 09:00 and 17:00 on weekdays" zone="Europe/London"`, `Interval 5s payload=UUID`, `Interval 10m payload=UUIDv7`
 
 ### Read
 Reads a text file once and emits it as `FileText`.
