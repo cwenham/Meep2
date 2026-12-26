@@ -33,8 +33,7 @@ public sealed class PipelineLoader(ModuleRegistry registry)
 
         var load = new Load(registry, syntax, diagnostics);
         var pipeline = load.Run(options ?? PipelineOptions.Default);
-        var sorted = diagnostics.Items.OrderBy(d => d.Span.Line).ThenBy(d => d.Span.Column).ToList();
-        return new LoadResult(diagnostics.HasErrors ? null : pipeline, sorted);
+        return new LoadResult(diagnostics.HasErrors ? null : pipeline, InOrder(diagnostics));
     }
 
     /// <summary>
@@ -54,7 +53,10 @@ public sealed class PipelineLoader(ModuleRegistry registry)
             if (load.Prepare(options ?? PipelineOptions.Default) && !diagnostics.HasErrors)
                 modules = load.Define(load.Options);
         }
-        var sorted = diagnostics.Items.OrderBy(d => d.Span.Line).ThenBy(d => d.Span.Column).ToList();
-        return new(diagnostics.HasErrors ? null : modules, sorted);
+        return new(diagnostics.HasErrors ? null : modules, InOrder(diagnostics));
     }
+
+    // The problems in the order of the lines they're on, each once: every copy Distribute makes of a line has the same.
+    private static List<Diagnostic> InOrder(Diagnostics diagnostics) =>
+        [.. diagnostics.Items.Distinct().OrderBy(d => d.Span.Line).ThenBy(d => d.Span.Column)];
 }

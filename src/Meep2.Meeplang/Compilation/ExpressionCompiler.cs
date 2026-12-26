@@ -91,4 +91,18 @@ internal static class ExpressionCompiler
         TemplateSyntax template => template.Parts.OfType<HolePart>().Any(hole => UsesMessage(hole.Expression)),
         _ => false,
     };
+
+    /// <summary>The names an expression reads with <c>fam.X</c>, wherever in it they are.</summary>
+    public static IEnumerable<string> FamNames(ExpressionSyntax syntax) => syntax switch
+    {
+        MemberSyntax { Target: NameSyntax { Name: "fam" } } fam => [fam.Member],
+        MemberSyntax member => FamNames(member.Target),
+        CallSyntax call => FamNames(call.Callee).Concat(call.Arguments.SelectMany(FamNames)),
+        IndexSyntax index => FamNames(index.Target).Concat(FamNames(index.Index)),
+        UnarySyntax unary => FamNames(unary.Operand),
+        BinarySyntax binary => FamNames(binary.Left).Concat(FamNames(binary.Right)),
+        IsSyntax test => FamNames(test.Operand),
+        TemplateSyntax template => template.Parts.OfType<HolePart>().SelectMany(hole => FamNames(hole.Expression)),
+        _ => [],
+    };
 }

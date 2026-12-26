@@ -175,7 +175,7 @@ public sealed record PipelineOptions
     public string? Text { get; init; }
 
     /// <summary>
-    /// The names the pipeline reads with <c>fam.X</c> in its parameters and templates, as the loader found them
+    /// The names the pipeline reads with <c>fam.X</c> in its parameters, machines and templates, as the loader found them
     /// (<see cref="ModuleContext.FamNames"/>): what Record keeps the content of in a message's family (Q428, Q448).
     /// </summary>
     public IReadOnlySet<string> FamNames { get; init; } = new HashSet<string>();

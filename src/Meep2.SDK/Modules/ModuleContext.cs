@@ -57,7 +57,7 @@ public abstract class ModuleContext
     public virtual bool TakesOnlyErrors => false;
 
     /// <summary>
-    /// The names the pipeline reads with <c>fam.X</c>, in its modules' parameters and its templates; and
+    /// The names the pipeline reads with <c>fam.X</c>, in its modules' parameters, its machines and its templates; and
     /// <see cref="AnyFamName"/> if a template reads <c>fam</c> by a value, so it could read any (record-replay.md, Q448).
     /// </summary>
     public virtual IReadOnlySet<string> FamNames => s_noNames;
