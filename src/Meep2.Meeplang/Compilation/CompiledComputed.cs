@@ -14,11 +14,25 @@ namespace Meep2.Meeplang.Compilation;
 /// for that message type to work with big numbers (<see cref="Numbers.Arithmetic"/>), and that version is kept: it's
 /// slower, but a source of numbers that big is likely to send more.
 /// </remarks>
-internal sealed class CompiledComputed<T>(ExpressionSyntax syntax, CompileScope scope, string text) : Computed<T>, ICheckedComputed, IComputedPieces
+internal sealed class CompiledComputed<T> : Computed<T>, ICheckedComputed, IComputedPieces
 {
+    private readonly ExpressionSyntax _syntax;
+    private readonly CompileScope _scope;
     private readonly ConcurrentDictionary<Type, Compiled> _byType = new();
     private readonly ConcurrentDictionary<Type, Func<Message, string[]>> _piecesByType = new();
     private volatile Compiled? _last;
+
+    /// <param name="syntax">The expression.</param>
+    /// <param name="scope">What its names mean, which is told what it reads with fam (<see cref="CompileScope.ReadsFam"/>).</param>
+    /// <param name="text">The expression as written.</param>
+    public CompiledComputed(ExpressionSyntax syntax, CompileScope scope, string text)
+    {
+        _syntax = syntax;
+        _scope = scope;
+        Text = text;
+        foreach (var name in ExpressionCompiler.FamNames(syntax))
+            scope.ReadsFam?.Invoke(name);
+    }
 
     /// <summary>
     /// The value in pieces: for a template, its text and each hole, marking the holes that read the message; for
@@ -26,21 +40,21 @@ internal sealed class CompiledComputed<T>(ExpressionSyntax syntax, CompileScope 
     /// </summary>
     public IReadOnlyList<TextPiece> Pieces(Message message)
     {
-        if (syntax is not TemplateSyntax template)
-            return [new TextPiece(Evaluate(message)?.ToString() ?? "", ExpressionCompiler.UsesMessage(syntax))];
+        if (_syntax is not TemplateSyntax template)
+            return [new TextPiece(Evaluate(message)?.ToString() ?? "", ExpressionCompiler.UsesMessage(_syntax))];
 
         // Checked first, so a template that doesn't fit this message type fails as Evaluate would.
         var compiled = For(message.GetType());
         if (compiled.Function is null)
-            throw new EvaluationException($"{text} can't be worked out for {ExpressionBinder.FriendlyName(message.GetType())}: {compiled.Problem}");
+            throw new EvaluationException($"{Text} can't be worked out for {ExpressionBinder.FriendlyName(message.GetType())}: {compiled.Problem}");
         string[] parts;
         try
         {
-            parts = _piecesByType.GetOrAdd(message.GetType(), type => ExpressionCompiler.CompilePieces(template, scope, type, compiled.BigNumbers))(message);
+            parts = _piecesByType.GetOrAdd(message.GetType(), type => ExpressionCompiler.CompilePieces(template, _scope, type, compiled.BigNumbers))(message);
         }
         catch (BeyondDecimalException)
         {
-            var big = ExpressionCompiler.CompilePieces(template, scope, message.GetType(), bigNumbers: true);
+            var big = ExpressionCompiler.CompilePieces(template, _scope, message.GetType(), bigNumbers: true);
             _piecesByType[message.GetType()] = big;
             parts = RunPieces(big, message);
         }
@@ -66,7 +80,7 @@ internal sealed class CompiledComputed<T>(ExpressionSyntax syntax, CompileScope 
         }
     }
 
-    public string Text => text;
+    public string Text { get; }
 
     public bool? ForErrors { get; set; }
 
@@ -78,7 +92,7 @@ internal sealed class CompiledComputed<T>(ExpressionSyntax syntax, CompileScope 
     {
         var compiled = For(message.GetType());
         if (compiled.Function is null)
-            throw new EvaluationException($"{text} can't be worked out for {ExpressionBinder.FriendlyName(message.GetType())}: {compiled.Problem}");
+            throw new EvaluationException($"{Text} can't be worked out for {ExpressionBinder.FriendlyName(message.GetType())}: {compiled.Problem}");
         try
         {
             return compiled.Function(message);
@@ -102,9 +116,9 @@ internal sealed class CompiledComputed<T>(ExpressionSyntax syntax, CompileScope 
     }
 
     public IReadOnlyList<Type> NarrowedFrom(Type messageType) =>
-        new TypeTests(scope.MessageType).Narrow(syntax, messageType, whenTrue: true);
+        new TypeTests(_scope.MessageType).Narrow(_syntax, messageType, whenTrue: true);
 
-    public override string ToString() => text;
+    public override string ToString() => Text;
 
     private Compiled For(Type messageType)
     {
@@ -120,7 +134,7 @@ internal sealed class CompiledComputed<T>(ExpressionSyntax syntax, CompileScope 
     {
         try
         {
-            return new Compiled(messageType, ExpressionCompiler.Compile<T>(syntax, scope, messageType), null, default);
+            return new Compiled(messageType, ExpressionCompiler.Compile<T>(_syntax, _scope, messageType), null, default);
         }
         catch (BindException exception)
         {
@@ -134,11 +148,11 @@ internal sealed class CompiledComputed<T>(ExpressionSyntax syntax, CompileScope 
         Compiled big;
         try
         {
-            big = compiled with { Function = ExpressionCompiler.Compile<T>(syntax, scope, compiled.Type, bigNumbers: true), BigNumbers = true };
+            big = compiled with { Function = ExpressionCompiler.Compile<T>(_syntax, _scope, compiled.Type, bigNumbers: true), BigNumbers = true };
         }
         catch (BindException exception)
         {
-            throw new EvaluationException($"Couldn't work out {text} with big numbers: {exception.Message}", exception);
+            throw new EvaluationException($"Couldn't work out {Text} with big numbers: {exception.Message}", exception);
         }
         _byType[compiled.Type] = big;
         _last = big;
@@ -160,7 +174,7 @@ internal sealed class CompiledComputed<T>(ExpressionSyntax syntax, CompileScope 
     private EvaluationException Failed(Exception exception)
     {
         var reason = exception is EvaluationException ? exception.Message : $"{exception.GetType().Name}: {exception.Message}";
-        return new EvaluationException($"Couldn't work out {text}: {reason}", exception);
+        return new EvaluationException($"Couldn't work out {Text}: {reason}", exception);
     }
 
     private sealed record Compiled(Type Type, Func<Message, T>? Function, string? Problem, SourceSpan ProblemSpan)

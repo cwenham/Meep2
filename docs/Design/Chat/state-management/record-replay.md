@@ -489,6 +489,8 @@ The second. It's cheap to detect, and the failure is silent otherwise.
 - `meep replay` prints such a recording's family as "named (every ancestor, as a template reads fam by a value)".
 - If you'd rather any mention of `fam` kept whole families, as answered, it's a one-line change in `NoteTemplatesFam`.
 
+**Also found, 26 December 2026: `fam.X` read after `msg` wasn't always counted.** The names were noted as each expression was compiled for a type of message. Where the loader doesn't know the type, as below a `Listen "meep://…"`, that stopped at the first member of `msg`, so in `"{msg.Text}: {fam.Clock.Count}"` Clock arrived as a stub. A machine's conditions and actions aren't compiled until the pipeline runs, so their names were never counted. `CompiledComputed` now tells its scope every name in the expression as it's made (`CompileScope.ReadsFam`), whatever type it's for.
+
 **Also found: a replay could move its clock past a source that hadn't started.** `Meep_run_replay_runs_a_pipeline_on_a_recording_and_its_clock` failed under load. The unrecorded `Interval 45s` started after the replay had moved the clock to 09:02, so its first tick said 09:02. A source now counts as busy (`Pipeline.Busy`) from when it's started until its `RunAsync` reaches its first wait, so `WhenQuietAsync`, and with it the replay, waits for it.
 
 **For meep://:**

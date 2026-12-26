@@ -37,6 +37,14 @@ internal sealed class CompileScope
     public Func<string, string> NoMessageType { get; }
 
     /// <summary>
+    /// Told each name an expression made in this scope reads with <c>fam.X</c>, as it's made: what Record and meep://
+    /// keep the content of (Q428). That can't wait for the expression to be compiled, since it isn't for a type of
+    /// message the loader doesn't know, as those from another daemon, and compiling stops at the first part that
+    /// doesn't fit a type.
+    /// </summary>
+    public Action<string>? ReadsFam { get; init; }
+
+    /// <summary>
     /// The name expressions give the value they're worked out for: <c>msg</c>, or <c>item</c> for Enumerate's
     /// <c>where=</c>, which is worked out for each of a book's items (library-expansion.md, Q717).
     /// </summary>

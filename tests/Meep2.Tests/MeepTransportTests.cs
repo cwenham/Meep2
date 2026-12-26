@@ -347,6 +347,32 @@ public sealed class MeepTransportTests
     }
 
     [Test]
+    public async Task An_ancestor_read_after_msg_in_an_expression_keeps_its_content_too()
+    {
+        Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
+        using var peers = await PeerPair.CreateAsync();
+        var port = TestServer.FreePort();
+        // Each name is read in one place, after a member of msg the loader can't know a peer's messages have.
+        await using var receiver = TestRun.Begin($$"""
+            Listen "meep://127.0.0.1:{{port}}/Words"
+                WriteLine "{msg.Value}: {fam.Nums.Value}"
+                Where msg.Value == fam.Pairs.Value * 5
+                    Sink
+            """, trust: peers.ReceiverTrust);
+        await ListeningAsync(port);
+        await using var sender = TestRun.Begin($"""
+            Numbers to=3 as Nums
+                Tally step=2 as Pairs
+                    Tally step=10
+                        Send "meep://127.0.0.1:{port}/Words"
+            """, trust: peers.SenderTrust);
+
+        await Until(() => receiver.Run.At("Sink").Count >= 3 && receiver.Run.Output.ToString().Count(c => c == '\n') >= 3, because: () => Said(receiver, sender));
+        await Assert.That(receiver.Run.Output.ToString()).IsEqualTo("10: 1\n20: 2\n30: 3\n").Because(Said(receiver, sender));
+        await Assert.That(receiver.Run.At("Sink").Cast<Number>().Select(n => n.Value)).IsEquivalentTo([10, 20, 30]);
+    }
+
+    [Test]
     public async Task A_sender_without_meep_peer_send_is_refused_before_anything_is_read()
     {
         Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
