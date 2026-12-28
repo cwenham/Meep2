@@ -14,6 +14,7 @@ namespace Meep2.Tests;
 /// meep:// between daemons (meep-transport.md): the wire's frames and compression, addresses, Send's outbox, and Send
 /// and Listen between two pipelines on this machine, each with a trust store of its own, as two daemons would have.
 /// </summary>
+[NotInParallel(MacKeychain.InUse)]
 public sealed class MeepTransportTests
 {
     // ---- The wire ----

@@ -17,6 +17,7 @@ namespace Meep2.Tests;
 public sealed class ListenerCommandTests
 {
     [Test]
+    [NotInParallel(MacKeychain.InUse)]
     public async Task A_running_daemon_says_where_it_listens_and_shows_the_certificate_it_says()
     {
         var port = TestServer.FreePort();

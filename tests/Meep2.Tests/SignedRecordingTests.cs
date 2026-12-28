@@ -102,7 +102,7 @@ public class SignedRecordingTests
         var credential = await lab.IssueAsync();
         var presented = Presented(lab, credential);
         using var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        using var x509 = new CertificateRequest("CN=client", ecdsa, HashAlgorithmName.SHA256).CreateSelfSigned(DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow.AddHours(1));
+        using var x509 = new CertificateRequest("CN=client", ecdsa, HashAlgorithmName.SHA256).SelfSignedWith(ecdsa, DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow.AddHours(1));
         var certificate = Recordings.Emitted(Certificate.FromDer(x509.RawData).MarkProvenByTls(), Recordings.Module(1, "Listen", "In"));
         var bytes = Recordings.Write([presented, certificate]);
 

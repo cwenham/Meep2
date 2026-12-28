@@ -81,7 +81,7 @@ public class IntervalScheduleTests
         }
         time.Advance(away);
         await using var second = TestRun.Begin(text, time: time, state: In(temp));
-        await Task.Delay(100);
+        await second.Quiet();
         if (thenNext)
         {
             var had = Ticks(second.Run).Count;
@@ -89,7 +89,7 @@ public class IntervalScheduleTests
             time.Advance(Minute / 2);
             await Wait.Until(() => Ticks(second.Run).Count > had);
         }
-        await Task.Delay(50);
+        await second.Quiet();
         return Ticks(second.Run);
     }
 

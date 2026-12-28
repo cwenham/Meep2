@@ -76,6 +76,7 @@ public sealed class MessageOriginsTests
     }
 
     [Test]
+    [NotInParallel(MacKeychain.InUse)]
     public async Task Ancestors_over_meep_say_which_pipeline_made_them_however_far_back()
     {
         Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");

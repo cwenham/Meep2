@@ -12,10 +12,13 @@ public class WatchTests
 {
     private static IReadOnlyList<FileEvent> Events(TestRun.Running running) => [.. running.Run.At("Sink").OfType<FileEvent>()];
 
+    // Moved in whole, as a file seen between being made and being written would be two events on a busy machine.
     private static string Write(string path, string text)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, text);
+        var made = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        File.WriteAllText(made, text);
+        File.Move(made, path);
         return path;
     }
 
@@ -53,7 +56,7 @@ public class WatchTests
                 Sink
             """);
 
-        await Task.Delay(300);
+        await running.Quiet();
         var created = Write(Path.Combine(folder.Path, "b.txt"), "b");
         await Wait.Until(() => Events(running).Count >= 1);
         await Task.Delay(200);
@@ -69,7 +72,7 @@ public class WatchTests
             Watch '{{folder.Path}}' settle=60d max-wait=60d
                 Sink
             """, time: time);
-        await Task.Delay(300);
+        await running.Quiet();
 
         Write(Path.Combine(folder.Path, "a.txt"), "a");
         await Wait.Until(() => time.TimerCount >= 1);
@@ -90,7 +93,7 @@ public class WatchTests
             Watch '{{folder.Path}}' settle=10ms poll=60d
                 Sink
             """);
-        await Task.Delay(300);
+        await running.Quiet();
         Write(Path.Combine(folder.Path, "a.txt"), "a");
         await Wait.Until(() => Events(running).Count >= 1);
         await Assert.That(running.Run.At("Sink").OfType<ErrorMessage>()).IsEmpty();
@@ -104,7 +107,7 @@ public class WatchTests
             Watch '{{folder.Path}}/*.log' settle=100ms
                 Sink
             """);
-        await Task.Delay(300);
+        await running.Quiet();
 
         var path = Write(Path.Combine(folder.Path, "app.log"), "one\n");
         await Wait.Until(() => Events(running).Count >= 1);
@@ -130,7 +133,7 @@ public class WatchTests
             Watch '{{folder.Path}}/*.jsonl' settle=300ms
                 Sink
             """);
-        await Task.Delay(300);
+        await running.Quiet();
 
         for (var i = 0; i < 10; i++)
         {
@@ -155,9 +158,9 @@ public class WatchTests
             Watch '{{folder.Path}}/busy.log' settle=500ms max-wait=300ms
                 Sink
             """);
-        await Task.Delay(300);
+        await running.Quiet();
 
-        var until = DateTime.UtcNow + TimeSpan.FromSeconds(1.5);
+        var until = DateTime.UtcNow + Wait.Limit;
         while (DateTime.UtcNow < until && Events(running).Count == 0)
         {
             File.AppendAllText(path, "x");
@@ -181,7 +184,7 @@ public class WatchTests
             Watch '{{watched}}/**/*.jsonl' settle=50ms
                 Sink
             """);
-        await Task.Delay(300);
+        await running.Quiet();
 
         Directory.Move(Path.Combine(elsewhere.Path, "project"), Path.Combine(watched, "project"));
         await Wait.Until(() => Events(running).Count >= 2);
@@ -215,7 +218,7 @@ public class WatchTests
             Watch '{{folder.Path}}' settle=10ms poll=200ms
                 Sink
             """);
-        await Task.Delay(300);
+        await running.Quiet();
 
         Write(Path.Combine(folder.Path, "a.txt"), "a");
         await Wait.Until(() => Events(running).Count >= 1);
@@ -299,10 +302,11 @@ public class WatchTests
                 Where msg.Event == deleted
                     Sink
             """);
-        await Task.Delay(300);
+        await running.Quiet();
 
         var path = Write(Path.Combine(folder.Path, "a.txt"), "a");
-        await Task.Delay(300);
+        var where = running.Pipeline.Modules.Single(m => m.Verb == "Where");
+        await Wait.Until(() => running.Pipeline.GetStats(where).Handled >= 1); // the Created, which goes no further
         File.Delete(path);
         await Wait.Until(() => Events(running).Count >= 1);
         await Assert.That(Events(running).Single().Event).IsEqualTo(FileEventKind.Deleted);

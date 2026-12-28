@@ -502,10 +502,10 @@ public class SubscriptionTests
             Interval 5ms
                 Where msg.Count > 1
                     WriteLine "{msg.Count}"
-            """), new ModuleRegistry().AddAssembly(CoreModules.Assembly));
+            """, $"keyed-{Guid.NewGuid():N}.meep"), new ModuleRegistry().AddAssembly(CoreModules.Assembly));
         await Assert.That(diagnostics.Where(d => d.IsError)).IsEmpty();
         await using var pipeline = live!.Pipeline;
-        measured = pipeline.Name;
+        measured = pipeline.Name; // its own, as the listener hears of every pipeline other tests are running too
         var running = pipeline.RunAsync();
         await Wait.Until(() => pipeline.GetStats(pipeline.Modules[2]).Handled > 0);
         listener.RecordObservableInstruments();

@@ -157,7 +157,8 @@ public class LongWaitTests
     {
         var time = new FakeTime();
         await using var running = TestRun.Begin("Interval 1000d\n    Expect every=60d\n        Sink", time: time);
-        await Wait.Until(() => time.TimerCount >= 2); // the Interval's and Expect's
+        // Not only until both have set timers: Expect sets one as it starts, and again once the first tick reaches it.
+        await running.Quiet();
         time.Advance(59 * Day);
         await Task.Delay(50);
         await Assert.That(running.Run.At("Sink").OfType<Missing>()).IsEmpty();

@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using Meep2.Modules;
@@ -11,8 +10,8 @@ namespace Meep2.Tests;
 public class ExtractTests
 {
     // Runs Prose with a text, then the lines under it, indented one step below Prose.
-    private static Task<TestRun> Run(string text, string lines) =>
-        TestRun.Start($"Prose \"{ProseSource.Hold(text)}\"\n" + string.Join('\n', lines.Split('\n').Select(line => "    " + line)));
+    private static Task<TestRun> Run(string text, string lines, TimeSpan? limit = null) =>
+        TestRun.Start($"Prose \"{ProseSource.Hold(text)}\"\n" + string.Join('\n', lines.Split('\n').Select(line => "    " + line)), limit: limit);
 
     private static IReadOnlyList<T> At<T>(TestRun run) => [.. run.At("Sink").OfType<T>()];
 
@@ -503,7 +502,8 @@ public class ExtractTests
     public async Task Many_pieces_from_one_text_aren_t_dropped_by_a_slow_module()
     {
         var lines = string.Join('\n', Enumerable.Range(0, 3000).Select(i => i.ToString(System.Globalization.CultureInfo.InvariantCulture)));
-        var run = await Run(lines, "Extract split=lines\n    Dawdle @buffer=16\n        Sink");
+        // Each wait is long enough for Extract to fill the buffer many times over, if it didn't wait for room.
+        var run = await Run(lines, "Extract split=lines\n    Dawdle every=10 @buffer=16\n        Sink");
 
         await Assert.That(At<TextPart>(run).Count).IsEqualTo(3000);
     }
@@ -515,11 +515,9 @@ public class ExtractTests
         for (var i = 0; i < 200_000; i++)
             builder.Append("{\"n\":").Append(i).Append(",\"text\":\"some words here to pad the line out a little\"}\n");
         var text = builder.ToString();
-        var watch = Stopwatch.StartNew();
-        var run = await Run(text, "Extract split=lines\n    Tally");
-        watch.Stop();
+        // About 2 s alone. Reading the text from its start for each piece would take many minutes.
+        var run = await Run(text, "Extract split=lines\n    Tally", limit: TimeSpan.FromSeconds(20));
 
         await Assert.That(Errors(run)).IsEqualTo("");
-        await Assert.That(watch.Elapsed).IsLessThan(TimeSpan.FromSeconds(20));
     }
 }

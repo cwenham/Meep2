@@ -2,6 +2,9 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
+    <!-- The Raft simulations and the big texts make garbage on many threads at once. The usual collector stopped every
+         test for a quarter of a full run to clear it, 61 s in all; this one, for 3 s. -->
+    <ServerGarbageCollection>true</ServerGarbageCollection>
   </PropertyGroup>
   <ItemGroup>
     <Using Include="Meep2.Client" />
