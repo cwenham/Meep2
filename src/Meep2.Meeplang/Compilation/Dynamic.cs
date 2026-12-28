@@ -30,6 +30,7 @@ public static class Dynamic
     internal static readonly MethodInfo IndexMethod = Method(nameof(Index));
     internal static readonly MethodInfo InvokeMethod = Method(nameof(Invoke));
     internal static readonly MethodInfo CompareMethod = Method(nameof(Compare));
+    internal static readonly MethodInfo ReadChoiceMethod = Method(nameof(ReadChoice));
     internal static readonly MethodInfo ArithmeticMethod = Method(nameof(Arithmetic));
     internal static readonly MethodInfo NegateMethod = Method(nameof(Negate));
     internal static readonly MethodInfo IsTrueMethod = Method(nameof(IsTrue));
@@ -206,6 +207,8 @@ public static class Dynamic
             order = Week.PlaceOf(day, weekStart).CompareTo(Week.PlaceOf(other, weekStart));
         else if (left is not null && right is not null && left.GetType() == right.GetType() && left is IComparable comparable)
             order = comparable.CompareTo(right);
+        else if ((left is Enum ? right : right is Enum ? left : null) is string unknown)
+            throw new EvaluationException(Choices.WhyNot((left is Enum ? left : right)!.GetType(), unknown, weekStart)); // or it would be a choice by now
         else
             throw new EvaluationException($"Can't compare {Describe(left)} with {Describe(right)} using {op}.");
 
@@ -222,6 +225,19 @@ public static class Dynamic
     // The choice of an enumeration's value's kind that text names. Text that names none stays text, which equals no choice.
     private static object ChoiceIn(object beside, string text) =>
         Choices.TryRead(beside.GetType(), text, out var choice) ? choice : text;
+
+    /// <summary>Text as the choice it names, for <c>Stage[msg.stage]</c> (Q930). Nothing stays nothing.</summary>
+    /// <param name="value">What says which choice.</param>
+    /// <param name="choices">The enumeration it's one of.</param>
+    /// <exception cref="EvaluationException">It names none of them.</exception>
+    public static object? ReadChoice(object? value, Type choices) => Normalize(value) switch
+    {
+        null => null,
+        string text when Choices.TryRead(choices, text, out var choice) => choice,
+        string text => throw new EvaluationException(Choices.WhyNot(choices, text, DayOfWeek.Monday)),
+        var other when other.GetType() == choices => other,
+        var other => throw new EvaluationException($"{ExpressionBinder.FriendlyName(choices)}[…] needs text, but this is {Describe(other)}."),
+    };
 
     /// <summary>Applies <c>+</c>, <c>-</c>, <c>*</c>, <c>/</c> or <c>%</c>.</summary>
     public static object? Arithmetic(string op, object? left, object? right)

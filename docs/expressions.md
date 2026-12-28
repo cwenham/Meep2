@@ -51,6 +51,7 @@ This reference is written from the parser and compiler in `src/Meep2.Meeplang` (
 | `== != < <= > >=` | Comparisons |
 | `and`, `or`, `not` | Logic |
 | `msg.Event == deleted` | A comparison with [one of a set of choices](#choices), by name |
+| `Stage.final`, `Stage[msg.stage]` | One of a set [the pipeline declares](#declaring-your-own) with `choices Stage = …` |
 | `msg is Tick`, `msg is not Tick` | A test of the message's type |
 | `( … )` | Grouping |
 | `lua'return msg.size / 1024'` | A script, for verbs that run one |
@@ -110,7 +111,39 @@ Watch "~/notes"
 - Compared with text that arrives with a message, a choice equals the text that names it, in any case. Text that names none equals no choice, and can't be ordered against one.
 - A choice becomes text as its author wrote it (`Deleted`), and that's how scripts, templates and JSON have it. A Lua script compares it with `"Deleted"`, case and all.
 
-Members of JSON are never choices, since nothing says what they could be: write `msg.status == 'open'`.
+Nothing says what a member of JSON could be, so it's text: write `msg.status == 'open'`. To put such text in an order, or have a misspelt choice caught, declare the choices yourself.
+
+#### Declaring your own
+
+`choices Name = first, second, third` declares a set of choices, lowest first, at the left margin and before the pipeline's first module:
+
+```
+choices Stage = draft, 'in review', final
+const Ready = Stage.final
+
+Read "articles.json"
+    Extract "$.articles[*]"
+        Where msg.stage == draft
+            WriteLine "{msg.title} has only just started"
+        Where msg.stage >= Stage['in review']
+            WriteLine "{msg.title} is at {msg.stage}"
+        Where msg.stage == Ready
+            WriteLine "{msg.title} is ready"
+        Where Stage[msg.stage] > Stage[msg.was]
+            WriteLine "{msg.title} has moved on"
+```
+
+| Write | For |
+|---|---|
+| `draft` | The choice, beside text or a member of JSON. If two sets have a `draft`, it's an error that asks which |
+| `Stage.draft` | The choice, anywhere a value goes, including in a constant |
+| `Stage['in review']` | A choice that isn't a plain word, or is one Meeplang uses, such as `not`. It's checked at load |
+| `Stage[msg.stage]` | Text from a message, read as a choice. Null stays null, and text that names none of them is an error for that message |
+
+- Text is matched in any case. Text that names none of the choices equals none of them, and ordering it is an error for that message, which lists them.
+- Two texts beside each other are compared as text, so put at least one in `Stage[…]` to go by the set's order. `msg.stage >= 'draft'`, with the choice in quotes, is an error that says so.
+- Choices that differ only in case can't be in one set, and a set can't share its name with a constant.
+- Files included with `#include` can declare them too.
 
 ## Names
 
@@ -442,7 +475,7 @@ When an expression's value isn't already the type the parameter needs:
 | A decimal or `double` | any number that fits |
 | True or false | only `true` or `false` (or a condition) |
 | A duration | a duration (or, from a message, text a `TimeSpan` reads) |
-| One of a set of choices | a bare name from the set, any case: `on-error = log` |
+| One of a set of choices | a bare name from the set, any case: `on-error = log`. The sets are the verb's own, not ones declared with `choices` |
 | A module | a bare module name, as in `Tap GitHub` |
 | A book from the library | its name as text: `"Countries"`, or `"Plugin.Countries"` |
 | A type that reads itself from text | text it can read, such as a JSON path `"$.stargazers_count"` |
@@ -464,7 +497,7 @@ A longer one goes under the module, and a named one is written by name. See `Run
 
 `meep tap <pipeline> <module> --where <condition>` shows only the messages a condition is true for. It's the same language, with differences:
 
-- It can't use the pipeline's constants.
+- It can't use the pipeline's constants, or the sets of choices it declares.
 - `fam.Name` is looked up when each message arrives, not checked against the pipeline's modules.
 - A message type the condition doesn't fit, and a message it fails on, just aren't shown.
 

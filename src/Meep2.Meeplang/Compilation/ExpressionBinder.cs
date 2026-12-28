@@ -110,11 +110,32 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
         }
         if (scope.Constants.TryGetValue(name.Name, out var constant))
             return Expression.Constant(constant.Value, constant.Type);
+        if (scope.Choices.TryGet(name.Name, out var choices))
+            throw new BindException($"{name.Name} is a set of choices, so say which one, as in {name.Name}.{Choices.Names(choices)[0]}.", name.Span);
+        if (scope.Choices.With(name.Name) is [var set, ..])
+            throw new BindException($"There's no constant called {name.Name}. For {FriendlyName(set)}'s choice, write {FriendlyName(set)}.{name.Name}.", name.Span);
         throw new BindException(UnknownConstant(name.Name), name.Span);
     }
 
     private string UnknownConstant(string name) =>
-        $"There's no constant called {name}." + Suggestions.For(name, scope.Constants.Keys.Append("msg").Append("fam"));
+        $"There's no constant called {name}." + Suggestions.For(name, scope.Constants.Keys.Append("msg").Append("fam").Concat(scope.Choices.Names));
+
+    // Stage.review, or Stage["in review"]: one of a set the pipeline declares (Q927).
+    private static ConstantExpression ChoiceOf(Type choices, string name, SourceSpan span, DayOfWeek weekStart) =>
+        Choices.TryRead(choices, name, out var choice)
+            ? Expression.Constant(choice, choices)
+            : throw new BindException(Choices.WhyNot(choices, name, weekStart), span);
+
+    // Stage["in review"] is checked now; Stage[msg.stage] is text read as a choice when the message arrives, so two
+    // such texts can be put in order.
+    private Expression ChoiceNamedBy(Type choices, ExpressionSyntax index)
+    {
+        if (!ExpressionCompiler.UsesMessage(index) && ExpressionCompiler.Evaluate(index, scope).Value is string name)
+            return ChoiceOf(choices, name, index.Span, scope.WeekStart);
+        return Expression.Convert(
+            Expression.Call(Dynamic.ReadChoiceMethod, Box(Bind(index)), Expression.Constant(choices, typeof(Type))),
+            typeof(Nullable<>).MakeGenericType(choices));
+    }
 
     // A chain of members, calls and indexes, bound from the inside out, each step handing its value to the rest of the
     // chain (then). After a ?., the rest of the chain is only worked out when the value before it isn't null, as in C#:
@@ -126,6 +147,10 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
             case MemberSyntax { Target: NameSyntax { Name: "fam" } } fam:
                 // fam?.Name is null when no message from Name comes before this one; fam.Name fails.
                 return fam.NullConditional ? IfNotNull(Fam(fam), then) : then(Fam(fam));
+            case MemberSyntax { NullConditional: false, Target: NameSyntax set } one when scope.Choices.TryGet(set.Name, out var choices):
+                return then(ChoiceOf(choices, one.Member, one.MemberSpan, scope.WeekStart));
+            case IndexSyntax { Target: NameSyntax set } one when scope.Choices.TryGet(set.Name, out var choices):
+                return then(ChoiceNamedBy(choices, one.Index));
             case MemberSyntax { NullConditional: true } member:
                 return Postfix(member.Target, target => ConditionalMemberOf(target, member.Member, member.MemberSpan, then));
             case MemberSyntax member:
@@ -387,10 +412,21 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
         if (WordIn(binary.Left) is not null)
         {
             var right = Bind(binary.Right);
+            CheckOrder(binary.Operator, binary.Left, right);
             return Comparison(binary.Operator, ChoiceBeside(binary.Left, right), right, binary.Span);
         }
         var left = Bind(binary.Left);
+        CheckOrder(binary.Operator, binary.Right, left);
         return Comparison(binary.Operator, left, ChoiceBeside(binary.Right, left), binary.Span);
+    }
+
+    // msg.stage >= 'in review' would go by the alphabet, which nobody who declares an order for that text wants (Q931).
+    private void CheckOrder(string op, ExpressionSyntax syntax, Expression value)
+    {
+        if (op is "==" or "!=" || value.Type != typeof(object) && value.Type != typeof(string))
+            return;
+        if (syntax is LiteralSyntax { Value: string text } && scope.Choices.With(text) is [var set, ..])
+            throw new BindException($"In quotes, {text} is text, so this would go by the alphabet. To go by {FriendlyName(set)}'s order, write {FriendlyName(set)}['{text}'].", syntax.Span);
     }
 
     // What's written beside a value: one of the choices, if the value is an enumeration's, and otherwise what it is
@@ -398,15 +434,21 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
     private Expression ChoiceBeside(ExpressionSyntax syntax, Expression value)
     {
         if (Choices.Of(value.Type) is { } choices && WordIn(syntax) is { } word)
-        {
-            return Choices.TryRead(choices, word, out var choice)
-                ? Expression.Constant(choice, choices)
-                : throw new BindException(Choices.WhyNot(choices, word, scope.WeekStart), syntax.Span);
-        }
-        if (IsBareWord(syntax) && (value.Type == typeof(object) || value.Type == typeof(string)))
-            throw new BindException($"{UnknownConstant(((NameSyntax)syntax).Name)} If it's text, put it in quotes.", syntax.Span);
+            return ChoiceOf(choices, word, syntax.Span, scope.WeekStart);
+        if (syntax is NameSyntax name && IsBareWord(name) && (value.Type == typeof(object) || value.Type == typeof(string)))
+            return DeclaredChoice(name);
         return Bind(syntax);
     }
+
+    // A bare name beside text, or a value that's only known when a message arrives: a choice the pipeline declares, if
+    // one set of them has it (Q930).
+    private ConstantExpression DeclaredChoice(NameSyntax name) => scope.Choices.With(name.Name) switch
+    {
+        [var set] => ChoiceOf(set, name.Name, name.Span, scope.WeekStart),
+        [] => throw new BindException($"{UnknownConstant(name.Name)} If it's text, put it in quotes.", name.Span),
+        [var one, var other, ..] => throw new BindException(
+            $"{name.Name} could be {FriendlyName(one)}'s or {FriendlyName(other)}'s, so say which: {FriendlyName(one)}.{name.Name} or {FriendlyName(other)}.{name.Name}.", name.Span),
+    };
 
     // The word or text an expression is, if it's no more than that: a bare word, text in quotes, or a constant that's text.
     private string? WordIn(ExpressionSyntax syntax) => syntax switch
@@ -420,7 +462,8 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
     // Whether it's a name that means nothing by itself, so it can only be one of an enumeration's choices. A constant
     // comes first, so a choice added later never changes what a pipeline means (Q922).
     private bool IsBareWord(ExpressionSyntax syntax) =>
-        syntax is NameSyntax { Name: not ("msg" or "fam" or "library") } name && name.Name != scope.MessageName && !scope.Constants.ContainsKey(name.Name);
+        syntax is NameSyntax { Name: not ("msg" or "fam" or "library") } name && name.Name != scope.MessageName
+        && !scope.Constants.ContainsKey(name.Name) && !scope.Choices.TryGet(name.Name, out _);
 
     private Expression Arithmetic(string op, Expression left, Expression right, SourceSpan span)
     {

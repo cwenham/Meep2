@@ -13,6 +13,7 @@ internal sealed class LineParser(SourceFile source, bool isInclude = false)
     private readonly List<IncludeDirective> _includes = [];
     private readonly List<ArgumentSyntax> _defaults = [];
     private readonly List<ConstantSyntax> _constants = [];
+    private readonly List<ChoicesSyntax> _choices = [];
     private readonly List<PluginDirective> _plugins = [];
     private readonly List<PermissionDirective> _permissions = [];
     private List<HoldsDirective>? _holds;
@@ -50,6 +51,7 @@ internal sealed class LineParser(SourceFile source, bool isInclude = false)
             CheckFeeders(template.Body);
         return new PipelineSyntax(source, _defaults, _constants, _plugins, _modules, _diagnostics.Items, _templates, _includes)
         {
+            Choices = _choices,
             Permissions = _permissions,
             Holds = _holds,
             Scripts = _scripts,
@@ -244,6 +246,11 @@ internal sealed class LineParser(SourceFile source, bool isInclude = false)
         if (first.IsWord("const"))
         {
             ParseConstant(tokens, owner);
+            return;
+        }
+        if (first.IsWord("choices") && tokens[1].Kind == TokenKind.Identifier)
+        {
+            ParseChoices(tokens, owner);
             return;
         }
         if (first.Kind == TokenKind.Identifier && tokens[1].Is("=") && tokens[2].Kind == TokenKind.Identifier && tokens[3].Is(":"))
@@ -1040,6 +1047,67 @@ internal sealed class LineParser(SourceFile source, bool isInclude = false)
         if (value is null || !ExpectEnd(parser.Current))
             return;
         _constants.Add(new ConstantSyntax(tokens[1].Text, value, tokens[1].Span));
+    }
+
+    private const string ChoicesUsage = "Write choices in order, with a comma between them, and quotes round any that aren't one word: choices Stage = draft, 'in review', final";
+
+    // Words that already mean something in an expression, so a choice called one has to be written in quotes.
+    private static readonly HashSet<string> s_reserved = ["and", "or", "not", "is", "as", "by", "true", "false", "null", "msg", "fam", "item", "library"];
+
+    // choices Stage = draft, 'in review', final (enums.md, Q927).
+    private void ParseChoices(List<Token> tokens, object? owner)
+    {
+        _lastOpener = null;
+        var first = tokens[0];
+        if (owner is not null)
+        {
+            _diagnostics.Error("'choices' goes at the left margin.", first.Span);
+            return;
+        }
+        if (_seenModule)
+        {
+            _diagnostics.Error("Choices go before the pipeline's modules.", first.Span);
+            return;
+        }
+        List<ChoiceSyntax> choices = [];
+        for (var at = 2; tokens[at].Kind != TokenKind.End || choices.Count == 0; at += 2)
+        {
+            if (!tokens[at].Is(choices.Count == 0 ? "=" : ","))
+            {
+                _diagnostics.Error(ChoicesUsage, tokens[at].Span);
+                return;
+            }
+            if (Choice(tokens[at + 1]) is not { } choice)
+                return;
+            if (choices.Any(c => string.Equals(c.Name, choice.Name, StringComparison.OrdinalIgnoreCase)))
+            {
+                _diagnostics.Error($"{tokens[1].Text} already has {choice.Name}, and case doesn't tell choices apart.", choice.Span);
+                return;
+            }
+            choices.Add(choice);
+        }
+        _choices.Add(new ChoicesSyntax(tokens[1].Text, choices, tokens[1].Span));
+    }
+
+    // A choice's name: a word, or text in quotes, which one with a space in it or that Meeplang already uses needs.
+    private ChoiceSyntax? Choice(Token token)
+    {
+        if (token.Kind == TokenKind.Identifier)
+        {
+            if (!s_reserved.Contains(token.Text))
+                return new ChoiceSyntax(token.Text, token.Span);
+            _diagnostics.Error($"{token.Text} means something else in Meeplang, so put it in quotes: '{token.Text}'.", token.Span);
+            return null;
+        }
+        if (token.Kind is not (TokenKind.String or TokenKind.RawString))
+        {
+            _diagnostics.Error(ChoicesUsage, token.Span);
+            return null;
+        }
+        if ((token.Kind == TokenKind.RawString ? token.Value : (TemplateParser.Parse(token, _diagnostics) as LiteralSyntax)?.Value) is string { Length: > 0 } text)
+            return new ChoiceSyntax(text, token.Span);
+        _diagnostics.Error("A choice's name is plain text, with no values in it.", token.Span);
+        return null;
     }
 
     private void ParseParameterLine(List<Token> tokens, object? owner)

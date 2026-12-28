@@ -93,12 +93,17 @@ internal sealed class LspWorkspace(PluginOptions? plugins, ModuleRegistry? verbs
     /// <inheritdoc/>
     public void Dispose() => _plugins?.Dispose();
 
+    /// <summary>The open file a request names as it is now, parsed, or null if it isn't open.</summary>
+    public PipelineSyntax? SyntaxOf(JsonNode parameters) =>
+        Of(parameters) is not { } document ? null
+        : document.Syntax is { } parsed && parsed.Source.Text == document.Text ? parsed
+        : Parse(document.Path, document.Text);
+
     /// <summary>Whether the position a request names is in a script's own text, where Meeplang's help doesn't apply.</summary>
     public bool InScript(JsonNode parameters)
     {
-        if (Of(parameters) is not { } document)
+        if (SyntaxOf(parameters) is not { } syntax)
             return false;
-        var syntax = document.Syntax is { } parsed && parsed.Source.Text == document.Text ? parsed : Parse(document.Path, document.Text);
         var line = parameters["position"]!["line"]!.GetValue<int>() + 1;
         var column = parameters["position"]!["character"]!.GetValue<int>() + 1;
         return syntax.IsInScript(line, column);

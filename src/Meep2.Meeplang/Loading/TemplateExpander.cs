@@ -236,17 +236,17 @@ internal static class TemplateExpander
                 Parts = [.. template.Parts.Select(part => part is HolePart hole ? hole with { Expression = Rewrite(hole.Expression) } : part)],
             },
             MemberSyntax { Target: NameSyntax { Name: "fam" } } member => member with { Member = Name(member.Member)! }, // fam.Name names a module
-            MemberSyntax member => member with { Target = Rewrite(member.Target) },
+            MemberSyntax member => member with { Target = Operand(member.Target) },
             CallSyntax call => call with { Callee = Rewrite(call.Callee), Arguments = [.. call.Arguments.Select(Rewrite)] },
-            IndexSyntax index => index with { Target = Rewrite(index.Target), Index = Rewrite(index.Index) },
+            IndexSyntax index => index with { Target = Operand(index.Target), Index = Operand(index.Index) },
             UnarySyntax unary => unary with { Operand = Rewrite(unary.Operand) },
             BinarySyntax binary => binary with { Left = Operand(binary.Left), Right = Operand(binary.Right) },
             IsSyntax test => test with { Operand = Rewrite(test.Operand) },
             _ => expression,
         };
 
-        // A name beside an operator is a value, or one of an enumeration's choices (Q920), never a module: a template can
-        // have Where msg.Event == deleted as deleted.
+        // A name beside an operator, or with a member or index after it, is a value, a set of choices or one of an
+        // enumeration's (Q920), never a module: a template can have Where msg.Event == deleted as deleted.
         private ExpressionSyntax Operand(ExpressionSyntax expression) =>
             expression is NameSyntax name && !values.ContainsKey(name.Name) ? expression : Rewrite(expression);
     }

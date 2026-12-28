@@ -113,7 +113,7 @@ public class ChoiceTests
         await Assert.That(Compile<bool>("msg.Rating == msg.Text").Evaluate(message)).IsFalse();
         await Assert.That(Compile<bool>("msg.Rating != msg.Text").Evaluate(message)).IsTrue();
         var problem = Assert.Throws<EvaluationException>(() => Compile<bool>("msg.Rating < msg.Text").Evaluate(message));
-        await Assert.That(problem.Message).Contains("Can't compare Rating with the text \"dreadful\" using <.");
+        await Assert.That(problem.Message).Contains("dreadful isn't one of Rating's choices: fine, unknown, poor, awful.");
     }
 
     [Test]

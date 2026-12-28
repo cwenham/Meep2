@@ -123,6 +123,24 @@ public sealed record ProseSourceParameters
 /// <summary>A word said on a device: text, as a button's name.</summary>
 public sealed record Said(string Text, string Device) : Message, IHasText;
 
+/// <summary>A message that can't be read back when its level is Dire, as one with a level only a later version has can't.</summary>
+public sealed record Fuss(string Level) : Message
+{
+    public string Level { get; init; } = Level is "Dire" ? throw new FormatException($"this version doesn't know {Level}") : Level;
+}
+
+/// <summary>Emits a Fuss that can be written, but not read.</summary>
+[Verb("Fussy")]
+[Emits(typeof(Fuss))]
+public sealed class FussySource : ASource
+{
+    protected override Task RunAsync(ModuleContext context, CancellationToken cancellationToken)
+    {
+        context.Emit(new Fuss("Fine") with { Level = "Dire" });
+        return Task.CompletedTask;
+    }
+}
+
 /// <summary>Emits a Square with sides of 4, then a Circle with a radius of 1, and says so.</summary>
 [Verb("Shapes")]
 [Emits(typeof(Square))]
@@ -373,6 +391,7 @@ public sealed class TestRun
             .Add("Sink", () => new TestSink(Received))
             .Add("Boom", () => new Boom())
             .Add(typeof(NumberSource))
+            .Add(typeof(FussySource))
             .Add(typeof(AnnounceMcp))
             .Add(typeof(LoudEcho))
             .Add(typeof(QuietEcho))

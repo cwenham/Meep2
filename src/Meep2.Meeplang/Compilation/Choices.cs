@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using System.Diagnostics.CodeAnalysis;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using Meep2.SDK.Scheduling;
 
@@ -22,11 +23,14 @@ internal static class Choices
     public static bool TryRead(Type choices, string name, [NotNullWhen(true)] out object? choice) =>
         ByName(choices).TryGetValue(name, out choice);
 
-    /// <summary>The choices' names in lower case, as a pipeline would write them, in order from the lowest.</summary>
+    /// <summary>
+    /// The choices' names as a pipeline would write them, in order from the lowest: in lower case, or as they were
+    /// written if the pipeline declared them itself.
+    /// </summary>
     /// <param name="choices">The enumeration.</param>
     /// <param name="weekStart">The day that comes first, if they're the days of the week.</param>
     public static IReadOnlyList<string> Names(Type choices, DayOfWeek weekStart = DayOfWeek.Monday) =>
-        [.. ByName(choices).OrderBy(c => c.Value is DayOfWeek day ? Week.PlaceOf(day, weekStart) : c.Value).Select(c => c.Key.ToLowerInvariant())];
+        [.. ByName(choices).OrderBy(c => c.Value is DayOfWeek day ? Week.PlaceOf(day, weekStart) : c.Value).Select(c => choices.Assembly.IsDynamic ? c.Key : c.Key.ToLowerInvariant())];
 
     /// <summary>Why something written isn't one of the choices, with what they are.</summary>
     public static string WhyNot(Type choices, string name, DayOfWeek weekStart)
@@ -39,5 +43,5 @@ internal static class Choices
     private static FrozenDictionary<string, object> ByName(Type choices) =>
         s_byName.GetValue(choices, static type => Enum.GetNames(type)
             .DistinctBy(name => name, StringComparer.OrdinalIgnoreCase)
-            .ToFrozenDictionary(name => name, name => Enum.Parse(type, name), StringComparer.OrdinalIgnoreCase));
+            .ToFrozenDictionary(name => name, name => Enum.ToObject(type, type.GetField(name, BindingFlags.Public | BindingFlags.Static)!.GetRawConstantValue()!), StringComparer.OrdinalIgnoreCase));
 }

@@ -61,14 +61,15 @@ public static class Highlighter
             var inMachine = machineLines.Contains(i + 1);
             // A script's own lines are left for the editor to colour as their language, not lexed as Meeplang.
             tokens[i] = scriptLines.Contains(i + 1) && !inMachine ? Lexer.LexLine("", i + 1).Tokens : Lexical(lines[i], i + 1, paint);
-            // Words such as on and to are keywords only in a machine block, and machine only where one starts.
-            if (inMachine ? MachineParser.StartsWithKeyword(tokens[i]) : tokens[i] is [{ Column: 1 } first, { Kind: TokenKind.Identifier }, ..] && first.IsWord("machine"))
+            // Words such as on and to are keywords only in a machine block, and machine and choices only where one starts.
+            if (inMachine ? MachineParser.StartsWithKeyword(tokens[i]) : tokens[i] is [{ Column: 1, Kind: TokenKind.Identifier, Text: "machine" or "choices" }, { Kind: TokenKind.Identifier }, ..])
                 paint.Paint(tokens[i][0], Keyword, 0);
         }
 
         var templates = syntax.Templates.Concat(syntax.Included.SelectMany(i => i.Templates)).Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
         var constants = syntax.Constants.Concat(syntax.Included.SelectMany(i => i.Constants)).Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
-        var walker = new Walker(paint, tokens, templates, constants, registry);
+        var choices = syntax.Choices.Concat(syntax.Included.SelectMany(i => i.Choices)).Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
+        var walker = new Walker(paint, tokens, templates, constants, choices, registry);
         foreach (var setting in syntax.Defaults)
         {
             walker.Paint(setting.NameSpan, Property, 0);
@@ -78,6 +79,12 @@ public static class Highlighter
         {
             walker.Paint(constant.NameSpan, Variable, Declaration | Readonly);
             walker.Expression(constant.Value, []);
+        }
+        foreach (var set in syntax.Choices)
+        {
+            walker.Paint(set.NameSpan, Type, Declaration);
+            foreach (var choice in set.Choices.Where(c => !c.IsQuoted)) // text in quotes is coloured as text already
+                walker.Paint(choice.Span, Variable, Declaration | Readonly);
         }
         foreach (var template in syntax.Templates)
         {
@@ -189,7 +196,7 @@ public static class Highlighter
     }
 
     // Lays what the parser made of the file over the lexer's colours.
-    private sealed class Walker(Painter paint, List<Token>[] lines, HashSet<string> templates, HashSet<string> constants, ModuleRegistry? registry)
+    private sealed class Walker(Painter paint, List<Token>[] lines, HashSet<string> templates, HashSet<string> constants, HashSet<string> choices, ModuleRegistry? registry)
     {
         public void Paint(SourceSpan span, int type, int modifiers)
         {
@@ -297,6 +304,9 @@ public static class Highlighter
                     break;
                 case NameSyntax name when constants.Contains(name.Name):
                     Paint(name.Span, Variable, Readonly);
+                    break;
+                case NameSyntax name when choices.Contains(name.Name):
+                    Paint(name.Span, Type, 0);
                     break;
                 case NameSyntax name:
                     Paint(name.Span, Variable, 0);

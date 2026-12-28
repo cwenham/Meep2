@@ -35,6 +35,9 @@ public sealed class PipelineSyntax
     /// <summary>The <c>const</c> declarations, in order.</summary>
     public IReadOnlyList<ConstantSyntax> Constants { get; }
 
+    /// <summary>The <c>choices</c> declarations, in order.</summary>
+    public IReadOnlyList<ChoicesSyntax> Choices { get; init; } = [];
+
     /// <summary>The <c>#plugin</c> lines, in order.</summary>
     public IReadOnlyList<PluginDirective> Plugins { get; }
 
@@ -91,7 +94,7 @@ public sealed class PipelineSyntax
     /// </summary>
     internal PipelineSyntax WithModules(IReadOnlyList<ModuleSyntax> modules)
     {
-        var copy = new PipelineSyntax(Source, Defaults, Constants, Plugins, modules, [], Templates, Includes) { Permissions = Permissions, Holds = Holds, Scripts = Scripts, Libraries = Libraries, Machines = Machines };
+        var copy = new PipelineSyntax(Source, Defaults, Constants, Plugins, modules, [], Templates, Includes) { Choices = Choices, Permissions = Permissions, Holds = Holds, Scripts = Scripts, Libraries = Libraries, Machines = Machines };
         copy._diagnostics.AddRange(_diagnostics);
         copy._included.AddRange(_included);
         return copy;
