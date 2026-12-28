@@ -211,6 +211,35 @@ public class FlowEvidenceTests
     }
 
     [Test]
+    public async Task A_slow_save_holds_up_neither_an_answer_nor_another_daemon_stopping()
+    {
+        if (OperatingSystem.IsWindows())
+            return; // no named pipes in folders there
+        using var folder = new TemporaryFolder();
+        var slow = Path.Combine(folder.Path, "slow");
+        // Writing to a named pipe waits until something reads it, as a write to a slow disk would.
+        System.Diagnostics.Process.Start("mkfifo", [slow + ".new"])!.WaitForExit();
+        var endpoint = $"192.0.2.9:{TestServer.FreePort()}";
+        using var keptSlow = MeepHosts.Keep(slow);
+        var kept = MeepHosts.Keep(Path.Combine(folder.Path, "other"));
+        var saving = Task.Run(MeepHosts.Save);
+        try
+        {
+            await Task.Delay(50); // for the save to reach the pipe
+            await Wait.For(Task.Run(() => MeepHosts.Answered(endpoint, "slow-meep", MeepHosts.Marked.Asked)));
+            await Wait.For(Task.Run(kept.Dispose));
+            await Assert.That(saving.IsCompleted).IsFalse();
+            await Assert.That(File.ReadAllText(Path.Combine(folder.Path, "other"))).Contains($"{endpoint} slow-meep");
+        }
+        finally
+        {
+            MeepHosts.Forget(endpoint);
+            File.ReadAllText(slow + ".new");
+            await saving;
+        }
+    }
+
+    [Test]
     [Arguments("127.0.0.1", true)]
     [Arguments("::1", true)]
     [Arguments("10.1.2.3", true)]
