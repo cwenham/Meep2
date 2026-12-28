@@ -19,8 +19,9 @@ namespace Meep2.Modules;
 /// where; one tampered with stops there, too.
 /// </para>
 /// <para>
-/// What it replays is untrusted, as what a Listen receives is: a gate refuses it unless <c>@trust</c> says otherwise,
-/// or a <c>Verify</c> under it verifies a credential it carries (Q436). Credentials and grants are checked again here,
+/// What it replays is untrusted, as what a Listen receives is: it can trigger a target the pipeline names in full, but
+/// can't choose one, and a gate refuses it, unless <c>@trust</c> says otherwise, or a <c>Verify</c> under it verifies a
+/// credential it carries (Q436). Credentials and grants are checked again here,
 /// against today's trust store. A recording signed by a daemon this machine trusts to sign recordings
 /// (<c>Record sign=true</c>) is also believed about what can't be checked again: which challenges its Listens issued
 /// and which client certificates TLS proved, so <c>Verify</c> accepts those. A signature that doesn't hold stops the
@@ -63,7 +64,7 @@ public sealed class Replay(ReplayParameters parameters) : ASource
                         break;
                     if (parameters.From is { } from && segment.Last < from)
                         continue;
-                    var read = segment.Read(trust.For(segment, options));
+                    var read = segment.Read(trust.For(segment, options.Under(context)));
                     foreach (var problem in read.Problems)
                         context.Notice($"{file}: {problem}");
                     foreach (var recorded in read.Messages)

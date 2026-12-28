@@ -152,7 +152,7 @@ public sealed class ReplaySession
                     using var reader = RecordingReader.Open(_files[index]);
                     foreach (var segment in reader.ReadSegments())
                     {
-                        var read = segment.Read(_trust.For(segment, options));
+                        var read = segment.Read(_trust.For(segment, UnderPipeline(options)));
                         problems.AddRange(read.Problems.Select(p => $"{_files[index]}: {p}"));
                         foreach (var recorded in read.Messages)
                         {
@@ -195,6 +195,14 @@ public sealed class ReplaySession
 
     // Completes when the replay has emitted everything, or stopped.
     internal Task Finished => _finished.Task;
+
+    // The options with what's read descending from the pipeline's own credential. Every stand-in is in the one pipeline,
+    // so any one's context says what that is; with none, nothing is emitted.
+    private BuildOptions UnderPipeline(BuildOptions options)
+    {
+        lock (_lock)
+            return _contexts.Values.FirstOrDefault() is { } context ? options.Under(context) : options;
+    }
 
     private ModuleContext? Context(int file, int run, RecordedModule? emitter)
     {

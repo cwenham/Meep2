@@ -134,10 +134,12 @@ public sealed class MessageOriginsTests
 
         await Assert.That(replayed.GetProperty("emittedBy").GetString()).IsEqualTo("Again");
         await Assert.That(replayed.GetProperty("module").GetString()).IsEqualTo("m1");
-        // Nums made what Sum's number was made from; the pipeline's own credential, at the start of every family, has no module.
-        await Assert.That(replayed.GetProperty("fam").EnumerateArray().Select(m => $"{m.GetProperty("type")} by {m.GetProperty("emittedBy")} {From(m)}")).IsEquivalentTo([
+        // Nums made what Sum's number was made from; a pipeline's own credential, at the start of every family, has no
+        // module. The recorded pipeline's comes first, then this one's, which is from nowhere else.
+        await Assert.That(replayed.GetProperty("fam").EnumerateArray().Select(m => $"{m.GetProperty("type")} by {m.GetProperty("emittedBy")} {(m.TryGetProperty("from", out _) ? From(m) : "here")}")).IsEquivalentTo([
             "MessageStub by Nums recording host-a sums m1",
             "VerifiedMessage by Pipeline recording host-a sums",
+            "VerifiedMessage by Pipeline here",
         ]);
     }
 
