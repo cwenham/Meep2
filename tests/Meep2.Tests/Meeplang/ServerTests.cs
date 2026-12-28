@@ -260,6 +260,7 @@ public class ServerTests
     }
 
     [Test]
+    [NotInParallel(MacKeychain.InUse)]
     public async Task Listen_takes_https_with_a_certificate()
     {
         using var files = new TemporaryFolder();
@@ -304,6 +305,7 @@ public class ServerTests
 
     // A certificate file may hold those between the server's certificate and its root, and they're all sent (Q861).
     [Test]
+    [NotInParallel(MacKeychain.InUse)]
     public async Task Secure_listens_send_the_certificates_a_client_with_only_the_root_needs()
     {
         using var files = new TemporaryFolder();

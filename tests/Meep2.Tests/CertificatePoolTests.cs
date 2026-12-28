@@ -5,6 +5,7 @@ using Meep2.Tests.Support;
 namespace Meep2.Tests;
 
 // The pool Listens rent server certificates from (Q681).
+[NotInParallel(MacKeychain.InUse)]
 public class CertificatePoolTests
 {
     private static readonly TimeSpan Idle = TimeSpan.FromSeconds(60);

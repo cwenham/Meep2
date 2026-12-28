@@ -380,6 +380,7 @@ public class ExpectTests
             var running = TestRun.Begin(text, time: time, state: state, standby: standby);
             var watching = new Watching(time, running.Run, running.Pipeline, running);
             await watching.WaitForTimers(timers);
+            await running.Quiet(); // Expect sets its timer as it starts, and again once the Interval's first tick reaches it
             return watching;
         }
 
@@ -404,16 +405,17 @@ public class ExpectTests
         {
             var expect = pipeline.Modules.Single(m => m.Verb == "Expect");
             await Wait.Until(() => pipeline.GetStats(expect) is var stats && stats.Handled + stats.Failed >= _reachedExpect);
-
-            // A flush the clock started runs between messages, on its own: give it a moment.
-            await Task.Delay(30);
+            await Quiet();
         }
 
         public async Task Advance(TimeSpan by)
         {
             time.Advance(by);
-            await Task.Delay(30);
+            await Quiet();
         }
+
+        // Until a flush the clock started, which runs between messages, on its own, has finished.
+        private Task Quiet() => Wait.For(pipeline.WhenQuietAsync());
 
         public async Task<IReadOnlyList<Missing>> WaitForMissing(int count)
         {

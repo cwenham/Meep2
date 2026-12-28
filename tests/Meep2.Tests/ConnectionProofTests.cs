@@ -209,6 +209,7 @@ public sealed class ConnectionProofTests
     }
 
     [Test]
+    [NotInParallel(MacKeychain.InUse)]
     public async Task Listen_asks_for_client_certificates_and_Verify_checks_the_one_tls_proved()
     {
         var (lab, _) = await LabAsync();
@@ -255,6 +256,7 @@ public sealed class ConnectionProofTests
     }
 
     [Test]
+    [NotInParallel(MacKeychain.InUse)]
     public async Task Under_tls_a_websockets_answer_covers_the_servers_certificate()
     {
         var (lab, credential) = await LabAsync();
@@ -394,6 +396,7 @@ public sealed class ConnectionProofTests
     // One connection that also answers the challenge and one that doesn't, to one Listen, since on macOS each certificate
     // with a key costs a turn in securityd's queue (Q681).
     [Test]
+    [NotInParallel(MacKeychain.InUse)]
     public async Task A_live_change_to_holds_reaches_websockets_whose_client_certificate_tls_proved()
     {
         var (lab, credential) = await LabAsync();
@@ -491,6 +494,7 @@ public sealed class ConnectionProofTests
 
     // With the certificate alone, then with an answer to the challenge too, to one Listen, as for a live change above.
     [Test]
+    [NotInParallel(MacKeychain.InUse)]
     public async Task Each_message_on_a_websocket_with_a_client_certificate_has_its_own_lifetime()
     {
         var (lab, credential) = await LabAsync();

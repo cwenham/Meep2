@@ -29,8 +29,8 @@ public static class Wait
         }
     }
 
-    /// <summary>Waits for a task, failing after <see cref="Limit"/>.</summary>
-    public static Task For(Task task) => task.WaitAsync(Limit);
+    /// <summary>Waits for a task, failing after <see cref="Limit"/>, or the limit given for one that's known to be long.</summary>
+    public static Task For(Task task, TimeSpan? limit = null) => task.WaitAsync(limit ?? Limit);
 
     /// <summary>Waits for a task's result, failing after <see cref="Limit"/>.</summary>
     public static Task<T> For<T>(Task<T> task) => task.WaitAsync(Limit);

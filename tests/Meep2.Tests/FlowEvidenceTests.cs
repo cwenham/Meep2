@@ -104,6 +104,7 @@ public class FlowEvidenceTests
     }
 
     [Test]
+    [NotInParallel(MacKeychain.InUse)]
     public async Task Messages_over_meep_are_declared_and_counted_at_both_ends_by_each_others_ids()
     {
         Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
@@ -646,13 +647,24 @@ public class FlowEvidenceTests
 
             Volatile.Write(ref now, now + (long)TimeSpan.FromMinutes(11).TotalMilliseconds);
             await From("p256");
-            var pipeline = await Until(socket, p => p.TryGetProperty("folded", out _), "pipelines", "fold-site");
-            var folded = pipeline.GetProperty("folded").GetProperty("m1").EnumerateArray().Select(f => f.GetString()!).ToList();
+            // The fold makes room before the new place's first request is counted, so they may come in separate updates.
+            var folded = new List<string>();
+            var places = new Dictionary<string, JsonElement>();
+            await Until(socket, p =>
+            {
+                if (p.TryGetProperty("folded", out var gone))
+                    folded.AddRange(gone.GetProperty("m1").EnumerateArray().Select(f => f.GetString()!));
+                if (p.TryGetProperty("arrivals", out var arrivals))
+                {
+                    foreach (var place in arrivals.GetProperty("m1").EnumerateObject())
+                        places[place.Name] = place.Value;
+                }
+                return folded.Count > 0 && places.ContainsKey("meep://elsewhere/p256/m1") && places.ContainsKey("meep://*");
+            }, "pipelines", "fold-site");
             await Assert.That(folded.Count).IsEqualTo(1);
-            var places = pipeline.GetProperty("arrivals").GetProperty("m1");
-            await Assert.That(places.GetProperty(folded[0]).ValueKind).IsEqualTo(JsonValueKind.Null);
-            await Assert.That(Counts(places.GetProperty("meep://elsewhere/p256/m1"))[0]).IsEqualTo(1);
-            await Assert.That(Counts(places.GetProperty("meep://*"))[0]).IsEqualTo(1);
+            await Assert.That(places[folded[0]].ValueKind).IsEqualTo(JsonValueKind.Null);
+            await Assert.That(Counts(places["meep://elsewhere/p256/m1"])[0]).IsEqualTo(1);
+            await Assert.That(Counts(places["meep://*"])[0]).IsEqualTo(1);
         }
         finally
         {
