@@ -494,6 +494,7 @@ meep stop 05-github
 | Handle only errors | `… @errors` |
 | Keep errors out | `… @no-errors` |
 | Use a fixed value in several places | `const Limit = 20` at the top |
+| Give text from a message an order of your own | `choices Stage = draft, review, final` at the top, then `Where msg.stage >= Stage.review` |
 | Fall back when a value is missing | `msg?.title ?? 'untitled'` |
 | Test what kind of message it is | `Where msg is Tick` |
 | Keep other kinds of message away from a module | `Where msg is JsonMessage` above it |

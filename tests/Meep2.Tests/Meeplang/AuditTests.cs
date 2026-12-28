@@ -86,8 +86,8 @@ public sealed class AuditTests
 
         await Assert.That(findings.Select(f => (f.Check, f.Severity, f.Subject))).IsEquivalentTo(new[]
         {
-            ("ec-small-key", "broken", "CN=EM OV TLS CA - G3C"),
-            ("ec-small-key", "broken", "CN=Negated"),
+            ("ec-small-key", AuditSeverity.Broken, "CN=EM OV TLS CA - G3C"),
+            ("ec-small-key", AuditSeverity.Broken, "CN=Negated"),
         });
         await Assert.That(findings[0].Text).IsEqualTo("Its P-384 private key is 4, so anyone can sign as it.");
         await Assert.That(findings[1].Text).Contains("is the curve's order less 200");
@@ -110,8 +110,8 @@ public sealed class AuditTests
 
         await Assert.That(across.Select(f => (f.Check, f.Severity, f.Subject))).IsEquivalentTo(new[]
         {
-            ("rsa-shared-factor", "broken", "CN=Second"),
-            ("small-key", "weak", "CN=Small"),
+            ("rsa-shared-factor", AuditSeverity.Broken, "CN=Second"),
+            ("small-key", AuditSeverity.Weak, "CN=Small"),
         });
         await Assert.That(across[0].Text).IsEqualTo("Its RSA modulus shares a prime with CN=First's, so both keys can be factored.");
         await Assert.That(alone.Select(f => f.Check)).IsEquivalentTo(["small-key"]);
@@ -165,8 +165,8 @@ public sealed class AuditTests
 
         await Assert.That(findings.Select(f => (f.Check, f.Severity, f.Subject))).IsEquivalentTo(new[]
         {
-            ("weak-signature", "weak", "CN=Old"),
-            ("expired", "notice", "CN=Expired"),
+            ("weak-signature", AuditSeverity.Weak, "CN=Old"),
+            ("expired", AuditSeverity.Notice, "CN=Expired"),
         });
     }
 

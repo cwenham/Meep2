@@ -123,7 +123,7 @@ public static class VerbCatalogue
         if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Computed<>))
             return Describe(type.GetGenericArguments()[0]) with { PerMessage = true };
         if (type.IsEnum)
-            return ("choice", false, [.. Enum.GetNames(type).Select(n => n.ToLowerInvariant())]);
+            return ("choice", false, Choices.Names(type));
         var word = type switch
         {
             _ when type == typeof(string) => "text",

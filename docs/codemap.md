@@ -60,7 +60,7 @@ All in `src/Meep2.Meeplang`.
 | `Parsing/` | Text to syntax. `Lexer` tokenises one line; `MeeplangParser` reads a whole file (indentation, directives such as `#plugin`, `#include`, `#permission`, `#holds`, templates, machine blocks); `ExpressionParser` parses expressions by precedence; `TemplateParser` reads `"…{expr}…"` strings; `MachineParser` reads machine blocks; `Durations` reads `5m` and the like. | `MeeplangParser.cs` |
 | `Syntax/` | The syntax tree records: `PipelineSyntax`, `ModuleSyntax`, `ExpressionSyntax`, `Directives`, `MachineBlock`, `TemplateBlock`, `Diagnostic`, `Source` (spans). | `PipelineSyntax.cs` |
 | `Loading/` | Syntax to a runnable pipeline. `PipelineLoader` runs the steps; `ModuleRegistry` holds the verbs; `VerbResolver` picks inflections; `ParameterBinder` and `OptionsBuilder` fill parameters records; `MeepsOwnPaths` refuses a `[FilePath]` parameter written into Meep's own folder (Q753); `Wiring` connects modules by indentation, `+` lines and named references; `TypeFlow` works out which message types reach each module and reports mismatches; `TemplateExpander` expands templates; `ErrorPolicyParser` reads `@errors`; `ScriptCatalog`, `TemplateCatalog`, `MachineCatalog` hold what `#include` and machine blocks bring in; `VerbCatalogue` describes each inflection for editors and the daemon's clients, with `SourceLocator` finding where its class is written. | `PipelineLoader.cs` |
-| `Compilation/` | Expressions to .NET delegates, with gradual typing: `ExpressionCompiler`, `ExpressionBinder` (conversion to parameter types), `Dynamic` (members not known until run time), `TypeTests` (`is`), `MessageCondition` (what `Where` uses, including type narrowing), `Numbers`/`NumberKind` (`BigDecimal` arithmetic), `Suggestions` ("did you mean"). | `ExpressionCompiler.cs` |
+| `Compilation/` | Expressions to .NET delegates, with gradual typing: `ExpressionCompiler`, `ExpressionBinder` (conversion to parameter types), `Dynamic` (members not known until run time), `TypeTests` (`is`), `MessageCondition` (what `Where` uses, including type narrowing), `Numbers`/`NumberKind` (`BigDecimal` arithmetic), `Choices` (an enumeration's values by name, for parameters and comparisons), `DeclaredChoices` (a pipeline's own `choices` lines, each made into a .NET enumeration), `Suggestions` ("did you mean"). | `ExpressionCompiler.cs` |
 | `Editing/` | Support for the language server and live editing: `SourceEditor` and `DraftEditor` change text, `ModuleMatcher` decides which modules of an edited pipeline are "the same" so state survives, `Highlighter` for semantic tokens (machine blocks' too), `PipelineShape` for the graph view. | `ModuleMatcher.cs` |
 | `Hosting/` | `Parse`, `Build`, `Host`: the language as modules, used by the daemon to load and run pipelines. | `Host.cs` |
 
@@ -74,7 +74,7 @@ Every public class with `[Verb]` in `src/Meep2.Modules` is registered automatica
 
 | Verb | Inflections | File |
 |---|---|---|
-| Interval | — | `src/Meep2.Modules/Interval.cs`; its schedules are `src/Meep2.SDK/Scheduling/` (`Schedule`, the phrase's grammar in `ScheduleReader`, the times in a zone in `Timetable`, `Zone`) |
+| Interval | — | `src/Meep2.Modules/Interval.cs`; its schedules are `src/Meep2.SDK/Scheduling/` (`Schedule`, the phrase's grammar in `ScheduleReader`, the times in a zone in `Timetable`, `Zone`, a day's place in a week in `Week`) |
 | Read | — | `src/Meep2.Modules/Read.cs` |
 | Watch | —, and one that takes messages | `src/Meep2.Modules/Watch.cs`, `FedWatch.cs`; both drive `FileWatch.cs`, with `WatchMemory.cs` (`existing=changed`), `WatchPattern.cs` and `WatchItem.cs` (what `add=` and `done=` are given) |
 | Changed | — | `src/Meep2.Modules/Changed.cs`; what it and Watch remember is `src/Meep2.SDK/State/RememberedOnFinish.cs` |
@@ -171,6 +171,7 @@ Run with `dotnet test` from the root (the SDK is in `~/.dotnet`; see [global.jso
 | The wrong inflection is chosen | `src/Meep2.Runtime/InflectionOrder.cs`, the inflections' `WhyNot`, `Loading/VerbResolver.cs`. |
 | Messages lost, dropped or piling up | `Runtime/Internal/InflectionNode.cs` (buffers), `Internal/Fanout.cs`, `Loading/Wiring.cs` (the "can emit more than it can hold" warning), counts in `ModuleStats.cs`. |
 | Errors and `@errors` policies | `Runtime/ErrorPolicy.cs`, `ErrorDelivery.cs`, `Loading/ErrorPolicyParser.cs`. |
+| A declaration at the left margin, as `const` and `choices` are | `Parsing/LineParser.cs` (`ParseConstant`, `ParseChoices`), a record in `Syntax/` and a list on `PipelineSyntax`; worked out in `Loading/OptionsBuilder.cs` and handed to expressions in `CompileScope`; also `LivePipeline.Fingerprints`, `SourceEditor`, `Highlighter`, `Cli/Lsp/LspCompletion.cs` and the VS Code grammar's `header`. |
 | A keyword argument (`by`, `into`, `from`, `where`) | `Parsing/LineParser.cs` (`s_keywordArguments`, `IsKeywordArgument`), `ArgumentSyntax.IsKeyword`, `Editing/SourceEditor.cs` and `Highlighter.cs`; the VS Code grammar's `keyword-arguments`. |
 | A parameter of text with holes, or `name=value`s a verb takes as its own | `TextWithValues` and `NamedValues` in `src/Meep2.SDK/Modules/`, bound in `Loading/ParameterBinder.cs` (`TextWithValuesOf`, `AddNamedValue`). |
 | State lost after editing a running pipeline | `Meeplang/Editing/ModuleMatcher.cs`, `Runtime/PipelineChange.cs`, `IReconfigurable` in the SDK. |
@@ -196,6 +197,6 @@ Run with `dotnet test` from the root (the SDK is in `~/.dotnet`; see [global.jso
 Decisions are recorded as numbered questions (Q1, Q2, … now past Q600) in `docs/Design/Chat/`. Code comments cite them, as in `(Q105)`; search the folder for the number to find why something is the way it is.
 
 - `initial-design/`: the goals and the first three rounds of questions. `initial-implementation/step-*.md`: how the first version was built.
-- One file per feature since: `expect.md`, `render.md`, `watch.md`, `changed.md` (`Changed`, `Watch existing=changed` and taking messages), `acknowledgements.md`, `where-narrowing.md`, `scripts.md`, `subscriptions.md`, `lineage-holds.md` (`@trust`), `trust-folder-guard.md` (Q753, Q757–Q759, Q783), `nuget-feeds.md`, `mcp-discovery.md`, …
+- One file per feature since: `expect.md`, `render.md`, `watch.md`, `changed.md` (`Changed`, `Watch existing=changed` and taking messages), `acknowledgements.md`, `where-narrowing.md`, `scripts.md`, `subscriptions.md`, `lineage-holds.md` (`@trust`), `enums.md` (choices in expressions), `trust-folder-guard.md` (Q753, Q757–Q759, Q783), `nuget-feeds.md`, `mcp-discovery.md`, …
 - `permissions/` and `state-management/`: the two larger pieces of work, in phases.
 - `ideas.md`: ideas for verbs not built yet. `docs/Design/ToDo.md`: things left for later, with where they came from.

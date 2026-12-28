@@ -20,11 +20,26 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
     private static readonly string[] s_defaults = ["buffer", "expires", "on-error", "keep-finished", "script-timeout", "script-memory", "key-limit", "state-flush", "state-snapshot", "state-memory", "state-damaged", "state-keep-removed", "standby", "standby-grace", "merge", "merge-tombstones", "database", "week-start"];
     private static readonly string[] s_modifiers = ["buffer", "bypass", "errors", "no-errors", "expires", "accept-expired", "on-error", "permission", "proof", "trust", "state"];
 
+    /// <summary>The sets of choices the pipeline declares, included files' first.</summary>
+    public DeclaredChoices Choices()
+    {
+        var sets = new Dictionary<string, Type>(StringComparer.Ordinal);
+        foreach (var declared in syntax.Included.SelectMany(i => i.Choices).Concat(syntax.Choices))
+        {
+            if (declared.Name is "msg" or "fam" or "library" or "item")
+                diagnostics.Error($"{declared.Name} is reserved, so it can't be a set of choices' name.", declared.NameSpan);
+            else if (!sets.TryAdd(declared.Name, DeclaredChoices.Make(declared)))
+                diagnostics.Error($"There's already a set of choices called {declared.Name}.", declared.NameSpan);
+        }
+        return new DeclaredChoices(sets);
+    }
+
     /// <summary>The pipeline's constants, included files' first, so the pipeline's own can't be redeclared by them unnoticed.</summary>
-    public Dictionary<string, ConstantValue> Constants()
+    /// <param name="choices">The sets of choices a constant can name one of, as in <c>const Ready = Stage.final</c>.</param>
+    public Dictionary<string, ConstantValue> Constants(DeclaredChoices choices)
     {
         var constants = new Dictionary<string, ConstantValue>(StringComparer.Ordinal);
-        var scope = new CompileScope(constants, _ => null, _ => null, []);
+        var scope = new CompileScope(constants, _ => null, _ => null, []) { Choices = choices };
         foreach (var constant in syntax.Included.SelectMany(i => i.Constants).Concat(syntax.Constants))
         {
             if (constant.Name is "msg" or "fam" or "library")
@@ -35,6 +50,11 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
             if (constants.ContainsKey(constant.Name))
             {
                 diagnostics.Error($"There's already a constant called {constant.Name}.", constant.NameSpan);
+                continue;
+            }
+            if (choices.TryGet(constant.Name, out _))
+            {
+                diagnostics.Error($"There's already a set of choices called {constant.Name}.", constant.NameSpan);
                 continue;
             }
             try
@@ -230,12 +250,12 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
             {
                 // A day's name, quoted or not (Q789).
                 var day = syntax.TextOf(setting.Value.Span).Trim().Trim('"', '\'');
-                if (!Enum.TryParse<DayOfWeek>(day, ignoreCase: true, out var start) || int.TryParse(day, out _))
+                if (!Compilation.Choices.TryRead(typeof(DayOfWeek), day, out var start))
                 {
                     diagnostics.Error("week-start needs a day of the week, as in week-start = sunday.", setting.Value.Span);
                     return options;
                 }
-                return options with { WeekStart = start };
+                return options with { WeekStart = (DayOfWeek)start };
             }
             case "state-damaged":
             {

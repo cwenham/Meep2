@@ -454,7 +454,7 @@ public static class SourceEditor
     // Where constants, or plugins, go: after the last default or constant before them, or at the top.
     private static int AfterSettings(PipelineSyntax syntax, Text text, bool constants)
     {
-        var lines = syntax.Defaults.Select(d => d.Value.Span.Line).Concat(syntax.Constants.Select(c => c.NameSpan.Line));
+        var lines = syntax.Defaults.Select(d => d.Value.Span.Line).Concat(syntax.Constants.Select(c => c.NameSpan.Line)).Concat(syntax.Choices.Select(c => c.NameSpan.Line));
         if (!constants)
             lines = lines.Concat(syntax.Plugins.Select(p => p.Span.Line));
         else if (syntax.Constants.Count > 0)
@@ -466,6 +466,7 @@ public static class SourceEditor
     private static int FirstSyntaxLine(PipelineSyntax syntax) =>
         syntax.Defaults.Select(d => d.NameSpan.Line - 1)
             .Concat(syntax.Constants.Select(c => c.NameSpan.Line))
+            .Concat(syntax.Choices.Select(c => c.NameSpan.Line))
             .Concat(syntax.Plugins.Select(p => p.Span.Line))
             .Concat(syntax.Modules.Select(m => m.VerbSpan.Line))
             .DefaultIfEmpty(1)

@@ -5,6 +5,7 @@ using System.Text.Json;
 using Meep2.Codec;
 using Meep2.Meeplang.Hosting;
 using Meep2.Modules;
+using Meep2.Modules.Auditing;
 using Meep2.Runtime;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Security;
@@ -609,4 +610,35 @@ public class CodecTests
         System.IO.Compression.ZstandardDecoder.TryDecompress(recording.AsSpan(start, length), output, out var written);
         return output[..written];
     }
+
+    /// <summary>A message as a later version has it, with a level this one's lacks.</summary>
+    public sealed record LaterAlert(LaterLevel Level, string Text) : Message;
+
+    /// <summary>The same message as this version has it.</summary>
+    public sealed record Alert(Level Level, string Text) : Message;
+
+    /// <summary>A later version's levels.</summary>
+    public enum LaterLevel { Fine, Poor, Dire }
+
+    /// <summary>This version's levels.</summary>
+    public enum Level { Fine, Poor }
+
+    [Test]
+    public async Task A_message_with_a_choice_this_version_doesnt_know_is_unreadable() // rather than Fine (Q928)
+    {
+        Message[] sent = [Emitted(new LaterAlert(LaterLevel.Poor, "a"), Module(1, "Make")), Emitted(new LaterAlert(LaterLevel.Dire, "b"), Module(1, "Make"))];
+
+        var read = RoundTrip(sent, build: BuildOptions.Default with { FindType = _ => typeof(Alert) }).Select(r => r.Message).ToList();
+
+        await Assert.That(((Alert)read[0]).Level).IsEqualTo(Level.Poor);
+        await Assert.That(read[1]).IsTypeOf<MessageStub>();
+        await Assert.That(((MessageStub)read[1]).Why).IsEqualTo("CodecTests+LaterAlert couldn't be read: it has a Level of Dire, which this version doesn't know");
+        await Assert.That(read[1].Id).IsEqualTo(sent[1].Id);
+    }
+
+    [Test]
+    [Arguments("broken", AuditSeverity.Broken)] // as text, before Severity was an enumeration (Q926)
+    [Arguments("Weak", AuditSeverity.Weak)]
+    public async Task A_choice_recorded_as_text_of_another_case_is_read(string recorded, AuditSeverity expected) =>
+        await Assert.That(ValueConverter.Convert(recorded, typeof(AuditSeverity), null!)).IsEqualTo(expected);
 }

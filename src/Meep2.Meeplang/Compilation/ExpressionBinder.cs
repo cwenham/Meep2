@@ -4,11 +4,13 @@ using System.Text.Json;
 using Meep2.Meeplang.Syntax;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Numbers;
+using Meep2.SDK.Scheduling;
 
 namespace Meep2.Meeplang.Compilation;
 
 internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, ParameterExpression message, bool bigNumbers = false)
 {
+    private static readonly MethodInfo s_placeInWeek = typeof(Week).GetMethod(nameof(Week.PlaceOf))!;
     private static readonly MethodInfo s_objectEquals = typeof(object).GetMethod(nameof(Equals), BindingFlags.Public | BindingFlags.Static, [typeof(object), typeof(object)])!;
 
     public Expression Bind(ExpressionSyntax syntax) => syntax switch
@@ -108,9 +110,31 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
         }
         if (scope.Constants.TryGetValue(name.Name, out var constant))
             return Expression.Constant(constant.Value, constant.Type);
-        throw new BindException(
-            $"There's no constant called {name.Name}." + Suggestions.For(name.Name, scope.Constants.Keys.Append("msg").Append("fam")),
-            name.Span);
+        if (scope.Choices.TryGet(name.Name, out var choices))
+            throw new BindException($"{name.Name} is a set of choices, so say which one, as in {name.Name}.{Choices.Names(choices)[0]}.", name.Span);
+        if (scope.Choices.With(name.Name) is [var set, ..])
+            throw new BindException($"There's no constant called {name.Name}. For {FriendlyName(set)}'s choice, write {FriendlyName(set)}.{name.Name}.", name.Span);
+        throw new BindException(UnknownConstant(name.Name), name.Span);
+    }
+
+    private string UnknownConstant(string name) =>
+        $"There's no constant called {name}." + Suggestions.For(name, scope.Constants.Keys.Append("msg").Append("fam").Concat(scope.Choices.Names));
+
+    // Stage.review, or Stage["in review"]: one of a set the pipeline declares (Q927).
+    private static ConstantExpression ChoiceOf(Type choices, string name, SourceSpan span, DayOfWeek weekStart) =>
+        Choices.TryRead(choices, name, out var choice)
+            ? Expression.Constant(choice, choices)
+            : throw new BindException(Choices.WhyNot(choices, name, weekStart), span);
+
+    // Stage["in review"] is checked now; Stage[msg.stage] is text read as a choice when the message arrives, so two
+    // such texts can be put in order.
+    private Expression ChoiceNamedBy(Type choices, ExpressionSyntax index)
+    {
+        if (!ExpressionCompiler.UsesMessage(index) && ExpressionCompiler.Evaluate(index, scope).Value is string name)
+            return ChoiceOf(choices, name, index.Span, scope.WeekStart);
+        return Expression.Convert(
+            Expression.Call(Dynamic.ReadChoiceMethod, Box(Bind(index)), Expression.Constant(choices, typeof(Type))),
+            typeof(Nullable<>).MakeGenericType(choices));
     }
 
     // A chain of members, calls and indexes, bound from the inside out, each step handing its value to the rest of the
@@ -123,6 +147,10 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
             case MemberSyntax { Target: NameSyntax { Name: "fam" } } fam:
                 // fam?.Name is null when no message from Name comes before this one; fam.Name fails.
                 return fam.NullConditional ? IfNotNull(Fam(fam), then) : then(Fam(fam));
+            case MemberSyntax { NullConditional: false, Target: NameSyntax set } one when scope.Choices.TryGet(set.Name, out var choices):
+                return then(ChoiceOf(choices, one.Member, one.MemberSpan, scope.WeekStart));
+            case IndexSyntax { Target: NameSyntax set } one when scope.Choices.TryGet(set.Name, out var choices):
+                return then(ChoiceNamedBy(choices, one.Index));
             case MemberSyntax { NullConditional: true } member:
                 return Postfix(member.Target, target => ConditionalMemberOf(target, member.Member, member.MemberSpan, then));
             case MemberSyntax member:
@@ -356,17 +384,86 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
             return Expression.Constant(known);
         }
 
+        if (binary.Operator is "==" or "!=" or "<" or "<=" or ">" or ">=")
+            return Comparison(binary);
+
         var left = Bind(binary.Left);
-        var right = binary.Operator is "and" or "or" ? Narrowed(binary).Bind(binary.Right) : Bind(binary.Right);
+        var right = binary.Operator switch
+        {
+            "and" or "or" => Narrowed(binary).Bind(binary.Right),
+            // Text in quotes stays text, as something to show: msg?.Event ?? 'nothing yet'.
+            "??" when IsBareWord(binary.Right) => ChoiceBeside(binary.Right, left),
+            _ => Bind(binary.Right),
+        };
         return binary.Operator switch
         {
             "and" => Expression.AndAlso(ToBool(left, binary.Left.Span), ToBool(right, binary.Right.Span)),
             "or" => Expression.OrElse(ToBool(left, binary.Left.Span), ToBool(right, binary.Right.Span)),
             "+" or "-" or "*" or "/" or "%" => Arithmetic(binary.Operator, left, right, binary.Span),
             "??" => Coalesce(left, right),
-            _ => Comparison(binary.Operator, left, right, binary.Span),
+            _ => throw new BindException($"Meeplang can't compile {binary.Operator} yet.", binary.Span),
         };
     }
+
+    // A side that's only a name or text may be one of an enumeration's choices, and only the other side can say so
+    // (Q920): msg.Event == deleted, or 'Deleted' == msg.Event.
+    private Expression Comparison(BinarySyntax binary)
+    {
+        if (WordIn(binary.Left) is not null)
+        {
+            var right = Bind(binary.Right);
+            CheckOrder(binary.Operator, binary.Left, right);
+            return Comparison(binary.Operator, ChoiceBeside(binary.Left, right), right, binary.Span);
+        }
+        var left = Bind(binary.Left);
+        CheckOrder(binary.Operator, binary.Right, left);
+        return Comparison(binary.Operator, left, ChoiceBeside(binary.Right, left), binary.Span);
+    }
+
+    // msg.stage >= 'in review' would go by the alphabet, which nobody who declares an order for that text wants (Q931).
+    private void CheckOrder(string op, ExpressionSyntax syntax, Expression value)
+    {
+        if (op is "==" or "!=" || value.Type != typeof(object) && value.Type != typeof(string))
+            return;
+        if (syntax is LiteralSyntax { Value: string text } && scope.Choices.With(text) is [var set, ..])
+            throw new BindException($"In quotes, {text} is text, so this would go by the alphabet. To go by {FriendlyName(set)}'s order, write {FriendlyName(set)}['{text}'].", syntax.Span);
+    }
+
+    // What's written beside a value: one of the choices, if the value is an enumeration's, and otherwise what it is
+    // anywhere else. A name that isn't a choice is a mistake found now, rather than a comparison that's never true.
+    private Expression ChoiceBeside(ExpressionSyntax syntax, Expression value)
+    {
+        if (Choices.Of(value.Type) is { } choices && WordIn(syntax) is { } word)
+            return ChoiceOf(choices, word, syntax.Span, scope.WeekStart);
+        if (syntax is NameSyntax name && IsBareWord(name) && (value.Type == typeof(object) || value.Type == typeof(string)))
+            return DeclaredChoice(name);
+        return Bind(syntax);
+    }
+
+    // A bare name beside text, or a value that's only known when a message arrives: a choice the pipeline declares, if
+    // one set of them has it (Q930).
+    private ConstantExpression DeclaredChoice(NameSyntax name) => scope.Choices.With(name.Name) switch
+    {
+        [var set] => ChoiceOf(set, name.Name, name.Span, scope.WeekStart),
+        [] => throw new BindException($"{UnknownConstant(name.Name)} If it's text, put it in quotes.", name.Span),
+        [var one, var other, ..] => throw new BindException(
+            $"{name.Name} could be {FriendlyName(one)}'s or {FriendlyName(other)}'s, so say which: {FriendlyName(one)}.{name.Name} or {FriendlyName(other)}.{name.Name}.", name.Span),
+    };
+
+    // The word or text an expression is, if it's no more than that: a bare word, text in quotes, or a constant that's text.
+    private string? WordIn(ExpressionSyntax syntax) => syntax switch
+    {
+        LiteralSyntax { Value: string text } => text,
+        NameSyntax name when scope.Constants.TryGetValue(name.Name, out var constant) => constant.Value as string,
+        NameSyntax name when IsBareWord(name) => name.Name,
+        _ => null,
+    };
+
+    // Whether it's a name that means nothing by itself, so it can only be one of an enumeration's choices. A constant
+    // comes first, so a choice added later never changes what a pipeline means (Q922).
+    private bool IsBareWord(ExpressionSyntax syntax) =>
+        syntax is NameSyntax { Name: not ("msg" or "fam" or "library") } name && name.Name != scope.MessageName
+        && !scope.Constants.ContainsKey(name.Name) && !scope.Choices.TryGet(name.Name, out _);
 
     private Expression Arithmetic(string op, Expression left, Expression right, SourceSpan span)
     {
@@ -430,10 +527,17 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
         }
     }
 
-    private static Expression Comparison(string op, Expression left, Expression right, SourceSpan span)
+    // A comparison of values whose types, or whether there are any, are only known when a message arrives.
+    private MethodCallExpression CompareOnArrival(string op, Expression left, Expression right) =>
+        Expression.Call(Dynamic.CompareMethod, Expression.Constant(op), Box(left), Box(right), Expression.Constant(scope.WeekStart));
+
+    // How far into the pipeline's week a day is (Q929), since .NET numbers the days from Sunday wherever weeks start.
+    private MethodCallExpression PlaceInWeek(Expression day) => Expression.Call(s_placeInWeek, day, Expression.Constant(scope.WeekStart));
+
+    private Expression Comparison(string op, Expression left, Expression right, SourceSpan span)
     {
         if (left.Type == typeof(object) || right.Type == typeof(object))
-            return Expression.Call(Dynamic.CompareMethod, Expression.Constant(op), Box(left), Box(right));
+            return CompareOnArrival(op, left, right);
 
         var kind = op switch
         {
@@ -448,20 +552,36 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
 
         var leftKind = Numbers.KindOf(left.Type);
         var rightKind = Numbers.KindOf(right.Type);
+        // A choice with text that's only known when a message arrives, or that may be null, is compared then. Two of the
+        // same enumeration are compared as the numbers behind them, in the order it declares, but for days of the week.
+        var leftChoices = Choices.Of(left.Type);
+        var rightChoices = Choices.Of(right.Type);
+        if ((leftChoices is not null && right.Type == typeof(string)) || (rightChoices is not null && left.Type == typeof(string)))
+            return CompareOnArrival(op, left, right);
+        if (!equality && left.Type == typeof(DayOfWeek) && right.Type == typeof(DayOfWeek))
+            return Expression.MakeBinary(kind, PlaceInWeek(left), PlaceInWeek(right));
+        if (leftChoices is not null && left.Type == right.Type && left.Type.IsEnum)
+        {
+            var number = Enum.GetUnderlyingType(leftChoices) == typeof(ulong) ? typeof(ulong) : typeof(long);
+            return Expression.MakeBinary(kind, Expression.Convert(left, number), Expression.Convert(right, number));
+        }
+        if (leftChoices is not null && rightChoices is not null && leftChoices != rightChoices)
+            throw new BindException($"Can't compare {Describe(left.Type)} with {Describe(right.Type)}.", span);
+
         if ((leftKind == NumberKind.None) != (rightKind == NumberKind.None) && (left.Type == typeof(string) || right.Type == typeof(string)))
             throw new BindException($"Can't compare {Describe(left.Type)} with {Describe(right.Type)}.", span);
 
         // Values that may be null, and text in order, are compared when they arrive, where ordering anything against
         // null is false (Q361).
         if (IsNullableValue(left.Type) || IsNullableValue(right.Type) || (!equality && (left.Type == typeof(string) || right.Type == typeof(string))))
-            return Expression.Call(Dynamic.CompareMethod, Expression.Constant(op), Box(left), Box(right));
+            return CompareOnArrival(op, left, right);
 
         if (leftKind != NumberKind.None && rightKind != NumberKind.None)
         {
             if (leftKind == NumberKind.Approximate || rightKind == NumberKind.Approximate)
                 return Expression.MakeBinary(kind, ToDouble(left), ToDouble(right));
             if (leftKind == NumberKind.Big || rightKind == NumberKind.Big)
-                return Expression.Call(Dynamic.CompareMethod, Expression.Constant(op), Box(left), Box(right));
+                return CompareOnArrival(op, left, right);
             // Whole numbers compare exactly as themselves, which saves converting them to decimal.
             if (WholeType(left) is { } leftWhole && WholeType(right) is { } rightWhole)
             {
@@ -484,7 +604,7 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
                 return op == "==" ? equal : Expression.Not(equal);
             }
             if (typeof(IComparable).IsAssignableFrom(left.Type) && left.Type == right.Type)
-                return Expression.Call(Dynamic.CompareMethod, Expression.Constant(op), Box(left), Box(right));
+                return CompareOnArrival(op, left, right);
             throw new BindException($"Can't compare {Describe(left.Type)} with {Describe(right.Type)} using {op}.", span);
         }
     }
@@ -687,7 +807,7 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
     }
 
     // Walks base types first-declared-wins, so a property a record redeclares doesn't look ambiguous.
-    private static PropertyInfo? FindProperty(Type type, string name)
+    internal static PropertyInfo? FindProperty(Type type, string name)
     {
         foreach (var candidate in AllProperties(type))
         {

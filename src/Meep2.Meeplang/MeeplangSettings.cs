@@ -41,6 +41,9 @@ public sealed class MeeplangSettings
         if (syntax.Plugins.Count > 0)
             problems.Error("A settings file doesn't load plugins.", syntax.Plugins[0].Span);
 
+        if (syntax.Choices.Count > 0)
+            problems.Error("A settings file doesn't declare choices.", syntax.Choices[0].NameSpan);
+
         var constants = new Dictionary<string, ConstantValue>(StringComparer.Ordinal);
         var scope = new CompileScope(constants, _ => null, _ => null, []);
         SettingValue? Evaluate(ExpressionSyntax expression)

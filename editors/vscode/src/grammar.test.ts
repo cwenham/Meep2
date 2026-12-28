@@ -36,6 +36,7 @@ const sample = [
   /* 28 */ `        \`\`\``,
   /* 29 */ `    Where lua'msg.x > 1' as Small`,
   /* 30 */ `Interval 1s`,
+  /* 31 */ `choices Stage = draft, 'in review', final`,
 ];
 
 // [line, text on that line, the scope its tokens should have, or null for none but the file's own].
@@ -117,6 +118,10 @@ const expected: [number, string, string | null][] = [
   [29, "msg.x > 1", "meta.embedded.line.lua"],
   [29, "as", "keyword.other.as.meeplang"],
   [30, "Interval", "entity.name.type.module.meeplang"],
+  [31, "choices", "keyword.other.choices.meeplang"],
+  [31, "Stage", "entity.name.type.enum.meeplang"],
+  [31, "draft", null],
+  [31, "'in review'", "string.quoted.single.meeplang"],
 ];
 
 async function loadGrammar(): Promise<IGrammar> {

@@ -347,6 +347,27 @@ public sealed class MeepTransportTests
     }
 
     [Test]
+    public async Task A_message_that_cant_be_read_here_arrives_as_a_stub_and_the_Listen_says_why()
+    {
+        Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
+        using var peers = await PeerPair.CreateAsync();
+        var port = TestServer.FreePort();
+        await using var receiver = TestRun.Begin($"""
+            Listen "meep://127.0.0.1:{port}/Words"
+                Sink
+            """, trust: peers.ReceiverTrust);
+        await ListeningAsync(port);
+        await using var sender = TestRun.Begin($"""
+            Fussy
+                Send "meep://127.0.0.1:{port}/Words"
+            """, trust: peers.SenderTrust);
+
+        await Until(() => receiver.Run.At("Sink").Count >= 1 && receiver.Run.Notices.Any(n => n.Contains("Fuss couldn't be read")), because: () => Said(receiver, sender));
+        await Assert.That(((MessageStub)receiver.Run.At("Sink").Single()).Why).IsEqualTo("Fuss couldn't be read: this version doesn't know Dire");
+        await Assert.That(receiver.Run.Notices.Single(n => n.Contains("Fuss couldn't be read"))).IsEqualTo("Listen #1 couldn't read all of what arrived at inbox Words: Fuss couldn't be read: this version doesn't know Dire");
+    }
+
+    [Test]
     public async Task An_ancestor_read_after_msg_in_an_expression_keeps_its_content_too()
     {
         Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");

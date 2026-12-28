@@ -50,6 +50,12 @@ internal sealed class CompileScope
     /// </summary>
     public string MessageName { get; init; } = "msg";
 
+    /// <summary>The sets of choices the pipeline declares (Q927).</summary>
+    public DeclaredChoices Choices { get; init; } = DeclaredChoices.None;
+
+    /// <summary>The day weeks start on, which days of the week are ordered from (Q929): Monday, unless <c>week-start</c> says.</summary>
+    public DayOfWeek WeekStart { get; init; } = DayOfWeek.Monday;
+
     /// <summary>
     /// Finds a book in the library by name for <c>library["Book"]</c> (Q732), or null if there's none. Without it,
     /// <c>library</c> is an error.
@@ -65,5 +71,7 @@ internal sealed class CompileScope
         MessageName = "item",
         Library = Library,
         BookNames = BookNames,
+        Choices = Choices,
+        WeekStart = WeekStart,
     };
 }

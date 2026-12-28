@@ -209,7 +209,7 @@ public sealed class Timetable
         return index % s.Every == 0;
     }
 
-    private DateOnly StartOfWeek(DateOnly day) => day.AddDays(-(((int)day.DayOfWeek - (int)WeekStart + 7) % 7));
+    private DateOnly StartOfWeek(DateOnly day) => day.AddDays(-Week.PlaceOf(day.DayOfWeek, WeekStart));
 
     // The first time on a day later than after, in UTC, or null if there's none that late.
     private DateTime? FirstOn(DateOnly day, DateTime after)

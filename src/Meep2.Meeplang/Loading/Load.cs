@@ -40,7 +40,8 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
     /// <summary>Resolves, binds, wires and checks every module. Returns false if there were errors.</summary>
     public bool Prepare(PipelineOptions options)
     {
-        var constants = _options.Constants();
+        var choices = _options.Choices();
+        var constants = _options.Constants(choices);
         options = _options.WithDefaults(options);
         _modules = TemplateExpander.Expand(syntax, diagnostics, name => registry.TryGetVerb(name, out _) || registry.IsPlugin(name));
         _modules = CopyDistributedBranches(_modules, diagnostics);
@@ -49,7 +50,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         CreateNodes(_modules);
         CheckNames();
 
-        var scope = Scope(constants);
+        var scope = Scope(constants, choices, options.WeekStart);
         var templates = new TemplateCatalog(syntax, constants, ownersAlone: options.Credential.Vouch == Meep2.SDK.Security.PipelineVouch.Owner);
         var scripts = _scripts = new ScriptCatalog(syntax, diagnostics, options.ScriptLimits, options.ScriptCeiling, templates);
         scripts.Machines = new MachineCatalog(syntax, diagnostics, scope, scripts);
@@ -189,9 +190,9 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         };
     }
 
-    // What expressions in the modules' parameters can name: the constants, fam's modules, the message types, and
-    // the modules' labels.
-    private CompileScope Scope(Dictionary<string, ConstantValue> constants) => new(
+    // What expressions in the modules' parameters can name: the constants, the choices declared, fam's modules,
+    // the message types, and the modules' labels.
+    private CompileScope Scope(Dictionary<string, ConstantValue> constants, DeclaredChoices choices, DayOfWeek weekStart) => new(
         constants,
         FamTarget,
         name => registry.TryGetMessageType(name, out var type) ? type : null,
@@ -203,6 +204,8 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         Library = name => registry.TryGetBook(name, out var book) ? book : null,
         BookNames = registry.Books,
         ReadsFam = NoteFam,
+        Choices = choices,
+        WeekStart = weekStart,
     };
 
     // Counts a name an expression reads with fam.X, unless fam finds nothing by it.

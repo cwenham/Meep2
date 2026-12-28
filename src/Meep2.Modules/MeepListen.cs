@@ -328,6 +328,9 @@ internal sealed class MeepInboxConnection(WebSocket socket, string inbox, string
         var read = PeerMessages.Read(frame.Segment, limits, build);
         context.CountBytes(received: frame.Segment.Length, sent: 0);
         Tally.Count(received: read.Messages.Count, bytesReceived: frame.Segment.Length);
+        // What it's about still arrives, as a stub, as from a recording.
+        foreach (var problem in read.Problems)
+            context.Notice($"couldn't read all of what arrived at inbox {inbox}: {problem}");
         var expired = 0;
         var again = 0;
         var sent = frame.Sent ?? context.Time.GetUtcNow().UtcDateTime; // with no clock of the sender's, deadlines are read on this one's
