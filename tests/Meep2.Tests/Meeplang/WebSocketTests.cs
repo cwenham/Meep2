@@ -175,6 +175,8 @@ public class WebSocketTests
         await SendTextAsync(client, "hi");
         await Assert.That(await ReceiveTextAsync(client)).IsEqualTo("a socket");
 
+        using var other = await ConnectAsync($"ws://127.0.0.1:{port}/only-sockets/"); // it's a 404 until its Listen starts
+
         using var http = new HttpClient();
         await Assert.That(await http.GetStringAsync($"http://127.0.0.1:{port}/app/")).IsEqualTo("a page");
         using var refused = await http.GetAsync($"http://127.0.0.1:{port}/only-sockets/");
