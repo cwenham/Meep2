@@ -6,6 +6,7 @@ using Meep2.Modules;
 using Meep2.Runtime;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
+using Meep2.SDK.Security;
 using Meep2.Tests.Support;
 
 namespace Meep2.Tests;
@@ -217,6 +218,94 @@ public class ReplayTests
     }
 
     [Test]
+    public async Task What_it_replays_can_trigger_a_file_named_in_full_but_cant_choose_one_or_pass_a_gate()
+    {
+        using var folder = new TemporaryFolder();
+        var path = await RecordANumber(folder);
+
+        var run = await TestRun.Start($$"""
+            Replay "{{path}}" speed=max
+                Save "{{folder.Path}}/named.txt"
+                Record "{{folder.Path}}/again.meeprec"
+                Save "{{folder.Path}}/chosen-{msg.Value}.txt"
+                    Sink as Refused @errors
+                Sink as Gated @permission=meep.files.write
+            """);
+
+        await Assert.That(File.Exists(Path.Combine(folder.Path, "named.txt"))).IsTrue().Because("the pipeline named the file in full");
+        using (var again = RecordingReader.Open(Path.Combine(folder.Path, "again.meeprec")))
+            await Assert.That(again.ReadSegments().SelectMany(s => s.Read().Messages).Count()).IsEqualTo(1);
+        await Assert.That(File.Exists(Path.Combine(folder.Path, "chosen-10.txt"))).IsFalse();
+        await Assert.That(run.At("Refused").OfType<PermissionDenied>().Single().Reasons.Single())
+            .Contains("Replay #1 brings in text from outside, so what's made from its messages can't choose ");
+        await Assert.That(run.At("Gated")).IsEmpty().Because("a gate asks who vouches for the message");
+    }
+
+    [Test]
+    public async Task What_it_replays_triggers_only_what_the_pipeline_holds()
+    {
+        using var folder = new TemporaryFolder();
+        var path = await RecordANumber(folder);
+
+        var run = await TestRun.Start($$"""
+            #holds meep.files.read
+            Replay "{{path}}" speed=max
+                Save "{{folder.Path}}/named.txt"
+                    Sink as Refused @errors
+            """);
+
+        await Assert.That(File.Exists(Path.Combine(folder.Path, "named.txt"))).IsFalse();
+        await Assert.That(run.At("Refused").OfType<PermissionDenied>().Single().Reasons.Single()).Contains("doesn't hold meep.files.write for ");
+    }
+
+    [Test]
+    public async Task Trust_on_a_Replay_lets_its_messages_choose_what_it_lists()
+    {
+        using var folder = new TemporaryFolder();
+        var path = await RecordANumber(folder);
+
+        var run = await TestRun.Start($$"""
+            Replay "{{path}}" speed=max @trust="meep.files.write:{{folder.Path}}/inbox/**"
+                Save "{{folder.Path}}/inbox/{msg.Value}.txt"
+                Save "{{folder.Path}}/outside-{msg.Value}.txt"
+                    Sink as Refused @errors
+            """);
+
+        await Assert.That(File.Exists(Path.Combine(folder.Path, "inbox", "10.txt"))).IsTrue();
+        await Assert.That(File.Exists(Path.Combine(folder.Path, "outside-10.txt"))).IsFalse();
+        await Assert.That(run.At("Refused").OfType<PermissionDenied>().Count()).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task What_the_recorded_pipeline_narrowed_stays_narrowed_whatever_the_Replay_trusts()
+    {
+        using var folder = new TemporaryFolder();
+        var path = await RecordANumber(folder, trust: "@trust=none");
+
+        var run = await TestRun.Start($$"""
+            Replay "{{path}}" speed=max @trust=all
+                Save "{{folder.Path}}/{msg.Value}.txt"
+                    Sink as Refused @errors
+            """);
+
+        await Assert.That(File.Exists(Path.Combine(folder.Path, "10.txt"))).IsFalse();
+        await Assert.That(run.At("Refused").OfType<PermissionDenied>().Single().Reasons.Single()).Contains("Src has @trust=none");
+    }
+
+    // A recording of one number, 10, made by a real run, so it has the family a pipeline's messages have, up to that
+    // pipeline's own credential.
+    private static async Task<string> RecordANumber(TemporaryFolder folder, string trust = "")
+    {
+        var path = Path.Combine(folder.Path, "rec.meeprec");
+        await TestRun.Start($"""
+            Numbers to=1 as Src {trust}
+                Tally step=10
+                    Record "{path}"
+            """);
+        return path;
+    }
+
+    [Test]
     [Arguments("speed=0", "speed= needs max, or a number more than zero")]
     [Arguments("speed=fast", "speed= needs max, or a number more than zero")]
     [Arguments("from=12", "Expected")]
@@ -313,6 +402,35 @@ public class ReplayTests
         await Assert.That(string.Join(", ", lines)).IsEqualTo(
             "other 1 at 09:00:00, other 2 at 09:00:45, other 3 at 09:01:30, tick 1 at 09:00:00, tick 2 at 09:01:00, tick 3 at 09:02:00");
         await Assert.That(error.ToString()).Contains("Replayed 3 messages");
+    }
+
+    [Test]
+    public async Task Meep_run_replay_can_trigger_a_file_named_in_full_but_not_choose_one()
+    {
+        using var folder = new TemporaryFolder();
+        var recording = Path.Combine(folder.Path, "ticks.meeprec");
+        // Recorded by a real run, so the ticks descend from that run's own credential, as recordings' messages do.
+        await TestRun.Start($"""
+            Interval 10ms count=2 as Ticks
+                Record "{recording}"
+            """);
+        var pending = folder.Write("ticks.meep", $$"""
+            Interval 10ms count=2 as Ticks
+                Save "{{folder.Path}}/named.txt"
+                Save "{{folder.Path}}/chosen-{msg.Count}.txt"
+                    WriteLine "refused: {msg.Error}" @errors
+            """);
+        var output = new SharedText();
+        var error = new SharedText();
+
+        using var home = new TemporaryFolder();
+        var code = await Wait.For(MeepCommand.RunAsync(["run", "--replay", recording, pending], output, error, home.Path, CancellationToken.None));
+
+        await Assert.That(code).IsEqualTo(0).Because(error.ToString());
+        await Assert.That(File.Exists(Path.Combine(folder.Path, "named.txt"))).IsTrue().Because($"{output}\n{error}");
+        await Assert.That((await File.ReadAllLinesAsync(Path.Combine(folder.Path, "named.txt"))).Length).IsEqualTo(2);
+        await Assert.That(Directory.GetFiles(folder.Path, "chosen-*")).IsEmpty();
+        await Assert.That(output.ToString()).Contains("Ticks brings in text from outside, so what's made from its messages can't choose ");
     }
 
     [Test]

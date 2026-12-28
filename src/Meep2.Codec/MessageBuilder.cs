@@ -52,6 +52,19 @@ public sealed record BuildOptions
     /// credentials <c>Verify</c> checks downstream instead.
     /// </summary>
     public Func<VerifiedMessage, VerifiedMessage?>? VerifyAgain { get; init; }
+
+    /// <summary>
+    /// These options, for messages <paramref name="source"/> is to emit: every family read back descends from its
+    /// pipeline's own credential as it is now, as the families of messages any source makes do. Without it, a message with
+    /// recorded parents descends only from what the recorded pipeline held, which counts for nothing here, so it couldn't
+    /// even trigger a target the pipeline names in full (lineage-holds.md, Q372). Ask again for each segment, since a
+    /// change to the running pipeline can give it another credential.
+    /// </summary>
+    public BuildOptions Under(ModuleContext source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        return this with { Root = source.OwnCredential };
+    }
 }
 
 /// <summary>
