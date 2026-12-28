@@ -74,7 +74,7 @@ Every public class with `[Verb]` in `src/Meep2.Modules` is registered automatica
 
 | Verb | Inflections | File |
 |---|---|---|
-| Interval | — | `src/Meep2.Modules/Interval.cs`; its schedules are `src/Meep2.SDK/Scheduling/` (`Schedule`, the phrase's grammar in `ScheduleReader`, the times in a zone in `Timetable`, `Zone`) |
+| Interval | — | `src/Meep2.Modules/Interval.cs`; its schedules are `src/Meep2.SDK/Scheduling/` (`Schedule`, the phrase's grammar in `ScheduleReader`, the times in a zone in `Timetable`, `Zone`, a day's place in a week in `Week`) |
 | Read | — | `src/Meep2.Modules/Read.cs` |
 | Watch | —, and one that takes messages | `src/Meep2.Modules/Watch.cs`, `FedWatch.cs`; both drive `FileWatch.cs`, with `WatchMemory.cs` (`existing=changed`), `WatchPattern.cs` and `WatchItem.cs` (what `add=` and `done=` are given) |
 | Changed | — | `src/Meep2.Modules/Changed.cs`; what it and Watch remember is `src/Meep2.SDK/State/RememberedOnFinish.cs` |

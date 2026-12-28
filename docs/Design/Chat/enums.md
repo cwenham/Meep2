@@ -46,7 +46,7 @@ An enumeration is written in C#, by whoever writes the message type. Meeplang fi
 
 **Answer:**
 
-**Q923. Order.** `<` and its relations go by the order of the numbers behind the choices, which is the order they're declared in unless their author gives them numbers. Every enumeration has an order, sensible or not, so `msg.Event < deleted` is allowed though it means little. An attribute could say which ones are meant to be ordered, but it would be one more thing for a plugin's author to forget. The numbers themselves never show: comparing a choice with one is an error.
+**Q923. Order.** `<` and its relations go by the order of the numbers behind the choices, which is the order they're declared in unless their author gives them numbers. Days of the week are the one exception (Q929). Every enumeration has an order, sensible or not, so `msg.Event < deleted` is allowed though it means little. An attribute could say which ones are meant to be ordered, but it would be one more thing for a plugin's author to forget. The numbers themselves never show: comparing a choice with one is an error.
 
 **Answer:**
 
@@ -72,6 +72,21 @@ Scripts, templates, JSON, recordings and SQL tables still have a choice as its n
 **Answer:**
 
 **Q928. A choice this version doesn't know.** Not changed, but worth settling before the sensitivity levels. When a recording or a daemon with a newer version sends a choice that this one's enumeration doesn't have, the message is read with the choice whose number is 0, and nothing says so: a new kind of `FileEvent` would arrive as `Found`. For a severity or a sensitivity level, that could quietly make something serious look harmless. I'd have the message come back as one that couldn't be read, with the reason, as already happens when a message's type can't be made.
+
+**Answer:**
+
+**Q929. Days of the week.** You asked, on 28 December 2026, whether comparing days would do what the author expects, whichever day their week starts on. It didn't. .NET numbers the days from Sunday, so `msg.Created.DayOfWeek < friday` was true on a Sunday, and `>= saturday` wasn't, even though a pipeline's weeks start on Monday unless `week-start` says otherwise (Q789). As built now, days are ordered from `week-start`:
+
+| | Weeks from Monday (the default) | `week-start = sunday` |
+|---|---|---|
+| `< friday` | Monday to Thursday | Sunday to Thursday |
+| `>= saturday` | Saturday, Sunday | Saturday |
+| `>= monday and … <= friday` | Monday to Friday | Monday to Friday |
+| `== sunday` | Sunday | Sunday |
+
+- It's the same for a day that may be null, one compared with text that arrives with a message, a condition on a book's items, and `meep tap`'s `--where`, which takes the pipeline's own week.
+- Changing `week-start` while a pipeline runs now reaches its modules. That includes an `Interval` that counts in weeks, which kept the old day before. As when a constant changes, every module is offered its parameters again, and one that can't take them is made again.
+- A day is still UTC's, since `msg.Created` is. For the day where the daemon is, write `msg.Created.ToLocalTime().DayOfWeek`.
 
 **Answer:**
 

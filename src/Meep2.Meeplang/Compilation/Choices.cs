@@ -1,6 +1,7 @@
 using System.Collections.Frozen;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using Meep2.SDK.Scheduling;
 
 namespace Meep2.Meeplang.Compilation;
 
@@ -22,12 +23,17 @@ internal static class Choices
         ByName(choices).TryGetValue(name, out choice);
 
     /// <summary>The choices' names in lower case, as a pipeline would write them, in order from the lowest.</summary>
-    public static IReadOnlyList<string> Names(Type choices) =>
-        [.. ByName(choices).OrderBy(c => c.Value).Select(c => c.Key.ToLowerInvariant())];
+    /// <param name="choices">The enumeration.</param>
+    /// <param name="weekStart">The day that comes first, if they're the days of the week.</param>
+    public static IReadOnlyList<string> Names(Type choices, DayOfWeek weekStart = DayOfWeek.Monday) =>
+        [.. ByName(choices).OrderBy(c => c.Value is DayOfWeek day ? Week.PlaceOf(day, weekStart) : c.Value).Select(c => c.Key.ToLowerInvariant())];
 
     /// <summary>Why something written isn't one of the choices, with what they are.</summary>
-    public static string WhyNot(Type choices, string name) =>
-        $"{(name.Length == 0 ? "Empty text" : name)} isn't one of {ExpressionBinder.FriendlyName(choices)}'s choices: {string.Join(", ", Names(choices))}.{Suggestions.For(name, Names(choices))}";
+    public static string WhyNot(Type choices, string name, DayOfWeek weekStart)
+    {
+        var names = Names(choices, weekStart);
+        return $"{(name.Length == 0 ? "Empty text" : name)} isn't one of {ExpressionBinder.FriendlyName(choices)}'s choices: {string.Join(", ", names)}.{Suggestions.For(name, names)}";
+    }
 
     // GetNames is in order of the values as if they had no sign, so a choice below zero would come last: Names sorts them.
     private static FrozenDictionary<string, object> ByName(Type choices) =>

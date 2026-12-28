@@ -49,7 +49,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         CreateNodes(_modules);
         CheckNames();
 
-        var scope = Scope(constants);
+        var scope = Scope(constants, options.WeekStart);
         var templates = new TemplateCatalog(syntax, constants, ownersAlone: options.Credential.Vouch == Meep2.SDK.Security.PipelineVouch.Owner);
         var scripts = _scripts = new ScriptCatalog(syntax, diagnostics, options.ScriptLimits, options.ScriptCeiling, templates);
         scripts.Machines = new MachineCatalog(syntax, diagnostics, scope, scripts);
@@ -191,7 +191,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
 
     // What expressions in the modules' parameters can name: the constants, fam's modules, the message types, and
     // the modules' labels.
-    private CompileScope Scope(Dictionary<string, ConstantValue> constants) => new(
+    private CompileScope Scope(Dictionary<string, ConstantValue> constants, DayOfWeek weekStart) => new(
         constants,
         FamTarget,
         name => registry.TryGetMessageType(name, out var type) ? type : null,
@@ -203,6 +203,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         Library = name => registry.TryGetBook(name, out var book) ? book : null,
         BookNames = registry.Books,
         ReadsFam = NoteFam,
+        WeekStart = weekStart,
     };
 
     // Counts a name an expression reads with fam.X, unless fam finds nothing by it.

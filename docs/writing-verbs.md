@@ -486,7 +486,7 @@ An inflection whose choice depends on the message itself, not only on its parame
 | `KeyLimit` | How many keys a module that remembers something for each key may hold: `key-limit` under `defaults`, 10,000 unless it's set. |
 | `Database` | The database in Meep's folder that `database` under `defaults` names, or null, for a verb that keeps data in one (sql.md, Q777). |
 | `TakesOnlyErrors` | Whether the module's line has `@errors`, so only errors reach it: for a verb that does something with errors only when asked, as Insert stores them only then (Q778). |
-| `WeekStart` | The day weeks start on, for anything counted in weeks: `week-start` under `defaults`, Monday unless it's set. Pass it to `Schedule.In`. |
+| `WeekStart` | The day weeks start on, for anything counted in weeks: `week-start` under `defaults`, Monday unless it's set. Pass it to `Schedule.In`. To put days in order, compare `Week.PlaceOf(day, context.WeekStart)`, since .NET numbers them from Sunday. |
 | `State` | Containers that are saved with the pipeline's state and restored after a restart. See [Saved state](#saved-state). |
 | `ReadSecretAsync` | Reads a secret from the vault for a message: `meep.secrets.read` first, then the secret's allow-list. Returns a `SecretLease` to dispose. See [Secrets](#secrets). |
 | `MeepFolder` | Meep's folder, `~/.meep` or `MEEP_HOME`, for a plugin's own settings. See [Secrets](#secrets) for the file rule. |

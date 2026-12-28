@@ -573,7 +573,7 @@ internal sealed class DaemonApi(MeepDaemon daemon)
     {
         var pipeline = Running(hosted);
         var info = FindModule(pipeline, module);
-        var where = WhereOf(query, hosted);
+        var where = WhereOf(query, hosted.Registry, pipeline.Options.WeekStart);
         var options = new DebugTapOptions { Where = where is null ? null : where.Matches, Sample = SampleOf(query) };
 
         return new Events(Stream);
@@ -603,13 +603,13 @@ internal sealed class DaemonApi(MeepDaemon daemon)
     }
 
     // A tap's where=, the condition a message has to meet to be shown.
-    private static MessageCondition? WhereOf(IReadOnlyDictionary<string, string> query, HostedPipeline hosted)
+    private static MessageCondition? WhereOf(IReadOnlyDictionary<string, string> query, ModuleRegistry? registry, DayOfWeek weekStart)
     {
         if (query.GetValueOrDefault("where") is not { Length: > 0 } condition)
             return null;
         try
         {
-            return MessageCondition.Parse(condition, hosted.Registry);
+            return MessageCondition.Parse(condition, registry, weekStart);
         }
         catch (FormatException exception)
         {

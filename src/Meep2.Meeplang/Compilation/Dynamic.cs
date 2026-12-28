@@ -8,6 +8,7 @@ using System.Text.Json;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
 using Meep2.SDK.Numbers;
+using Meep2.SDK.Scheduling;
 using Meep2.Shared;
 
 namespace Meep2.Meeplang.Compilation;
@@ -169,7 +170,11 @@ public static class Dynamic
     }
 
     /// <summary>Compares two values with <c>==</c>, <c>!=</c>, <c>&lt;</c>, <c>&lt;=</c>, <c>&gt;</c> or <c>&gt;=</c>.</summary>
-    public static bool Compare(string op, object? left, object? right)
+    /// <param name="op">The operator.</param>
+    /// <param name="left">The value before it.</param>
+    /// <param name="right">The value after it.</param>
+    /// <param name="weekStart">The day weeks start on, which days of the week are ordered from (Q929).</param>
+    public static bool Compare(string op, object? left, object? right, DayOfWeek weekStart)
     {
         left = Normalize(left);
         right = Normalize(right);
@@ -197,6 +202,8 @@ public static class Dynamic
         }
         else if (left is string a && right is string b)
             order = string.CompareOrdinal(a, b);
+        else if (left is DayOfWeek day && right is DayOfWeek other)
+            order = Week.PlaceOf(day, weekStart).CompareTo(Week.PlaceOf(other, weekStart));
         else if (left is not null && right is not null && left.GetType() == right.GetType() && left is IComparable comparable)
             order = comparable.CompareTo(right);
         else

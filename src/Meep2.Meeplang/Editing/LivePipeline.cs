@@ -167,15 +167,15 @@ public sealed class LivePipeline
         return ChangeAsync(MeeplangParser.Parse(new SourceFile(Syntax.Source.Path, text)), cancellationToken: cancellationToken);
     }
 
-    // What a module is made from: its parameters as written, the constants and templates they might use, and the
-    // classes that make it, which differ when a plugin is reloaded. A module whose fingerprint changes gets new
-    // parameters.
+    // What a module is made from: its parameters as written, the constants and templates they might use, the day weeks
+    // start on, which comparisons of days are compiled with (Q929), and the classes that make it, which differ when a
+    // plugin is reloaded. A module whose fingerprint changes gets new parameters.
     private static Dictionary<ModuleSyntax, string> Fingerprints(PipelineSyntax syntax, LoadedModules modules)
     {
         var constants = string.Join(';', syntax.Constants.Concat(syntax.Included.SelectMany(i => i.Constants)).Select(c => c.Name + "=" + ExpressionText.Of(c.Value)));
         return modules.Infos.Keys.ToDictionary(
             module => module,
-            module => $"{ModuleMatcher.ParametersOf(syntax, module)}|{constants}|{modules.Templates.Fingerprint}|{string.Join(',', modules.Types[module].Select(t => t.AssemblyQualifiedName + "@" + t.Assembly.GetHashCode()))}");
+            module => $"{ModuleMatcher.ParametersOf(syntax, module)}|{constants}|{modules.Builder.Options.WeekStart}|{modules.Templates.Fingerprint}|{string.Join(',', modules.Types[module].Select(t => t.AssemblyQualifiedName + "@" + t.Assembly.GetHashCode()))}");
     }
 
     /// <summary>

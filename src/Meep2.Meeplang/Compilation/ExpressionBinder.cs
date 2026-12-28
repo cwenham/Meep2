@@ -4,11 +4,13 @@ using System.Text.Json;
 using Meep2.Meeplang.Syntax;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Numbers;
+using Meep2.SDK.Scheduling;
 
 namespace Meep2.Meeplang.Compilation;
 
 internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, ParameterExpression message, bool bigNumbers = false)
 {
+    private static readonly MethodInfo s_placeInWeek = typeof(Week).GetMethod(nameof(Week.PlaceOf))!;
     private static readonly MethodInfo s_objectEquals = typeof(object).GetMethod(nameof(Equals), BindingFlags.Public | BindingFlags.Static, [typeof(object), typeof(object)])!;
 
     public Expression Bind(ExpressionSyntax syntax) => syntax switch
@@ -399,7 +401,7 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
         {
             return Choices.TryRead(choices, word, out var choice)
                 ? Expression.Constant(choice, choices)
-                : throw new BindException(Choices.WhyNot(choices, word), syntax.Span);
+                : throw new BindException(Choices.WhyNot(choices, word, scope.WeekStart), syntax.Span);
         }
         if (IsBareWord(syntax) && (value.Type == typeof(object) || value.Type == typeof(string)))
             throw new BindException($"{UnknownConstant(((NameSyntax)syntax).Name)} If it's text, put it in quotes.", syntax.Span);
@@ -482,10 +484,17 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
         }
     }
 
-    private static Expression Comparison(string op, Expression left, Expression right, SourceSpan span)
+    // A comparison of values whose types, or whether there are any, are only known when a message arrives.
+    private MethodCallExpression CompareOnArrival(string op, Expression left, Expression right) =>
+        Expression.Call(Dynamic.CompareMethod, Expression.Constant(op), Box(left), Box(right), Expression.Constant(scope.WeekStart));
+
+    // How far into the pipeline's week a day is (Q929), since .NET numbers the days from Sunday wherever weeks start.
+    private MethodCallExpression PlaceInWeek(Expression day) => Expression.Call(s_placeInWeek, day, Expression.Constant(scope.WeekStart));
+
+    private Expression Comparison(string op, Expression left, Expression right, SourceSpan span)
     {
         if (left.Type == typeof(object) || right.Type == typeof(object))
-            return Expression.Call(Dynamic.CompareMethod, Expression.Constant(op), Box(left), Box(right));
+            return CompareOnArrival(op, left, right);
 
         var kind = op switch
         {
@@ -501,11 +510,13 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
         var leftKind = Numbers.KindOf(left.Type);
         var rightKind = Numbers.KindOf(right.Type);
         // A choice with text that's only known when a message arrives, or that may be null, is compared then. Two of the
-        // same enumeration are compared as the numbers behind them, in the order it declares.
+        // same enumeration are compared as the numbers behind them, in the order it declares, but for days of the week.
         var leftChoices = Choices.Of(left.Type);
         var rightChoices = Choices.Of(right.Type);
         if ((leftChoices is not null && right.Type == typeof(string)) || (rightChoices is not null && left.Type == typeof(string)))
-            return Expression.Call(Dynamic.CompareMethod, Expression.Constant(op), Box(left), Box(right));
+            return CompareOnArrival(op, left, right);
+        if (!equality && left.Type == typeof(DayOfWeek) && right.Type == typeof(DayOfWeek))
+            return Expression.MakeBinary(kind, PlaceInWeek(left), PlaceInWeek(right));
         if (leftChoices is not null && left.Type == right.Type && left.Type.IsEnum)
         {
             var number = Enum.GetUnderlyingType(leftChoices) == typeof(ulong) ? typeof(ulong) : typeof(long);
@@ -520,14 +531,14 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
         // Values that may be null, and text in order, are compared when they arrive, where ordering anything against
         // null is false (Q361).
         if (IsNullableValue(left.Type) || IsNullableValue(right.Type) || (!equality && (left.Type == typeof(string) || right.Type == typeof(string))))
-            return Expression.Call(Dynamic.CompareMethod, Expression.Constant(op), Box(left), Box(right));
+            return CompareOnArrival(op, left, right);
 
         if (leftKind != NumberKind.None && rightKind != NumberKind.None)
         {
             if (leftKind == NumberKind.Approximate || rightKind == NumberKind.Approximate)
                 return Expression.MakeBinary(kind, ToDouble(left), ToDouble(right));
             if (leftKind == NumberKind.Big || rightKind == NumberKind.Big)
-                return Expression.Call(Dynamic.CompareMethod, Expression.Constant(op), Box(left), Box(right));
+                return CompareOnArrival(op, left, right);
             // Whole numbers compare exactly as themselves, which saves converting them to decimal.
             if (WholeType(left) is { } leftWhole && WholeType(right) is { } rightWhole)
             {
@@ -550,7 +561,7 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
                 return op == "==" ? equal : Expression.Not(equal);
             }
             if (typeof(IComparable).IsAssignableFrom(left.Type) && left.Type == right.Type)
-                return Expression.Call(Dynamic.CompareMethod, Expression.Constant(op), Box(left), Box(right));
+                return CompareOnArrival(op, left, right);
             throw new BindException($"Can't compare {Describe(left.Type)} with {Describe(right.Type)} using {op}.", span);
         }
     }
