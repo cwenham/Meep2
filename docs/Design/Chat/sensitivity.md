@@ -61,7 +61,20 @@ Listen "http://localhost:8080/notes"
 
 **Q835. Unmarked isn't benign.** Most messages will never be marked. If they counted as benign, forgetting a mark would look the same as promising the message is safe.
 
-I'd keep "unmarked" as a state of its own, between benign and sensitive. Mixing a benign message with an unmarked one gives unmarked. Unmarked messages are treated as they are today, except where a new verb can choose better: `Edit` would hide text in its errors unless the message is benign. In an expression `msg.Sensitivity` is `null` for one, and since ordering against `null` is false, `Where msg.Sensitivity < compromising` drops an unmarked message rather than letting it through. *Recommendation: as described.*
+I'd make "unmarked" a level of its own, between benign and sensitive:
+
+```
+benign < unmarked < sensitive < compromising < classified < dangerous
+```
+
+- **What it means:** nobody has said. Mixing a benign message with an unmarked one gives unmarked.
+- **How it's treated:** as messages are today, except where a new verb can choose better. `Edit` would hide text in its errors unless the message is benign.
+- **It's never `null`.** Every message has a level, in Meeplang and in C#. *(Changed 28 December, after you brought up Hoare's "billion dollar mistake". I had `msg.Sensitivity` as `null` for an unmarked message.)*
+- **In a condition,** it compares like any other level. `Where msg.Sensitivity < compromising` lets an unmarked message through, as the defaults in Q848 do. `Where msg.Sensitivity == benign` is the strict test, and `== unmarked` finds what still needs a mark.
+- **On a line,** `@sensitivity=unmarked`, `Mark unmarked` and `@lower=unmarked` are errors, since each has to say something. `@clear=unmarked` is allowed, for a destination that takes nothing marked sensitive or above.
+- **In C#,** it's an ordinary enumeration with `Unmarked = 0` and `Benign = -1`, so a level nobody set is unmarked and never benign. Your 1 to 4 stay as they are. Pipelines never see the numbers.
+
+With `null`, a test and its opposite could both miss the same message. In Meeplang today, a missing value fails both `level < 2` and `level >= 2`, and passes both `not (level < 2)` and `not (level >= 2)`. So `Where msg.Sensitivity >= compromising` leading to a quarantine would have skipped unmarked messages without a word, and `not (…)` round the same test would have caught them. *Recommendation: a level called `unmarked`, and no `null`.*
 
 **Answer:**
 
