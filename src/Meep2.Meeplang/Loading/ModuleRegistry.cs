@@ -310,6 +310,22 @@ public sealed class ModuleRegistry
     /// <summary>The message type names registered so far.</summary>
     public IEnumerable<string> MessageTypeNames => _messageTypes.Keys;
 
+    /// <summary>
+    /// The choices a message's member can be, for each message type registered whose member is an enumeration's, for an
+    /// editor to offer as one is compared (Q924).
+    /// </summary>
+    /// <param name="path">The members from the message to the one compared, as <c>Event</c>, or <c>Created</c> and <c>DayOfWeek</c>.</param>
+    public IEnumerable<MemberChoices> ChoicesOf(IReadOnlyList<string> path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        foreach (var (name, type) in _messageTypes)
+        {
+            var member = path.Aggregate((Type?)type, (at, step) => at is null ? null : ExpressionBinder.FindProperty(at, step)?.PropertyType);
+            if (member is not null && Choices.Of(member) is { } choices)
+                yield return new MemberChoices($"{name}.{string.Join('.', path)}", Choices.Names(choices));
+        }
+    }
+
     /// <summary>Registers every public module class with a <see cref="VerbAttribute"/> in an assembly, and its public message types.</summary>
     public ModuleRegistry AddAssembly(Assembly assembly)
     {

@@ -50,6 +50,7 @@ This reference is written from the parser and compiler in `src/Meep2.Meeplang` (
 | `+ - * / %` | Arithmetic; `+` also joins text |
 | `== != < <= > >=` | Comparisons |
 | `and`, `or`, `not` | Logic |
+| `msg.Event == deleted` | A comparison with [one of a set of choices](#choices), by name |
 | `msg is Tick`, `msg is not Tick` | A test of the message's type |
 | `( … )` | Grouping |
 | `lua'return msg.size / 1024'` | A script, for verbs that run one |
@@ -91,6 +92,24 @@ Two kinds of quotes, for two jobs.
 ### true, false and null
 
 `true` and `false` are the two truth values. `null` is nothing: a missing value, or an optional parameter left unset.
+
+### Choices
+
+Some members can only be one of a few named values: a `FileEvent`'s `Event` is `Found`, `Created`, `Changed` or `Deleted`. Write the one you mean as a bare name, in any case:
+
+```
+Watch "~/notes"
+    Where msg.Event != deleted
+        WriteLine "{msg.Event}: {msg.Name}"
+```
+
+- A bare name works beside such a member, on either side of a comparison, and after `??`. The member says which choices there are, so a misspelt one is an error at load that lists them. Quotes work too: `msg.Event != "Deleted"`.
+- Choices have an order, the one they're declared in, so `Where msg.Severity >= weak` lets `Weak` and `Broken` through from an `Audit`.
+- A constant of the same name comes first. Put the choice in quotes to mean the choice.
+- Compared with text that arrives with a message, a choice equals the text that names it, in any case. Text that names none equals no choice, and can't be ordered against one.
+- A choice becomes text as its author wrote it (`Deleted`), and that's how scripts, templates and JSON have it. A Lua script compares it with `"Deleted"`, case and all.
+
+Members of JSON are never choices, since nothing says what they could be: write `msg.status == 'open'`.
 
 ## Names
 
@@ -251,6 +270,7 @@ When `a` is a value that can't be `null`, such as a `Tick`'s `Count`, `a ?? b` i
 | Numbers of any kind | by value, so `1 == 1.0` | by value |
 | Text | exactly, case and all | by character code (ordinal), so `"B" < "a"` |
 | Durations, dates and times | by value | by value |
+| [Choices](#choices) of the same kind, or their names | by value | in the order they're declared |
 | `null` | equal only to `null` | always false, as with NaN, so `msg?.minutesAway < 30` is false without `minutesAway` |
 | Text with a number | an error at load when both types are known; otherwise just not equal | an error |
 | Other values of the same type | the type's own equality | if the type can be ordered |

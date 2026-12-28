@@ -205,7 +205,7 @@ Mark properties the verb can't do without as `required`. The loader reports a mi
 | Whole numbers, `decimal`, `double` and so on | `100`, `2.5` | The loader says when a number doesn't fit the type. |
 | `bool` | `true`, `false` | |
 | `TimeSpan` | `5s`, `250ms`, `1m` | |
-| An enum | a bare name, as in `mode=append` | Matched ignoring case. A wrong name lists the choices. |
+| An enum | a bare name, as in `mode=append` | Matched ignoring case. A wrong name lists the choices. A message's member can be an enum too, and is compared the same way: `Where msg.Event == deleted`. Declare its values in order, from the least, if they have one. |
 | Any type implementing `IParsable<T>` | `"text"` | Parsed when the pipeline loads, as `JsonPath` is. |
 | `Computed<T>` | any expression | Worked out for each message. See below. |
 | `ModuleReference` | a module's name, as in `Tap Schedule` | The loader connects the named module to this one. |

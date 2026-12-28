@@ -84,7 +84,7 @@ public sealed class Audit(AuditParameters parameters) : AInflection<ICarriesCert
     {
         var subject = certificate.Subject;
         var thumbprint = certificate.GetCertHashString(HashAlgorithmName.SHA256);
-        AuditFinding Finding(string check, string severity, string text) => new()
+        AuditFinding Finding(string check, AuditSeverity severity, string text) => new()
         {
             Check = check,
             Severity = severity,
@@ -111,7 +111,7 @@ public sealed class Audit(AuditParameters parameters) : AInflection<ICarriesCert
             yield return Finding("revoked", AuditSeverity.Notice, "It's on a list of revoked certificates.");
     }
 
-    private List<AuditFinding> Rsa(X509Certificate2 certificate, Func<string, string, string, AuditFinding> finding)
+    private List<AuditFinding> Rsa(X509Certificate2 certificate, Func<string, AuditSeverity, string, AuditFinding> finding)
     {
         BigInteger modulus, exponent;
         try
@@ -150,7 +150,7 @@ public sealed class Audit(AuditParameters parameters) : AInflection<ICarriesCert
         return findings;
     }
 
-    private static List<AuditFinding> Ec(X509Certificate2 certificate, Func<string, string, string, AuditFinding> finding)
+    private static List<AuditFinding> Ec(X509Certificate2 certificate, Func<string, AuditSeverity, string, AuditFinding> finding)
     {
         string? oid;
         try
@@ -191,17 +191,17 @@ public sealed record AuditParameters
     public bool Across { get; init; }
 }
 
-/// <summary>How bad an <see cref="AuditFinding"/> is.</summary>
-public static class AuditSeverity
+/// <summary>How bad an <see cref="AuditFinding"/> is, from the least, so <c>Where msg.Severity &gt;= weak</c> works.</summary>
+public enum AuditSeverity
 {
-    /// <summary>The private key can be found, or the key doesn't work at all.</summary>
-    public const string Broken = "broken";
+    /// <summary>Worth knowing, but not a weakness of the key: expired, revoked, or not checked.</summary>
+    Notice,
 
     /// <summary>Below what's thought safe, but not known to be broken.</summary>
-    public const string Weak = "weak";
+    Weak,
 
-    /// <summary>Worth knowing, but not a weakness of the key: expired, revoked, or not checked.</summary>
-    public const string Notice = "notice";
+    /// <summary>The private key can be found, or the key doesn't work at all.</summary>
+    Broken,
 }
 
 /// <summary>A weakness <see cref="Audit"/> found in a certificate. Its text says what it is, in a sentence.</summary>
@@ -211,8 +211,8 @@ public sealed record AuditFinding : Message, IHasText
     /// <summary>What was found, such as <c>ec-small-key</c> or <c>expired</c>.</summary>
     public string Check { get; init; } = "";
 
-    /// <summary><c>broken</c>, <c>weak</c> or <c>notice</c> (<see cref="AuditSeverity"/>).</summary>
-    public string Severity { get; init; } = "";
+    /// <summary>How bad it is.</summary>
+    public required AuditSeverity Severity { get; init; }
 
     /// <summary>The certificate's subject.</summary>
     public string Subject { get; init; } = "";

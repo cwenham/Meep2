@@ -108,10 +108,11 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
         }
         if (scope.Constants.TryGetValue(name.Name, out var constant))
             return Expression.Constant(constant.Value, constant.Type);
-        throw new BindException(
-            $"There's no constant called {name.Name}." + Suggestions.For(name.Name, scope.Constants.Keys.Append("msg").Append("fam")),
-            name.Span);
+        throw new BindException(UnknownConstant(name.Name), name.Span);
     }
+
+    private string UnknownConstant(string name) =>
+        $"There's no constant called {name}." + Suggestions.For(name, scope.Constants.Keys.Append("msg").Append("fam"));
 
     // A chain of members, calls and indexes, bound from the inside out, each step handing its value to the rest of the
     // chain (then). After a ?., the rest of the chain is only worked out when the value before it isn't null, as in C#:
@@ -356,17 +357,68 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
             return Expression.Constant(known);
         }
 
+        if (binary.Operator is "==" or "!=" or "<" or "<=" or ">" or ">=")
+            return Comparison(binary);
+
         var left = Bind(binary.Left);
-        var right = binary.Operator is "and" or "or" ? Narrowed(binary).Bind(binary.Right) : Bind(binary.Right);
+        var right = binary.Operator switch
+        {
+            "and" or "or" => Narrowed(binary).Bind(binary.Right),
+            // Text in quotes stays text, as something to show: msg?.Event ?? 'nothing yet'.
+            "??" when IsBareWord(binary.Right) => ChoiceBeside(binary.Right, left),
+            _ => Bind(binary.Right),
+        };
         return binary.Operator switch
         {
             "and" => Expression.AndAlso(ToBool(left, binary.Left.Span), ToBool(right, binary.Right.Span)),
             "or" => Expression.OrElse(ToBool(left, binary.Left.Span), ToBool(right, binary.Right.Span)),
             "+" or "-" or "*" or "/" or "%" => Arithmetic(binary.Operator, left, right, binary.Span),
             "??" => Coalesce(left, right),
-            _ => Comparison(binary.Operator, left, right, binary.Span),
+            _ => throw new BindException($"Meeplang can't compile {binary.Operator} yet.", binary.Span),
         };
     }
+
+    // A side that's only a name or text may be one of an enumeration's choices, and only the other side can say so
+    // (Q920): msg.Event == deleted, or 'Deleted' == msg.Event.
+    private Expression Comparison(BinarySyntax binary)
+    {
+        if (WordIn(binary.Left) is not null)
+        {
+            var right = Bind(binary.Right);
+            return Comparison(binary.Operator, ChoiceBeside(binary.Left, right), right, binary.Span);
+        }
+        var left = Bind(binary.Left);
+        return Comparison(binary.Operator, left, ChoiceBeside(binary.Right, left), binary.Span);
+    }
+
+    // What's written beside a value: one of the choices, if the value is an enumeration's, and otherwise what it is
+    // anywhere else. A name that isn't a choice is a mistake found now, rather than a comparison that's never true.
+    private Expression ChoiceBeside(ExpressionSyntax syntax, Expression value)
+    {
+        if (Choices.Of(value.Type) is { } choices && WordIn(syntax) is { } word)
+        {
+            return Choices.TryRead(choices, word, out var choice)
+                ? Expression.Constant(choice, choices)
+                : throw new BindException(Choices.WhyNot(choices, word), syntax.Span);
+        }
+        if (IsBareWord(syntax) && (value.Type == typeof(object) || value.Type == typeof(string)))
+            throw new BindException($"{UnknownConstant(((NameSyntax)syntax).Name)} If it's text, put it in quotes.", syntax.Span);
+        return Bind(syntax);
+    }
+
+    // The word or text an expression is, if it's no more than that: a bare word, text in quotes, or a constant that's text.
+    private string? WordIn(ExpressionSyntax syntax) => syntax switch
+    {
+        LiteralSyntax { Value: string text } => text,
+        NameSyntax name when scope.Constants.TryGetValue(name.Name, out var constant) => constant.Value as string,
+        NameSyntax name when IsBareWord(name) => name.Name,
+        _ => null,
+    };
+
+    // Whether it's a name that means nothing by itself, so it can only be one of an enumeration's choices. A constant
+    // comes first, so a choice added later never changes what a pipeline means (Q922).
+    private bool IsBareWord(ExpressionSyntax syntax) =>
+        syntax is NameSyntax { Name: not ("msg" or "fam" or "library") } name && name.Name != scope.MessageName && !scope.Constants.ContainsKey(name.Name);
 
     private Expression Arithmetic(string op, Expression left, Expression right, SourceSpan span)
     {
@@ -448,6 +500,20 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
 
         var leftKind = Numbers.KindOf(left.Type);
         var rightKind = Numbers.KindOf(right.Type);
+        // A choice with text that's only known when a message arrives, or that may be null, is compared then. Two of the
+        // same enumeration are compared as the numbers behind them, in the order it declares.
+        var leftChoices = Choices.Of(left.Type);
+        var rightChoices = Choices.Of(right.Type);
+        if ((leftChoices is not null && right.Type == typeof(string)) || (rightChoices is not null && left.Type == typeof(string)))
+            return Expression.Call(Dynamic.CompareMethod, Expression.Constant(op), Box(left), Box(right));
+        if (leftChoices is not null && left.Type == right.Type && left.Type.IsEnum)
+        {
+            var number = Enum.GetUnderlyingType(leftChoices) == typeof(ulong) ? typeof(ulong) : typeof(long);
+            return Expression.MakeBinary(kind, Expression.Convert(left, number), Expression.Convert(right, number));
+        }
+        if (leftChoices is not null && rightChoices is not null && leftChoices != rightChoices)
+            throw new BindException($"Can't compare {Describe(left.Type)} with {Describe(right.Type)}.", span);
+
         if ((leftKind == NumberKind.None) != (rightKind == NumberKind.None) && (left.Type == typeof(string) || right.Type == typeof(string)))
             throw new BindException($"Can't compare {Describe(left.Type)} with {Describe(right.Type)}.", span);
 
@@ -687,7 +753,7 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
     }
 
     // Walks base types first-declared-wins, so a property a record redeclares doesn't look ambiguous.
-    private static PropertyInfo? FindProperty(Type type, string name)
+    internal static PropertyInfo? FindProperty(Type type, string name)
     {
         foreach (var candidate in AllProperties(type))
         {

@@ -230,12 +230,12 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
             {
                 // A day's name, quoted or not (Q789).
                 var day = syntax.TextOf(setting.Value.Span).Trim().Trim('"', '\'');
-                if (!Enum.TryParse<DayOfWeek>(day, ignoreCase: true, out var start) || int.TryParse(day, out _))
+                if (!Choices.TryRead(typeof(DayOfWeek), day, out var start))
                 {
                     diagnostics.Error("week-start needs a day of the week, as in week-start = sunday.", setting.Value.Span);
                     return options;
                 }
-                return options with { WeekStart = start };
+                return options with { WeekStart = (DayOfWeek)start };
             }
             case "state-damaged":
             {

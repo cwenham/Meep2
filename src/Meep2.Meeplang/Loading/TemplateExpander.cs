@@ -240,9 +240,14 @@ internal static class TemplateExpander
             CallSyntax call => call with { Callee = Rewrite(call.Callee), Arguments = [.. call.Arguments.Select(Rewrite)] },
             IndexSyntax index => index with { Target = Rewrite(index.Target), Index = Rewrite(index.Index) },
             UnarySyntax unary => unary with { Operand = Rewrite(unary.Operand) },
-            BinarySyntax binary => binary with { Left = Rewrite(binary.Left), Right = Rewrite(binary.Right) },
+            BinarySyntax binary => binary with { Left = Operand(binary.Left), Right = Operand(binary.Right) },
             IsSyntax test => test with { Operand = Rewrite(test.Operand) },
             _ => expression,
         };
+
+        // A name beside an operator is a value, or one of an enumeration's choices (Q920), never a module: a template can
+        // have Where msg.Event == deleted as deleted.
+        private ExpressionSyntax Operand(ExpressionSyntax expression) =>
+            expression is NameSyntax name && !values.ContainsKey(name.Name) ? expression : Rewrite(expression);
     }
 }

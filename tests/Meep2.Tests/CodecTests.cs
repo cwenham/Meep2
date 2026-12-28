@@ -5,6 +5,7 @@ using System.Text.Json;
 using Meep2.Codec;
 using Meep2.Meeplang.Hosting;
 using Meep2.Modules;
+using Meep2.Modules.Auditing;
 using Meep2.Runtime;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Security;
@@ -609,4 +610,10 @@ public class CodecTests
         System.IO.Compression.ZstandardDecoder.TryDecompress(recording.AsSpan(start, length), output, out var written);
         return output[..written];
     }
+
+    [Test]
+    [Arguments("broken", AuditSeverity.Broken)] // as text, before Severity was an enumeration (Q926)
+    [Arguments("Weak", AuditSeverity.Weak)]
+    public async Task A_choice_recorded_as_text_of_another_case_is_read(string recorded, AuditSeverity expected) =>
+        await Assert.That(ValueConverter.Convert(recorded, typeof(AuditSeverity), null!)).IsEqualTo(expected);
 }

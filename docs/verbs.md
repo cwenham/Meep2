@@ -96,7 +96,7 @@ Watches files, and emits a `FileEvent` when one is created, changed or deleted. 
 - Positional: `path`: a file, a folder (every file under it), or a pattern written as a file scope is (see [Scopes](#meeps-own-permissions)): `*` for any run of characters in a name, `?` for any one, and a part that is only `**` for any number of folders.
 - Parameters: `existing` (`false`, `true` or `changed`), `settle` (`1s`), `max-wait` (`30s`), `poll`, `hidden` (`false`), `limit` (`100000`)
 - Example: `Watch "~/.claude/projects/**/*.jsonl" existing=true`
-- Emits: `FileEvent` (`Path`, `Event`, `Size`, `Modified`, `Relative`, `Name`), where `Event` is `Found`, `Created`, `Changed` or `Deleted`. `Relative` is the path from the folder watched, `Name` the file's name. A deleted file's `Size` and `Modified` are as last seen. Times are in UTC.
+- Emits: `FileEvent` (`Path`, `Event`, `Size`, `Modified`, `Relative`, `Name`), where `Event` is `Found`, `Created`, `Changed` or `Deleted` (one of a [set of choices](expressions.md#choices): `Where msg.Event != deleted`). `Relative` is the path from the folder watched, `Name` the file's name. A deleted file's `Size` and `Modified` are as last seen. Times are in UTC.
 - Needs: `meep.files.read` for the folder it watches (the pattern's start, up to its first wildcard), held by the pipeline, or it emits a `PermissionDenied` and stops; and for each file, by its real path, or the file is left out without a word. So `#holds` can keep a Watch out of a folder inside the one it watches, and a link can't lead it elsewhere.
 - A file is looked at once it has been quiet for `settle=`, and its size and time of last change compared with what was seen before, so a burst of writes is one `Changed`, and an event that changed nothing is nothing. A file written to all the time is looked at once `max-wait=` has passed since its first event.
 - A rename or a move is a `Deleted` for the old path and a `Created` for the new. A folder moved in reports each file in it as `Created`; one moved away, each as `Deleted`. Folders themselves aren't reported.
@@ -543,7 +543,7 @@ Makes a named tree forget everything, or one class, then passes the message on.
 ### Audit
 Checks certificates for weaknesses and emits an `AuditFinding` for each one it finds, with the certificate as its parent. A certificate with nothing wrong makes nothing. It takes a `Certificate` or anything that carries one, such as a Root Certificates item, and reads the key from the certificate's own bytes, so a key the platform would refuse to load is still checked.
 
-Each finding has a `Check`, a `Severity` (`broken`, `weak` or `notice`), the certificate's `Subject` and `Thumbprint`, and a sentence saying what's wrong as its text.
+Each finding has a `Check`, a `Severity` (`Notice`, `Weak` or `Broken`, from the least, so `Where msg.Severity >= weak` leaves out the notices), the certificate's `Subject` and `Thumbprint`, and a sentence saying what's wrong as its text.
 
 | Check | Severity | Finds |
 |---|---|---|

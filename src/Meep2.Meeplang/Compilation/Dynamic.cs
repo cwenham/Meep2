@@ -173,6 +173,10 @@ public static class Dynamic
     {
         left = Normalize(left);
         right = Normalize(right);
+        if (right is string named && left is Enum)
+            right = ChoiceIn(left, named);
+        else if (left is string name && right is Enum)
+            left = ChoiceIn(right, name);
         if (op is "==" or "!=")
         {
             var equal = AreEqual(left, right);
@@ -207,6 +211,10 @@ public static class Dynamic
             _ => throw new EvaluationException($"'{op}' isn't a comparison."),
         };
     }
+
+    // The choice of an enumeration's value's kind that text names. Text that names none stays text, which equals no choice.
+    private static object ChoiceIn(object beside, string text) =>
+        Choices.TryRead(beside.GetType(), text, out var choice) ? choice : text;
 
     /// <summary>Applies <c>+</c>, <c>-</c>, <c>*</c>, <c>/</c> or <c>%</c>.</summary>
     public static object? Arithmetic(string op, object? left, object? right)

@@ -62,7 +62,7 @@ public class FedWatchTests
         await Wait.Until(() => Events(running.Run).Count >= 2);
 
         await Assert.That(running.Run.Diagnostics).IsEqualTo("");
-        await Assert.That(Events(running.Run).Select(e => (e.Event, e.Path))).IsEquivalentTo(new[] { ("Found", there), ("Created", added) });
+        await Assert.That(Events(running.Run).Select(e => (e.Event, e.Path))).IsEquivalentTo(new[] { (FileEventKind.Found, there), (FileEventKind.Created, added) });
         await Assert.That(Events(running.Run).All(e => e.Parent is Said && e.Fam["Asked"] is Said)).IsTrue();
     }
 
@@ -115,11 +115,11 @@ public class FedWatchTests
             Tell(running.Pipeline, Json(new { Add = folder.Path, Done = new object[] { a, new { Path = b, Size = 99, Modified = "2020-01-01T00:00:00Z" } } }));
             await Wait.Until(() => Events(running.Run).Count >= 2);
             await Assert.That(Errors(running.Run)).IsEqualTo("");
-            await Assert.That(Events(running.Run).Select(e => (e.Event, e.Path))).IsEquivalentTo(new[] { ("Changed", b), ("Found", c) });
+            await Assert.That(Events(running.Run).Select(e => (e.Event, e.Path))).IsEquivalentTo(new[] { (FileEventKind.Changed, b), (FileEventKind.Found, c) });
 
             Tell(running.Pipeline, Json(new { Redo = a }));
             await Wait.Until(() => Events(running.Run).Count >= 3);
-            await Assert.That(Events(running.Run)[^1]).Member(e => e.Event, e => e.IsEqualTo("Found")).And.Member(e => e.Path, p => p.IsEqualTo(a));
+            await Assert.That(Events(running.Run)[^1]).Member(e => e.Event, e => e.IsEqualTo(FileEventKind.Found)).And.Member(e => e.Path, p => p.IsEqualTo(a));
         }
     }
 

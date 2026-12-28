@@ -204,9 +204,11 @@ internal static class ValueConverter
         _ => System.Convert.ToString(key, CultureInfo.InvariantCulture) ?? "",
     };
 
+    // By name, in any case if there's none in the case it was written: what's an enumeration now may have been text of
+    // another case in an earlier version, as AuditFinding.Severity was.
     private static object ToEnum(object value, Type target) => value switch
     {
-        string name when Enum.TryParse(target, name, ignoreCase: false, out var parsed) => parsed,
+        string name when Enum.TryParse(target, name, ignoreCase: false, out var parsed) || Enum.TryParse(target, name, ignoreCase: true, out parsed) => parsed,
         long number => Enum.ToObject(target, number),
         ulong number => Enum.ToObject(target, number),
         _ => NotConverted.Instance,
