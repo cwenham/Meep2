@@ -89,3 +89,9 @@ From `docs/Design/Chat/nuget-feeds.md`, 10 December 2026.
 - **Feeds that need signing in (Q624).** `meep feeds` takes `https://` feeds and folders, without credentials, so GitHub Packages or Azure Artifacts can only be used by syncing them into a folder. Decide where Meep keeps secrets such as feed tokens once, then read them for feeds that need them.
 - **A feed on the `#plugin` line (Q623).** Not built: a machine's feeds are its own. Revisit if pipelines shared between machines need to say where their plugins come from.
 - **Project and item templates for plugins.** A `dotnet new meep-plugin` template (project, sample pipeline, signing and packing set up, tests) and a `meep-verb` item template for each role. Needs `Meep2.SDK` published as a package first, and a `Meep2.Testing` package for `TestRun`; `meep new plugin` could run it and set up signing. Discussed 10 December 2026, left for later.
+
+## Choices
+
+From `docs/Design/Chat/enums.md`, 28 December 2026.
+
+- **Unreadable messages as errors (Q932).** A message with a choice this version doesn't know arrives as a stub, and the Replay or Listen says why in the log. Decide with the sensitivity levels whether one should be an `ErrorMessage`, or stop there, since an unreadable level shouldn't let a message by.

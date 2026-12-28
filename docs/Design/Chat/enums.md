@@ -117,11 +117,11 @@ The line goes where `const` goes, and in files brought in with `#include`. A nam
 
 I recommend keeping all three.
 
-**Answer:**
+**Answer:** Okay, keep all three.
 
 **Q931. Should `msg.stage >= 'final'`, with the choice in quotes, be an error?** With a C# enumeration, quotes make no difference (Q921). Here they do: both sides are text, so it would go by the alphabet, and quietly give the wrong answer. As built, it's an error at load that says to write `Stage['final']`, whenever the text is one of a declared set's choices. `==` and `!=` with quotes still compare text, case and all, since that text might have nothing to do with the set. I recommend keeping the error.
 
-**Answer:**
+**Answer:** Keep the error.
 
 ### A choice this version doesn't know (Q928)
 
@@ -129,7 +129,7 @@ A message with one is now unreadable: it comes back as a stub with its ID, time 
 
 **Q932. Is a stub and a line in the log enough, or should an unreadable message be an error as well?** As built, the stub goes on down the pipeline, where most modules can do nothing with it: a `Where` that reads one of its members fails, and that's an error `@errors` can catch. An `ErrorMessage` from the Replay or Listen itself would reach `@errors` however the pipeline is written, but one old daemon among new ones could produce a great many. I recommend leaving it as it is until the sensitivity levels, where an unreadable level may need to stop a message rather than let it by.
 
-**Answer:**
+**Answer:** Okay, leave it until later.
 
 ## As built
 
