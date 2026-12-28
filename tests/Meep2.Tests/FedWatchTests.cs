@@ -91,7 +91,7 @@ public class FedWatchTests
         await Wait.Until(() => Events(running.Run).Count >= 2);
         Tell(running.Pipeline, Json(new { Dropped = one.Path }));
         Tell(running.Pipeline, Json(new { Other = 1 }));
-        await Task.Delay(100);
+        await running.Quiet();
         Write(one.Path, "3");
         Write(two.Path, "4");
         await Wait.Until(() => Events(running.Run).Count >= 3);
