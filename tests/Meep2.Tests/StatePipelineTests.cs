@@ -40,10 +40,10 @@ public class StatePipelineTests
         }
         time.Advance(away);
         await using var second = TestRun.Begin(text, time: time, state: In(temp));
-        await Task.Delay(100);
+        await second.Quiet();
         if (then is not null)
             await then(time, second.Run);
-        await Task.Delay(50);
+        await second.Quiet();
         return Ticks(second.Run);
     }
 

@@ -1,10 +1,12 @@
 using System.Text.Json.Serialization;
+using Meep2.Shared;
 
 namespace Meep2.Client;
 
 /// <summary>The daemon API's JSON shape: camelCase, and no null properties, as the daemon and its clients read it.</summary>
 [JsonSerializable(typeof(DaemonInfo))]
 [JsonSerializable(typeof(ListenInfo))]
+[JsonSerializable(typeof(ListenerInfo))]
 [JsonSerializable(typeof(IReadOnlyList<ListenInfo>))]
 [JsonSerializable(typeof(StartRequest))]
 [JsonSerializable(typeof(PipelineSummary))]
@@ -20,6 +22,7 @@ namespace Meep2.Client;
 [JsonSerializable(typeof(MachineList))]
 [JsonSerializable(typeof(MachinesForgotten))]
 [JsonSerializable(typeof(PipelineGraph))]
+[JsonSerializable(typeof(VerbList))]
 [JsonSerializable(typeof(GraphNotice))]
 [JsonSerializable(typeof(RaftStatus))]
 [JsonSerializable(typeof(RaftInitRequest))]

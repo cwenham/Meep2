@@ -30,8 +30,11 @@ public sealed class MessageCondition
     public string Text { get; }
 
     /// <summary>Reads a condition. <paramref name="registry"/> gives the message types <c>is</c> can name.</summary>
+    /// <param name="text">The condition.</param>
+    /// <param name="registry">The message types it can name, or null for none.</param>
+    /// <param name="weekStart">The day weeks start on in the pipeline it's asked of, which days of the week are ordered from.</param>
     /// <exception cref="FormatException">It isn't a condition Meeplang can read, or it names a message type that doesn't exist.</exception>
-    public static MessageCondition Parse(string text, ModuleRegistry? registry = null)
+    public static MessageCondition Parse(string text, ModuleRegistry? registry = null, DayOfWeek weekStart = DayOfWeek.Monday)
     {
         ArgumentNullException.ThrowIfNull(text);
         var diagnostics = new Diagnostics(path: null);
@@ -53,7 +56,10 @@ public sealed class MessageCondition
             {
                 unknown.Add(name);
                 return $"There's no message type called {name}.";
-            });
+            })
+        {
+            WeekStart = weekStart,
+        };
 
         // Compiling it for Message finds names of types that don't exist, which would otherwise never match.
         try

@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Formats.Cbor;
 using System.Security.Cryptography;
+using Meep2.SDK.Modules;
 using Meep2.Security;
 
 namespace Meep2.Codec;
@@ -373,7 +374,8 @@ public sealed class RecordedSegment
 
     /// <summary>The messages it recorded, each with its family, made as <paramref name="options"/> say.</summary>
     /// <exception cref="RecordingFormatException">It's been cut short or tampered with.</exception>
-    public ReadSegment Read(BuildOptions? options = null) => MessageBuilder.Build(Decode(), options);
+    public ReadSegment Read(BuildOptions? options = null) =>
+        MessageBuilder.Build(Decode(), (options ?? BuildOptions.Default) with { Origin = new ModuleOrigin(OriginKind.Recording, Header.Daemon, Header.Pipeline) });
 
     /// <summary>It decompressed and decoded, before its entries are made into messages.</summary>
     internal Segment Decode()

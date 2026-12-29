@@ -421,7 +421,7 @@ internal sealed class MeepSender(MeepAddress address, NetworkReach reach, MeepSe
             var offset = TimeSpan.FromMilliseconds(welcome.Clock - MeepWire.Now(context.Time));
             if (parameters.Connections)
                 report(new MeepConnected { Url = address.ToString(), Peer = receiver.Who, ClockOffset = offset });
-            return await ExchangeAsync(socket, welcome, trip, stopping).ConfigureAwait(false);
+            return await ExchangeAsync(socket, welcome, origin is null ? OriginRule.Hidden : OriginRule.All, trip, stopping).ConfigureAwait(false);
         }
     }
 
@@ -437,11 +437,11 @@ internal sealed class MeepSender(MeepAddress address, NetworkReach reach, MeepSe
     }
 
     // Sends what the outbox holds as the window allows, and takes acknowledgements, until the connection ends.
-    // trip is the round trip measured as it opened.
-    private async Task<string> ExchangeAsync(WebSocket socket, MeepWelcome welcome, TimeSpan trip, CancellationToken stopping)
+    // origins is what it may be told of where messages were made; trip is the round trip measured as it opened.
+    private async Task<string> ExchangeAsync(WebSocket socket, MeepWelcome welcome, OriginRule origins, TimeSpan trip, CancellationToken stopping)
     {
         var window = (long)welcome.Window;
-        var options = new WriteOptions { Family = parameters.Family, FamNames = welcome.Fam.ToHashSet(StringComparer.Ordinal), Bodies = parameters.Bodies, Clock = context.Time };
+        var options = new WriteOptions { Family = parameters.Family, FamNames = welcome.Fam.ToHashSet(StringComparer.Ordinal), Bodies = parameters.Bodies, Origins = origins, Clock = context.Time };
         using var packer = new PeerPacker();
         using var unpacker = new PeerUnpacker();
         string? closedWith = null;

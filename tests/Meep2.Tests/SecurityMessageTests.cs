@@ -124,9 +124,9 @@ public class SecurityMessageTests
         using var leafKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var rootRequest = new CertificateRequest("CN=Home CA", rootKey, HashAlgorithmName.SHA256);
         rootRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
-        using var root = rootRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30));
+        using var root = rootRequest.SelfSignedWith(rootKey, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30));
         var request = new CertificateRequest("CN=alice", leafKey, HashAlgorithmName.SHA256);
-        using var leaf = request.Create(root, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(10), [1, 2, 3]);
+        using var leaf = request.IssuedBy(root, rootKey, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(10), [1, 2, 3]);
 
         var fromDer = Certificate.FromDer(leaf.RawData, [root.RawData]);
         var fromPem = Certificate.FromPem(leaf.ExportCertificatePem() + "\n" + root.ExportCertificatePem());
@@ -243,7 +243,7 @@ public class SecurityMessageTests
 
     private static X509Certificate2 SelfSigned(string subject, ECDsa key) =>
         new CertificateRequest(subject, key, HashAlgorithmName.SHA256)
-            .CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30));
+            .SelfSignedWith(key, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30));
 
     // PROTOCOL.sshsig's binary form, from the armored form SshSignature writes, and back.
     private static byte[] Unarmor(string armored) =>

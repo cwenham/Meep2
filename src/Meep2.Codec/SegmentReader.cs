@@ -20,7 +20,15 @@ internal sealed class Segment
 internal sealed record SegmentType(RecordedType Type, IReadOnlyList<string> Fields);
 
 /// <summary>A module in a segment's table, read back: as a module of a running pipeline, and as the recording names it.</summary>
-internal sealed record SegmentModule(ModuleInfo Info, RecordedModule Recorded);
+internal sealed record SegmentModule(ModuleInfo Info, RecordedModule Recorded)
+{
+    /// <summary>What the segment says of where it is, or null if it says nothing: it's in the pipeline that wrote it.</summary>
+    public SegmentOrigin? Origin { get; init; }
+
+    /// <summary>The module as one of a segment from <paramref name="writer"/>, or as this pipeline's own if that's null.</summary>
+    public ModuleInfo InfoFrom(ModuleOrigin? writer) =>
+        (Origin?.Place ?? writer) is { } place ? Info.From(place, Origin?.Key) : Info;
+}
 
 /// <summary>One entry of a segment, read back: a message, an ancestor, a stub, or a message recorded again.</summary>
 internal sealed class SegmentEntry
@@ -161,6 +169,9 @@ internal sealed class SegmentReader
                     }
                     reader.ReadEndArray();
                     break;
+                case Layout.TableOrigins:
+                    ReadOrigins(reader);
+                    break;
                 default:
                     reader.SkipValue(); // a key from a later layout
                     break;
@@ -168,6 +179,25 @@ internal sealed class SegmentReader
         }
         reader.ReadEndMap();
         return baseTicks;
+    }
+
+    // Where modules in the table are, which comes after the modules.
+    private void ReadOrigins(CborReader reader)
+    {
+        var origins = ReadLength(reader.ReadStartArray());
+        for (var i = 0; i < origins; i++)
+        {
+            reader.ReadStartArray();
+            var module = reader.ReadInt32();
+            if (module < 0 || module >= _modules.Count)
+                throw Bad($"it says where module {module} is, which isn't in its table");
+            var place = reader.ReadInt32();
+            var (daemon, pipeline, key) = (ReadTextOrNull(reader), ReadTextOrNull(reader), ReadTextOrNull(reader));
+            reader.ReadEndArray();
+            var kind = place == Layout.OriginRecording ? OriginKind.Recording : OriginKind.Meep;
+            _modules[module] = _modules[module] with { Origin = new SegmentOrigin(place == Layout.OriginHere ? null : new ModuleOrigin(kind, daemon, pipeline), key) };
+        }
+        reader.ReadEndArray();
     }
 
     private SegmentEntry ReadEntry(CborReader reader, ref long last)
@@ -372,8 +402,9 @@ internal sealed class SegmentReader
                 return new TimeSpan(reader.ReadInt64());
             case Tags.Entry:
                 var entry = reader.ReadInt32();
-                if (entry < 0 || entry >= _entries.Count || _entries[entry].IsStub)
-                    throw Bad($"a value refers to entry {entry}, which isn't a message with content before it");
+                // It may be a stub: a message can hold one that came here as one, or couldn't be written.
+                if (entry < 0 || entry >= _entries.Count)
+                    throw Bad($"a value refers to entry {entry}, which isn't a message before it");
                 return new EntryRef(entry);
             case Tags.Module:
                 var module = reader.ReadInt32();

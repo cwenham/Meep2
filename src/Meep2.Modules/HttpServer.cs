@@ -44,6 +44,8 @@ internal sealed class HttpServer
                     listen.UseHttps(new Microsoft.AspNetCore.Server.Kestrel.Https.HttpsConnectionAdapterOptions
                     {
                         ServerCertificate = certificate.Certificate,
+                        // Those between it and its root go with it, or a client that trusts only the root would refuse it (Q861).
+                        ServerCertificateChain = [.. certificate.Between],
                         // A client's certificate is asked for, and taken whatever it is: Verify.Certificate decides what
                         // it's worth, against the trust store, and says why when it isn't.
                         ClientCertificateMode = clients switch

@@ -540,7 +540,10 @@ public class LanguageServerGraphTests
         var file = source["file"]!.GetValue<string>();
         var line = source["line"]!.GetValue<int>();
         await Assert.That(Path.GetFileName(file)).IsEqualTo("Fetch.cs");
-        await Assert.That((await File.ReadAllLinesAsync(file))[line - 1]).Contains("class " + fetch["class"]!.GetValue<string>().Split('.')[^1]);
+        var lines = await File.ReadAllLinesAsync(file);
+        await Assert.That(lines[line - 1]).Contains("class " + fetch["class"]!.GetValue<string>().Split('.')[^1]);
+        await Assert.That(lines[source["handler"]!.GetValue<int>() - 1]).Contains("override async ValueTask HandleAsync(");
+        await Assert.That(source["path"]!.GetValue<string>()).IsEqualTo("src/Meep2.Modules/Fetch.cs");
 
         var interval = Find("Interval", "Interval");
         await Assert.That(interval["role"]!.GetValue<string>()).IsEqualTo("source");

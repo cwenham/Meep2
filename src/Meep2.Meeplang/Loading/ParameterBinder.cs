@@ -398,9 +398,9 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
                 LiteralSyntax { Value: bool on } => on ? "true" : "false",
                 _ => null,
             };
-            if (choice is not null && Enum.TryParse(type, choice, ignoreCase: true, out var parsed))
+            if (choice is not null && Choices.TryRead(type, choice, out var parsed))
                 return parsed;
-            throw new BindException($"{name} needs one of: {string.Join(", ", Enum.GetNames(type).Select(n => n.ToLowerInvariant()))}.", syntax.Span);
+            throw new BindException($"{name} needs one of: {string.Join(", ", Choices.Names(type))}.", syntax.Span);
         }
 
         // A type of its own that reads itself from text takes a bare word as that text, as Replay's speed=max does.

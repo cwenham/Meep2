@@ -2,6 +2,7 @@ using System.Text.Json;
 using Meep2.Cli;
 using Meep2.Codec;
 using Meep2.Meeplang.Parsing;
+using Meep2.SDK.Machines;
 using Meep2.SDK.Messages;
 using Meep2.Tests.Support;
 
@@ -78,6 +79,55 @@ public class RecordTests
         using (var again = RecordingReader.Open(any))
             RecordingPrinter.PrintSummary(again, summary);
         await Assert.That(summary.ToString()).Contains("family: named (every ancestor, as a template reads fam by a value)");
+    }
+
+    [Test]
+    public async Task An_ancestor_read_after_msg_counts_where_the_loader_doesnt_know_the_messages()
+    {
+        using var folder = new TemporaryFolder();
+        var path = Path.Combine(folder.Path, "rec.meeprec");
+
+        // Sink doesn't say what it emits, so msg.Anything can't be checked, and Src is only ever read after it.
+        var run = await TestRun.Start($$"""
+            Numbers to=2 as Src
+                Tally step=10
+                    Record "{{path}}"
+                    Sink
+                        WriteLine "{msg.Anything}: {fam.Src.Value}"
+            """);
+
+        await Assert.That(run.Diagnostics).Contains("doesn't say what it emits");
+        using var reader = RecordingReader.Open(path);
+        await Assert.That(reader.Header.FamNames).IsEquivalentTo(["Src"]);
+        var recorded = reader.ReadSegments().SelectMany(s => s.Read().Messages).Select(r => r.Message).ToList();
+        await Assert.That(recorded.Select(m => (m.Fam["Src"] as Number)?.Value)).IsEquivalentTo(new int?[] { 1, 2 });
+    }
+
+    [Test]
+    public async Task A_machines_fam_names_count_in_its_conditions_and_its_actions()
+    {
+        using var folder = new TemporaryFolder();
+        var path = Path.Combine(folder.Path, "rec.meeprec");
+
+        var run = await TestRun.Start($$"""
+            machine Door
+                start closed
+                closed
+                    on msg.Value == fam.Src.Value * 10 -> open
+                open
+                    entry Ring times=fam.Pairs.Value
+
+            Numbers to=1 as Src
+                Tally step=2 as Pairs
+                    Tally step=10
+                        Record "{{path}}"
+                        Change Door name="front"
+                            Sink
+            """, machines: new MemoryMachines());
+
+        await Assert.That(run.Diagnostics).IsEmpty();
+        using var reader = RecordingReader.Open(path);
+        await Assert.That(reader.Header.FamNames).IsEquivalentTo(["Src", "Pairs"]);
     }
 
     [Test]

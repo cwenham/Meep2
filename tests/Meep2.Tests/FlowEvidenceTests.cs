@@ -104,6 +104,7 @@ public class FlowEvidenceTests
     }
 
     [Test]
+    [NotInParallel(MacKeychain.InUse)]
     public async Task Messages_over_meep_are_declared_and_counted_at_both_ends_by_each_others_ids()
     {
         Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
@@ -207,6 +208,35 @@ public class FlowEvidenceTests
             await Assert.That(MeepHosts.IdOf(endpoint, "192.0.2.7", port)).IsNull();
             MeepHosts.Save();
             await Assert.That(File.ReadAllText(file)).DoesNotContain(endpoint);
+        }
+    }
+
+    [Test]
+    public async Task A_slow_save_holds_up_neither_an_answer_nor_another_daemon_stopping()
+    {
+        if (OperatingSystem.IsWindows())
+            return; // no named pipes in folders there
+        using var folder = new TemporaryFolder();
+        var slow = Path.Combine(folder.Path, "slow");
+        // Writing to a named pipe waits until something reads it, as a write to a slow disk would.
+        System.Diagnostics.Process.Start("mkfifo", [slow + ".new"])!.WaitForExit();
+        var endpoint = $"192.0.2.9:{TestServer.FreePort()}";
+        using var keptSlow = MeepHosts.Keep(slow);
+        var kept = MeepHosts.Keep(Path.Combine(folder.Path, "other"));
+        var saving = Task.Run(MeepHosts.Save);
+        try
+        {
+            await Task.Delay(50); // for the save to reach the pipe
+            await Wait.For(Task.Run(() => MeepHosts.Answered(endpoint, "slow-meep", MeepHosts.Marked.Asked)));
+            await Wait.For(Task.Run(kept.Dispose));
+            await Assert.That(saving.IsCompleted).IsFalse();
+            await Assert.That(File.ReadAllText(Path.Combine(folder.Path, "other"))).Contains($"{endpoint} slow-meep");
+        }
+        finally
+        {
+            MeepHosts.Forget(endpoint);
+            File.ReadAllText(slow + ".new");
+            await saving;
         }
     }
 
@@ -617,13 +647,24 @@ public class FlowEvidenceTests
 
             Volatile.Write(ref now, now + (long)TimeSpan.FromMinutes(11).TotalMilliseconds);
             await From("p256");
-            var pipeline = await Until(socket, p => p.TryGetProperty("folded", out _), "pipelines", "fold-site");
-            var folded = pipeline.GetProperty("folded").GetProperty("m1").EnumerateArray().Select(f => f.GetString()!).ToList();
+            // The fold makes room before the new place's first request is counted, so they may come in separate updates.
+            var folded = new List<string>();
+            var places = new Dictionary<string, JsonElement>();
+            await Until(socket, p =>
+            {
+                if (p.TryGetProperty("folded", out var gone))
+                    folded.AddRange(gone.GetProperty("m1").EnumerateArray().Select(f => f.GetString()!));
+                if (p.TryGetProperty("arrivals", out var arrivals))
+                {
+                    foreach (var place in arrivals.GetProperty("m1").EnumerateObject())
+                        places[place.Name] = place.Value;
+                }
+                return folded.Count > 0 && places.ContainsKey("meep://elsewhere/p256/m1") && places.ContainsKey("meep://*");
+            }, "pipelines", "fold-site");
             await Assert.That(folded.Count).IsEqualTo(1);
-            var places = pipeline.GetProperty("arrivals").GetProperty("m1");
-            await Assert.That(places.GetProperty(folded[0]).ValueKind).IsEqualTo(JsonValueKind.Null);
-            await Assert.That(Counts(places.GetProperty("meep://elsewhere/p256/m1"))[0]).IsEqualTo(1);
-            await Assert.That(Counts(places.GetProperty("meep://*"))[0]).IsEqualTo(1);
+            await Assert.That(places[folded[0]].ValueKind).IsEqualTo(JsonValueKind.Null);
+            await Assert.That(Counts(places["meep://elsewhere/p256/m1"])[0]).IsEqualTo(1);
+            await Assert.That(Counts(places["meep://*"])[0]).IsEqualTo(1);
         }
         finally
         {

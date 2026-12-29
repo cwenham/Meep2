@@ -1,6 +1,10 @@
-namespace Meep2.Meeplang.Loading;
+namespace Meep2.Shared;
 
-/// <summary>One inflection of a verb, as <see cref="VerbCatalogue"/> describes it.</summary>
+/// <summary>The verbs a daemon or a document has, as <c>GET /verbs</c> and <c>meep/verbs</c> give them.</summary>
+/// <param name="Verbs">Every inflection, by verb then inflection, plugins' after Meep's own.</param>
+public sealed record VerbList(IReadOnlyList<VerbEntry> Verbs);
+
+/// <summary>One inflection of a verb, as Meeplang's verb catalogue describes it.</summary>
 /// <param name="Verb">The verb, such as <c>Fetch</c>.</param>
 /// <param name="Inflection">The inflection, such as <c>HTTP</c>, or the class's name for a verb with one.</param>
 /// <param name="Role">What the verb does with messages, as the graph gives it: <c>source</c>, <c>inlet</c>, <c>filter</c>, <c>outlet</c>, <c>tap</c>, <c>router</c> or <c>step</c>.</param>
@@ -87,7 +91,20 @@ public sealed record ParameterEntry(string Name, string Type, bool Positional, b
 public sealed record EmittedType(string Type, string? When = null);
 
 /// <summary>Where a class is written.</summary>
-/// <param name="File">The file, as it was when the assembly was built: a path on the machine that built it.</param>
+/// <param name="Path">The file's path in its repository, such as <c>src/Meep2.Modules/Fetch.cs</c>, from the assembly's SourceLink, or only its name if it has none.</param>
 /// <param name="Line">The line its declaration starts on, counting from 1, or the first line of its first method's code if the file can't be read here.</param>
 /// <param name="Url">Where the file can be read, from the assembly's SourceLink, if it has one, such as a raw GitHub address.</param>
-public sealed record SourceLocation(string File, int Line, string? Url = null);
+public sealed record SourceLocation(string Path, int Line, string? Url = null)
+{
+    /// <summary>
+    /// The file, as it was when the assembly was built: a path on the machine that built it. Null from a daemon, whose
+    /// clients may be on other machines, where it would mean nothing and say who built it.
+    /// </summary>
+    public string? File { get; init; }
+
+    /// <summary>
+    /// The line that the method which handles each message starts on, or runs a source; or the first line of its code if
+    /// the file can't be read here. Null if the class inherits it, or it's in another file.
+    /// </summary>
+    public int? Handler { get; init; }
+}

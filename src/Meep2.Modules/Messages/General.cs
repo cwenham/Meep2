@@ -10,7 +10,9 @@ namespace Meep2.Modules;
 [Table("Ticks")]
 public sealed record Tick(long Count) : Message
 {
-    /// <summary>The text given with Interval's <c>payload</c> parameter, if any.</summary>
+    /// <summary>
+    /// The text given with Interval's <c>payload</c> parameter, if any, or a UUID it asked for, made anew for each tick.
+    /// </summary>
     public string? Payload { get; init; }
 
     /// <summary>
@@ -36,11 +38,11 @@ public sealed record FileText([property: Indexed] string Path, string Text) : Me
 /// deleted since (watch.md, Q469).
 /// </summary>
 /// <param name="Path">The file's full path.</param>
-/// <param name="Event"><c>Found</c>, <c>Created</c>, <c>Changed</c> or <c>Deleted</c>.</param>
+/// <param name="Event">What happened to it, as in <c>Where msg.Event != deleted</c>.</param>
 /// <param name="Size">Its size in bytes; for a deleted file, the size it had when last seen.</param>
 /// <param name="Modified">When it last changed, in UTC; for a deleted file, as last seen.</param>
 [Table("FileEvents")]
-public sealed record FileEvent([property: Indexed] string Path, string Event, long Size, DateTimeOffset Modified) : Message, IHasPath
+public sealed record FileEvent([property: Indexed] string Path, FileEventKind Event, long Size, DateTimeOffset Modified) : Message, IHasPath
 {
     /// <summary>Its path from the folder Watch watches, with <c>/</c> between folders, as in <c>notes/today.md</c>.</summary>
     public required string Relative { get; init; }
@@ -49,26 +51,26 @@ public sealed record FileEvent([property: Indexed] string Path, string Event, lo
     public string Name => System.IO.Path.GetFileName(Path);
 
     /// <summary>Whether it was found when Watch started, rather than changed since.</summary>
-    public bool IsFound => Event == FileEvents.Found;
+    public bool IsFound => Event == FileEventKind.Found;
 
     /// <summary>Whether it's gone.</summary>
-    public bool IsDeleted => Event == FileEvents.Deleted;
+    public bool IsDeleted => Event == FileEventKind.Deleted;
 }
 
-/// <summary>The events a <see cref="FileEvent"/> can be.</summary>
-public static class FileEvents
+/// <summary>What a <see cref="FileEvent"/> says happened.</summary>
+public enum FileEventKind
 {
     /// <summary>There when Watch started, with <c>existing=true</c>.</summary>
-    public const string Found = "Found";
+    Found,
 
     /// <summary>New since Watch started, or new again after it was deleted, or moved or renamed in.</summary>
-    public const string Created = "Created";
+    Created,
 
     /// <summary>Its size or time of last change are different.</summary>
-    public const string Changed = "Changed";
+    Changed,
 
     /// <summary>Gone, or moved or renamed away.</summary>
-    public const string Deleted = "Deleted";
+    Deleted,
 }
 
 /// <summary>

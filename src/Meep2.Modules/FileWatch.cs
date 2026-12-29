@@ -174,7 +174,7 @@ internal sealed class FileWatch : IDisposable
             if (FileState.Of(file) is not { } state || WatchedBy(file) is not { } by || !Track(file, state))
                 continue;
             await _context.WaitForRoomAsync(cancellationToken).ConfigureAwait(false);
-            Report(by, file, FileEvents.Found, state);
+            Report(by, file, FileEventKind.Found, state);
         }
 
         var now = _context.Time.GetUtcNow();
@@ -294,7 +294,7 @@ internal sealed class FileWatch : IDisposable
                 return;
             _snapshot.Remove(path, out _);
             if (WatchedBy(path) is { } last)
-                Report(last, path, FileEvents.Deleted, before);
+                Report(last, path, FileEventKind.Deleted, before);
             return;
         }
         if (WatchedBy(path) is not { } by)
@@ -306,21 +306,21 @@ internal sealed class FileWatch : IDisposable
         if (!known)
         {
             if (Track(path, state.Value))
-                Report(by, path, FileEvents.Created, state.Value);
+                Report(by, path, FileEventKind.Created, state.Value);
         }
         else if (before != state.Value)
         {
             _snapshot.Set(path, state.Value);
-            Report(by, path, FileEvents.Changed, state.Value);
+            Report(by, path, FileEventKind.Changed, state.Value);
         }
     }
 
     // What to report a file as when its path is first looked through, or null to say nothing.
-    private string? KindAtStart(string file, FileState state) => _settings.Existing switch
+    private FileEventKind? KindAtStart(string file, FileState state) => _settings.Existing switch
     {
-        ExistingFiles.True => FileEvents.Found,
-        ExistingFiles.Changed when !_memory!.TryGet(file, out var remembered) => FileEvents.Found,
-        ExistingFiles.Changed when _memory.TryGet(file, out var remembered) && remembered != state => FileEvents.Changed,
+        ExistingFiles.True => FileEventKind.Found,
+        ExistingFiles.Changed when !_memory!.TryGet(file, out var remembered) => FileEventKind.Found,
+        ExistingFiles.Changed when _memory.TryGet(file, out var remembered) && remembered != state => FileEventKind.Changed,
         _ => null,
     };
 
@@ -338,11 +338,11 @@ internal sealed class FileWatch : IDisposable
                 continue;
             }
             await _context.WaitForRoomAsync(cancellationToken).ConfigureAwait(false);
-            Report(by, file, FileEvents.Deleted, last);
+            Report(by, file, FileEventKind.Deleted, last);
         }
     }
 
-    private void Report(WatchedPath by, string file, string kind, FileState state)
+    private void Report(WatchedPath by, string file, FileEventKind kind, FileState state)
     {
         var happened = new FileEvent(file, kind, state.Size, state.Modified) { Relative = by.Pattern.Relative(file) ?? Path.GetFileName(file) };
         if (by.From is { } from)
@@ -350,7 +350,7 @@ internal sealed class FileWatch : IDisposable
         var outcome = _emit(happened);
         if (_memory is null)
             return;
-        if (kind == FileEvents.Deleted)
+        if (kind == FileEventKind.Deleted)
             _memory.ReportedGone(file, outcome);
         else if (!_memory.Reported(file, state, outcome))
             SayMemoryFull(file);

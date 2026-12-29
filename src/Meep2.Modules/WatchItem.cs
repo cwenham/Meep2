@@ -37,7 +37,7 @@ internal sealed record WatchItem(string Path, FileState? State = null, bool IsGo
         if (Read(value, "Path") is not string { Length: > 0 } path)
             throw new FormatException("It takes a path, something with a Path, or a list of them.");
         var state = WholeNumber(Read(value, "Size")) is { } size && Time(Read(value, "Modified")) is { } modified ? new FileState(size, modified) : (FileState?)null;
-        return new WatchItem(path, state, Read(value, "Event") is FileEvents.Deleted);
+        return new WatchItem(path, state, IsDeleted(Read(value, "Event")));
     }
 
     // A member by name: in JSON and other values whose members are known only when they arrive, whatever its case.
@@ -68,6 +68,10 @@ internal sealed record WatchItem(string Path, FileState? State = null, bool IsGo
                 return null;
         }
     }
+
+    // What happened to the file: a FileEvent's own, or its name in JSON, a row or what a script made of one.
+    private static bool IsDeleted(object? happened) =>
+        happened is FileEventKind.Deleted || (happened is string name && name.Equals(nameof(FileEventKind.Deleted), StringComparison.OrdinalIgnoreCase));
 
     private static long? WholeNumber(object? value) => value switch
     {

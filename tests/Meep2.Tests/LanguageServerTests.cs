@@ -139,6 +139,41 @@ public class LanguageServerTests
     }
 
     [Test]
+    [Arguments("msg.Event == ", "changed,created,deleted,found")]
+    [Arguments("msg.Event != del", "changed,created,deleted,found")]
+    [Arguments("fam.Files?.Event==", "changed,created,deleted,found")]
+    [Arguments("msg is AuditFinding and msg.Severity >= ", "broken,notice,weak")]
+    [Arguments("msg.Path == ", "")]
+    public async Task It_offers_the_choices_of_a_member_being_compared(string condition, string expected)
+    {
+        const string Uri = "file:///tmp/choices.meep";
+        var line = "    Where " + condition;
+        var replies = await Converse(
+            Open(Uri, "Watch \"/tmp\" as Files\n" + line),
+            At(1, "textDocument/completion", Uri, 1, line.Length));
+
+        var labels = replies.Single(r => r["id"]?.GetValue<int>() == 1)["result"]!["items"]!.AsArray().Select(i => i!["label"]!.GetValue<string>());
+        await Assert.That(string.Join(",", labels)).IsEqualTo(expected);
+    }
+
+    [Test]
+    [Arguments("msg.stage >= ", "draft,Stage[\"in review\"],Stage.final,Step.final,plan")]
+    [Arguments("msg.stage >= Stage.", "draft,final")]
+    [Arguments("msg.stage >= Stage.fi", "draft,final")]
+    [Arguments("msg.Event == ", "changed,created,deleted,found")]
+    public async Task It_offers_the_choices_a_pipeline_declares(string condition, string expected)
+    {
+        const string Uri = "file:///tmp/stages.meep";
+        var line = "    Where " + condition;
+        var replies = await Converse(
+            Open(Uri, "choices Stage = draft, 'in review', final\nchoices Step = plan, final\nWatch \"/tmp\"\n" + line),
+            At(1, "textDocument/completion", Uri, 3, line.Length));
+
+        var labels = replies.Single(r => r["id"]?.GetValue<int>() == 1)["result"]!["items"]!.AsArray().Select(i => i!["label"]!.GetValue<string>());
+        await Assert.That(string.Join(",", labels.Order(StringComparer.OrdinalIgnoreCase))).IsEqualTo(string.Join(",", expected.Split(',').Order(StringComparer.OrdinalIgnoreCase)));
+    }
+
+    [Test]
     public async Task It_leaves_scripts_own_text_alone()
     {
         const string Uri = "file:///tmp/scripted.meep";
@@ -289,7 +324,7 @@ public class LanguageServerTests
         await Assert.That(hover).Contains("`Interval.Interval`: Emits a Tick every period, or at the times a schedule names");
         await Assert.That(hover).Contains("- `schedule` duration or schedule, after the verb, required. How long between ticks, as in 5m, or when to tick");
         await Assert.That(hover).Contains("- `count-start` number, default `1`. The number of the first tick");
-        await Assert.That(hover).Contains("- `payload` text. Text to put in each tick, for telling intervals apart.");
+        await Assert.That(hover).Contains("- `payload` text or UUID. Text to put in each tick, for telling intervals apart, or a UUID keyword");
     }
 
     [Test]

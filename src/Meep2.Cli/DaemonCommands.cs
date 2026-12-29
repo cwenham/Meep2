@@ -68,7 +68,7 @@ internal static class DaemonCommands
             RaftJoin = config.RaftJoin,
             ScriptCeiling = config.ScriptCeiling,
             SocketGroup = settings.SocketGroup ?? config.SocketGroup,
-            Remote = config.Listen is { } listen ? new RemoteAccess(listen, config.Certificate!, config.Key, config.ClientCertificate) : null,
+            Remote = config.Remote,
         });
         try
         {

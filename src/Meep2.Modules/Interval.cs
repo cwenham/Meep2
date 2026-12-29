@@ -1,4 +1,6 @@
+using System.Buffers.Binary;
 using System.Globalization;
+using System.Security.Cryptography;
 using Meep2.SDK.Modules;
 using Meep2.SDK.Scheduling;
 using Meep2.SDK.State;
@@ -161,7 +163,8 @@ public sealed class Interval(IntervalParameters parameters) : ASource, IReconfig
     private void EmitTick(ModuleContext context, long count, DateTime due)
     {
         var current = _parameters;
-        context.Emit(new Tick(current.CountStart + count - 1) { Payload = current.Payload, Due = due });
+        var payload = current.Payload?.Resolve(context.Time.GetUtcNow().UtcDateTime);
+        context.Emit(new Tick(current.CountStart + count - 1) { Payload = payload, Due = due });
     }
 
     // After a restart: ticks for the times missed, as missed= says. Returns the count, or null if count= is reached.
@@ -256,8 +259,11 @@ public sealed record IntervalParameters : ICheckedParameters, IDescribedParamete
     /// </summary>
     public long CountStart { get; init; } = 1;
 
-    /// <summary>Text to put in each tick, for telling intervals apart.</summary>
-    public string? Payload { get; init; }
+    /// <summary>
+    /// Text to put in each tick, for telling intervals apart, or a UUID keyword: <c>UUID</c> for a new UUID version 7
+    /// in each tick, or <c>UUIDv1</c>, <c>UUIDv4</c>, <c>UUIDv6</c> or <c>UUIDv7</c> for another version.
+    /// </summary>
+    public IntervalPayload? Payload { get; init; }
 
     /// <summary>What a restart does about the ticks missed while the pipeline wasn't running (Q420). <see cref="IntervalMissed.One"/> unless set.</summary>
     public IntervalMissed Missed { get; init; }
@@ -320,6 +326,114 @@ public sealed record IntervalParameters : ICheckedParameters, IDescribedParamete
         }
         if (Schedule.Every > 1 && Schedule.From is null)
             yield return $"Every {Schedule.Every} {Schedule.Unit.ToString().ToLowerInvariant()}s counts from its first tick after it first starts, so these times count from now. To fix where it counts from, write from and a date in the phrase, as in \"{Schedule.Text} from {now.Year + 1}-01-04\".";
+    }
+}
+
+/// <summary>
+/// The value of Interval's <c>payload=</c>: text to put in each tick, or a UUID made anew for each tick when written
+/// as a keyword: <c>UUID</c> (version 7), <c>UUIDv1</c>, <c>UUIDv4</c>, <c>UUIDv6</c> or <c>UUIDv7</c>. Keywords are
+/// case-insensitive; any other text, even one that starts with UUID, is put in each tick as written.
+/// </summary>
+/// <remarks>
+/// Versions 2, 3, 5 and 8 can't be chosen this way: version 2 is obsolete, versions 3 and 5 need a namespace and a
+/// name, and version 8 is for a layout of the maker's own.
+/// </remarks>
+public readonly record struct IntervalPayload : IParsable<IntervalPayload>
+{
+    // 100 ns ticks from 15 October 1582, the Gregorian epoch UUIDs count time from, to 1 January 0001, where DateTime counts from.
+    private const long GregorianEpochTicks = 0x01B21DD213814000;
+
+    private readonly string? _text;
+
+    private IntervalPayload(string? text, int version)
+    {
+        _text = text;
+        Version = version;
+    }
+
+    /// <summary>The UUID version made for each tick, or 0 when this is text.</summary>
+    public int Version { get; }
+
+    /// <summary>The text put in each tick, or null when a UUID is made for each tick.</summary>
+    public string? Text => _text;
+
+    /// <summary>Whether a new UUID is made for each tick.</summary>
+    public bool IsUuid => Version != 0;
+
+    /// <summary>Reads a UUID keyword as the version it names, and any other text as itself.</summary>
+    /// <exception cref="FormatException">The keyword names a UUID version that can't be made from a keyword alone.</exception>
+    public static IntervalPayload Parse(string s, IFormatProvider? provider)
+    {
+        ArgumentNullException.ThrowIfNull(s);
+        if (string.Equals(s, "UUID", StringComparison.OrdinalIgnoreCase))
+            return new IntervalPayload(null, 7);
+        if (s.Length > 5 && s.StartsWith("UUIDv", StringComparison.OrdinalIgnoreCase) && s[5..].All(char.IsAsciiDigit))
+        {
+            if (int.TryParse(s.AsSpan(5), NumberStyles.None, CultureInfo.InvariantCulture, out var version) && version is 1 or 4 or 6 or 7)
+                return new IntervalPayload(null, version);
+            throw new FormatException($"payload={s} isn't a UUID that can be made here. Write UUID (version 7), UUIDv1, UUIDv4, UUIDv6 or UUIDv7.");
+        }
+        return new IntervalPayload(s, 0);
+    }
+
+    /// <inheritdoc/>
+    public static bool TryParse(string? s, IFormatProvider? provider, out IntervalPayload result)
+    {
+        result = default;
+        if (s is null)
+            return false;
+        try
+        {
+            result = Parse(s, provider);
+            return true;
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>The text for a tick made at <paramref name="now"/>, in UTC: the text, or a new UUID of the version asked for.</summary>
+    internal string Resolve(DateTime now) => IsUuid ? NewUuid(Version, now) : _text ?? "";
+
+    /// <summary>The keyword for a UUID, or the text.</summary>
+    public override string ToString() => IsUuid ? (Version == 7 ? "UUID" : $"UUIDv{Version}") : _text ?? "";
+
+    private static string NewUuid(int version, DateTime utc)
+    {
+        if (version == 4)
+            return Guid.NewGuid().ToString();
+        Span<byte> bytes = stackalloc byte[16];
+        if (version == 7)
+        {
+            var milliseconds = (utc.Ticks - DateTime.UnixEpoch.Ticks) / TimeSpan.TicksPerMillisecond;
+            BinaryPrimitives.WriteUInt64BigEndian(bytes, milliseconds <= 0 ? 0UL : (ulong)milliseconds << 16);
+            RandomNumberGenerator.Fill(bytes[6..]);
+            bytes[6] = (byte)((bytes[6] & 0x0F) | 0x70);
+            bytes[8] = (byte)((bytes[8] & 0x3F) | 0x80);
+        }
+        else
+        {
+            // Versions 1 and 6 share the 60-bit Gregorian timestamp, laid out differently (RFC 9562 §5.1, §5.6).
+            var sinceEpoch = utc.Ticks - GregorianEpochTicks;
+            var time = sinceEpoch <= 0 ? 0UL : (ulong)sinceEpoch & 0x0FFF_FFFF_FFFF_FFFFUL;
+            if (version == 1)
+            {
+                BinaryPrimitives.WriteUInt32BigEndian(bytes, (uint)time);
+                BinaryPrimitives.WriteUInt16BigEndian(bytes[4..], (ushort)(time >> 32));
+                BinaryPrimitives.WriteUInt16BigEndian(bytes[6..], (ushort)(((time >> 48) & 0x0FFF) | 0x1000));
+            }
+            else
+            {
+                BinaryPrimitives.WriteUInt32BigEndian(bytes, (uint)(time >> 28));
+                BinaryPrimitives.WriteUInt16BigEndian(bytes[4..], (ushort)((time >> 12) & 0xFFFF));
+                BinaryPrimitives.WriteUInt16BigEndian(bytes[6..], (ushort)((time & 0x0FFF) | 0x6000));
+            }
+            RandomNumberGenerator.Fill(bytes[8..]);
+            bytes[8] = (byte)((bytes[8] & 0x3F) | 0x80);
+            bytes[10] |= 0x01; // a random node, its multicast bit set so it isn't taken for a MAC address (RFC 9562 §6.10)
+        }
+        return new Guid(bytes, bigEndian: true).ToString();
     }
 }
 

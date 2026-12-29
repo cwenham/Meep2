@@ -2,8 +2,10 @@
 
 Started 25 November 2026, for a session that updates Synesthesia (`~/Projects/Synesthesia`) to match Meep2. It lists what changed in what the daemon and `meep lsp` send and accept, so that session needn't read every design doc. Add to it as Meep2 changes more.
 
+**Since 25 December 2026, one session works in both repositories,** so this is a reference rather than something to pass on. Synesthesia is up to date with everything here, as of Meep2's bdef38a (2.0.74), on its branch `claude/meep-in-step`. What's still open between the two is listed in one place, the top of `docs/Design/meep2-prompts.md` there.
+
 - **Phases 1–7, the permissions work** (`docs/Design/Chat/permissions/permissions.md`), are done in Synesthesia: its b1791dd (29 November 2026) follows Meep2's fa6b467, and its de42a26 (1 December) finds daemons that start with the machine. They're kept here for reference.
-- **[Since phase 7](#since-phase-7-29-november-to-24-december-2026)** is what's new for Synesthesia, up to Meep2's 6640a07 (23 December 2026), `meep://` flows and [four of its own asks](#four-of-synesthesias-asks-24-december-2026) (24 December). Start there.
+- **[Since phase 7](#since-phase-7-29-november-to-24-december-2026)** is what's new for Synesthesia, up to Meep2's 6640a07 (23 December 2026), `meep://` flows and its own asks, from [the first four](#four-of-synesthesias-asks-24-december-2026) to the end (24 December).
 
 ## Phases 1–3: credentials, the trust store and `Verify`
 
@@ -59,7 +61,7 @@ Nothing here stops Synesthesia connecting: the protocol, the subscription's shap
 
 - **A new pipeline state, `standby`**, beside `running`, `restarting` and the rest, in `GET /pipelines`, the subscription's `list` and the host's `states`. The pipeline is loaded, with a graph, but runs on another member of a Raft group; none of its modules are started, so its counts stay at 0. It isn't a fault. `reason` says what it's doing: "following strawberry.local, at frame 1204 of term 3".
 - **`reason` on a `running` pipeline.** A merged pipeline's says whom it merges with. Don't take a reason to mean something failed.
-- **The family of a message from another daemon.** Messages that come by `meep://`, or from `Replay`, bring their ancestors, whose `emittedBy` names modules of the pipeline that made them, not this one. A probe that picks out a module by an ancestor's `emittedBy` (`ProbeViews.swift`) could pick out a namesake, or nothing.
+- **The family of a message from another daemon.** Messages that come by `meep://`, or from `Replay`, bring their ancestors, whose `emittedBy` names modules of the pipeline that made them, not this one. A probe that picks out a module by an ancestor's `emittedBy` (`ProbeViews.swift`) could pick out a namesake, or nothing. The JSON now says which module it was (prompt 12, below).
 - **Names that aren't unique.** The copies `Distribute` makes of a named module now share its name (Q711); before, such a pipeline didn't load. The graph tells them apart by `key` and `copyOf`. Asking for one by name, as in `/modules/Page/tap`, gets a 400, "x has more than one Page: Page (#4), Page (#5). Say which by number.", so ask by number.
 - **`Interval`'s first parameter is `schedule`**, not `period`, in `meep/verbs`. It takes a period (`5m`) or a schedule in quotes (`"07:00 on weekdays"`), so an editor that takes only a duration there is too strict.
 - **`meep://` flows look like HTTP's, from 24 December 2026.** A daemon built before then leaves `Send "meep://…"` out of `sending`, and counts only `bytes` at each end.
@@ -98,6 +100,8 @@ New routes, over HTTP and `/ws` alike. None has a subscription, so ask when they
 | `GET /raft` | `meep.daemon.observe` | the group of daemons this one is in: `inGroup`, `leader`, `term`, `members` (`role`, such as `voter` or `learner (to be a voter)`, `address`, `leader`, `connected`, `roundTripMs`, `suspect`), and its `standby` and `merging` pipelines |
 | `GET /raft/notes`; `POST /raft/init`, `members`, `leader`, `notes`, `leave`; `DELETE /raft/members/{id}` | observe to read, `meep.daemon.control` to change | managing the group, as `meep raft` does (`docs/clients.md`) |
 | `GET /mcp` | `meep.daemon.observe` | the pipelines' own MCP servers, as entries of `listening` |
+| `GET /verbs`, `GET /verbs?pipeline={name}` | `meep.daemon.observe` | `verbs`: the entries `meep/verbs` gives, for the daemon's own build, or for a pipeline with its plugins (24 December 2026, below) |
+| `GET /listener` | `meep.daemon.observe` | where the daemon takes clients from other machines, and its certificate ([below](#a-daemons-tls-listener-24-december-2026)) |
 
 - **The `meep.state.*` permissions aren't in `GET /`'s `permissions`**, which still lists only the three `meep.daemon.*` ones. The daemon's own user holds them all; a client with a credential finds out from the 403, "That needs meep.state.read for greenhouse. …". Synesthesia's credentials would need them issued.
 - **`listening` entries may have `protocol` and `token`**, in `GET /` and the subscription's `listens`: `protocol` is `mcp` for a pipeline's MCP server, and `token` the *name* of the vault secret that opens it, never its value. Addresses may be `meep://`.
@@ -157,12 +161,43 @@ Designed in `docs/Design/Chat/synesthesia-asks.md`.
 - **What a gate refuses is counted as `received`**, as well as `denied` (`meep2-security.md`, question 7), so messages into a module include those it turned away. What a Listen turned away before it was a message (its 401s) is still only `denied`.
 - **A second `meep daemon` leaves the first one's socket alone.** It used to delete it, so the running daemon couldn't be reached. `meep daemon status` and the like are now an error rather than a daemon with a pipeline called `status`.
 
-### Still open from Synesthesia's prompts
+### Which module made a message (prompt 12, 24 December 2026)
 
-From `docs/Design/meep2-prompts.md` there, and its `meep2-security.md`:
+Designed in `docs/Design/Chat/message-origins.md`. In a tap's JSON, a message and each entry of its `fam` has, beside `emittedBy`, one of these:
 
-- **Prompt 8:** `meep lsp` over the daemon's `/ws`, for the iPad. Not built. Its other half, mutual TLS, came with phase 7.
-- **Prompt 9:** each host's own verb catalogue. `GET /verbs` isn't built (it's a 404). With the host's commit, Meep's own verbs can be read without it, so what's left is mostly plugins this Mac doesn't have.
-- **Prompt 10:** a command that says what a daemon's TLS listener is. Not built.
-- **Sampled traces for tracers** (Q219). Not built; the design is in `docs/Design/Chat/flows.md`.
-- **Prompt 12:** which pipeline made an ancestor. Not built.
+- **`module`**: the key, such as `"m5"`, of the module of this pipeline that made it. It's the graph's key, so `Distribute`'s copies are told apart, and one that isn't in the graph any more was a module since taken out.
+- **`from`**: where the module is, if it's in another pipeline: `{"via": "meep", "daemon": "<ID>", "pipeline": "greenhouse", "module": "m2"}`. `via` is `meep` or `recording`, for `Replay`. `daemon` is the ID `GET /` gives, and `module` the key there, so the module can be picked out on that host's canvas. In a recording, it's the key it had when it was recorded.
+- **Neither**, when this pipeline's own module can't be told: a message read back from its saved state, or the pipeline's or client's own verification (`emittedBy` `Pipeline` or `Client`), which no module made. An older daemon gives neither for any message.
+
+What to expect:
+
+- **An ancestor from further back keeps its own `from`.** Through three pipelines, the third tells the first's messages from the second's.
+- **A `MessageStub` says as much as any other message**: only its content was left out.
+- **A message straight from a `Listen` or `Replay` has `module`**, since that module emitted it here. Its ancestors have `from`. The message itself doesn't say which pipeline sent it; the Listen's counts by peer do (prompt 11).
+- **`daemon`, `pipeline` and `module` may be missing from `from`.** A Send tells a host which pipeline it is only where HTTP would (S11), and a recording made by `meep run` has no daemon. An older sender doesn't give `module`.
+- **It's what the other end says of itself**, so it's for showing, not for trusting.
+
+### Each host's own verbs (prompt 9, 24 December 2026)
+
+Designed in `docs/Design/Chat/host-verbs.md`.
+
+- **`GET /verbs`** gives `{"verbs": […]}`, the same entries as `meep/verbs`, for the daemon's own build. `?pipeline=greenhouse` gives those that pipeline can use, its plugins' included, each with `plugin`. It's about 120 kB, and changes only when the daemon does: keep it by the host's `commit` (when `uncommitted` is false). A pipeline's can change with its graph's version, when a `#plugin` line is added.
+- **It's refused** with 404 for a pipeline that isn't there, and 409 for one that has ended or isn't running yet: its plugins aren't loaded. An older daemon answers 404 to `GET /verbs` itself.
+- **`source` has `path`**, the file's path in its repository, such as `src/Meep2.Modules/Fetch.cs`, or only its name if the assembly has no SourceLink. The daemon leaves out `file`, the path on the machine that built it; `meep lsp` still gives it, so `file` may now be absent.
+- **`source.handler`** is the line of the method that handles each message (`HandleAsync`), or that runs a source (`RunAsync`), so a canvas can open the C# there. It's absent when the class inherits the method, as `Send.TCP` does. `meep/verbs` has it too.
+- **`line` and `handler` may be a few lines late from a daemon.** The declaration's own line is found by reading the file, which a host that didn't build Meep doesn't have, so they're then the first lines of code: `line` that of the class's first method, `handler` that of the method's body. Having the file from `url`, look upwards for `class <name>` or the method's name.
+
+### A daemon's TLS listener (24 December 2026)
+
+Prompt 10, designed in `docs/Design/Chat/daemon-listener.md`.
+
+- **`meep daemon listener --json`**, over SSH, gives `listen`, `addresses`, `names` (`meep-names`), `clientCertificate` (`none`, `optional` or `required`), `certificate` (PEM), `chain` (a list of PEMs), `fingerprint` (SHA-256 in upper-case hex), `expires`, `id` (the daemon's ID) and `from`. A daemon without `listen` gives only `id` and `from`.
+- **`from`** is `daemon` when the running daemon answered, so the certificate is the one it's serving. It's `settings` when none is running, or it's an older one: then a note on standard error says so.
+- **For the Auto tab:** compare the certificate shown with `certificate`, or its SHA-256 with `fingerprint`, and refuse one that differs. `addresses` are guesses for filling in the address: try the host name used for SSH, with `listen`'s port, first. On Linux they have the machine's bare name (`workshop`), which other machines may not find. The daemon also answers to that name with `.local`.
+- **For a system service** the command has to run as the daemon's user, as in `sudo -u meep -H meep daemon listener --json`, or with `MEEP_DAEMON` and a credential holding `meep.daemon.observe`.
+- **The whole chain is sent** by the daemon and by https:// and wss:// Listens (Q861), when their certificate file has it. So a client that trusts only a private authority's root can check them.
+- **An older `meep`** has no such command. From 2.0.70 it says so and exits with 2, but before that it takes `listener` for a pipeline and starts a daemon, which doesn't end, so check `meep --version` first.
+
+### Still open
+
+Synesthesia keeps the list, at the top of its `docs/Design/meep2-prompts.md`: `meep lsp` over the daemon's `/ws` for the iPad (prompt 8), sampled traces (Q219, designed in `docs/Design/Chat/flows.md`), `meep run` joining a daemon (prompt 6), and a plugin's source text (prompt 9, not advised yet).

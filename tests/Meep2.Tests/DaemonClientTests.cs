@@ -228,6 +228,7 @@ public sealed class DaemonClientTests
     }
 
     [Test]
+    [NotInParallel(MacKeychain.InUse)]
     public async Task A_remote_client_needs_a_credential_and_with_mutual_tls_a_trusted_certificate()
     {
         var port = TestServer.FreePort();
@@ -378,6 +379,7 @@ public sealed class DaemonClientTests
     }
 
     [Test]
+    [NotInParallel(MacKeychain.InUse)]
     public async Task A_websocket_from_another_machine_can_answer_a_challenge_instead_of_signing_its_upgrade()
     {
         var port = TestServer.FreePort();

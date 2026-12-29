@@ -293,7 +293,13 @@ internal sealed class MeepInboxConnection(WebSocket socket, string inbox, string
         var welcome = new MeepWelcome(session.Through, parameters.Window, [.. context.FamNames.Order(StringComparer.Ordinal)], MeepWire.Now(clock), context.HostId, held);
         await MeepWire.SendLineAsync(socket, welcome.ToLine(), cancellationToken).ConfigureAwait(false);
 
-        var build = new BuildOptions { Clock = clock, ToEmit = true, Vouched = sender.Vouches };
+        var build = new BuildOptions
+        {
+            Clock = clock,
+            ToEmit = true,
+            Vouched = sender.Vouches,
+            Origin = hello.Origin is { } told ? Peers.PipelineIn(told) : new ModuleOrigin(OriginKind.Meep, hello.Daemon, null),
+        };
         var limits = CodecLimits.Default with { MaxSegmentBytes = (int)parameters.MaxSize, MaxBlockBytes = (int)parameters.MaxSize };
         using var packer = new PeerPacker();
         using var unpacker = new PeerUnpacker((int)parameters.MaxSize);
@@ -322,6 +328,9 @@ internal sealed class MeepInboxConnection(WebSocket socket, string inbox, string
         var read = PeerMessages.Read(frame.Segment, limits, build);
         context.CountBytes(received: frame.Segment.Length, sent: 0);
         Tally.Count(received: read.Messages.Count, bytesReceived: frame.Segment.Length);
+        // What it's about still arrives, as a stub, as from a recording.
+        foreach (var problem in read.Problems)
+            context.Notice($"couldn't read all of what arrived at inbox {inbox}: {problem}");
         var expired = 0;
         var again = 0;
         var sent = frame.Sent ?? context.Time.GetUtcNow().UtcDateTime; // with no clock of the sender's, deadlines are read on this one's

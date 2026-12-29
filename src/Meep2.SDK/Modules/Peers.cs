@@ -47,6 +47,16 @@ public static class Peers
     public static string Origin(string hostId, string pipeline, string key) =>
         $"{Uri.EscapeDataString(hostId)}/{Uri.EscapeDataString(pipeline)}/{Uri.EscapeDataString(key)}";
 
+    /// <summary>The daemon and pipeline an origin names, as where a module's messages came from over <c>meep://</c>.</summary>
+    public static ModuleOrigin PipelineIn(string origin)
+    {
+        ArgumentNullException.ThrowIfNull(origin);
+        var parts = origin.Split('/');
+        return parts.Length == 3
+            ? new ModuleOrigin(OriginKind.Meep, Uri.UnescapeDataString(parts[0]), Uri.UnescapeDataString(parts[1]))
+            : throw new ArgumentException($"{origin} isn't an origin: a host ID, a pipeline and a module key.", nameof(origin));
+    }
+
     /// <summary>The W3C baggage that carries an origin.</summary>
     public static string Baggage(string origin) => $"{OriginMember}={origin}";
 

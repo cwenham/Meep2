@@ -25,6 +25,12 @@ internal static class Layout
     public const int TableTypes = 2;
     public const int TableModules = 3;
     public const int TableEntries = 4;
+    public const int TableOrigins = 5; // only when there's something to say; a Meep from before it skips it
+
+    // Where a module in the table of origins is: [module, one of these, daemon, pipeline, key].
+    public const int OriginHere = 0; // the pipeline that wrote the segment
+    public const int OriginMeep = 1;
+    public const int OriginRecording = 2;
 }
 
 /// <summary>A segment's table of types: each type's name, where it came from, and its fields' names, numbered.</summary>
@@ -112,6 +118,33 @@ internal sealed class ModuleTable
         _indexes.Clear();
         Entries.Clear();
     }
+
+    /// <summary>What's to be said of where its modules are, by each one's index in the table.</summary>
+    public IReadOnlyList<(int Module, SegmentOrigin Origin)> Origins(OriginRule rule)
+    {
+        List<(int, SegmentOrigin)>? origins = null;
+        for (var i = 0; i < Entries.Count; i++)
+        {
+            if (SegmentOrigin.Of(Entries[i], rule) is { } origin)
+                (origins ??= []).Add((i, origin));
+        }
+        return origins ?? (IReadOnlyList<(int, SegmentOrigin)>)[];
+    }
+}
+
+/// <summary>Where a module in a segment's table is, as the segment says it.</summary>
+/// <param name="Place">The pipeline it's in, or null for the one that wrote the segment.</param>
+/// <param name="Key">The key it has there, or null if that isn't known or isn't said.</param>
+internal sealed record SegmentOrigin(ModuleOrigin? Place, string? Key)
+{
+    /// <summary>What <paramref name="rule"/> lets a segment say of where a module is, or null for nothing.</summary>
+    public static SegmentOrigin? Of(ModuleInfo module, OriginRule rule) => module.Origin switch
+    {
+        null => rule == OriginRule.All && module.Key is { } key ? new SegmentOrigin(null, key) : null,
+        // Still said to be from elsewhere, or the reader would take it for the writer's own.
+        { } place when rule == OriginRule.Hidden => new SegmentOrigin(new ModuleOrigin(place.Kind, null, null), null),
+        { } place => new SegmentOrigin(place, module.Key),
+    };
 }
 
 /// <summary>What a module's <c>@trust</c> is written as: the permissions it trusts with, and whether it's the default.</summary>

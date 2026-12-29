@@ -14,6 +14,7 @@ namespace Meep2.Tests;
 /// meep:// between daemons (meep-transport.md): the wire's frames and compression, addresses, Send's outbox, and Send
 /// and Listen between two pipelines on this machine, each with a trust store of its own, as two daemons would have.
 /// </summary>
+[NotInParallel(MacKeychain.InUse)]
 public sealed class MeepTransportTests
 {
     // ---- The wire ----
@@ -344,6 +345,53 @@ public sealed class MeepTransportTests
 
         await Assert.That(tallies.Select(n => n.Value)).IsEquivalentTo(Enumerable.Range(1, 20).Select(n => n * 10).ToList()).Because("they arrive in order, as Numbers");
         await Assert.That(tallies.Select(n => ((Number)n.Fam["Nums"]!).Value)).IsEquivalentTo(Enumerable.Range(1, 20).ToList()).Because("the ancestor the pipeline names keeps its content");
+    }
+
+    [Test]
+    public async Task A_message_that_cant_be_read_here_arrives_as_a_stub_and_the_Listen_says_why()
+    {
+        Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
+        using var peers = await PeerPair.CreateAsync();
+        var port = TestServer.FreePort();
+        await using var receiver = TestRun.Begin($"""
+            Listen "meep://127.0.0.1:{port}/Words"
+                Sink
+            """, trust: peers.ReceiverTrust);
+        await ListeningAsync(port);
+        await using var sender = TestRun.Begin($"""
+            Fussy
+                Send "meep://127.0.0.1:{port}/Words"
+            """, trust: peers.SenderTrust);
+
+        await Until(() => receiver.Run.At("Sink").Count >= 1 && receiver.Run.Notices.Any(n => n.Contains("Fuss couldn't be read")), because: () => Said(receiver, sender));
+        await Assert.That(((MessageStub)receiver.Run.At("Sink").Single()).Why).IsEqualTo("Fuss couldn't be read: this version doesn't know Dire");
+        await Assert.That(receiver.Run.Notices.Single(n => n.Contains("Fuss couldn't be read"))).IsEqualTo("Listen #1 couldn't read all of what arrived at inbox Words: Fuss couldn't be read: this version doesn't know Dire");
+    }
+
+    [Test]
+    public async Task An_ancestor_read_after_msg_in_an_expression_keeps_its_content_too()
+    {
+        Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
+        using var peers = await PeerPair.CreateAsync();
+        var port = TestServer.FreePort();
+        // Each name is read in one place, after a member of msg the loader can't know a peer's messages have.
+        await using var receiver = TestRun.Begin($$"""
+            Listen "meep://127.0.0.1:{{port}}/Words"
+                WriteLine "{msg.Value}: {fam.Nums.Value}"
+                Where msg.Value == fam.Pairs.Value * 5
+                    Sink
+            """, trust: peers.ReceiverTrust);
+        await ListeningAsync(port);
+        await using var sender = TestRun.Begin($"""
+            Numbers to=3 as Nums
+                Tally step=2 as Pairs
+                    Tally step=10
+                        Send "meep://127.0.0.1:{port}/Words"
+            """, trust: peers.SenderTrust);
+
+        await Until(() => receiver.Run.At("Sink").Count >= 3 && receiver.Run.Output.ToString().Count(c => c == '\n') >= 3, because: () => Said(receiver, sender));
+        await Assert.That(receiver.Run.Output.ToString()).IsEqualTo("10: 1\n20: 2\n30: 3\n").Because(Said(receiver, sender));
+        await Assert.That(receiver.Run.At("Sink").Cast<Number>().Select(n => n.Value)).IsEquivalentTo([10, 20, 30]);
     }
 
     [Test]

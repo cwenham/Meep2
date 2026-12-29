@@ -123,6 +123,24 @@ public sealed record ProseSourceParameters
 /// <summary>A word said on a device: text, as a button's name.</summary>
 public sealed record Said(string Text, string Device) : Message, IHasText;
 
+/// <summary>A message that can't be read back when its level is Dire, as one with a level only a later version has can't.</summary>
+public sealed record Fuss(string Level) : Message
+{
+    public string Level { get; init; } = Level is "Dire" ? throw new FormatException($"this version doesn't know {Level}") : Level;
+}
+
+/// <summary>Emits a Fuss that can be written, but not read.</summary>
+[Verb("Fussy")]
+[Emits(typeof(Fuss))]
+public sealed class FussySource : ASource
+{
+    protected override Task RunAsync(ModuleContext context, CancellationToken cancellationToken)
+    {
+        context.Emit(new Fuss("Fine") with { Level = "Dire" });
+        return Task.CompletedTask;
+    }
+}
+
 /// <summary>Emits a Square with sides of 4, then a Circle with a radius of 1, and says so.</summary>
 [Verb("Shapes")]
 [Emits(typeof(Square))]
@@ -218,16 +236,32 @@ public sealed class Tally(TallyParameters parameters) : AInflection<Message>
     }
 }
 
-/// <summary>Passes on what reaches it a millisecond late, so a module above it can outpace it.</summary>
+/// <summary>
+/// Passes on what reaches it a millisecond late, so a module above it can outpace it: each message, or with
+/// <c>every=10</c>, each tenth.
+/// </summary>
 [Verb("Dawdle")]
 [EmitsInput]
-public sealed class Dawdle : AInflection<Message>
+public sealed class Dawdle(DawdleParameters parameters) : AInflection<Message>
 {
+    private int _seen;
+
     protected override async ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
     {
-        await Task.Delay(1, cancellationToken);
+        if (_seen++ % parameters.Every == 0)
+            await Task.Delay(1, cancellationToken);
         context.Emit(message);
     }
+}
+
+/// <summary>Parameters for <see cref="Dawdle"/>.</summary>
+public sealed record DawdleParameters
+{
+    /// <summary>
+    /// How many messages it holds up one of. A millisecond's wait takes ten or more on a busy machine, so a test that
+    /// sends thousands should hold up only some.
+    /// </summary>
+    public int Every { get; init; } = 1;
 }
 
 /// <summary>Holds up a text message with the text given, for a while, before passing it on; others pass at once.</summary>
@@ -307,15 +341,16 @@ public sealed class TestRun
 
     /// <summary>
     /// Loads the text and, if it loads, runs it until it halts, with this trust store for Verify if one's given, and this
-    /// credential of its own if one's given (the owner's otherwise).
+    /// credential of its own if one's given (the owner's otherwise). Fails if it hasn't halted within <see cref="Wait.Limit"/>,
+    /// or the limit given: a test with a time limit of its own gives it here, so there's only the one.
     /// </summary>
-    public static async Task<TestRun> Start(string text, bool run = true, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null, string? path = null, StateSettings? state = null, TimeProvider? time = null, Meep2.SDK.Machines.IMachineStore? machines = null, IEnumerable<Meep2.SDK.Library.Book>? books = null)
+    public static async Task<TestRun> Start(string text, bool run = true, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null, string? path = null, StateSettings? state = null, TimeProvider? time = null, Meep2.SDK.Machines.IMachineStore? machines = null, IEnumerable<Meep2.SDK.Library.Book>? books = null, TimeSpan? limit = null)
     {
         var testRun = Load(text, trust, credential, meepFolder, time: time, path: path, state: state, machines: machines, books: books);
         if (run && testRun.Result.Pipeline is { } pipeline)
         {
             await using (pipeline)
-                await Wait.For(pipeline.RunAsync());
+                await Wait.For(pipeline.RunAsync(), limit);
         }
         return testRun;
     }
@@ -349,11 +384,11 @@ public sealed class TestRun
     /// <summary>
     /// Loads the text as a pipeline that can be changed while it runs, and starts it. Dispose the result to stop it.
     /// </summary>
-    public static Live BeginLive(string text, TimeProvider? time = null, string? path = null, StateSettings? state = null, Meep2.Security.TrustStoreSource? trust = null, IMergeGroup? mergeGroup = null)
+    public static Live BeginLive(string text, TimeProvider? time = null, string? path = null, StateSettings? state = null, Meep2.Security.TrustStoreSource? trust = null, IMergeGroup? mergeGroup = null, string? hostId = null)
     {
         var testRun = new TestRun(new LoadResult(null, []), new(), new(), new(), new SharedText());
         var syntax = path is null ? Script.Parse(text) : Script.Parse(text, path);
-        var (live, diagnostics) = Meep2.Meeplang.Editing.LivePipeline.Load(syntax, testRun.Registry(), testRun.Options with { Time = time ?? TimeProvider.System, State = state, Trust = trust, MergeGroup = mergeGroup });
+        var (live, diagnostics) = Meep2.Meeplang.Editing.LivePipeline.Load(syntax, testRun.Registry(), testRun.Options with { Time = time ?? TimeProvider.System, State = state, Trust = trust, MergeGroup = mergeGroup, HostId = hostId });
         if (live is null)
             throw new InvalidOperationException($"The pipeline didn't load:\n{string.Join("\n", diagnostics)}");
         return new Live(testRun, live, live.Pipeline.RunAsync());
@@ -373,6 +408,7 @@ public sealed class TestRun
             .Add("Sink", () => new TestSink(Received))
             .Add("Boom", () => new Boom())
             .Add(typeof(NumberSource))
+            .Add(typeof(FussySource))
             .Add(typeof(AnnounceMcp))
             .Add(typeof(LoudEcho))
             .Add(typeof(QuietEcho))
@@ -416,6 +452,13 @@ public sealed class TestRun
         /// <summary>The numbers Sink has received, in order.</summary>
         public IReadOnlyList<int> Numbers => [.. Run.At("Sink").OfType<Number>().Select(n => n.Value)];
 
+        /// <summary>
+        /// Waits until every module and source has started and has dealt with what has come so far: a source has once it
+        /// first waits, so a Watch is watching by then and an Interval has set its timer. For tests that act on a
+        /// pipeline once it's under way, instead of guessing how long starting takes.
+        /// </summary>
+        public Task Quiet() => Wait.For(Pipeline.Pipeline.WhenQuietAsync());
+
         public ValueTask DisposeAsync() => Stopping.StopAsync(Pipeline.Pipeline, Running, Run.Unhandled);
     }
 
@@ -425,6 +468,13 @@ public sealed class TestRun
         public TestRun Run { get; } = run;
 
         public Pipeline Pipeline { get; } = pipeline;
+
+        /// <summary>
+        /// Waits until every module and source has started and has dealt with what has come so far: a source has once it
+        /// first waits, so a Watch is watching by then and an Interval has set its timer. For tests that act on a
+        /// pipeline once it's under way, instead of guessing how long starting takes.
+        /// </summary>
+        public Task Quiet() => Wait.For(Pipeline.WhenQuietAsync());
 
         public ValueTask DisposeAsync() => Stopping.StopAsync(Pipeline, running, Run.Unhandled);
     }

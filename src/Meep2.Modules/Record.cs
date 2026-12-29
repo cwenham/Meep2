@@ -187,6 +187,7 @@ public sealed class Record(RecordParameters parameters) : APassthrough<Message>,
             Redact = Redacted(parameters.Redact),
             Family = parameters.Family,
             FamNames = context.FamNames,
+            Origins = OriginRule.All,
             Clock = context.Time,
         };
         open = new OpenRecording(RecordingWriter.Open(path, header, options, _signer), now);

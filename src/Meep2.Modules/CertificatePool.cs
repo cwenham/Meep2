@@ -58,9 +58,9 @@ internal sealed class CertificatePool(TimeProvider time, TimeSpan idleTime)
     /// Rents a certificate made by <paramref name="make"/> the first time <paramref name="name"/> is asked for, and kept
     /// for the life of the process.
     /// </summary>
-    public CertificateLease RentPinned(string name, Func<X509Certificate2> make) => Rent("pinned:" + name, make, pinned: true);
+    public CertificateLease RentPinned(string name, Func<X509Certificate2> make) => Rent("pinned:" + name, () => new ServerCertificate(make(), []), pinned: true);
 
-    private CertificateLease Rent(string id, Func<X509Certificate2> load, bool pinned)
+    private CertificateLease Rent(string id, Func<ServerCertificate> load, bool pinned)
     {
         Entry entry;
         lock (_changing)
@@ -126,13 +126,13 @@ internal sealed class CertificatePool(TimeProvider time, TimeSpan idleTime)
     }
 
     // A certificate loaded once, however many rent it at the same moment.
-    private sealed class Entry(string id, Func<X509Certificate2> load, bool pinned)
+    private sealed class Entry(string id, Func<ServerCertificate> load, bool pinned)
     {
         public string Id { get; } = id;
 
         public bool Pinned { get; } = pinned;
 
-        public Lazy<X509Certificate2> Certificate { get; } = new(load, LazyThreadSafetyMode.ExecutionAndPublication);
+        public Lazy<ServerCertificate> Certificate { get; } = new(load, LazyThreadSafetyMode.ExecutionAndPublication);
 
         public int Renters { get; set; }
 
@@ -142,20 +142,24 @@ internal sealed class CertificatePool(TimeProvider time, TimeSpan idleTime)
 
 /// <summary>
 /// A certificate rented from a <see cref="CertificatePool"/>, as a server presents it (Q681). Disposing the lease gives
-/// the certificate back; the certificate itself is the pool's to dispose.
+/// the certificate back; it and those between it and its root are the pool's to dispose.
 /// </summary>
 internal sealed class CertificateLease : IDisposable
 {
     private Action? _return;
 
-    public CertificateLease(X509Certificate2 certificate, Action giveBack)
+    public CertificateLease(ServerCertificate certificate, Action giveBack)
     {
-        Certificate = certificate;
+        Certificate = certificate.Certificate;
+        Between = certificate.Between;
         _return = giveBack;
     }
 
     /// <summary>The certificate. Not to be disposed: others may be presenting it.</summary>
     public X509Certificate2 Certificate { get; }
+
+    /// <summary>The certificates between it and its root, to send with it (Q861). Not to be disposed either.</summary>
+    public IReadOnlyList<X509Certificate2> Between { get; }
 
     /// <summary>Gives the certificate back to the pool, once however often it's called.</summary>
     public void Dispose() => Interlocked.Exchange(ref _return, null)?.Invoke();

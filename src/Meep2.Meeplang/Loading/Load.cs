@@ -29,7 +29,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
     // The pipeline's modules once templates are copied in.
     private IReadOnlyList<ModuleSyntax> _modules = syntax.Modules;
 
-    // The names fam.X reads in the modules' parameters, for Record (Q428).
+    // The names fam.X reads in the modules' parameters and machines, for Record and meep:// (Q428).
     private readonly HashSet<string> _famNames = new(StringComparer.Ordinal);
 
     /// <summary>The pipeline's settings, with its defaults block applied, once it has loaded.</summary>
@@ -40,7 +40,8 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
     /// <summary>Resolves, binds, wires and checks every module. Returns false if there were errors.</summary>
     public bool Prepare(PipelineOptions options)
     {
-        var constants = _options.Constants();
+        var choices = _options.Choices();
+        var constants = _options.Constants(choices);
         options = _options.WithDefaults(options);
         _modules = TemplateExpander.Expand(syntax, diagnostics, name => registry.TryGetVerb(name, out _) || registry.IsPlugin(name));
         _modules = CopyDistributedBranches(_modules, diagnostics);
@@ -49,7 +50,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         CreateNodes(_modules);
         CheckNames();
 
-        var scope = Scope(constants);
+        var scope = Scope(constants, choices, options.WeekStart);
         var templates = new TemplateCatalog(syntax, constants, ownersAlone: options.Credential.Vouch == Meep2.SDK.Security.PipelineVouch.Owner);
         var scripts = _scripts = new ScriptCatalog(syntax, diagnostics, options.ScriptLimits, options.ScriptCeiling, templates);
         scripts.Machines = new MachineCatalog(syntax, diagnostics, scope, scripts);
@@ -189,9 +190,9 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         };
     }
 
-    // What expressions in the modules' parameters can name: the constants, fam's modules, the message types, and
-    // the modules' labels.
-    private CompileScope Scope(Dictionary<string, ConstantValue> constants) => new(
+    // What expressions in the modules' parameters can name: the constants, the choices declared, fam's modules,
+    // the message types, and the modules' labels.
+    private CompileScope Scope(Dictionary<string, ConstantValue> constants, DeclaredChoices choices, DayOfWeek weekStart) => new(
         constants,
         FamTarget,
         name => registry.TryGetMessageType(name, out var type) ? type : null,
@@ -202,7 +203,17 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
     {
         Library = name => registry.TryGetBook(name, out var book) ? book : null,
         BookNames = registry.Books,
+        ReadsFam = NoteFam,
+        Choices = choices,
+        WeekStart = weekStart,
     };
+
+    // Counts a name an expression reads with fam.X, unless fam finds nothing by it.
+    private void NoteFam(string name)
+    {
+        if (FamTarget(name) is not null)
+            _famNames.Add(name);
+    }
 
     private void CreateNodes(IReadOnlyList<ModuleSyntax> modules, bool under = false)
     {
@@ -472,12 +483,8 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         if (matches.Count == 0)
         {
             // Below a Listen "meep://…" or a Replay, it may name a module of the pipeline the messages came from.
-            if (!_ordered.Any(n => n.Registrations.Any(r => r.BringsFamily)))
-                return null;
-            _famNames.Add(name);
-            return new FamTarget(Type: null);
+            return _ordered.Any(n => n.Registrations.Any(r => r.BringsFamily)) ? new FamTarget(Type: null) : null;
         }
-        _famNames.Add(name);
         var emitted = matches.SelectMany(registrations => registrations).SelectMany(r => r.Emits).Distinct().ToList();
         return new FamTarget(emitted.Count == 1 ? emitted[0] : null);
     }

@@ -46,6 +46,9 @@ internal sealed class ControlSocket(DaemonAccess access, Func<ApiRequest, Task<A
     /// </summary>
     public string? MeepHost { get; init; }
 
+    /// <summary>The https:// address it listens on, once it has started, if its settings have one.</summary>
+    public RemoteListener? Remote { get; private set; }
+
     // The SHA-256 of the remote listener's certificate, which a WebSocket's answer to a challenge covers there.
     private string? _binding;
 
@@ -112,6 +115,7 @@ internal sealed class ControlSocket(DaemonAccess access, Func<ApiRequest, Task<A
         _app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
         _app.Run(HandleAsync);
         await _app.StartAsync(cancellationToken).ConfigureAwait(false);
+        Remote = tls;
         if (!OperatingSystem.IsWindows())
             File.SetUnixFileMode(socket, UnixFileMode.UserRead | UnixFileMode.UserWrite);
     }

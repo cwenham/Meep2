@@ -123,7 +123,7 @@ public static class VerbCatalogue
         if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Computed<>))
             return Describe(type.GetGenericArguments()[0]) with { PerMessage = true };
         if (type.IsEnum)
-            return ("choice", false, [.. Enum.GetNames(type).Select(n => n.ToLowerInvariant())]);
+            return ("choice", false, Choices.Names(type));
         var word = type switch
         {
             _ when type == typeof(string) => "text",
@@ -137,6 +137,7 @@ public static class VerbCatalogue
             _ when type == typeof(ReadOnlyMemory<byte>) || type == typeof(byte[]) => "bytes",
             _ when type.IsPrimitive || type == typeof(decimal) || type.Name == "BigDecimal" => "number",
             _ when type.Name == "JsonPath" => "path",
+            _ when type.Name == "IntervalPayload" => "text or UUID",
             _ when type == typeof(SDK.Scheduling.Schedule) => "duration or schedule",
             _ when type == typeof(SDK.Scheduling.Zone) => "time zone",
             _ when type.IsGenericType && type.GetGenericArguments().Length == 2 && typeof(IEnumerable).IsAssignableFrom(type) => "map of " + Describe(type.GetGenericArguments()[1]).Word,

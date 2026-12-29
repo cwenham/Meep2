@@ -81,6 +81,17 @@
           }
         },
         {
+          "match": "^(choices)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.choices.meeplang"
+            },
+            "2": {
+              "name": "entity.name.type.enum.meeplang"
+            }
+          }
+        },
+        {
           "match": "^(template)\\s+([A-Za-z_]\\w*)",
           "captures": {
             "1": {

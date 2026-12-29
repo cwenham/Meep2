@@ -18,6 +18,22 @@ public enum FamilyRule
     Stubs,
 }
 
+/// <summary>What's written of where the modules that made the messages are (message-origins.md).</summary>
+public enum OriginRule
+{
+    /// <summary>
+    /// The daemon, pipeline and key of modules in other pipelines, and nothing of this pipeline's own: for its saved
+    /// state, which it reads back itself. The default.
+    /// </summary>
+    Others,
+
+    /// <summary>That too, and the keys of this pipeline's own modules, for a reader that's told which pipeline it is.</summary>
+    All,
+
+    /// <summary>Only which modules are in other pipelines, not which: for a peer that may not be told (S11).</summary>
+    Hidden,
+}
+
 /// <summary>What a <see cref="SegmentWriter"/> writes of each message, and how.</summary>
 public sealed record WriteOptions
 {
@@ -47,6 +63,9 @@ public sealed record WriteOptions
     /// <see cref="FamilyRule.Named"/>; with <see cref="ModuleContext.AnyFamName"/>, every ancestor does (Q448).
     /// </summary>
     public IReadOnlySet<string> FamNames { get; init; } = new HashSet<string>();
+
+    /// <summary>What to say of where the modules that made the messages are.</summary>
+    public OriginRule Origins { get; init; }
 
     /// <summary>The clock the messages' expiry is measured on: the pipeline's.</summary>
     public TimeProvider Clock { get; init; } = TimeProvider.System;

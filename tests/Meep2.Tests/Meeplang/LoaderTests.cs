@@ -277,4 +277,19 @@ public class LoaderTests
         await Assert.That(run.Result.Succeeded).IsTrue();
         await Assert.That(run.Diagnostics).Contains("warning: Meeplang can't check msg.Anything == 1 before the pipeline runs");
     }
+
+    [Test]
+    [Arguments("Where msg.Anything == 1", "can't check msg.Anything == 1")]
+    [Arguments("Where msg.Anything == 1 loud=true", "has no parameter called loud")]
+    public async Task A_problem_under_a_Distribute_is_reported_once_not_once_for_each_copy(string line, string problem)
+    {
+        var run = await TestRun.Start($"""
+            Interval 10ms count=1
+                Sink as First
+                    Distribute 4
+                        {line}
+            """, run: false);
+
+        await Assert.That(run.Result.Diagnostics.Count(d => d.Message.Contains(problem, StringComparison.Ordinal))).IsEqualTo(1).Because(run.Diagnostics);
+    }
 }

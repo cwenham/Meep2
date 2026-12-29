@@ -82,9 +82,20 @@ public sealed class DaemonClient : IDisposable
     public Task<DaemonInfo> InfoAsync(CancellationToken cancellationToken = default) =>
         SendAsync(HttpMethod.Get, "", null, DaemonJson.Default.DaemonInfo, cancellationToken);
 
+    /// <summary>
+    /// The verbs the daemon's own build has, or with <paramref name="pipeline"/>, those that pipeline can use, its
+    /// plugins' included: each inflection's parameters, message types and role, and where its class is written.
+    /// </summary>
+    public async Task<IReadOnlyList<VerbEntry>> VerbsAsync(string? pipeline = null, CancellationToken cancellationToken = default) =>
+        (await SendAsync(HttpMethod.Get, pipeline is null ? "verbs" : $"verbs?pipeline={Uri.EscapeDataString(pipeline)}", null, DaemonJson.Default.VerbList, cancellationToken).ConfigureAwait(false)).Verbs;
+
     /// <summary>The pipeline servers a gateway can discover, with the vault secret names that open them.</summary>
     public Task<IReadOnlyList<ListenInfo>> McpAsync(CancellationToken cancellationToken = default) =>
         SendAsync(HttpMethod.Get, "mcp", null, DaemonJson.Default.IReadOnlyListListenInfo, cancellationToken);
+
+    /// <summary>Where the daemon takes clients from other machines, and the certificate it shows them.</summary>
+    public Task<ListenerInfo> ListenerAsync(CancellationToken cancellationToken = default) =>
+        SendAsync(HttpMethod.Get, "listener", null, DaemonJson.Default.ListenerInfo, cancellationToken);
 
     /// <summary>Asks the daemon to load a pipeline file and start it. Returns once it's running.</summary>
     public Task<PipelineSummary> StartAsync(string path, bool developerMode = false, CancellationToken cancellationToken = default) =>

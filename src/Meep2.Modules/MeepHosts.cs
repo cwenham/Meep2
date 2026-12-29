@@ -33,8 +33,8 @@ public static class MeepHosts
     private static readonly ConcurrentDictionary<string, string> s_known = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, byte> s_configured = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<int, string> s_ownPorts = new();
-    private static readonly ConcurrentDictionary<string, byte> s_files = new(StringComparer.Ordinal);
-    private static readonly Lock s_saving = new();
+    private static readonly ConcurrentDictionary<string, Lock> s_files = new(StringComparer.Ordinal); // each with the lock its writer holds
+    private static readonly Lock s_scheduling = new(); // never held while a file is written: requests' answers wait for it
     private static readonly Lock s_addressing = new();
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<string, string> s_baggage = new();
     private static readonly ConcurrentDictionary<string, (long At, bool Private)> s_privateNames = new(StringComparer.OrdinalIgnoreCase);
@@ -133,7 +133,7 @@ public static class MeepHosts
         {
             // Unreadable: learned again as requests are answered.
         }
-        s_files[full] = 0;
+        s_files.TryAdd(full, new Lock());
         return new Kept(full);
     }
 
@@ -289,25 +289,38 @@ public static class MeepHosts
     /// <summary>Writes the files now, rather than after the second's wait.</summary>
     internal static void Save()
     {
-        lock (s_saving)
+        lock (s_scheduling)
         {
             s_saveTimer?.Dispose();
             s_saveTimer = null;
-            // A snapshot first: sorting the dictionary itself while requests change it can read past its end.
-            var lines = s_known.ToArray().OrderBy(k => k.Key, StringComparer.Ordinal).Select(k => $"{k.Key} {k.Value}").ToList();
-            foreach (var file in s_files.Keys)
+        }
+        foreach (var file in s_files.Keys)
+            Save(file);
+    }
+
+    // Writes one file, unless saving to it has stopped, and stops saving to it if this is the last time.
+    private static void Save(string file, bool last = false)
+    {
+        if (!s_files.TryGetValue(file, out var writing))
+            return;
+        lock (writing)
+        {
+            if (!s_files.ContainsKey(file))
+                return; // stopped while this waited
+            try
             {
-                try
-                {
-                    var temporary = file + ".new";
-                    File.WriteAllLines(temporary, lines);
-                    File.Move(temporary, file, overwrite: true);
-                }
-                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-                {
-                    // Not saved this time: what's known is still used, and saved with the next change.
-                }
+                // A snapshot first: sorting the dictionary itself while requests change it can read past its end.
+                var lines = s_known.ToArray().OrderBy(k => k.Key, StringComparer.Ordinal).Select(k => $"{k.Key} {k.Value}").ToList();
+                var temporary = file + ".new";
+                File.WriteAllLines(temporary, lines);
+                File.Move(temporary, file, overwrite: true);
             }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // Not saved this time: what's known is still used, and saved with the next change.
+            }
+            if (last)
+                s_files.TryRemove(file, out _);
         }
     }
 
@@ -316,7 +329,7 @@ public static class MeepHosts
     {
         if (s_files.IsEmpty)
             return;
-        lock (s_saving)
+        lock (s_scheduling)
             s_saveTimer ??= new Timer(_ => Save(), null, TimeSpan.FromSeconds(1), Timeout.InfiniteTimeSpan);
     }
 
@@ -369,8 +382,7 @@ public static class MeepHosts
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0)
                 return;
-            Save();
-            s_files.TryRemove(file, out _);
+            Save(file, last: true);
         }
     }
 }

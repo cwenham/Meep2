@@ -12,10 +12,13 @@ public class WatchTests
 {
     private static IReadOnlyList<FileEvent> Events(TestRun.Running running) => [.. running.Run.At("Sink").OfType<FileEvent>()];
 
+    // Moved in whole, as a file seen between being made and being written would be two events on a busy machine.
     private static string Write(string path, string text)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, text);
+        var made = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        File.WriteAllText(made, text);
+        File.Move(made, path);
         return path;
     }
 
@@ -38,7 +41,7 @@ public class WatchTests
         await Task.Delay(100);
         var events = Events(running);
         await Assert.That(events.Select(e => e.Relative)).IsEquivalentTo(new[] { "a.txt", "deep/er/b.txt" });
-        await Assert.That(events.All(e => e.Event == FileEvents.Found && e.IsFound)).IsTrue();
+        await Assert.That(events.All(e => e.Event == FileEventKind.Found && e.IsFound)).IsTrue();
         await Assert.That(events.Single(e => e.Name == "b.txt").Size).IsEqualTo(2);
     }
 
@@ -53,11 +56,11 @@ public class WatchTests
                 Sink
             """);
 
-        await Task.Delay(300);
+        await running.Quiet();
         var created = Write(Path.Combine(folder.Path, "b.txt"), "b");
         await Wait.Until(() => Events(running).Count >= 1);
         await Task.Delay(200);
-        await Assert.That(Events(running).Select(e => (e.Event, e.Path))).IsEquivalentTo(new[] { (FileEvents.Created, created) });
+        await Assert.That(Events(running).Select(e => (e.Event, e.Path))).IsEquivalentTo(new[] { (FileEventKind.Created, created) });
     }
 
     [Test]
@@ -69,7 +72,7 @@ public class WatchTests
             Watch '{{folder.Path}}' settle=60d max-wait=60d
                 Sink
             """, time: time);
-        await Task.Delay(300);
+        await running.Quiet();
 
         Write(Path.Combine(folder.Path, "a.txt"), "a");
         await Wait.Until(() => time.TimerCount >= 1);
@@ -90,7 +93,7 @@ public class WatchTests
             Watch '{{folder.Path}}' settle=10ms poll=60d
                 Sink
             """);
-        await Task.Delay(300);
+        await running.Quiet();
         Write(Path.Combine(folder.Path, "a.txt"), "a");
         await Wait.Until(() => Events(running).Count >= 1);
         await Assert.That(running.Run.At("Sink").OfType<ErrorMessage>()).IsEmpty();
@@ -104,7 +107,7 @@ public class WatchTests
             Watch '{{folder.Path}}/*.log' settle=100ms
                 Sink
             """);
-        await Task.Delay(300);
+        await running.Quiet();
 
         var path = Write(Path.Combine(folder.Path, "app.log"), "one\n");
         await Wait.Until(() => Events(running).Count >= 1);
@@ -115,7 +118,7 @@ public class WatchTests
         await Task.Delay(300);
 
         var events = Events(running);
-        await Assert.That(events.Select(e => e.Event)).IsEquivalentTo(new[] { FileEvents.Created, FileEvents.Changed, FileEvents.Deleted }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(events.Select(e => e.Event)).IsEquivalentTo(new[] { FileEventKind.Created, FileEventKind.Changed, FileEventKind.Deleted }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(events[1].Size).IsEqualTo(8);
         await Assert.That(events[2].Size).IsEqualTo(8);
         await Assert.That(events[2].IsDeleted).IsTrue();
@@ -130,7 +133,7 @@ public class WatchTests
             Watch '{{folder.Path}}/*.jsonl' settle=300ms
                 Sink
             """);
-        await Task.Delay(300);
+        await running.Quiet();
 
         for (var i = 0; i < 10; i++)
         {
@@ -142,7 +145,7 @@ public class WatchTests
 
         var events = Events(running);
         await Assert.That(events.Count).IsEqualTo(1);
-        await Assert.That(events[0].Event).IsEqualTo(FileEvents.Changed);
+        await Assert.That(events[0].Event).IsEqualTo(FileEventKind.Changed);
         await Assert.That(events[0].Size).IsEqualTo(33);
     }
 
@@ -155,9 +158,9 @@ public class WatchTests
             Watch '{{folder.Path}}/busy.log' settle=500ms max-wait=300ms
                 Sink
             """);
-        await Task.Delay(300);
+        await running.Quiet();
 
-        var until = DateTime.UtcNow + TimeSpan.FromSeconds(1.5);
+        var until = DateTime.UtcNow + Wait.Limit;
         while (DateTime.UtcNow < until && Events(running).Count == 0)
         {
             File.AppendAllText(path, "x");
@@ -181,7 +184,7 @@ public class WatchTests
             Watch '{{watched}}/**/*.jsonl' settle=50ms
                 Sink
             """);
-        await Task.Delay(300);
+        await running.Quiet();
 
         Directory.Move(Path.Combine(elsewhere.Path, "project"), Path.Combine(watched, "project"));
         await Wait.Until(() => Events(running).Count >= 2);
@@ -189,8 +192,8 @@ public class WatchTests
         await Wait.Until(() => Events(running).Count >= 4);
 
         var events = Events(running);
-        await Assert.That(events.Take(2).Select(e => (e.Event, e.Relative))).IsEquivalentTo(new[] { (FileEvents.Created, "project/one.jsonl"), (FileEvents.Created, "project/two.jsonl") });
-        await Assert.That(events.Skip(2).Select(e => (e.Event, e.Relative))).IsEquivalentTo(new[] { (FileEvents.Deleted, "project/one.jsonl"), (FileEvents.Deleted, "project/two.jsonl") });
+        await Assert.That(events.Take(2).Select(e => (e.Event, e.Relative))).IsEquivalentTo(new[] { (FileEventKind.Created, "project/one.jsonl"), (FileEventKind.Created, "project/two.jsonl") });
+        await Assert.That(events.Skip(2).Select(e => (e.Event, e.Relative))).IsEquivalentTo(new[] { (FileEventKind.Deleted, "project/one.jsonl"), (FileEventKind.Deleted, "project/two.jsonl") });
     }
 
     [Test]
@@ -215,7 +218,7 @@ public class WatchTests
             Watch '{{folder.Path}}' settle=10ms poll=200ms
                 Sink
             """);
-        await Task.Delay(300);
+        await running.Quiet();
 
         Write(Path.Combine(folder.Path, "a.txt"), "a");
         await Wait.Until(() => Events(running).Count >= 1);
@@ -296,16 +299,17 @@ public class WatchTests
         using var folder = new TemporaryFolder();
         await using var running = TestRun.Begin($$"""
             Watch '{{folder.Path}}' settle=20ms
-                Where msg.Event == "Deleted"
+                Where msg.Event == deleted
                     Sink
             """);
-        await Task.Delay(300);
+        await running.Quiet();
 
         var path = Write(Path.Combine(folder.Path, "a.txt"), "a");
-        await Task.Delay(300);
+        var where = running.Pipeline.Modules.Single(m => m.Verb == "Where");
+        await Wait.Until(() => running.Pipeline.GetStats(where).Handled >= 1); // the Created, which goes no further
         File.Delete(path);
         await Wait.Until(() => Events(running).Count >= 1);
-        await Assert.That(Events(running).Single().Event).IsEqualTo(FileEvents.Deleted);
+        await Assert.That(Events(running).Single().Event).IsEqualTo(FileEventKind.Deleted);
     }
 
     // existing=changed (changed.md, Q693–Q700, Q706).
@@ -319,7 +323,7 @@ public class WatchTests
     };
 
     // Runs a pipeline until its Watch has said all it will of the files there at the start, and gives what it said.
-    private static async Task<IReadOnlyList<(string Event, string Relative)>> AtStart(string text, StateSettings? state, int expected, TimeProvider? time = null)
+    private static async Task<IReadOnlyList<(FileEventKind Event, string Relative)>> AtStart(string text, StateSettings? state, int expected, TimeProvider? time = null)
     {
         await using var running = TestRun.Begin(text, state: state, time: time);
         await Wait.Until(() => Events(running).Count >= expected);
@@ -337,14 +341,14 @@ public class WatchTests
         var text = $"Watch '{folder.Path}' existing=changed settle=10ms\n    Sink";
 
         var first = await AtStart(text, Saved(state), 4);
-        await Assert.That(first).IsEquivalentTo(new[] { ("Found", "gone"), ("Found", "longer"), ("Found", "same"), ("Found", "touched") });
+        await Assert.That(first).IsEquivalentTo(new[] { (FileEventKind.Found, "gone"), (FileEventKind.Found, "longer"), (FileEventKind.Found, "same"), (FileEventKind.Found, "touched") });
 
         File.AppendAllText(Path.Combine(folder.Path, "longer"), "x");
         File.SetLastWriteTimeUtc(Path.Combine(folder.Path, "touched"), DateTime.UtcNow.AddMinutes(-5));
         File.Delete(Path.Combine(folder.Path, "gone"));
         Write(Path.Combine(folder.Path, "new"), "x");
         var second = await AtStart(text, Saved(state), 4);
-        await Assert.That(second).IsEquivalentTo(new[] { ("Changed", "longer"), ("Changed", "touched"), ("Deleted", "gone"), ("Found", "new") });
+        await Assert.That(second).IsEquivalentTo(new[] { (FileEventKind.Changed, "longer"), (FileEventKind.Changed, "touched"), (FileEventKind.Deleted, "gone"), (FileEventKind.Found, "new") });
 
         // Everything is remembered now, and the one that went is forgotten.
         await Assert.That(await AtStart(text, Saved(state), 0)).IsEmpty();
@@ -379,7 +383,7 @@ public class WatchTests
         Write(Path.Combine(folder.Path, "a"), "x");
         var text = $"Watch '{folder.Path}' existing=changed settle=10ms\n    {work}\n    Sink";
         for (var i = 0; i < 2; i++)
-            await Assert.That(await AtStart(text, Saved(state), 1)).IsEquivalentTo(new[] { ("Found", "a") });
+            await Assert.That(await AtStart(text, Saved(state), 1)).IsEquivalentTo(new[] { (FileEventKind.Found, "a") });
     }
 
     [Test]
@@ -391,14 +395,14 @@ public class WatchTests
         string Text(string pattern) => $"Watch '{folder.Path}/{pattern}' existing=changed settle=10ms\n    Sink";
         var later = new LaterTime(TimeSpan.Zero);
 
-        await Assert.That(await AtStart(Text("*.txt"), Saved(state), 1)).IsEquivalentTo(new[] { ("Found", "a.txt") });
+        await Assert.That(await AtStart(Text("*.txt"), Saved(state), 1)).IsEquivalentTo(new[] { (FileEventKind.Found, "a.txt") });
         await Assert.That(await AtStart(Text("*.text"), Saved(state), 0)).IsEmpty();
         await Assert.That(await AtStart(Text("*.txt"), Saved(state), 0)).IsEmpty(); // put right, and still remembered
 
         await Assert.That(await AtStart(Text("*.text"), Saved(state), 0)).IsEmpty();
         later.By = TimeSpan.FromDays(31);
         await Assert.That(await AtStart(Text("*.text"), Saved(state), 0, later)).IsEmpty(); // forgotten here
-        await Assert.That(await AtStart(Text("*.txt"), Saved(state), 1, later)).IsEquivalentTo(new[] { ("Found", "a.txt") });
+        await Assert.That(await AtStart(Text("*.txt"), Saved(state), 1, later)).IsEquivalentTo(new[] { (FileEventKind.Found, "a.txt") });
     }
 
     [Test]

@@ -10,10 +10,10 @@ internal sealed class LspCompletion(LspWorkspace workspace)
 {
     private static readonly string[] s_modifiers = ["buffer", "bypass", "errors", "no-errors", "expires", "accept-expired", "on-error", "permission", "proof", "trust", "state"];
     private static readonly string[] s_defaults = ["buffer", "expires", "on-error", "keep-finished"];
-    private static readonly string[] s_keywords = ["defaults", "const", "template", "#include", "#plugin", "#permission", "#holds"];
+    private static readonly string[] s_keywords = ["defaults", "const", "choices", "template", "#include", "#plugin", "#permission", "#holds"];
 
     // What fits where the cursor is: a book in a module's quoted value that takes one, a modifier after @, a message
-    // type after is, a setting under defaults, or a verb.
+    // type after is, a choice compared with a member that's an enumeration's, a setting under defaults, or a verb.
     public JsonNode Complete(JsonNode parameters)
     {
         if (workspace.InScript(parameters))
@@ -25,7 +25,11 @@ internal sealed class LspCompletion(LspWorkspace workspace)
         if (BookValue(line, registry) is { } quote)
             return CompleteBooks(parameters, quote, registry);
         IEnumerable<(string Label, int Kind, string? Detail)> items;
-        if (word.StartsWith('@'))
+        if (SetNamed(line) is { } named && DeclaredIn(parameters).FirstOrDefault(c => c.Name == named) is { } set)
+            items = set.Choices.Where(c => !c.IsQuoted).Select(c => (c.Name, 20, (string?)set.Name));
+        else if (ComparedMember(line) is { } member)
+            items = Choices(registry, member) is [_, ..] choices ? choices : DeclaredChoices(parameters);
+        else if (word.StartsWith('@'))
             items = s_modifiers.Select(m => ("@" + m, 14, (string?)"modifier"));
         else if (line.TrimEnd().EndsWith(" is", StringComparison.Ordinal) || line.EndsWith(" is ", StringComparison.Ordinal) || line.EndsWith(" is not ", StringComparison.Ordinal))
             items = registry.MessageTypeNames.Select(t => (t, 7, (string?)"message type"));
@@ -38,6 +42,46 @@ internal sealed class LspCompletion(LspWorkspace workspace)
             list.Add(new JsonObject { ["label"] = label, ["kind"] = kind, ["detail"] = detail });
         return new JsonObject { ["isIncomplete"] = false, ["items"] = list };
     }
+
+    // The members from the message to one being compared with something not written yet, or only begun, as in
+    // msg.Event == del or fam.Files?.Event !=. Null anywhere else.
+    private static string[]? ComparedMember(string line) =>
+        s_comparedMember.Match(line) is { Success: true } match
+            ? match.Groups["path"].Value.Split(['.', '?'], StringSplitOptions.RemoveEmptyEntries)
+            : null;
+
+    // Which type the message is may not be known while a line is being written, so it's the choices of every type with
+    // such a member, saying whose they are. A member that isn't an enumeration's has none, and so nothing to offer.
+    private static IReadOnlyList<(string Label, int Kind, string? Detail)> Choices(ModuleRegistry registry, string[] member) =>
+        [.. registry.ChoicesOf(member)
+            .SelectMany(found => found.Choices.Select(choice => (Choice: choice, found.Member)))
+            .GroupBy(found => found.Choice, found => found.Member, StringComparer.Ordinal)
+            .Select(choice => (choice.Key, 20, (string?)string.Join(", ", choice)))];
+
+    // The choices the pipeline declares itself, for a member no message type says is an enumeration's: JSON's, as in
+    // msg.stage >= review. Each is written as it has to be, with its set's name if it isn't a plain word or another
+    // set has it too.
+    private IEnumerable<(string Label, int Kind, string? Detail)> DeclaredChoices(JsonNode parameters) =>
+        DeclaredIn(parameters)
+            .SelectMany(set => set.Choices.Select(choice => (Set: set.Name, Choice: choice)))
+            .GroupBy(found => found.Choice.Name, StringComparer.OrdinalIgnoreCase)
+            .SelectMany(same => same.Select(found => (
+                found.Choice.IsQuoted ? $"{found.Set}[\"{found.Choice.Name}\"]" : same.Count() > 1 ? $"{found.Set}.{found.Choice.Name}" : found.Choice.Name,
+                20,
+                (string?)found.Set)));
+
+    private IEnumerable<Meep2.Meeplang.Syntax.ChoicesSyntax> DeclaredIn(JsonNode parameters) =>
+        workspace.SyntaxOf(parameters) is { } syntax ? syntax.Included.SelectMany(i => i.Choices).Concat(syntax.Choices) : [];
+
+    // The name a member is being written after, as Stage in msg.stage >= Stage.re. Null anywhere else.
+    private static string? SetNamed(string line) =>
+        s_setNamed.Match(line) is { Success: true } match ? match.Groups["set"].Value : null;
+
+    private static readonly System.Text.RegularExpressions.Regex s_setNamed =
+        new(@"(?<![\w.?])(?<set>[A-Za-z_]\w*)\.\w*$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    private static readonly System.Text.RegularExpressions.Regex s_comparedMember =
+        new(@"\b(?:msg|item|fam\??\.\w+)\??\.(?<path>\w+(?:\??\.\w+)*)\s*(?:==|!=|<=?|>=?|\?\?)\s*\w*$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     // Where a book's name starts, when the cursor is in the quoted value straight after a verb whose value is a book,
     // as in Enumerate "Coun (Q168).

@@ -7,6 +7,7 @@ using Meep2.Tests.Support;
 namespace Meep2.Tests;
 
 /// <summary>The macOS Keychain wrapper: a key-encryption key in the Keychain and the master key in the vault file.</summary>
+[NotInParallel(MacKeychain.InUse)]
 public class KeychainVaultTests
 {
     [Test]

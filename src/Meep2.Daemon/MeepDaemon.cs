@@ -27,6 +27,8 @@ namespace Meep2.Daemon;
 /// <para>The API, with the permission each part needs (observe, inject or control, under <c>meep.daemon.</c>):</para>
 /// <list type="bullet">
 /// <item><c>GET /</c>: the daemon and what you may do.</item>
+/// <item><c>GET /verbs?pipeline=…</c>: the verbs its build has, or a pipeline's, plugins included (observe).</item>
+/// <item><c>GET /listener</c>: where it takes clients from other machines, and the certificate it shows them (observe).</item>
 /// <item>
 /// <c>GET /pipelines</c>, <c>GET /pipelines/{name}</c>: what's running, each module's counts, and how many messages
 /// each link of its graph has carried, by the link's key (observe). See <see cref="PipelineDetail"/>.
@@ -152,6 +154,9 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
 
     HostInfo ISubscriptionHost.Identity =>
         _identity ??= new HostInfo(HostIdentity.IdOf(_options.Plugins.Home), [Environment.MachineName], MachineAddresses.Addresses(), Build, Environment.ProcessId);
+
+    /// <summary>Where it takes clients from other machines, and the certificate it shows them.</summary>
+    internal ListenerInfo Listener => ListenerReport.Of(_options, _control?.Remote, ((ISubscriptionHost)this).Identity);
 
     IReadOnlyCollection<HostedPipeline> ISubscriptionHost.Listed => Pipelines;
 
@@ -408,10 +413,13 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
         return hosted;
     }
 
+    /// <summary>The verbs of the daemon's own build, without any plugin's.</summary>
+    internal static ModuleRegistry OwnVerbs() => new ModuleRegistry().AddAssembly(CoreModules.Assembly).AddAssembly(RuntimeModules.Assembly);
+
     // Lists a new pipeline under name, with the core verbs, replacing one of that name that has ended.
     private HostedPipeline Reserve(string name, PipelineAddress address, bool developerMode)
     {
-        var registry = new ModuleRegistry().AddAssembly(CoreModules.Assembly).AddAssembly(RuntimeModules.Assembly);
+        var registry = OwnVerbs();
         registry.Add<WriteLine, WriteLineParameters>("WriteLine", parameters => new WriteLine(parameters, _options.Output));
         var plugins = _options.Plugins with { DeveloperMode = _options.Plugins.DeveloperMode || developerMode };
         var hosted = new HostedPipeline(name, address, registry, plugins, Signal);

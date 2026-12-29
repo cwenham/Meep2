@@ -116,8 +116,9 @@ public sealed class SegmentWriter
     public byte[] Finish()
     {
         var table = _table;
+        var origins = _modules.Origins(_options.Origins);
         table.Reset();
-        table.WriteStartMap(5);
+        table.WriteStartMap(origins.Count > 0 ? 6 : 5);
         table.WriteInt32(Layout.TableVersion);
         table.WriteInt32(Layout.Version);
         table.WriteInt32(Layout.TableBase);
@@ -161,6 +162,22 @@ public sealed class SegmentWriter
             table.WriteEndArray();
         }
         table.WriteEndArray();
+        if (origins.Count > 0)
+        {
+            table.WriteInt32(Layout.TableOrigins);
+            table.WriteStartArray(origins.Count);
+            foreach (var (module, origin) in origins)
+            {
+                table.WriteStartArray(5);
+                table.WriteInt32(module);
+                table.WriteInt32(origin.Place?.Kind switch { null => Layout.OriginHere, OriginKind.Recording => Layout.OriginRecording, _ => Layout.OriginMeep });
+                WriteTextOrNull(table, origin.Place?.Daemon);
+                WriteTextOrNull(table, origin.Place?.Pipeline);
+                WriteTextOrNull(table, origin.Key);
+                table.WriteEndArray();
+            }
+            table.WriteEndArray();
+        }
         table.WriteInt32(Layout.TableEntries);
         table.WriteInt32(EntryCount);
         table.WriteEndMap();
@@ -171,13 +188,15 @@ public sealed class SegmentWriter
         return raw;
     }
 
-    // A message written earlier, by its entry's number, and whether with its content.
+    // A message written earlier, by its entry's number, and whether with its content, or as much as there is of it: one
+    // that couldn't be written, or came here as a stub, is no better for writing again.
     private readonly record struct Written(int Index, bool Content);
 
     // A message waiting to be written once what it refers to has been: its parents and the messages it holds.
     private sealed class Pending(Message message, bool content, bool recorded)
     {
         public Message Message { get; } = message;
+        public bool Asked { get; } = content; // for its content, whether or not it could be had
         public bool Content { get; set; } = content;
         public bool Recorded { get; } = recorded;
         public List<(string Name, object? Value)>? Fields { get; set; }
@@ -189,43 +208,46 @@ public sealed class SegmentWriter
     // costs no stack.
     private void Write(Message root, bool content, bool recorded)
     {
-        if (_written.TryGetValue(root, out var done) && (done.Content || !content))
+        if (IsWritten(root, content))
         {
             if (recorded)
-                WriteAgain(done.Index);
+                WriteAgain(_written[root].Index);
             return;
         }
         var stack = new Stack<Pending>();
-        var waiting = new HashSet<Message>(ReferenceEqualityComparer.Instance) { root };
+        // The messages begun and not yet written: the ones that lead to the one at the top, which can't be written
+        // before it. The rest of the stack is only what they need besides.
+        var begun = new HashSet<Message>(ReferenceEqualityComparer.Instance);
         stack.Push(new Pending(root, content, recorded));
         while (stack.TryPeek(out var pending))
         {
             if (!pending.Gathered)
             {
+                // Two of the messages waiting may need the same one, which is then in the stack twice.
+                if (IsWritten(pending.Message, pending.Asked))
+                {
+                    stack.Pop();
+                    continue;
+                }
+                begun.Add(pending.Message);
                 Gather(pending);
                 pending.Gathered = true;
             }
             var pushed = false;
             foreach (var (needed, withContent) in Needs(pending))
             {
-                if (_written.TryGetValue(needed, out var written) && (written.Content || !withContent))
-                    continue;
-                if (!waiting.Add(needed))
-                    continue; // already waiting further down: a family can't loop, but a tampered object graph might
+                if (IsWritten(needed, withContent) || begun.Contains(needed))
+                    continue; // a family can't loop back to one begun, but a tampered object graph might
                 stack.Push(new Pending(needed, withContent, recorded: false));
                 pushed = true;
             }
             if (pushed)
                 continue;
-            stack.Pop();
-            waiting.Remove(pending.Message);
             if (!TryEncode(pending, out var missing))
             {
                 // It holds a message further in than Needs looks: write that first, then try again.
-                if (missing is not null && waiting.Add(missing))
+                if (missing is not null && !begun.Contains(missing))
                 {
-                    stack.Push(pending);
-                    waiting.Add(pending.Message);
                     stack.Push(new Pending(missing, content: true, recorded: false));
                     continue;
                 }
@@ -233,8 +255,13 @@ public sealed class SegmentWriter
                 pending.Why ??= "it refers to itself";
                 TryEncode(pending, out _);
             }
+            stack.Pop();
+            begun.Remove(pending.Message);
         }
     }
+
+    // Whether a message is written already, with its content if that's asked for.
+    private bool IsWritten(Message message, bool content) => _written.TryGetValue(message, out var written) && (written.Content || !content);
 
     // What a message refers to: its parents, with content if the options say, and the messages its fields hold.
     private IEnumerable<(Message Message, bool Content)> Needs(Pending pending)
@@ -400,7 +427,7 @@ public sealed class SegmentWriter
         var span = _body.GetSpan(w.BytesWritten);
         w.Encode(span);
         _body.Advance(w.BytesWritten);
-        _written[message] = new Written(index, pending.Content);
+        _written[message] = new Written(index, pending.Asked || message is MessageStub);
         if (pending.Why is not null)
         {
             UnwritableCount++;
