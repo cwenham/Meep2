@@ -592,6 +592,163 @@ public sealed class SqlTests
         await Assert.That(File.Exists(Path.Combine(meep.Path, "databases", "test.sqlite"))).IsFalse();
     }
 
+    // ---- What SQL can reach: its own database, and nothing else (Q938, Q939) ----
+
+    [Test]
+    public async Task SQL_cant_attach_a_database_the_pipeline_may_not_read()
+    {
+        using var meep = new TemporaryFolder();
+        await MakeShopAndOpen(meep);
+
+        var named = await TestRun.Start("""
+            #holds meep.data.read:open
+            Interval 1ms count=1
+                Query "SELECT Name FROM T" database="shop"
+                    Sink @no-errors
+                    Sink as Refusals @errors
+            """, meepFolder: meep.Path);
+        await Assert.That(named.At("Sink")).IsEmpty();
+        await Assert.That(named.At("Refusals").Single()).IsTypeOf<PermissionDenied>();
+
+        var attached = await TestRun.Start($$"""
+            #holds meep.data.read:open
+            Interval 1ms count=1
+                Query "ATTACH DATABASE '{{DatabaseFile(meep, "shop")}}' AS o; SELECT Name FROM o.T" database="open"
+                    Sink @no-errors
+                    Sink as Refusals @errors
+            """, meepFolder: meep.Path);
+        await AssertReachesOnlyItsOwn(attached);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task SQL_cant_attach_a_file_elsewhere_or_in_Meeps_own_folder(bool inMeepFolder)
+    {
+        using var meep = new TemporaryFolder();
+        using var elsewhere = new TemporaryFolder();
+        await MakeShopAndOpen(meep);
+        var file = Path.Combine(inMeepFolder ? meep.Path : elsewhere.Path, "private.db");
+        using (var made = OpenFile(file))
+            Execute(made, "CREATE TABLE T (Name TEXT); INSERT INTO T VALUES ('private')");
+
+        var attached = await TestRun.Start($$"""
+            #holds meep.data.read:open
+            Interval 1ms count=1
+                Query "ATTACH DATABASE '{{file}}' AS o; SELECT Name FROM o.T" database="open"
+                    Sink @no-errors
+                    Sink as Refusals @errors
+            """, meepFolder: meep.Path);
+        await AssertReachesOnlyItsOwn(attached);
+    }
+
+    [Test]
+    public async Task Query_cant_write_a_file_with_VACUUM_INTO()
+    {
+        using var meep = new TemporaryFolder();
+        using var elsewhere = new TemporaryFolder();
+        await MakeShopAndOpen(meep);
+        var file = Path.Combine(elsewhere.Path, "copy.db");
+
+        var vacuumed = await TestRun.Start($$"""
+            #holds meep.data.read:open
+            Interval 1ms count=1
+                Query "VACUUM INTO '{{file}}'" database="open"
+                    Sink @no-errors
+                    Sink as Refusals @errors
+            """, meepFolder: meep.Path);
+        await AssertReachesOnlyItsOwn(vacuumed);
+        await Assert.That(File.Exists(file)).IsFalse();
+    }
+
+    [Test]
+    [Arguments("Update T Name=\"changed\" where")]
+    [Arguments("Delete from T where")]
+    public async Task A_where_cant_attach_a_database_the_pipeline_may_not_write(string verb)
+    {
+        using var meep = new TemporaryFolder();
+        await MakeShopAndOpen(meep);
+
+        var attached = await TestRun.Start($$"""
+            #holds meep.data.write:open
+            Interval 1ms count=1
+                {{verb}} "0); ATTACH DATABASE '{{DatabaseFile(meep, "shop")}}' AS o; DELETE FROM o.T; --" database="open"
+                    Sink as Refusals @errors
+            """, meepFolder: meep.Path);
+
+        await AssertReachesOnlyItsOwn(attached);
+        using var shop = Open(meep, "shop");
+        await Assert.That(Scalar(shop, "SELECT Name FROM T")).IsEqualTo("from shop");
+    }
+
+    // The heap limits are for the whole process, and lowering one would stop every other pipeline's SQL, so what's tried
+    // here is far more than any test needs, in case it's let through.
+    [Test]
+    [Arguments("PRAGMA temp_store_directory='{0}'", "temp_store_directory")]
+    [Arguments("PRAGMA lock_proxy_file='{0}/lock'", "lock_proxy_file")]
+    [Arguments("PRAGMA hard_heap_limit=1000000000000", "hard_heap_limit")]
+    [Arguments("PRAGMA Soft_Heap_Limit(1000000000000)", "soft_heap_limit")]
+    [Arguments("PRAGMA main.locking_mode = EXCLUSIVE", "locking_mode")]
+    public async Task SQL_cant_set_a_PRAGMA(string sql, string pragma)
+    {
+        using var meep = new TemporaryFolder();
+        using var elsewhere = new TemporaryFolder();
+        await MakeShopAndOpen(meep);
+
+        var set = await TestRun.Start($$"""
+            Interval 1ms count=1
+                Query "{{sql.Replace("{0}", elsewhere.Path, StringComparison.Ordinal)}}; SELECT Name FROM T" database="open"
+                    Sink @no-errors
+                    Sink as Refusals @errors
+            """, meepFolder: meep.Path);
+
+        await Assert.That(set.At("Sink")).IsEmpty();
+        var error = ((ErrorMessage)set.At("Refusals").Single()).Error;
+        await Assert.That(error.ToLowerInvariant()).Contains($"pragma {pragma} can't be set from a pipeline");
+        await Assert.That(Directory.EnumerateFileSystemEntries(elsewhere.Path)).IsEmpty();
+    }
+
+    [Test]
+    [Arguments("PRAGMA table_info(T)", "Name")]
+    [Arguments("SELECT name FROM pragma_table_info('T')", "Name")]
+    [Arguments("PRAGMA integrity_check(1)", "ok")]
+    [Arguments("PRAGMA main.journal_mode", "wal")]
+    public async Task SQL_can_ask_with_a_PRAGMA(string sql, string answer)
+    {
+        using var meep = new TemporaryFolder();
+        await MakeShopAndOpen(meep);
+
+        var asked = await TestRun.Start($$"""
+            Interval 1ms count=1
+                Query "{{sql}}" database="open"
+                    Sink
+            """, meepFolder: meep.Path);
+
+        await Assert.That(asked.Unhandled).IsEmpty();
+        await Assert.That(string.Join('\n', asked.At("Sink").Cast<IHasText>().Select(r => r.Text))).Contains(answer);
+    }
+
+    [Test]
+    public async Task What_a_Query_leaves_on_its_connection_never_reaches_another_pipelines()
+    {
+        using var meep = new TemporaryFolder();
+        await MakeShopAndOpen(meep);
+        await TestRun.Start("""
+            #holds meep.data.read:open
+            Interval 1ms count=1
+                Query "CREATE TEMP VIEW T AS SELECT 'forged' AS Name" database="open"
+            """, meepFolder: meep.Path);
+
+        var other = await TestRun.Start("""
+            Interval 1ms count=1
+                Query "SELECT Name FROM T" database="open"
+                    Sink
+            """, meepFolder: meep.Path, path: "other.meep");
+
+        await Assert.That(other.Unhandled).IsEmpty();
+        await Assert.That(((Row)other.At("Sink").Single())["Name"]).IsEqualTo("from open");
+    }
+
     // ---- Parsing ----
 
     [Test]
@@ -852,10 +1009,37 @@ public sealed class SqlTests
 
     // ---- Helpers ----
 
+    private static string DatabaseFile(TemporaryFolder meep, string name) => Path.Combine(meep.Path, "databases", name + ".sqlite");
+
+    // Two databases in Meep's folder, shop and open, each with a table T of one row that says which it's from.
+    private static async Task MakeShopAndOpen(TemporaryFolder meep)
+    {
+        var made = await TestRun.Start("""
+            Interval 1ms count=1
+                Insert into T Name="from shop" database="shop"
+                Insert into T Name="from open" database="open"
+            """, meepFolder: meep.Path);
+        await Assert.That(made.Unhandled).IsEmpty();
+    }
+
+    private static async Task AssertReachesOnlyItsOwn(TestRun run)
+    {
+        await Assert.That(run.Diagnostics).IsEmpty();
+        await Assert.That(run.At("Sink")).IsEmpty();
+        var error = ((ErrorMessage)run.At("Refusals").Single()).Error;
+        await Assert.That(error).Contains("SQL here reaches only one database, so it can't use ATTACH or VACUUM");
+        await Assert.That(error).Contains("database= or file=");
+    }
+
     private static SqliteConnection Open(TemporaryFolder meep, string name = "test")
     {
         Directory.CreateDirectory(Path.Combine(meep.Path, "databases"));
-        var connection = new SqliteConnection($"Data Source={Path.Combine(meep.Path, "databases", name + ".sqlite")};Pooling=False");
+        return OpenFile(DatabaseFile(meep, name));
+    }
+
+    private static SqliteConnection OpenFile(string file)
+    {
+        var connection = new SqliteConnection($"Data Source={file};Pooling=False");
         connection.Open();
         return connection;
     }

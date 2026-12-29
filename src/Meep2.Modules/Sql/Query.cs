@@ -20,7 +20,8 @@ namespace Meep2.Modules;
 /// </para>
 /// <para>
 /// The database is opened read-only, so SQL that would change it fails (Q764): change it with Insert, Update and
-/// Delete. A database or table that isn't there is an error, rather than an empty answer (Q773). <c>database=</c>
+/// Delete. The SQL reaches no other database or file, so <c>ATTACH</c> fails too, as does setting a <c>PRAGMA</c>
+/// (Q938). A database or table that isn't there is an error, rather than an empty answer (Q773). <c>database=</c>
 /// names one in Meep's folder, <c>file=</c> one anywhere else, and without either it's the pipeline's own, named after
 /// it. Each message must hold <c>meep.data.read</c> for a database in Meep's folder, or <c>meep.files.read</c> for a
 /// file; SQL a message chose, as in <c>Query msg.Sql</c>, must be trusted to the message itself (Q765).
@@ -35,7 +36,7 @@ namespace Meep2.Modules;
 public sealed class Query(QueryParameters parameters) : AInflection<Message>, IDisposable
 {
     private SqlDatabase? _database;
-    private SqliteConnection? _connection;
+    private ConfinedConnection? _connection;
 
     /// <inheritdoc/>
     protected override async ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
@@ -80,9 +81,10 @@ public sealed class Query(QueryParameters parameters) : AInflection<Message>, ID
         }
         catch (SqliteException exception)
         {
+            var reason = _connection?.Refused ?? SqlText.Explain(TableWriter.Reason(exception), parameters.Sql);
             _connection?.Dispose();
             _connection = null;
-            context.EmitError($"Query on {database.Describe()} failed: {SqlText.Explain(TableWriter.Reason(exception), parameters.Sql)}", exception);
+            context.EmitError($"Query on {database.Describe()} failed: {reason}", exception);
         }
     }
 

@@ -21,6 +21,10 @@ internal interface IDatabaseParameters
 /// checked with <c>meep.data.read</c> or <c>meep.data.write</c> scoped by the name; one anywhere else by its file,
 /// checked with <c>meep.files.read</c> or <c>meep.files.write</c>; or, with neither named, the pipeline's own, named after it.
 /// </summary>
+/// <remarks>
+/// Its connections are confined to it (Q938). They aren't pooled, since SQLite keeps what SQL leaves on a connection, such
+/// as a temporary view named like a table, and a pool would hand it to the next pipeline to open the database (Q939).
+/// </remarks>
 internal sealed class SqlDatabase
 {
     private const string Extension = ".sqlite";
@@ -106,16 +110,17 @@ internal sealed class SqlDatabase
     /// </summary>
     /// <exception cref="SqliteException">SQLite couldn't open or make it.</exception>
     /// <exception cref="IOException">Its folder couldn't be made.</exception>
-    public SqliteConnection OpenToWrite()
+    public ConfinedConnection OpenToWrite()
     {
         var existed = System.IO.File.Exists(Path);
         if (System.IO.Path.GetDirectoryName(Path) is { Length: > 0 } folder)
             Directory.CreateDirectory(folder);
-        var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        var connection = new ConfinedConnection(new SqliteConnectionStringBuilder
         {
             DataSource = Path,
             Mode = SqliteOpenMode.ReadWriteCreate,
             ForeignKeys = true,
+            Pooling = false,
         }.ToString());
         try
         {
@@ -125,6 +130,7 @@ internal sealed class SqlDatabase
                 mode = Scalar(connection, "PRAGMA journal_mode=WAL") as string;
             if (string.Equals(mode, "wal", StringComparison.OrdinalIgnoreCase))
                 Execute(connection, "PRAGMA synchronous=NORMAL");
+            connection.Confine();
             return connection;
         }
         catch
@@ -139,19 +145,21 @@ internal sealed class SqlDatabase
     /// since reading doesn't make a database (Q773).
     /// </summary>
     /// <exception cref="SqliteException">SQLite couldn't open it.</exception>
-    public SqliteConnection? OpenToRead()
+    public ConfinedConnection? OpenToRead()
     {
         if (!System.IO.File.Exists(Path))
             return null;
-        var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        var connection = new ConfinedConnection(new SqliteConnectionStringBuilder
         {
             DataSource = Path,
             Mode = SqliteOpenMode.ReadOnly,
             ForeignKeys = true,
+            Pooling = false,
         }.ToString());
         try
         {
             connection.Open();
+            connection.Confine();
             return connection;
         }
         catch
