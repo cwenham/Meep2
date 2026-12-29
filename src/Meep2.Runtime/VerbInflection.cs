@@ -27,6 +27,12 @@ public sealed record VerbInflection(string Name, Func<AInflection> Create, Func<
     /// </summary>
     public bool Untrusted { get; init; }
 
+    /// <summary>
+    /// How sensitive what it makes is by its own nature (<see cref="SensitivityAttribute"/>), or
+    /// <see cref="SDK.Messages.Sensitivity.Unmarked"/> if it doesn't say. <see cref="NodeOptions.Sensitivity"/> can raise it.
+    /// </summary>
+    public SDK.Messages.Sensitivity Sensitivity { get; init; }
+
     /// <summary>The inflection's name its state is kept under, if not its own (<see cref="KeepsStateAsAttribute"/>).</summary>
     public string? StateName { get; init; }
 }

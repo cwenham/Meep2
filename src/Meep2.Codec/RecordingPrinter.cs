@@ -110,6 +110,8 @@ public static class RecordingPrinter
         json.WriteString("id", entry.Id);
         json.WriteString("type", segment.Types[entry.Type].Type.ShortName);
         json.WriteString("created", entry.Created);
+        if (entry.Sensitivity != Sensitivity.Unmarked)
+            json.WriteString("sensitivity", SensitivityLevels.NameOf(entry.Sensitivity));
         if (entry.Emitter is { } emitter)
             json.WriteString("emitter", segment.Modules[emitter].Recorded.ToString());
         if (entry.Lifetime is { } lifetime)

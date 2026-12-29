@@ -161,7 +161,7 @@ public sealed class MeepSend(MeepSendParameters parameters) : APassthrough<Messa
             var left = _senders.Values.Sum(s => s.Outbox.Count);
             context.Notice(context.Stopping.IsCancellationRequested
                 ? $"stopped with {left} message{(left == 1 ? "" : "s")} not acknowledged, as the pipeline was asked to stop"
-                : $"stopped with {left} message{(left == 1 ? "" : "s")} not acknowledged after waiting {DurationText.Write(parameters.Drain)}");
+                : $"stopped with {left} message{(left == 1 ? "" : "s")} not acknowledged after waiting {DurationText.Write(parameters.Drain)}", quotesMessages: false);
         }
     }
 
@@ -342,7 +342,7 @@ internal sealed class MeepSender(MeepAddress address, NetworkReach reach, MeepSe
                 report(new MeepDisconnected { Url = address.ToString(), Reason = why, Waiting = Outbox.Count });
             if (why != _lastProblem)
             {
-                context.Notice($"not connected to {address}: {why} Trying again, as long as the pipeline runs.");
+                context.Notice($"not connected to {address}: {why} Trying again, as long as the pipeline runs.", quotesMessages: !parameters.Url.IsConstant);
                 _lastProblem = why;
             }
             try

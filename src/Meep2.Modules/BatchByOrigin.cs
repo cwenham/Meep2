@@ -19,6 +19,7 @@ namespace Meep2.Modules;
 /// </remarks>
 [Verb("Batch", Inflection = "Origin")]
 [Emits(typeof(Batched))]
+[Sensitivity(Sensitivity.Benign)]
 public sealed class BatchByOrigin(BatchByOriginParameters parameters) : AInflection<Message>
 {
     // What's held for each origin, in the order the origins first reached here, and those whose descendants are done.
@@ -121,7 +122,7 @@ public sealed class BatchByOrigin(BatchByOriginParameters parameters) : AInflect
         if (early > 0)
         {
             context.Notice($"Batch by {parameters.By} sent what had come from {early} of {parameters.By.Module}'s messages after {parameters.Within}, " +
-                "before the rest were done. Anything else from them will make another batch.");
+                "before the rest were done. Anything else from them will make another batch.", quotesMessages: false);
         }
         foreach (var items in ready)
             context.Emit(new Batched { Parents = new Parents(items) });

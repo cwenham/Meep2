@@ -27,6 +27,7 @@ namespace Meep2.Modules;
 [Verb("Expect")]
 [Emits(typeof(Missing))]
 [Emits(typeof(Late))]
+[Sensitivity(Sensitivity.Benign)]
 public sealed class Expect(ExpectParameters parameters) : AInflection<Message>, IReconfigurable<ExpectParameters>
 {
     // The key of every message when there's no by=.

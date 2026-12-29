@@ -44,6 +44,25 @@ public sealed record PipelineOptions
     public Action<ErrorMessage>? UnhandledError { get; init; }
 
     /// <summary>
+    /// Called with a line for a log for each error that <see cref="UnhandledError"/> would be, as in "error from
+    /// Save #2: The disk is full.". The text of an error about a sensitive message is left out (sensitivity.md, Q845), so
+    /// a host that keeps a log uses this rather than the error itself, which has all of it.
+    /// </summary>
+    public Action<string>? LogError { get; init; }
+
+    /// <summary>
+    /// How sensitive a message may be for the text of errors about it to be shown in the log, traces and notices, as
+    /// whoever runs the pipeline asked: <c>meep run --reveal=compromising</c>. Nothing shows a grave message's.
+    /// </summary>
+    public Sensitivity Reveal { get; init; } = Sensitivity.Unmarked;
+
+    /// <summary>
+    /// The same, as the pipeline itself asks: Meeplang's <c>reveal</c> default. Its own credential has to hold
+    /// <see cref="MeepPermissions.SensitivityReveal"/> for the level (Q846), since others may read the log of the host it runs on.
+    /// </summary>
+    public Sensitivity PipelineReveal { get; init; } = Sensitivity.Unmarked;
+
+    /// <summary>
     /// Called with notices about the pipeline itself, such as a branch the error policy stopped or a source it gave
     /// up on. By default they're written to standard error.
     /// </summary>

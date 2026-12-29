@@ -26,6 +26,8 @@ internal sealed class LspHover(LspWorkspace workspace)
             return Markdown(Holds);
         if (word is "trust" && at > 0 && document.Text.Split('\n')[lineNumber][at - 1] == '@')
             return Markdown(ModuleTrust);
+        if (word is "sensitivity" && at > 0 && document.Text.Split('\n')[lineNumber][at - 1] == '@')
+            return Markdown(ModuleSensitivity);
         var notes = NotesAt(document, lineNumber);
         if (word is null || !workspace.RegistryFor(parameters).TryGetVerb(word, out var inflections))
             return notes.Count > 0 ? Markdown(string.Join("\n\n", notes)) : null;
@@ -81,6 +83,17 @@ internal sealed class LspHover(LspWorkspace workspace)
 
     private static JsonObject Markdown(string text) =>
         new() { ["contents"] = new JsonObject { ["kind"] = "markdown", ["value"] = text } };
+
+    private const string ModuleSensitivity =
+        "**@sensitivity** (modifier): how bad it would be if what the module makes got out, as in `@sensitivity=compromising`. " +
+        "What's made from its messages is at least as sensitive. From `delicate` up, the text of errors about them is left out " +
+        "of the log and traces, as it may quote them.\n\n" +
+        "- `benign`: nothing sensitive at all, such as a bus timetable\n" +
+        "- `delicate`: low-threat details, such as names and email addresses\n" +
+        "- `compromising`: high-threat details, such as API keys, passwords and chat logs\n" +
+        "- `classified`: for your eyes only, such as medical histories\n" +
+        "- `grave`: could endanger a life. For extreme cases only.\n\n" +
+        "Without it, they're `unmarked`: nobody has said. `Mark` raises the level of messages part-way down.";
 
     private const string Proof =
         "**@proof** (modifier): how a gate's credentials must have been proven, not only presented. `signed` accepts a " +

@@ -27,6 +27,9 @@ public sealed record PermissionDenied : ErrorMessage
         Needed = needed;
         Reasons = reasons;
         Error = Describe(gate, needed, reasons);
+
+        // Without the scopes, or the reasons, which say what the message asked for.
+        SafeText = Describe(gate, [.. needed.Select(n => new PermissionName(n.Name)).Distinct()], []);
     }
 
     /// <summary>The module that refused the message.</summary>

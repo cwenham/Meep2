@@ -231,6 +231,21 @@ public class LanguageServerTests
     }
 
     [Test]
+    public async Task How_sensitive_a_line_is_can_be_completed_and_hovered_over()
+    {
+        const string Uri = "file:///tmp/marked.meep";
+        var replies = await Converse(
+            Open(Uri, "Interval 1s @sensitivity=delicate @"),
+            At(1, "textDocument/completion", Uri, 0, 35),
+            At(2, "textDocument/hover", Uri, 0, 16));
+
+        var labels = replies.Single(r => r["id"]?.GetValue<int>() == 1)["result"]!["items"]!.AsArray().Select(i => i!["label"]!.GetValue<string>());
+        await Assert.That(labels).Contains("@sensitivity");
+        var modifier = replies.Single(r => r["id"]?.GetValue<int>() == 2)["result"]!["contents"]!["value"]!.GetValue<string>();
+        await Assert.That(modifier).StartsWith("**@sensitivity** (modifier):");
+    }
+
+    [Test]
     public async Task It_completes_template_names_and_says_which_a_name_with_holes_can_render()
     {
         using var folder = new TemporaryFolder();

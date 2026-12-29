@@ -43,6 +43,13 @@ public sealed class ModuleInfo
     internal ModuleTrust? Trust { get; }
 
     /// <summary>
+    /// How sensitive what this module makes is by its own nature, as its line's <c>@sensitivity</c> and its verb's
+    /// <see cref="SensitivityAttribute"/> say, before counting what it's made from; or
+    /// <see cref="Messages.Sensitivity.Unmarked"/> if neither says.
+    /// </summary>
+    internal Messages.Sensitivity Sensitivity { get; init; }
+
+    /// <summary>
     /// The key tools know the module by in its own pipeline, such as <c>m3</c>, or null if nothing gave it one, or it
     /// isn't known. Unlike its number, it never changes and is never used again, so it still tells which module made a
     /// message after the module has been changed or taken out. Copies that share a name each have their own.
@@ -54,7 +61,7 @@ public sealed class ModuleInfo
 
     /// <summary>This module as one from elsewhere, with the key it had there, if that's known.</summary>
     internal ModuleInfo From(ModuleOrigin origin, string? key) =>
-        new(Number, Verb, Name, Inflection, Trust) { Origin = origin, Key = key };
+        new(Number, Verb, Name, Inflection, Trust) { Origin = origin, Key = key, Sensitivity = Sensitivity };
 
     /// <summary>
     /// Whether <paramref name="name"/> refers to this module: its own name if it has one, otherwise its verb or its

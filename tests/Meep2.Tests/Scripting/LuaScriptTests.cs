@@ -65,7 +65,7 @@ public class LuaScriptTests
         await Assert.That(Run("return msg.names[1] .. #msg.names", message)).IsEqualTo("a3");
         await Assert.That(Run("return msg.inner.x", message)).IsEqualTo(1.5m);
         await Assert.That(Run("local keys = {} for k in pairs(msg) do keys[#keys + 1] = k end table.sort(keys) return table.concat(keys, ',')", message))
-            .IsEqualTo("Created,EmittedBy,Expires,Fam,Id,Parent,Parents,Text,Value,celsius,inner,names");
+            .IsEqualTo("Created,EmittedBy,Expires,Fam,Id,Parent,Parents,Sensitivity,Text,Value,celsius,inner,names");
         await Assert.That(Run("local n = 0 for i, v in ipairs(msg.names) do n = n + i end return n", message)).IsEqualTo(6m);
     }
 

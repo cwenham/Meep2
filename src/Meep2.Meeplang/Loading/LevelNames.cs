@@ -1,0 +1,42 @@
+using Meep2.Meeplang.Compilation;
+using Meep2.SDK.Messages;
+
+namespace Meep2.Meeplang.Loading;
+
+/// <summary>Reads the name of a level of sensitivity where a line gives one: <c>@sensitivity=compromising</c>, <c>Mark classified</c>.</summary>
+public static class LevelNames
+{
+    /// <summary>The level <paramref name="written"/> names, bare or in quotes, in any case; or null, with why not.</summary>
+    public static Sensitivity? Read(string written, out string whyNot)
+    {
+        whyNot = "";
+        var name = written.Trim().Trim('"', '\'');
+        if (Choices.TryRead(typeof(Sensitivity), name, out var level))
+            return (Sensitivity)level;
+
+        // Kept free, in case a level can one day say who it's for as well (Q857).
+        whyNot = name.Contains('/', StringComparison.Ordinal)
+            ? $"{name} isn't a level: a level's name has no / in it. The levels are {All}."
+            : $"{(name.Length == 0 ? "Empty text" : name)} isn't a level. The levels are {All}.{Suggestions.For(name, Choices.Names(typeof(Sensitivity)))}";
+        return null;
+    }
+
+    /// <summary>
+    /// The level <paramref name="written"/> names, as one whose errors can be shown (Q846): a level whose errors are hidden
+    /// unless asked for, but not grave, whose never are. Or null, with why not.
+    /// </summary>
+    public static Sensitivity? ReadRevealed(string written, out string whyNot)
+    {
+        if (Read(written, out whyNot) is not { } level)
+            return null;
+        whyNot = level switch
+        {
+            Sensitivity.Grave => "Nothing shows the text of errors about a grave message. The most that can be revealed is classified.",
+            Sensitivity.Benign or Sensitivity.Unmarked => $"The text of errors about {SensitivityLevels.NameOf(level)} messages is always shown. Reveal delicate, compromising or classified.",
+            _ => "",
+        };
+        return whyNot.Length == 0 ? level : null;
+    }
+
+    private static string All => string.Join(", ", Choices.Names(typeof(Sensitivity)));
+}

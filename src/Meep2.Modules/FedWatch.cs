@@ -51,7 +51,7 @@ public sealed class FedWatch(FedWatchParameters parameters) : AInflection<Messag
         _watch = new FileWatch(parameters, context, happened => Emit(happened, context)) { Woken = () => Wake(context) };
         _added = context.State.Map<string, AddedPath>("added");
         if ((parameters.Remembers || parameters.Add is not null) && !context.State.IsSaved)
-            context.Notice(Watch.NotSaved);
+            context.Notice(Watch.NotSaved, quotesMessages: false);
         HoldWhileWatching(context, starting: parameters.Path is not null || _added.Count > 0);
         context.FlushAfter(TimeSpan.Zero);
         return _watch;

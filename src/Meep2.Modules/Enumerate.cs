@@ -53,6 +53,7 @@ namespace Meep2.Modules;
 [Verb("Enumerate")]
 [StateMerges(false)]
 [Emits(typeof(BookItem))]
+[Sensitivity(Sensitivity.Benign)]
 public sealed class Enumerate(EnumerateParameters parameters)
     : AInflection<Message>, IChosenByParameters<EnumerateParameters>, IEmitsAtOnce<EnumerateParameters>,
         IEmitsByParameters<EnumerateParameters>, IUntrustedByParameters<EnumerateParameters>

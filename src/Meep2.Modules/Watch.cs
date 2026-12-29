@@ -44,7 +44,7 @@ public sealed class Watch(WatchParameters parameters) : ASource
             return;
         }
         if (parameters.Remembers && !context.State.IsSaved)
-            context.Notice(NotSaved);
+            context.Notice(NotSaved, quotesMessages: false);
         await watch.ListAsync(cancellationToken).ConfigureAwait(false);
         while (await watch.WaitAsync(cancellationToken).ConfigureAwait(false))
             await watch.TurnAsync(cancellationToken).ConfigureAwait(false);

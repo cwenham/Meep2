@@ -1,3 +1,4 @@
+using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
 using Meep2.SDK.Security;
 
@@ -6,8 +7,14 @@ namespace Meep2.Codec;
 /// <summary>The layout constants a segment is written with, shared by its writer and reader.</summary>
 internal static class Layout
 {
-    /// <summary>The version of the segment layout.</summary>
-    public const int Version = 1;
+    /// <summary>
+    /// The version of the segment layout: 2 since an entry says how sensitive its message is, so a Meep that doesn't know
+    /// about that refuses the segment instead of forgetting it (sensitivity.md, Q853).
+    /// </summary>
+    public const int Version = 2;
+
+    /// <summary>The oldest layout it reads. Layout 1 says nothing of sensitivity, so its messages are read as unmarked.</summary>
+    public const int OldestVersion = 1;
 
     // An entry's flags.
     public const int Recorded = 1; // a message the module recorded, which a replay emits, not only an ancestor
@@ -15,6 +22,23 @@ internal static class Layout
     public const int Streamed = 4; // its body was streamed, so only its length was recorded
     public const int Again = 8; // a message written earlier in the segment, recorded now: [flags, entry]
     public const int Unwritable = 16; // a stub because it couldn't be written, with the reason
+
+    // How sensitive the message is, in three bits above the flags, so an unmarked one costs nothing: 0 for unmarked, 1 to
+    // 4 for delicate to grave, and 5 for benign.
+    private const int SensitivityShift = 5;
+    private const int SensitivityMask = 7;
+    private const int BenignBits = 5;
+
+    /// <summary>A message's level as an entry's flags hold it.</summary>
+    public static int FlagsOf(Sensitivity sensitivity) => (sensitivity == Sensitivity.Benign ? BenignBits : (int)sensitivity) << SensitivityShift;
+
+    /// <summary>The level an entry's flags hold, or null if it's none this Meep knows.</summary>
+    public static Sensitivity? SensitivityOf(int flags) => ((flags >> SensitivityShift) & SensitivityMask) switch
+    {
+        BenignBits => Sensitivity.Benign,
+        <= (int)Sensitivity.Grave and var level => (Sensitivity)level,
+        _ => null,
+    };
 
     // An entry's slots: [flags, type, id, created, emitter, expires, parents, content, streamed length?].
     public const int EntrySlots = 8;

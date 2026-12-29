@@ -13,6 +13,7 @@ namespace Meep2.Modules;
 /// </summary>
 [Verb("Extract", Inflection = "Regex")]
 [Emits(typeof(RegexMatch))]
+[Sensitivity(Sensitivity.Benign)]
 public sealed class ExtractRegex : AInflection<IHasText>
 {
     private readonly ExtractRegexParameters _parameters;

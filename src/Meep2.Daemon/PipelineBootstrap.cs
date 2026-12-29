@@ -86,9 +86,7 @@ internal sealed class PipelineBootstrap(HostedPipeline hosted, Action<string> lo
             MergeGroup = merge,
             // A file read here earns its credential now; one from elsewhere gets what Build finds on its PipelineText.
             Credential = hosted.Address.IsFile ? PipelineSources.CredentialForFile(hosted.Address.Location) : PipelineCredential.None("it came from somewhere that didn't say who vouches for it"),
-            UnhandledError = e => log(e.AnsweredBy is { } answerer
-                ? $"[{name}] error from {e.EmittedBy?.ToString() ?? "the pipeline"}, answered by {answerer}: {e.Error}"
-                : $"[{name}] error from {e.EmittedBy?.ToString() ?? "the pipeline"}: {e.Error}"),
+            LogError = error => log($"[{name}] {error}"),
             Notice = notice => log($"[{name}] {notice}"),
         };
     }

@@ -26,6 +26,7 @@ public abstract record Message
     private Guid _id;
     private DateTime _created;
     private bool _createdGiven; // whether Created was set, rather than read from the system's clock
+    private Sensitivity _sensitivity;
 
     /// <summary>Runtime state, such as whether an error has been handled.</summary>
     internal int RuntimeFlags;
@@ -60,6 +61,10 @@ public abstract record Message
         _parents = new Parents(original);
         _expires = original._expires;
         ExpiresClock = original.ExpiresClock;
+
+        // Its parent makes it at least this sensitive once it's emitted. Benign isn't copied, as the copy may hold
+        // something new that nobody has said is harmless.
+        _sensitivity = SensitivityLevels.Highest(original._sensitivity, Sensitivity.Unmarked);
     }
 
     /// <summary>Identifies this message. Ids sort by creation time (UUID version 7).</summary>
@@ -98,6 +103,18 @@ public abstract record Message
             _expires = value?.Timestamp ?? 0;
             ExpiresClock = value?.Clock;
         }
+    }
+
+    /// <summary>How bad it would be if this message got out, or <see cref="Sensitivity.Unmarked"/> if nobody has said.</summary>
+    /// <remarks>
+    /// A message is at least as sensitive as its parents. When it's emitted, the runtime sets this to the highest of
+    /// theirs and its own: what the module gave it here, or what its verb (<see cref="SensitivityAttribute"/>) and its
+    /// line (<c>@sensitivity</c>) say. So a module can raise it but can't lower it.
+    /// </remarks>
+    public Sensitivity Sensitivity
+    {
+        get => _sensitivity;
+        init => _sensitivity = value;
     }
 
     /// <summary>
@@ -151,6 +168,8 @@ public abstract record Message
     public IEnumerable<Lease> Leases => Lease.In(Tracking);
 
     internal void SetParents(Parents parents) => _parents = parents;
+
+    internal void SetSensitivity(Sensitivity sensitivity) => _sensitivity = sensitivity;
 
     /// <summary>Whether <see cref="Created"/> was set by whoever made the message, rather than read from the system's clock.</summary>
     internal bool CreatedGiven => _createdGiven;

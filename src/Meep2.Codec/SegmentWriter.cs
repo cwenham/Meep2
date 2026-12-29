@@ -354,7 +354,8 @@ public sealed class SegmentWriter
         var w = _entry;
         w.Reset();
         var stub = !pending.Content;
-        var flags = (pending.Recorded ? Layout.Recorded : 0) | (stub ? Layout.Stub : 0) | (pending.Why is not null ? Layout.Unwritable : 0);
+        var flags = (pending.Recorded ? Layout.Recorded : 0) | (stub ? Layout.Stub : 0) | (pending.Why is not null ? Layout.Unwritable : 0)
+            | Layout.FlagsOf(message.Sensitivity);
         var streamed = message is IHasBody { IsStreamed: true };
         if (streamed)
             flags |= Layout.Streamed;

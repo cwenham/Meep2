@@ -407,6 +407,10 @@ A verb in Meep's own modules that reads, writes, listens or sends must make thes
 
 **Text from outside:** put `[Untrusted]` on an inflection that brings in text written by people the pipeline's author doesn't vouch for: requests, pages, replies from a server, messages from a chat, a model's output. What it makes, its errors included, is then trusted with nothing verified before it unless the line's `@trust` lists what to trust it with, so the text can't choose a target with the pipeline's permissions, or pass a gate, though it can trigger what the pipeline names in full ([verbs.md](verbs.md#meeps-own-permissions), lineage-holds.md Q368 and Q372). A credential verified below it still counts. Put it on each inflection that brings text in, not on the verb: Meep's `Fetch.HTTP` has it and `Fetch.File` doesn't. Messages it passes on as they are keep their own narrowing.
 
+**How sensitive it is:** put `[Sensitivity(Sensitivity.Compromising)]` on an inflection whose messages are sensitive by their nature, such as one that reads a mailbox. Put `[Sensitivity(Sensitivity.Benign)]` on one that brings in nothing of its own, only what its input has, as `Extract` and `Render` do: what it makes is then exactly as sensitive as its input. Leave it off one that brings in something nobody has spoken for, such as a file or a page. What's made from a message is always at least as sensitive as it is, so there's nothing to pass on yourself ([verbs.md](verbs.md#how-sensitive-a-message-is-sensitivity), sensitivity.md Q840).
+
+**What an error can say:** an error's text is left out of the log and traces when the message is `delicate` or above, as it may quote it. If part of it is safe to show, give that as `SafeText`: `context.Emit(new ErrorMessage { Error = $"Can't write {path}: the disk is full.", SafeText = "The disk is full.", Exception = exception })`. It must never quote the message, or anything worked out from it, such as a path. Without it, only the exception's type is shown. `context.Notice` works the same way: pass `quotesMessages: false` if the text can't quote a message, and it's always shown.
+
 **What a connection proved (a Listen of your own):** a verb whose role is `Inlet` (`[Role(VerbRole.Inlet)]`), and only such a source, may mark what its connections prove, through these calls on the context (Q266 C). Make every message from the connection descend from what they return, by giving it `Parents = new Parents(proof)`, and `Verify` without `from=` will check it:
 
 - `context.ProvenByTls(peer)`: the client certificate a TLS handshake received (`HttpContext.Connection.ClientCertificate`), as a `Certificate` marked `ProvenByTls`. Only pass the certificate the handshake proved; anything else would let a pipeline vouch for whoever it liked.
@@ -494,6 +498,7 @@ An inflection whose choice depends on the message itself, not only on its parame
 | `Input` | Which line fed the message, counting from 1, for a module with several inputs (`Zip`). |
 | `Outlet` | Emits at any time from any thread, for a module that handles messages but also receives things of its own accord, such as on a connection it opened. Take it while handling a message. |
 | `Shared` | A dictionary the modules of one pipeline share by name, as `Send` finds a `Listen`'s connections. A plugin should start its keys with its own name. |
+| `Notice(text)` | Tells whoever runs the pipeline something that isn't a message: the daemon logs it. `quotesMessages: false` if it can't quote one, so it's shown however sensitive the messages are. |
 | `Stopping` | Cancelled when the pipeline is asked to stop. Most modules can ignore it. |
 | `PipelineName` | The pipeline's file name without its extension, for modules that keep things per pipeline. |
 | `Module` | The module's `ModuleInfo`: its number, verb, inflection and name. |
@@ -761,6 +766,7 @@ Before calling a verb done:
 - [ ] `[Emits]` for every message type it makes, or `[EmitsInput]`.
 - [ ] `[Role]` if the worked-out [role](#roles) isn't right: `Inlet` for a source fed from outside, `Filter` for a filter, `Outlet` for a module that sends messages out, passthrough or not.
 - [ ] `[Untrusted]` if what it makes is text from outside, such as requests or a server's replies.
+- [ ] `[Sensitivity]` if what it makes is sensitive by its nature, or if it brings in nothing of its own (`Benign`).
 - [ ] `writtenInFull:` on each file or endpoint check whose target the pipeline wrote in full (`WrittenInFull()`, `HostWrittenInFull()` on the parameter's pieces).
 - [ ] Expected failures emitted as errors; `EvaluationException` caught.
 - [ ] Resources released in `Dispose` or `DisposeAsync`.

@@ -278,7 +278,7 @@ internal sealed class ScriptCatalog
             {
                 if (!PermissionName.TryParse(word, out var permission))
                     _diagnostics.Error($"{word} isn't a permission's name.", setting.Value.Span);
-                else if (MeepPermissions.WhyNotKnown(permission.Name) is { } unknown)
+                else if (MeepPermissions.WhyNotKnown(permission) is { } unknown)
                     _diagnostics.Error(unknown, setting.Value.Span);
                 else if (!MeepPermissions.IsMeeps(permission.Name))
                     _diagnostics.Error($"{permission.Name} isn't one of Meep's own permissions, and holds= lists only those, as #holds does. Gate the script with @permission={permission.Name} instead.", setting.Value.Span);

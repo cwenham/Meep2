@@ -19,6 +19,7 @@ Parameters are written in kebab case (`max-size`, `save-every`). The positional 
 | Where | — | Filter (emits its input) | filter (declared) |
 | Changed | — | Filter (emits its input, and `Gone` with `per`) | filter (declared) |
 | Tap | — | Emits its input | tap (declared) |
+| Mark | — | Emits its input | step |
 | Batch | — | Inflection | step |
 | Zip | — | Inflection | step |
 | Expect | — | Inflection | step |
@@ -34,6 +35,7 @@ Parameters are written in kebab case (`max-size`, `save-every`). The positional 
 | Insert | — | Passthrough | outlet (declared) |
 | Update | — | Passthrough | outlet (declared) |
 | Delete | — | Passthrough | outlet (declared) |
+| Audit | — | Inflection | step |
 | Verify | Credential, Certificate, Permission | Inflection | step |
 | Parse | Text | Inflection | step |
 | Authorise (or Authorize) | Permission, Certificate, Authority | Inflection | step |
@@ -46,7 +48,7 @@ Parameters are written in kebab case (`max-size`, `save-every`). The positional 
 | Ack | — | Emits its input | step |
 | Reject | — | Emits its input | step |
 
-37 verbs, 59 inflections in all, counting `Authorise` and `Authorize` once. Plugins add more: MeepQ, for example, adds `Listen.RabbitMQ` and `Send.RabbitMQ`, which `Confirm`, `Ack` and `Reject` work with.
+39 verbs, 61 inflections in all, counting `Authorise` and `Authorize` once. Plugins add more: MeepQ, for example, adds `Listen.RabbitMQ` and `Send.RabbitMQ`, which `Confirm`, `Ack` and `Reject` work with.
 
 Verbs that touch the machine need Meep's own permissions, which every pipeline you run holds unless it starts with less: see [Meep's own permissions](#meeps-own-permissions).
 
@@ -308,6 +310,16 @@ Receives everything another named module emits, as if indented under it.
 
 - Positional: `from` (a module name)
 - Example: `Tap Schedule @errors`
+
+### Mark
+Raises how [sensitive](#how-sensitive-a-message-is-sensitivity) messages are, where they're found to be so part-way down a pipeline.
+
+- Positional: `level`: `delicate`, `compromising`, `classified` or `grave`
+- `where`: which messages to mark, as in `Mark classified where msg.Text.Contains("PRIVATE KEY")`. Without it, all of them.
+- Every message goes on. It isn't a filter: one the condition is false for, or doesn't fit, goes on as it was.
+- It never lowers a level. A message that's as sensitive already goes on as it is.
+- What goes on is a copy with a new `Id`, whose parent is the message that came. Modules above keep the message as it was, so mark it as early as you can: with `@sensitivity` on the line it comes in by, if everything from there is sensitive.
+- If the condition can't be worked out for a message, an error goes on in its place, since the message might have needed marking.
 
 ### Batch
 Gathers messages into a `Batched` message: so many at a time, whatever came within a while of the first, or everything that came from one message further up.
@@ -707,6 +719,7 @@ What Meep does on the machine is gated by permissions Meep defines itself, under
 | `meep.data.write` | Insert, Update and Delete, on a database in Meep's folder | the database's name |
 | `meep.peer.send`, `.receive`, `.vouch` | a daemon's peer credential, for `meep://`: checked by the other daemon, not held by pipelines | `send`: the inbox; `receive`: the host name the sender wrote |
 | `meep.scripts.run` | Run, and any verb that takes a script, scoped by the script's language | the language, as in `meep.scripts.run:lua` |
+| `meep.sensitivity.reveal` | [`reveal`](#how-sensitive-a-message-is-sensitivity) under `defaults` | the level: one held for `compromising` covers `delicate` too. `grave` can't be held |
 | `meep.daemon.observe`, `.inject`, `.control` | the daemon's clients: see [the daemon's clients](#the-daemons-clients) | — |
 
 **A pipeline's own credential.** Every message a source emits descends from a verification the runtime makes when the pipeline starts, of the pipeline's own credential. So the messages hold what the pipeline does, and a gate, or a check in a verb, finds it on every line. Which credential a pipeline gets depends on where it came from:
@@ -715,7 +728,7 @@ What Meep does on the machine is gated by permissions Meep defines itself, under
 - its signer's, for one signed by a key you trust, unless that key has been revoked in the trust store (`meep trust revoke`), which takes the credential from pipelines already running as well;
 - none, for one nobody vouches for, such as a file, or an include, someone else could have written or changed. It can compute, but not touch files or the network. A pipeline built in code holds none unless the code that builds it says who vouches for it.
 
-The owner's and a signer's hold every `meep.files.*`, `meep.network.*`, `meep.data.*` and `meep.scripts.run` permission, unscoped, but never a name people define: a gate on `ReadNotes` still needs a verified credential of its own, even though a Listen's requests descend from the pipeline too. A message sent in through the daemon's inject descends from whoever sent it: the pipeline's own credential for the daemon's own user, or the verified credential of the client that sent it, so it holds no more than that client's credential does. A pipeline a client starts holds no more of Meep's permissions than the client's credential does, as if `#holds` listed them, and nothing once that client's key is revoked.
+The owner's and a signer's hold every `meep.files.*`, `meep.network.*`, `meep.data.*`, `meep.scripts.run` and `meep.sensitivity.reveal` permission, unscoped, but never a name people define: a gate on `ReadNotes` still needs a verified credential of its own, even though a Listen's requests descend from the pipeline too. A message sent in through the daemon's inject descends from whoever sent it: the pipeline's own credential for the daemon's own user, or the verified credential of the client that sent it, so it holds no more than that client's credential does. A pipeline a client starts holds no more of Meep's permissions than the client's credential does, as if `#holds` listed them, and nothing once that client's key is revoked.
 
 `meep trust init` isn't needed for any of this: Meep's permissions and a pipeline's credential work without a trust store. But a store that's there and can't be read, such as one others could change, holds everything back, Meep's own permissions included, until it's fixed, since it might narrow them.
 
@@ -773,6 +786,48 @@ Listen "http://127.0.0.1:8081/inbox/" @trust="meep.files.write:~/inbox/**"
 **Public and private addresses.** `meep.network.send:public` allows sending only to addresses on the internet, and `meep.network.send:private` only to this machine and private networks (loopback, 10/8, 172.16/12, 192.168/16, link-local, 100.64/10, and IPv6's unique-local and link-local ranges), with a port after them if you like, as in `public:443`. They're checked against the address actually connected to, not the name: a name is resolved as the connection is made, and only addresses of the right kind are tried, so a request can't steer a Fetch at the router by naming something that resolves there. A connection limited this way is never shared with one that isn't. An address written as one, such as `127.0.0.1`, is checked when it's named. `0.0.0.0` and `::` are neither. For a Listen, `meep.network.listen:private` allows binding only to a private address.
 
 **Gates on them.** A verb checks Meep's permissions in its own code, against what it's about to touch, so only scoped ones cost more than a kept answer. `meep lsp` shows what each verb checks when you hover over it, as in "Checks meep.files.write, on each file it writes". `@permission=meep.files.write` on any module works too, and `@proof=signed` there means only a proven request may cause it, not the pipeline itself.
+
+## How sensitive a message is: `@sensitivity`
+Every message has a level, `msg.Sensitivity`, saying how bad it would be if it got out. Meep uses it to keep text out of places it would leak from. It says nothing about whether the text can be trusted: that's [`@trust`](#meeps-own-permissions).
+
+| Level | For | Examples |
+|---|---|---|
+| `benign` | Nothing sensitive at all | A bus timetable, a timer's tick |
+| `unmarked` | Nobody has said, so it isn't a promise that it's harmless | What most messages are |
+| `delicate` | Low-threat details | Names, email addresses |
+| `compromising` | High-threat details | API keys, passwords, phone numbers, personal photos, chat logs |
+| `classified` | For your eyes only, and catastrophic if leaked | Medical histories, unpublished vulnerabilities, trade secrets |
+| `grave` | Could endanger a life. For extreme cases, not to be used casually | The whereabouts of dissidents |
+
+They're in that order, so `Where msg.Sensitivity < compromising` works.
+
+**Marking.** `@sensitivity` on a line gives everything the module makes a level, its errors included. [`Mark`](#mark) raises messages part-way down.
+
+```
+Fetch "~/chats/today.md" @sensitivity=compromising
+    Extract split="\n\n"                            // compromising too: it's made from the above
+        Mark classified where msg.Text.Contains("PRIVATE KEY")
+```
+
+- **What's made from a message is at least as sensitive as it is.** A `Batch` or `Zip` is as sensitive as the most sensitive message in it. Nothing lowers a level yet.
+- **A verb can say so itself.** What it makes is then at that level whatever the line says, and `@sensitivity` only raises it.
+- **`benign` lasts only while nothing is added.** `Interval`, `Extract`, `Render`, `Batch` and other verbs that bring in nothing of their own keep the level of what they were given. A `Fetch` or a `Read` brings in a file or a page nobody has spoken for, so what it makes is `unmarked` unless its line says `@sensitivity=benign`.
+- **It's an error on a module that only passes on what it receives,** such as `Where` or `Save`. Use `Mark`.
+- **Recordings, saved state and `meep://`** carry each message's level. Files, tables and other programs don't, so what's read back from them is `unmarked`.
+
+**What it does.** From `delicate` up, the text of an error is left out of the log, `meep run`'s output and traces, since it may quote the message:
+
+```
+error from Save #2, on a compromising message (01a2a974-…): IOException. Its text is hidden, as it may quote the message.
+```
+
+The same goes for what a module says of itself once it has taken such a message, and for the target in a dry run. The `ErrorMessage` keeps its text, so an `@errors` branch can still handle it. Counts, types, times and IDs are always shown.
+
+**Showing it while you debug:**
+
+- **`meep run --reveal=compromising`** shows errors about messages up to that level, for that run.
+- **`reveal = compromising`** under `defaults` does it whenever the pipeline runs. The pipeline needs `meep.sensitivity.reveal` for that level, which your own have, since others may read the daemon's log. Without it, the text stays hidden and the log says why.
+- **Nothing shows a `grave` message's.**
 
 ## Databases
 

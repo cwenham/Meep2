@@ -14,6 +14,21 @@ internal abstract class Node(Pipeline pipeline, NodeSpec spec)
     /// <summary>The message the module is handling now and the span tracing it, if tracing is on (OpenTelemetry).</summary>
     public (Message Message, System.Diagnostics.Activity Span)? Handling { get; set; }
 
+    /// <summary>
+    /// The most sensitive message the module has taken, for what it makes that says nothing of where it came from: a
+    /// message it emits with no parents as it's flushed or from another thread, or a fault that isn't about one message.
+    /// Either may quote anything the module has taken. A source takes none.
+    /// </summary>
+    public virtual Sensitivity HighestTaken => Sensitivity.Benign;
+
+    /// <summary>Counts a level as taken, as that of what the module before it, whose state it has, took.</summary>
+    protected virtual void Remembers(Sensitivity level)
+    {
+    }
+
+    /// <summary>How sensitive something it says of itself may be: anything it has taken, or makes, may be quoted in it.</summary>
+    public Sensitivity MayQuote => SensitivityLevels.Highest(Info.Sensitivity, HighestTaken);
+
     /// <summary>How the module was added. A change to the running pipeline can replace it (goal 4).</summary>
     public NodeSpec Spec
     {
@@ -97,6 +112,7 @@ internal abstract class Node(Pipeline pipeline, NodeSpec spec)
     {
         lock (old._states)
             _states = new Dictionary<string, Meep2.SDK.State.ModuleState>(old._states, StringComparer.Ordinal);
+        Remembers(old.HighestTaken);
     }
 
     /// <summary>How long the module takes to handle each message (<see cref="HandlingTimes"/>).</summary>

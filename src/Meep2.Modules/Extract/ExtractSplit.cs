@@ -11,6 +11,7 @@ namespace Meep2.Modules;
 /// </summary>
 [Verb("Extract", Inflection = "Split")]
 [Emits(typeof(TextPart))]
+[Sensitivity(Sensitivity.Benign)]
 public sealed class ExtractSplit(ExtractSplitParameters parameters) : AInflection<IHasText>
 {
     /// <inheritdoc/>

@@ -30,6 +30,7 @@ namespace Meep2.Modules;
 [Verb("Confirm")]
 [EmitsInput]
 [WaitsForSends]
+[Sensitivity(Sensitivity.Benign)]
 public sealed class Confirm(ConfirmParameters parameters) : AInflection<Message>
 {
     /// <summary>How long a message waits for its sends to be confirmed when <c>within=</c> isn't given.</summary>

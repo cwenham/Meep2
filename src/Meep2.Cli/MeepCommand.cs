@@ -1,5 +1,6 @@
 using Meep2.Modules;
 using Meep2.Plugins;
+using Meep2.SDK.Messages;
 using Meep2.Shared;
 
 namespace Meep2.Cli;
@@ -9,7 +10,7 @@ public static class MeepCommand
 {
     private const string Usage = """
         Usage:
-          meep run [--dev] [--watch] [--state] [--otlp <url>] [--sample <share>] [--meep-host-public] [--meep-hosts <hosts>] [--detach] <pipeline>
+          meep run [--dev] [--watch] [--state] [--otlp <url>] [--sample <share>] [--meep-host-public] [--meep-hosts <hosts>] [--reveal <level>] [--detach] <pipeline>
                                                 Run a pipeline until it halts, or until Ctrl+C. It's a file,
                                                 - for standard input, an https:// URL, or a file in Git, as
                                                 git+https://host/repo.git#file.meep@ref. One from a URL or Git
@@ -25,6 +26,8 @@ public static class MeepCommand
                                                 ask a Listen, not only those on private addresses.
                                                 --meep-hosts gives these hosts, known to be Meep, where messages
                                                 come from, as studio.local,10.0.0.5:8080.
+                                                --reveal=compromising shows the text of errors about messages up to
+                                                that level of sensitivity, which is hidden otherwise.
                                                 --detach runs it in the background, with its output in a log.
           meep run --replay <file.meeprec> [--dry[=all]] <pipeline.meep>
                                                 Run a pipeline on recorded messages, on the recording's clock: the
@@ -264,7 +267,7 @@ public static class MeepCommand
     private static async Task<int> RunAsync(CommandContext context, string[] rest)
     {
         if (HostSettings.Parse(rest, context.Error) is not { Files: [_], Config: null } run)
-            return await WriteAsync(context.Error, "meep run takes one pipeline file, with --dev, --watch, --state, --otlp <url>, --sample <share>, --meep-host-public, --meep-hosts <hosts>, --detach, --replay <recording> or --dry.", 2).ConfigureAwait(false);
+            return await WriteAsync(context.Error, "meep run takes one pipeline file, with --dev, --watch, --state, --otlp <url>, --sample <share>, --meep-host-public, --meep-hosts <hosts>, --detach, --reveal <level>, --replay <recording> or --dry.", 2).ConfigureAwait(false);
         if ((run.Replay is not null || run.Dry != Meep2.SDK.Modules.DryRun.Off) && (run.Detach || run.Watch))
             return await WriteAsync(context.Error, "meep run --replay and --dry run in the foreground and don't follow their file, so they can't have --detach or --watch.", 2).ConfigureAwait(false);
         if ((run.Replay is not null || run.Dry != Meep2.SDK.Modules.DryRun.Off) && run.State)
@@ -278,13 +281,13 @@ public static class MeepCommand
         if (run.MeepHostPublic)
             MeepHosts.AnswerAnyone = true;
         MeepHosts.Configure(run.MeepHosts);
-        return await new FileRun(context with { Plugins = context.Options(run.DeveloperMode) }, run.Files[0], run.Watch, instance) { Replay = run.Replay, Dry = run.Dry, SaveState = run.State }.RunAsync().ConfigureAwait(false);
+        return await new FileRun(context with { Plugins = context.Options(run.DeveloperMode) }, run.Files[0], run.Watch, instance) { Replay = run.Replay, Dry = run.Dry, Reveal = run.Reveal, SaveState = run.State }.RunAsync().ConfigureAwait(false);
     }
 
     // meep daemon: runs the daemon in the foreground.
     private static async Task<int> DaemonAsync(CommandContext context, string[] rest)
     {
-        if (HostSettings.Parse(rest, context.Error) is not { Detach: false } daemon)
+        if (HostSettings.Parse(rest, context.Error) is not { Detach: false, Reveal: Sensitivity.Unmarked } daemon)
             return await WriteAsync(context.Error, "meep daemon takes pipeline files to start, with --dev, --otlp <url>, --sample <share>, --meep-host-public, --meep-hosts <hosts>, --socket-group <group> or --config <file>. To run it in the background, use meep daemon install.", 2).ConfigureAwait(false);
         // meep daemon status, say: a command there isn't, rather than a pipeline to start a daemon for.
         if (daemon.Files.FirstOrDefault(IsWordNotFile) is { } word)

@@ -1,4 +1,5 @@
 using Meep2.Runtime.Internal;
+using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
 
 namespace Meep2.Runtime;
@@ -39,7 +40,7 @@ public sealed class PipelineBuilder
         where TSource : ASource
     {
         ArgumentNullException.ThrowIfNull(create);
-        return AddSource(VerbOf(typeof(TSource)), () => create(), name, options);
+        return AddSource(VerbOf(typeof(TSource)), new SourceSetup(() => create()) { Sensitivity = SensitivityAttribute.Of(typeof(TSource)) }, name, options);
     }
 
     /// <summary>Adds a module that handles messages. Its verb is its class name.</summary>
@@ -50,7 +51,7 @@ public sealed class PipelineBuilder
         where TModule : AInflection
     {
         ArgumentNullException.ThrowIfNull(create);
-        return Add(VerbOf(typeof(TModule)), () => create(), name, options);
+        return Add(VerbOf(typeof(TModule)), () => create(), name, options, inflection: null, SensitivityAttribute.Of(typeof(TModule)));
     }
 
     /// <summary>Adds a source under a given verb name, as the Meeplang loader does.</summary>
@@ -66,19 +67,22 @@ public sealed class PipelineBuilder
         options ??= NodeOptions.Default;
         if (options.BufferSize is not null || options.Bypass || options.Errors != ErrorDelivery.Include || options.AcceptExpired || options.HandlesType is not null || options.Lossless)
             throw new ArgumentException("A source doesn't receive messages, so only Expires and ErrorPolicy apply to it.", nameof(options));
-        var info = NewInfo(verb, name, inflection, TrustOf(options, setup.Untrusted));
+        var info = NewInfo(verb, name, inflection, Marks.Of(options, setup.Untrusted, setup.Sensitivity));
         _specs.Add(new NodeSpec(info, [new InflectionSpec(info, setup.Create, WhyNot: null) { Parameters = setup.Parameters, Reconfigure = setup.Reconfigure }], options, IsSource: true));
         return info;
     }
 
     /// <summary>Adds a module that handles messages under a given verb name, as the Meeplang loader does.</summary>
     /// <param name="inflection">The inflection's name, if it has one of its own.</param>
-    public ModuleInfo Add(string verb, Func<AInflection> create, string? name = null, NodeOptions? options = null, string? inflection = null)
+    public ModuleInfo Add(string verb, Func<AInflection> create, string? name = null, NodeOptions? options = null, string? inflection = null) =>
+        Add(verb, create, name, options, inflection, Sensitivity.Unmarked);
+
+    private ModuleInfo Add(string verb, Func<AInflection> create, string? name, NodeOptions? options, string? inflection, Sensitivity sensitivity)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(verb);
         ArgumentNullException.ThrowIfNull(create);
         options ??= NodeOptions.Default;
-        var info = NewInfo(verb, name, inflection, TrustOf(options, untrusted: false));
+        var info = NewInfo(verb, name, inflection, Marks.Of(options, untrusted: false, sensitivity));
         _specs.Add(new NodeSpec(info, [new InflectionSpec(info, create, WhyNot: null)], options, IsSource: false));
         return info;
     }
@@ -101,16 +105,16 @@ public sealed class PipelineBuilder
         if (inflections.Count == 1)
         {
             var only = inflections[0];
-            var single = NewInfo(verb, name, only.Name, TrustOf(options, only.Untrusted));
+            var single = NewInfo(verb, name, only.Name, Marks.Of(options, only.Untrusted, only.Sensitivity));
             _specs.Add(new NodeSpec(single, [Spec(single, only)], options, IsSource: false));
             return single;
         }
 
         // Each inflection records itself as the emitter of what it makes, so each carries the module's @trust, or the
-        // narrowing it has by default if it brings in text from outside.
-        var info = NewInfo(verb, name, inflection: null, TrustOf(options, inflections.All(i => i.Untrusted)));
+        // narrowing it has by default if it brings in text from outside, and how sensitive what it makes is.
+        var info = NewInfo(verb, name, inflection: null, Marks.Of(options, inflections.All(i => i.Untrusted), inflections.Max(i => i.Sensitivity)));
         var specs = inflections
-            .Select(i => Spec(new ModuleInfo(info.Number, verb, name, i.Name, TrustOf(options, i.Untrusted)), i))
+            .Select(i => Spec(Marks.Of(options, i.Untrusted, i.Sensitivity).On(info.Number, verb, name, i.Name), i))
             .ToArray();
         _specs.Add(new NodeSpec(info, specs, options, IsSource: false));
         return info;
@@ -172,11 +176,19 @@ public sealed class PipelineBuilder
     private static InflectionSpec Spec(ModuleInfo info, VerbInflection inflection) =>
         new(info, inflection.Create, inflection.WhyNot) { Parameters = inflection.Parameters, Reconfigure = inflection.Reconfigure, StateName = inflection.StateName };
 
-    // What an inflection's messages are trusted with of what was verified before them, and whether that's its default (Q368).
-    private static ModuleTrust? TrustOf(NodeOptions options, bool untrusted) =>
-        options.TrustFor(untrusted) is { } trust ? new ModuleTrust(trust, ByDefault: options.Trust is null) : null;
+    // What every message a module makes is given: what it's trusted with of what was verified before it, and whether
+    // that's the inflection's default (Q368); and how sensitive its line and its verb say it is (Q838, Q840).
+    private readonly record struct Marks(ModuleTrust? Trust, Sensitivity Sensitivity)
+    {
+        public static Marks Of(NodeOptions options, bool untrusted, Sensitivity declared) => new(
+            options.TrustFor(untrusted) is { } trust ? new ModuleTrust(trust, ByDefault: options.Trust is null) : null,
+            SensitivityLevels.Said(options.Sensitivity, declared));
 
-    private ModuleInfo NewInfo(string verb, string? name, string? inflection, ModuleTrust? trust)
+        public ModuleInfo On(int number, string verb, string? name, string? inflection) =>
+            new(number, verb, name, inflection, Trust) { Sensitivity = Sensitivity };
+    }
+
+    private ModuleInfo NewInfo(string verb, string? name, string? inflection, Marks marks)
     {
         if (name is not null)
         {
@@ -184,7 +196,7 @@ public sealed class PipelineBuilder
             if (!_shared.Contains(name) && _specs.Exists(spec => spec.Info.Name == name))
                 throw new ArgumentException($"This pipeline already has a module called {name}. Give it another name, or call Sharing(\"{name}\") first if several modules are meant to share it.", nameof(name));
         }
-        return new ModuleInfo(_specs.Count + 1, verb, name, inflection, trust);
+        return marks.On(_specs.Count + 1, verb, name, inflection);
     }
 
     private NodeSpec Find(ModuleInfo module, string parameter) =>

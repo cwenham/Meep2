@@ -68,7 +68,7 @@ The user-facing reference for the language is [expressions.md](expressions.md); 
 
 ## Verbs and inflections
 
-How to write one: [writing-verbs.md](writing-verbs.md). What each does: [verbs.md](verbs.md). The base classes and attributes are in `src/Meep2.SDK/Modules`: `AInflection<TIn>`, `APassthrough<TIn>`, `ASource`, `Attributes.cs` (`[Verb]`, `[Emits]`, `[Role]`, `[Untrusted]`, …), `Computed<T>`, `ModuleContext`, `IChosenByParameters`; for parameters, `ICheckedParameters` (checks at load), `IDescribedParameters` (what they mean, for the editor's hover, `meep check` and the drawing), `IReadsDuration<T>` (a type told how a duration was written) and `TextFormatException` (a parse error that says which word). Message base types are in `src/Meep2.SDK/Messages` (`Message`, `ErrorMessage`, `Family`/`Parents`, `Lease`, `Deadline`).
+How to write one: [writing-verbs.md](writing-verbs.md). What each does: [verbs.md](verbs.md). The base classes and attributes are in `src/Meep2.SDK/Modules`: `AInflection<TIn>`, `APassthrough<TIn>`, `ASource`, `Attributes.cs` (`[Verb]`, `[Emits]`, `[Role]`, `[Untrusted]`, `[Sensitivity]`, …), `Computed<T>`, `ModuleContext`, `IChosenByParameters`; for parameters, `ICheckedParameters` (checks at load), `IDescribedParameters` (what they mean, for the editor's hover, `meep check` and the drawing), `IReadsDuration<T>` (a type told how a duration was written) and `TextFormatException` (a parse error that says which word). Message base types are in `src/Meep2.SDK/Messages` (`Message`, `ErrorMessage`, `Family`/`Parents`, `Lease`, `Deadline`, `Sensitivity`).
 
 Every public class with `[Verb]` in `src/Meep2.Modules` is registered automatically through `CoreModules.Assembly`; the security verbs through `RuntimeModules` in `src/Meep2.Runtime`.
 
@@ -86,6 +86,7 @@ Every public class with `[Verb]` in `src/Meep2.Modules` is registered automatica
 | Audit | — | `src/Meep2.Modules/Auditing/` (`Audit.cs` with `AuditFinding`; RSA checks in `RsaKeys.cs`; P-256/384/521 arithmetic in `EllipticCurve.cs`); takes any `ICarriesCertificate` (`src/Meep2.SDK/Security/`) |
 | Where | — | `src/Meep2.Modules/Where.cs` |
 | Tap | — | `src/Meep2.Modules/Tap.cs` |
+| Mark | — | `src/Meep2.Modules/Mark.cs` |
 | Batch | Origin (`by fam.X`) | `src/Meep2.Modules/Batch.cs`, `BatchByOrigin.cs` |
 | Zip | — | `src/Meep2.Modules/Zip.cs` |
 | Expect | — | `src/Meep2.Modules/Expect.cs` (+ `DueQueue.cs`) |
@@ -119,6 +120,7 @@ All in `src/Meep2.Runtime`.
 - **Choosing an inflection:** `InflectionOrder.cs` (by message type), `VerbInflection.cs`, `Internal/InflectionContext.cs`.
 - **Errors:** `ErrorPolicy.cs`, `ErrorDelivery.cs`, `Internal/ErrorScope.cs`, `Internal/OutcomeScope.cs`.
 - **Gathering back (`Batch by fam.X`):** `Internal/OriginScope.cs` counts what's made from a message of a module marked `NodeOptions.Gathered` (by `Meeplang/Loading/Gatherings.cs`, from parameters of type `OriginReference`, `Changed`'s `per` included, which also warns where pieces cross to another daemon); `InflectionContext.KeepUntilDone` keeps a piece out of the count and waits for it to finish.
+- **Sensitivity:** `Internal/Stamper.cs` works out each message's level as it's emitted; `Internal/Discretion.cs` decides what may be said of a sensitive message in the log, traces, notices and dry runs. The levels are `SDK/Messages/Sensitivity.cs`, their names in a pipeline `Meeplang/Loading/LevelNames.cs`, and the scopes of `meep.sensitivity.reveal` `SDK/Security/LevelScopes.cs`.
 - **Live edits:** `PipelineChange.cs`, `PipelineChangeReport.cs`, `Internal/ChangePlan.cs`.
 - **Counts, timing, tracing:** `ModuleStats.cs`, `HandlingTimes.cs`, `MeepTelemetry.cs`, `DebugTap.cs`, `Internal/NodeCounters.cs`, `Internal/LinkCount.cs`, `Internal/Tracing.cs`.
 - **Permissions and gates:** `Verifying/Gates.cs` (`@permission`, and every file check refused in Meep's own folder, `MeepsOwn`), `Verifying/PermissionLines.cs` (whether a message's family holds a permission; the pipeline's own credential counts as it is now, Q811), `Verifying/PipelineCredentials.cs` (what a pipeline holds), `ClientGate.cs`.

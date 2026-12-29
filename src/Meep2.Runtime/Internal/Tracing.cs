@@ -118,7 +118,7 @@ internal static class Tracing
         {
             Describe(span, gate.Pipeline, module, gate.Key, message);
             var permissions = string.Join(" ", refusal.Needed);
-            var reasons = string.Join(" ", refusal.Reasons);
+            var reasons = gate.Pipeline.Discretion.Shows(message.Sensitivity) ? string.Join(" ", refusal.Reasons) : Discretion.Hidden(message.Sensitivity);
             span.SetTag("meep.permission", permissions);
             span.SetTag("meep.permission.reasons", reasons);
             span.SetTag("meep.outcome", "denied");
@@ -166,13 +166,22 @@ internal static class Tracing
         return span;
     }
 
-    /// <summary>Ends a module's span, marking it as failed if the module threw.</summary>
-    public static void EndHandling(Node node, Activity span, MessageOutcome outcome, Exception? failure)
+    /// <summary>
+    /// Ends a module's span for a message, marking it as failed if the module threw. The exception's own text is left out
+    /// if the message is too sensitive to be quoted, leaving its type and where it was thrown.
+    /// </summary>
+    public static void EndHandling(Node node, Message message, Activity span, MessageOutcome outcome, Exception? failure)
     {
-        if (failure is not null)
+        if (failure is not null && node.Pipeline.Discretion.Shows(message.Sensitivity))
         {
             span.SetStatus(ActivityStatusCode.Error, failure.Message);
             span.AddException(failure);
+        }
+        else if (failure is not null)
+        {
+            var hidden = Discretion.Hidden(message.Sensitivity);
+            span.SetStatus(ActivityStatusCode.Error, hidden);
+            span.AddException(failure, new TagList { { "exception.message", hidden }, { "exception.stacktrace", failure.StackTrace ?? "" } });
         }
         else if (outcome != MessageOutcome.Completed)
         {
@@ -191,7 +200,7 @@ internal static class Tracing
         span.SetTag("meep.message.type", message.GetType().Name);
         span.SetTag("meep.message.id", message.Id.ToString());
         if (message is ErrorMessage error)
-            span.SetTag("meep.error", error.Error);
+            span.SetTag("meep.error", pipeline.Discretion.TextOf(error));
     }
 
     // Span names are kept few, as OpenTelemetry likes: the verb and inflection, not the module's number.

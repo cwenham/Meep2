@@ -73,7 +73,7 @@ internal abstract class NodeContext<TNode>(TNode node) : ModuleContext, IPipelin
     {
         ArgumentNullException.ThrowIfNull(message);
         var would = new WouldHave(Module.ToString(), target, message) { Refused = refused };
-        node.Pipeline.Options.WouldHave?.Invoke(would);
+        node.Pipeline.Options.WouldHave?.Invoke(node.Pipeline.Discretion.Of(would));
         if (emit)
             Emit(would);
     }
@@ -156,7 +156,8 @@ internal abstract class NodeContext<TNode>(TNode node) : ModuleContext, IPipelin
 
     public override void CountDenied() => node.Counters.Denied();
 
-    public override void Notice(string text) => node.Pipeline.Notify($"{node.Info} {text}");
+    public override void Notice(string text, bool quotesMessages = true) =>
+        node.Pipeline.Notify($"{node.Info} {node.Pipeline.Discretion.Notice(node, text, quotesMessages)}");
 
     internal override string? WhyNotHeld(string permission, Message? message, PermissionTarget? target) =>
         node.Pipeline.Gates.WhyNot(message ?? node.Pipeline.Credential, Named(permission), target, Proofs);

@@ -1,5 +1,6 @@
 using Meep2.Meeplang.Syntax;
 using Meep2.Runtime;
+using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
 
 namespace Meep2.Meeplang.Loading;
@@ -42,6 +43,9 @@ internal sealed class LoadNode(ModuleSyntax syntax, IReadOnlyList<ModuleRegistra
     /// the inflections its parameters leave, or else all of its verb's.
     /// </summary>
     public bool Untrusted => Candidates.Count > 0 ? Candidates.Any(c => c.Untrusted) : Registrations.Any(r => r.Untrusted);
+
+    /// <summary>How sensitive what it makes is by its verb's nature: the highest among the inflections its parameters leave.</summary>
+    public Sensitivity Sensitivity => Candidates.Count > 0 ? Candidates.Max(c => c.Sensitivity) : Registrations.Max(r => r.Sensitivity);
 
     /// <summary>The module this one is indented under, whose error policy it inherits.</summary>
     public LoadNode? Parent { get; set; }

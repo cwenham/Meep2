@@ -41,6 +41,7 @@ internal sealed class InflectionNode : Node
     private CancellationTokenSource? _expiry;
     private CancellationTokenRegistration _expiryLink;
     private volatile bool _stopped;
+    private volatile Sensitivity _highestTaken = Sensitivity.Benign; // only the loop raises it, once it has started
 
     public InflectionNode(Pipeline pipeline, NodeSpec spec, int bufferSize)
         : base(pipeline, spec)
@@ -67,6 +68,10 @@ internal sealed class InflectionNode : Node
         if (spec.Options.HandlesType is { } handlesType)
             _handlesType = new TypeCheck(handlesType);
     }
+
+    public override Sensitivity HighestTaken => _highestTaken;
+
+    protected override void Remembers(Sensitivity level) => _highestTaken = SensitivityLevels.Highest(_highestTaken, level);
 
     /// <summary>The identities of the module's inflections, which the messages they emit record.</summary>
     public IEnumerable<ModuleInfo> InflectionInfos => _slots.Select(slot => slot.Spec.Info);
@@ -639,6 +644,8 @@ internal sealed class InflectionNode : Node
             while (reader.TryRead(out var arrival))
             {
                 var message = arrival.Message;
+                if (message.Sensitivity > _highestTaken)
+                    _highestTaken = message.Sensitivity;
                 if (Volatile.Read(ref _jobCount) != 0)
                     await RunJobsAsync().ConfigureAwait(false);
                 if (Pipeline.HasLossless && !RoomBelow())
@@ -750,7 +757,7 @@ internal sealed class InflectionNode : Node
                     if (Metrics.Duration.Enabled)
                         Metrics.RecordDuration(this, took);
                     if (span is not null)
-                        Tracing.EndHandling(this, span, outcome, failure);
+                        Tracing.EndHandling(this, message, span, outcome, failure);
                     Pipeline.Release(message, outcome);
                 }
             }

@@ -293,6 +293,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
                     Parameters = source.Parameters.Value,
                     Reconfigure = source.Registration.Reconfigure,
                     Untrusted = source.Untrusted,
+                    Sensitivity = source.Sensitivity,
                 },
                 node.Syntax.Name,
                 node.Options,
@@ -304,6 +305,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
                 Parameters = c.Parameters.Value,
                 Reconfigure = c.Registration.Reconfigure,
                 Untrusted = c.Untrusted,
+                Sensitivity = c.Sensitivity,
                 StateName = c.Registration.StateName,
             })
             .ToList();
@@ -369,7 +371,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         };
         return builder.AddSource(
             node.Registration.Verb,
-            new SourceSetup(standIn.Create) { Untrusted = !standIn.Vouched || node.Untrusted },
+            new SourceSetup(standIn.Create) { Untrusted = !standIn.Vouched || node.Untrusted, Sensitivity = SensitivityLevels.Highest(node.Sensitivity, Sensitivity.Unmarked) },
             node.Syntax.Name,
             options,
             node.Registration.IsSource ? node.Registration.Inflection : null);

@@ -6,7 +6,7 @@ namespace Meep2.Runtime.Internal;
 
 /// <summary>
 /// Finishes a new message as it's emitted: records its emitter, gives it a parent if it has none, and works out its
-/// expiry and tracking from its parents.
+/// expiry, tracking and sensitivity from its parents.
 /// </summary>
 internal static class Stamper
 {
@@ -31,8 +31,14 @@ internal static class Stamper
 
         // A new message with no parent of its own descends from the one being handled, or, from a source or from
         // outside the pipeline, such as a connection's reply, from the pipeline's own credential (Q252).
+        var sensitivity = SensitivityLevels.Said(message.Sensitivity, emitter.Sensitivity);
         if (message.Parents.Count == 0)
+        {
+            // Nothing says what a module made it from, so it may be from anything the module has taken.
+            if (defaultParent is null)
+                sensitivity = SensitivityLevels.Highest(sensitivity, from.HighestTaken);
             message.SetParents(new Parents(defaultParent ?? pipeline.Credential));
+        }
 
         // Deadlines are on the pipeline's clock (Q388). One a module set on another clock keeps its time left.
         var expires = message.ExpiresOn(clock);
@@ -41,6 +47,9 @@ internal static class Stamper
         {
             // A parent the module made but didn't emit, such as an intermediate copy, is stamped first.
             Stamp(parent, stamping, isParent: true, ref created);
+
+            // It's at least as sensitive as everything it's made from, whatever it's made for (Q837).
+            sensitivity = SensitivityLevels.Highest(sensitivity, parent.Sensitivity);
 
             // A message made later from ones that have finished takes only their lineage (EmitLater).
             if (inheritance == Inheritance.LineageOnly)
@@ -75,6 +84,7 @@ internal static class Stamper
         message.ExpiresTimestamp = expires;
         message.ExpiresClock = clock;
         message.Tracking = tracking;
+        message.SetSensitivity(sensitivity);
 
         // Receipts of the passthrough modules its parents went through, for a Confirm below (Q685).
         if (inheritance == Inheritance.All)

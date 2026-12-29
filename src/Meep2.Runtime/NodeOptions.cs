@@ -1,3 +1,4 @@
+using Meep2.SDK.Messages;
 using Meep2.SDK.Security;
 
 namespace Meep2.Runtime;
@@ -109,6 +110,13 @@ public sealed record NodeOptions
     /// set with <see cref="Trust"/>.
     /// </summary>
     public bool TrustAll { get; init; }
+
+    /// <summary>
+    /// How sensitive the messages this module makes are, its errors included (sensitivity.md, Q838), or
+    /// <see cref="Sensitivity.Unmarked"/> to leave it to the module and its verb. It only raises: a message made from a
+    /// more sensitive one is as sensitive as that. Meeplang's <c>@sensitivity=compromising</c>.
+    /// </summary>
+    public Sensitivity Sensitivity { get; init; }
 
     /// <summary>
     /// What the messages an inflection makes are trusted with of what was verified before them: <see cref="Trust"/> if

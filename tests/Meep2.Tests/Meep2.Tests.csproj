@@ -15,6 +15,8 @@
   <ItemGroup>
     <!-- Samples of the lists the certificate books fetch, as they were on 20 December 2026. -->
     <EmbeddedResource Include="Fixtures\Library\*" Exclude="Fixtures\Library\*.md" LogicalName="Fixtures.Library.%(Filename)%(Extension)" />
+    <!-- Recordings made by older versions, which later ones still have to read. -->
+    <EmbeddedResource Include="Fixtures\Recordings\*.meeprec" LogicalName="Fixtures.Recordings.%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Meep2.SDK\Meep2.SDK.csproj" />

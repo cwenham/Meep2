@@ -12,6 +12,7 @@ namespace Meep2.Modules;
 /// </summary>
 [Verb("Extract", Inflection = "CSV")]
 [Emits(typeof(CsvRow))]
+[Sensitivity(Sensitivity.Benign)]
 public sealed class ExtractCsv(ExtractCsvParameters parameters) : AInflection<IHasText>
 {
     /// <inheritdoc/>

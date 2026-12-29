@@ -130,7 +130,7 @@ public sealed class Record(RecordParameters parameters) : APassthrough<Message>,
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
-                context.Notice($"couldn't write to {path}: {exception.Message}");
+                context.Notice($"couldn't write to {path}: {exception.Message}", quotesMessages: !parameters.Path.IsConstant);
                 Close(path);
             }
         }

@@ -48,6 +48,10 @@ internal record PermissionTarget(PermissionTargetKind Kind, string Text)
     public static PermissionTarget Addresses(NetworkReach reach, int port) =>
         new(PermissionTargetKind.Addresses, $"{reach.Describe()}:{port}");
 
+    /// <summary>Messages of a level of sensitivity, which a scope naming that level or a higher one matches (sensitivity.md, Q846).</summary>
+    public static PermissionTarget Level(Messages.Sensitivity level) =>
+        new(PermissionTargetKind.Level, Messages.SensitivityLevels.NameOf(level)) { WrittenInFull = true };
+
     /// <summary>Anything else, matched as written.</summary>
     public static PermissionTarget Of(string text) => new(PermissionTargetKind.Text, text);
 
@@ -78,4 +82,7 @@ internal enum PermissionTargetKind
 
     /// <summary>The public or private addresses on a port.</summary>
     Addresses,
+
+    /// <summary>A level of sensitivity, by name.</summary>
+    Level,
 }

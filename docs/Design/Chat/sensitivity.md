@@ -1,6 +1,6 @@
 # Sensitivity: how bad it would be if a message leaked
 
-Written 24 December 2026, on the branch `sensitivity` from `main` at 2497ba4. Questions are numbered from Q835. Every question was answered by 29 December, and nothing is built yet.
+Written 24 December 2026, on the branch `sensitivity` from `main` at 2497ba4. Questions are numbered from Q835. Every question up to Q937 was answered by 29 December. Steps 1 to 3 of the [order of work](#order-of-work) are built, and what I decided while building them is in [Q944 to Q951](#as-built-steps-1-to-3).
 
 ## The problem
 
@@ -410,6 +410,61 @@ Each step has its own tests, and the documentation for what it adds.
 8. **Later:** the warning about agents (Q856), the drawings (Q858), and trees without their words (Q935). Encryption has a design of its own (Q936).
 
 Steps 1 to 3 should come before the first release, because they change file formats and the wire. I'd aim to have step 5 in as well, since it makes pipelines stricter than they were.
+
+## As built: steps 1 to 3
+
+Built 29 December 2026. These are choices the design didn't settle, numbered from Q944 because Q940 to Q943 are the serial ports'.
+
+**Q944. When is something made from a benign message benign?** `unmarked` is above `benign`, so a `Fetch` that a benign tick triggers makes an unmarked message, which is right: nobody has said what's in the file. But then nothing made from a benign message could be benign, not even a `Render` of it. So there are two rules:
+
+- **What's said of one thing** by its verb, its line and its code is the highest of those that say anything. `Fetch … @sensitivity=benign` says benign.
+- **What it inherits** is the highest of its parents and that, with `unmarked` above `benign`.
+
+So `Interval … → Fetch … @sensitivity=benign` makes benign messages, and without the modifier they're unmarked. *Recommendation: as built.*
+
+**Answer:** As built.
+
+**Q945. Should Meep's own verbs say that they add nothing?** Q840 kept `[Sensitivity]` for plugins for now. But by Q944, `Extract` below a benign `Fetch` would make unmarked messages unless it says it brings in nothing of its own. `[Sensitivity(Sensitivity.Benign)]` says that, so I put it on `Interval`, `Enumerate`, `Extract`, `Render`, `Batch`, `Zip`, `Expect`, `Confirm`, `Run`, `Audit`, `Changed` and `Mark`. A fetched book, or a `Run` whose script may fetch, is unmarked all the same. No core verb says it's above benign. *Recommendation: as built.*
+
+**Answer:** As built.
+
+**Q946. What level has a message that doesn't say what it was made from?** A module can emit something as it's flushed, or from a connection it opened, without naming a parent. It could be made from anything the module has taken. So it gets the highest level the module has taken since it started, and so does an error about the module itself. One classified message therefore makes all of that module's later messages of this kind classified. A module avoids it by naming the parents. *Recommendation: as built.*
+
+**Answer:** As built.
+
+**Q947. How should `Mark` treat a message its condition doesn't fit?** `Where` drops one. `Mark` passes it on as it was, since it isn't a filter, and passes errors on too. If the condition can't be worked out for a message, such as one whose JSON lacks the member, an error goes on in its place, because the message might have needed marking. *Recommendation: as built.*
+
+**Answer:** As built.
+
+**Q948. Should notices and dry runs hide text too?** Q845 names errors. Two other things reach the log or your terminal by themselves and can quote a message, so I hid them by the same rule:
+
+- **A module's notices,** once it has taken a sensitive message, unless the module says the notice can't quote one. The core verbs' notices about connections, schedules and counts say so, and are always shown.
+- **The target in a dry run,** such as a file named after the message. It says "Save #2 would have acted on TextMessage …" instead.
+
+*Recommendation: as built.*
+
+**Answer:** As built.
+
+**Q949. Who may use `reveal`?** `meep.sensitivity.reveal:compromising` covers the levels below it. Your own pipelines hold it up to classified, as Q844 says of lowering, and `#holds` narrows it. I check it for every pipeline, not only hosted ones, so that one you run from someone else's URL can't show what you've marked. `meep run --reveal` needs no permission, since you asked. If a pipeline doesn't hold it, it still runs: the text stays hidden, and the log says why. *Recommendation: as built.*
+
+**Answer:** As built.
+
+**Q950. What should core verbs say in place of hidden text?** A hidden error shows its exception's type, such as `IOException`, and traces also keep where it was thrown. `ErrorMessage.SafeText` is the second text from Q845, for what a module knows is safe. So far only `PermissionDenied` sets it, to say which permission was needed. "The disk is full", "the server answered 503" and "timed out" would be the most useful next, from `Save`, `Fetch` and `Send`. *Recommendation: write those three with step 5, when marked messages reach more places.*
+
+**Answer:** Okay, write those in step 5.
+
+**Q951. Should the level a module has seen be saved with its state?** The level in Q946 starts again when the pipeline does. So after a restart, an error or notice that quotes something a module remembered, rather than a message it saved, could be shown. A saved message keeps its level, and so does a module that a live change replaces. Q854 already covers remembered values in step 7. *Recommendation: save the highest level with each module's state, as part of step 7. Until then it's a known gap.*
+
+**Answer:** As recommended.
+
+**The cost.** `ChainBenchmarks`, run twice each, turn and turn about with `main` on the same Mac, showed no difference beyond the noise. Time and memory for each message:
+
+| Chain | `main` | With levels |
+|---|---|---|
+| 1 step, passing messages on | 1.34 and 1.68 µs, 133 B | 1.59 and 1.57 µs, 133 B |
+| 1 step, making new ones | 1.82 and 1.78 µs, 266 B | 1.81 and 1.60 µs, 266 B |
+| 4 steps, passing messages on | 1.84 and 1.81 µs, 138–150 B | 1.79 and 1.70 µs, 148 B |
+| 4 steps, making new ones | 2.86 and 2.85 µs, 591–599 B | 2.89 and 2.66 µs, 594 B |
 
 ## What it won't do
 

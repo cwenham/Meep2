@@ -25,6 +25,7 @@ public sealed class ModuleRegistration
         EmitsInput = moduleType.IsDefined(typeof(EmitsInputAttribute), inherit: false);
         StateMerges = moduleType.GetCustomAttribute<StateMergesAttribute>(inherit: false)?.Merges ?? true;
         Untrusted = moduleType.IsDefined(typeof(UntrustedAttribute), inherit: false);
+        Sensitivity = SensitivityAttribute.Of(moduleType);
         BringsFamily = moduleType.IsDefined(typeof(BringsFamilyAttribute), inherit: false);
         Lossless = moduleType.IsDefined(typeof(LosslessAttribute), inherit: false);
         WhyNot = FindWhyNot(moduleType, parametersType);
@@ -137,6 +138,12 @@ public sealed class ModuleRegistration
     /// trusted with nothing verified before it unless its line's <c>@trust</c> says otherwise (Q368).
     /// </summary>
     public bool Untrusted { get; }
+
+    /// <summary>
+    /// How sensitive what it makes is by its own nature (<see cref="SensitivityAttribute"/>, Q840), or
+    /// <see cref="Sensitivity.Unmarked"/> if it doesn't say. Its line's <c>@sensitivity</c> can raise it.
+    /// </summary>
+    public Sensitivity Sensitivity { get; }
 
     /// <summary>Whether its messages arrive with ancestors from another pipeline, which <c>fam.X</c> may name (<see cref="BringsFamilyAttribute"/>).</summary>
     public bool BringsFamily { get; }

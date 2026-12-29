@@ -14,6 +14,7 @@ namespace Meep2.Modules;
 /// </summary>
 [Verb("Extract", Inflection = "XPath")]
 [Emits(typeof(XmlNode))]
+[Sensitivity(Sensitivity.Benign)]
 public sealed class ExtractXml(ExtractXmlParameters parameters) : AInflection<IHasText>
 {
     private bool _hinted;

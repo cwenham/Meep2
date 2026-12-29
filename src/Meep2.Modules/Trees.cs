@@ -84,7 +84,7 @@ internal static class Trees
             try
             {
                 var documents = tree.TakeIn(BayesTree.LoadFrom(path));
-                context.Notice($"Tree \"{name}\" took in the {documents:N0} documents learned in {path} as this daemon's own counts, which now merge with the other daemons'. The file is left as it was; a copy of it taken in on another daemon too would count twice.");
+                context.Notice($"Tree \"{name}\" took in the {documents:N0} documents learned in {path} as this daemon's own counts, which now merge with the other daemons'. The file is left as it was; a copy of it taken in on another daemon too would count twice.", quotesMessages: false);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
             {

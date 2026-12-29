@@ -34,6 +34,15 @@ public record ErrorMessage : Message
     /// <summary>What went wrong, in words.</summary>
     public required string Error { get; init; }
 
+    /// <summary>
+    /// What can be said of it wherever errors are shown, however sensitive the message it's about is, as in "The disk is
+    /// full."; or empty, if the module that made it doesn't say. The log and traces leave out <see cref="Error"/> for a
+    /// message that's delicate or above, as it may quote the message, and show this instead (sensitivity.md, Q845). So it
+    /// must never quote the message, or anything worked out from it, such as a path.
+    /// </summary>
+    [NotStored]
+    public string SafeText { get; init; } = "";
+
     /// <summary>The exception behind the error, if there was one.</summary>
     [NotStored]
     public Exception? Exception { get; init; }

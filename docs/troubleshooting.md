@@ -200,6 +200,10 @@ The same refusal with "doesn't hold ReadNotes" in place of "can't choose" comes 
 
 The message descends from a module with `@trust`, which keeps what's made from its messages from choosing targets with, or passing gates on, what was verified before them, the pipeline's own credential included. That's the point of `@trust`: text from outside can't steer your permissions. If the module below should act on it anyway, either list what it may choose, as in `@trust="meep.files.write:~/inbox/**"`, or verify a credential below the module, as with `Verify from=msg.Headers["Meep-Credential"]`, whose own permissions aren't narrowed. When the reason names a credential rather than the pipeline's, such as "alice's credential holds ReadNotes, but …", the credential was verified above the `@trust`, before the text came in, so it doesn't vouch for it; verify it again below.
 
+### The log says "Its text is hidden, as it may quote the message"
+
+The error is about a message that's `delicate` or above, because of `@sensitivity`, `Mark` or the verb that made it, so its text is kept out of the log and traces ([How sensitive a message is](verbs.md#how-sensitive-a-message-is-sensitivity)). To see it, run the pipeline with `meep run --reveal=compromising`, or whichever level the line names, or handle the error in the pipeline with an `@errors` branch, which gets all of it. In a pipeline the daemon hosts, `reveal = compromising` under `defaults` puts it in the daemon's log. Nothing shows the text of an error about a `grave` message.
+
 ### A pipeline won't load: "@trust narrows what the messages a module makes are trusted with, but … only passes on the messages it receives"
 
 `@trust` narrows what the messages a module makes are trusted with, and modules such as `Where`, `Tap`, `WriteLine` and `Save` make none: what they pass on keeps the module that made it. Move `@trust` to the module the text comes in by, such as the `Listen` or `Fetch` above.

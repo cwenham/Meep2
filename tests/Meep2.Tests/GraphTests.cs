@@ -367,6 +367,7 @@ public class GraphTests
             ["Insert"] = VerbRole.Outlet,
             ["Learn"] = VerbRole.Step,
             ["Listen"] = VerbRole.Inlet,
+            ["Mark"] = VerbRole.Step,
             ["Query"] = VerbRole.Step,
             ["Read"] = VerbRole.Source,
             ["Record"] = VerbRole.Outlet,

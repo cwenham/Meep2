@@ -17,4 +17,10 @@ public sealed record SourceSetup(Func<ASource> Create)
     /// trusted with nothing verified before it unless <see cref="NodeOptions.Trust"/> or <see cref="NodeOptions.TrustAll"/> says otherwise.
     /// </summary>
     public bool Untrusted { get; init; }
+
+    /// <summary>
+    /// How sensitive what it makes is by its own nature (<see cref="SensitivityAttribute"/>), or
+    /// <see cref="SDK.Messages.Sensitivity.Unmarked"/> if it doesn't say. <see cref="NodeOptions.Sensitivity"/> can raise it.
+    /// </summary>
+    public SDK.Messages.Sensitivity Sensitivity { get; init; }
 }

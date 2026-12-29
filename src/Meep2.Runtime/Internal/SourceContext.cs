@@ -81,6 +81,7 @@ internal sealed class SourceContext(SourceNode node) : NodeContext<SourceNode>(n
         var error = new ErrorMessage { Error = exception.Message, Exception = exception };
         if (_closed)
         {
+            error.SetSensitivity(Node.Info.Sensitivity);
             error.EmittedBy = Node.Info;
             Node.Pipeline.ReportUnhandled(error);
         }

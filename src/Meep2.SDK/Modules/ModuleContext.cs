@@ -579,7 +579,13 @@ public abstract class ModuleContext
     /// closed before anything came from it: the daemon logs it, and <c>meep run</c> writes it to standard error. It
     /// doesn't go into the pipeline.
     /// </summary>
-    public virtual void Notice(string text)
+    /// <param name="text">What to say, to follow the module's name, as in "waits until 07:00".</param>
+    /// <param name="quotesMessages">
+    /// Whether the text may quote a message the module has taken, or something worked out from one, such as a path. Then
+    /// it's left out if any of those messages was delicate or above, as an error's is (sensitivity.md, Q845). True unless
+    /// the module says otherwise, so a notice that doesn't say is safe.
+    /// </param>
+    public virtual void Notice(string text, bool quotesMessages = true)
     {
     }
 

@@ -111,6 +111,32 @@ public sealed class RoleAttribute(VerbRole role) : Attribute
 public sealed class UntrustedAttribute : Attribute;
 
 /// <summary>
+/// Declares how sensitive what an inflection makes is by its own nature, before counting what it's made from
+/// (sensitivity.md, Q840): <c>[Sensitivity(Sensitivity.Compromising)]</c> on a plugin that reads a mailbox, or
+/// <c>[Sensitivity(Sensitivity.Benign)]</c> on one that adds nothing of its own, so that what it makes is exactly as
+/// sensitive as what it was made from. A line's <c>@sensitivity</c> can only raise it.
+/// </summary>
+/// <remarks>
+/// Without it, nobody has said, so what the inflection makes is at least <see cref="Messages.Sensitivity.Unmarked"/>,
+/// even when it's made from something benign. Don't declare <see cref="Messages.Sensitivity.Benign"/> on an inflection
+/// that brings in something its messages don't have, such as a file, a page or a row.
+/// </remarks>
+/// <param name="level">The level.</param>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class SensitivityAttribute(Messages.Sensitivity level) : Attribute
+{
+    /// <summary>The level.</summary>
+    public Messages.Sensitivity Level { get; } = level;
+
+    /// <summary>What a module's class declares, or <see cref="Messages.Sensitivity.Unmarked"/> if it declares nothing.</summary>
+    public static Messages.Sensitivity Of(Type moduleType)
+    {
+        ArgumentNullException.ThrowIfNull(moduleType);
+        return ((SensitivityAttribute?)GetCustomAttribute(moduleType, typeof(SensitivityAttribute), inherit: false))?.Level ?? Messages.Sensitivity.Unmarked;
+    }
+}
+
+/// <summary>
 /// Marks an inflection whose messages arrive with ancestors made in another pipeline, as <c>Listen "meep://…"</c> and
 /// <c>Replay</c> do, so <c>fam.X</c> below it may name a module of that pipeline, not this one. Such a name is checked
 /// only as the pipeline runs: until a message with an ancestor of that name arrives, <c>fam.X</c> finds nothing.

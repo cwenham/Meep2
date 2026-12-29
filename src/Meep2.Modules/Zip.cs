@@ -30,6 +30,7 @@ namespace Meep2.Modules;
 [Verb("Zip")]
 [StateMerges(false)]
 [Emits(typeof(Zipped))]
+[Sensitivity(Sensitivity.Benign)]
 public sealed class Zip(ZipParameters parameters) : AInflection<Message>
 {
     private const string InOrder = "";

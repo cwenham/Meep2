@@ -67,6 +67,7 @@ public sealed class Pipeline : IAsyncDisposable
         Name = name;
         Options = options;
         Gates = new Gatekeeper(() => Options, () => Credential);
+        Discretion = new Discretion(this);
         Credential = PipelineCredentials.Verify(options, Gates.Store);
         AbortToken = _abort.Token;
         StoppingToken = _stopSources.Token;
@@ -319,6 +320,9 @@ public sealed class Pipeline : IAsyncDisposable
 
     /// <summary>Settings for the whole pipeline. A change to the running pipeline can replace them.</summary>
     public PipelineOptions Options { get; private set; }
+
+    /// <summary>What the pipeline says of its messages in its log, its traces and its notices.</summary>
+    internal Discretion Discretion { get; }
 
     /// <summary>What the pipeline's gates need, against its trust store and its own <c>#permission</c> directives.</summary>
     internal Gatekeeper Gates { get; }
@@ -712,6 +716,8 @@ public sealed class Pipeline : IAsyncDisposable
         Options = options;
         Gates.OptionsChanged();
         Install(plan.Nodes, specs, options, plan.Updates.Select(u => (u.Old, u.Node)));
+        if (Discretion.WhyNotAll() is { } hidden)
+            Notify(hidden);
 
         // Kept modules take their new specs, between messages.
         var keptState = await Task.WhenAll(plan.Updates.Select(u => u.Node.UpdateAsync(u.Spec, u.Reconfigure))).ConfigureAwait(false);
@@ -946,6 +952,8 @@ public sealed class Pipeline : IAsyncDisposable
                     Notify("Merges with nothing: this daemon has no group to merge it with, so it runs as it would alone.");
                 }
             }
+            if (Discretion.WhyNotAll() is { } hidden)
+                Notify(hidden);
             foreach (var node in _nodes)
                 node.CreateModule();
             s_running.TryAdd(this, 0);
@@ -1444,7 +1452,11 @@ public sealed class Pipeline : IAsyncDisposable
             return;
         try
         {
-            (Options.UnhandledError ?? WriteToStandardError)(error);
+            Options.UnhandledError?.Invoke(error);
+            if (Options.LogError is { } log)
+                log(Discretion.Line(error));
+            else if (Options.UnhandledError is null)
+                Console.Error.WriteLine((answered ? "" : "unhandled ") + Discretion.Line(error));
         }
         catch (Exception exception)
         {
@@ -1517,15 +1529,15 @@ public sealed class Pipeline : IAsyncDisposable
     /// <summary>Reports a problem with a module itself, rather than with a message.</summary>
     internal void ReportFault(ModuleInfo module, string problem, Exception exception)
     {
-        var error = new ErrorMessage { Error = $"{problem}: {exception.Message}", Exception = exception };
+        var error = new ErrorMessage
+        {
+            Error = $"{problem}: {exception.Message}",
+            Exception = exception,
+            Sensitivity = _nodesByModule.TryGetValue(module, out var node) ? node.MayQuote : module.Sensitivity,
+        };
         error.EmittedBy = module;
         ReportUnhandled(error);
     }
-
-    private static void WriteToStandardError(ErrorMessage error) =>
-        Console.Error.WriteLine(error.AnsweredBy is { } answerer
-            ? $"Error from {error.EmittedBy?.ToString() ?? "the pipeline"}, answered by {answerer}: {error.Error}"
-            : $"Unhandled error from {error.EmittedBy?.ToString() ?? "the pipeline"}: {error.Error}");
 
     private static void WriteNoticeToStandardError(string notice) => Console.Error.WriteLine(notice);
 }
