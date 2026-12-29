@@ -15,7 +15,7 @@ internal sealed class TableWriter(IDatabaseParameters parameters, string verb) :
 {
     private readonly Dictionary<string, TableSchema> _tables = new(StringComparer.OrdinalIgnoreCase);
     private SqlDatabase? _database;
-    private SqliteConnection? _connection;
+    private ConfinedConnection? _connection;
 
     /// <summary>The verb, for errors.</summary>
     public string Verb => verb;
@@ -27,6 +27,9 @@ internal sealed class TableWriter(IDatabaseParameters parameters, string verb) :
     /// <summary>The module's connection, opened the first time it's needed.</summary>
     /// <exception cref="SqliteException">SQLite couldn't open or make the database.</exception>
     public SqliteConnection Connection(ModuleContext context) => _connection ??= Database(context).OpenToWrite();
+
+    /// <summary>Why the connection refused SQL that reached past its database, and what to do instead; or null if it hasn't (Q938).</summary>
+    public string? Refused => _connection?.Refused;
 
     /// <summary>The table called <paramref name="table"/> as it is now, or null if there's none.</summary>
     public TableSchema? Schema(SqliteConnection connection, string table, SqliteTransaction? transaction)
