@@ -179,6 +179,89 @@ public sealed class RaftDaemonTests
     }
 
     [Test]
+    public async Task A_member_is_added_while_the_leader_is_written_to_without_a_pause()
+    {
+        // The leader connects to a new member, and says it's one, though there's always another entry to save.
+        Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
+        await using var group = await Trio.StartAsync(count: 2);
+        var (a, b) = (group.Labs[0], group.Labs[1]);
+        await a.Client.RaftInitAsync(new RaftInitRequest($"meep://127.0.0.1:{group.Ports[0]}", 100, 1000), group.Token);
+        await Until(async () => (await a.Client.RaftStatusAsync(group.Token)).Leader == a.Daemon.Id, () => a.Log.ToString());
+
+        await using var writes = new SteadyWrites(a);
+        await Until(() => Task.FromResult(writes.Saves >= 5), () => $"{writes.Saves} saves so far");
+        var adding = a.Client.RaftAddAsync(new RaftAddRequest($"127.0.0.1:{group.Ports[1]}", Witness: false), group.Token);
+
+        await Until(() => Task.FromResult(a.Daemon.Raft.Leadership.Find(b.Daemon.Id) is { Role: MemberRole.Voter }), () => $"b isn't a voter to a after {writes.Saves} saves\n{group.Logs()}");
+        await Assert.That(string.Join("\n", (await adding).Steps)).Contains("is a voter").Because(group.Logs());
+    }
+
+    [Test]
+    public async Task Leadership_names_a_new_leader_that_is_written_to_without_a_pause()
+    {
+        // Standby starts its pipelines on the new leader, and stops them on the old one, by Leadership.
+        Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
+        await using var group = await Trio.StartAsync(count: 2);
+        var (a, b) = (group.Labs[0], group.Labs[1]);
+        await a.Client.RaftInitAsync(new RaftInitRequest($"meep://127.0.0.1:{group.Ports[0]}", 100, 1000), group.Token);
+        await Until(async () => (await a.Client.RaftStatusAsync(group.Token)).Leader == a.Daemon.Id, () => a.Log.ToString());
+        await a.Client.RaftAddAsync(new RaftAddRequest($"127.0.0.1:{group.Ports[1]}", Witness: false), group.Token);
+        await Until(() => Task.FromResult(a.Daemon.Raft.Leadership.LeadsHere), group.Logs);
+
+        await using var before = new SteadyWrites(a);
+        await using var writes = new SteadyWrites(b);
+        await Until(() => Task.FromResult(before.Saves >= 5), () => $"{before.Saves} saves so far");
+        await a.Client.RaftLeadAsync(b.Daemon.Id, group.Token);
+
+        await Assert.That(a.Daemon.Raft.Leadership.LeadsHere).IsFalse();
+        await Until(() => Task.FromResult(b.Daemon.Raft.Leadership.LeadsHere), () => $"b doesn't lead by its Leadership after {writes.Saves} saves\n{group.Logs()}");
+    }
+
+    [Test]
+    public async Task The_log_is_compacted_while_it_is_written_to_without_a_pause_and_keeps_only_what_was_saved()
+    {
+        Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
+        await using var group = await Trio.StartAsync(count: 1);
+        var a = group.Labs[0];
+        await a.Client.RaftInitAsync(new RaftInitRequest($"meep://127.0.0.1:{group.Ports[0]}", 100, 1000), group.Token);
+        await Until(async () => (await a.Client.RaftStatusAsync(group.Token)).Leader == a.Daemon.Id, () => a.Log.ToString());
+
+        // As a save starts, the folder is what a crash would leave. The entries about to be saved were in the node when
+        // the log was compacted, and are left for this save, which has the term they're of.
+        using var files = new TemporaryFolder();
+        var crashed = new TaskCompletionSource<(long Snapshot, long Last, long Saving)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var writes = new SteadyWrites(a, notes: 16, bytes: 4000, beforeSave: ready =>
+        {
+            if (crashed.Task.IsCompleted || ready.Entries.Count == 0 || !File.Exists(Path.Combine(a.Options.RaftFolder, "00000002.snapshot")))
+                return;
+            foreach (var file in Directory.EnumerateFiles(a.Options.RaftFolder, "00000002.*"))
+                File.Copy(file, Path.Combine(files.Path, Path.GetFileName(file)));
+            using var disk = RaftDisk.Open(files.Path, sync: false);
+            var snapshot = disk.Start.Snapshot.Meta.Index;
+            crashed.TrySetResult((snapshot, disk.Start.Entries is [.., { } last] ? last.Index : snapshot, ready.Entries[0].Index));
+        });
+        await using (writes)
+        {
+            await Until(() => Task.FromResult(crashed.Task.IsCompleted), () => $"{writes.Saves} saves\n{group.Logs()}");
+        }
+        var (compacted, last, saving) = await crashed.Task;
+        await Assert.That(compacted).IsGreaterThan(0);
+        await Assert.That(last).IsEqualTo(saving - 1).Because("what's saved is all there, and nothing that isn't");
+
+        // Nothing is lost by it: the folder gives back every note the daemon has.
+        await a.Client.RaftNoteAsync("the last", group.Token);
+        var kept = (await a.Client.RaftNotesAsync(group.Token)).Notes.Select(n => (n.Index, n.Text)).ToList();
+        await a.Daemon.StopAsync();
+        using var after = RaftDisk.Open(a.Options.RaftFolder, sync: false);
+        var notes = new RaftNotesTopic();
+        var state = new ReplicatedState([notes]);
+        state.Restore(after.Start.Snapshot);
+        foreach (var entry in after.Start.Entries)
+            state.Apply(entry);
+        await Assert.That(notes.Notes.Select(n => (n.Index, n.Text)).SequenceEqual(kept)).IsTrue();
+    }
+
+    [Test]
     public async Task Change_on_two_members_moves_one_machine_by_compare_and_set_and_Check_sees_it_on_both()
     {
         // change-check.md, Q539: both daemons flip the same machine at once; every flip must take exactly once, so after
@@ -341,6 +424,89 @@ public sealed class RaftDaemonTests
         public bool IsHeld => _reached.Task.IsCompleted && !_release.Task.IsCompleted;
 
         public void Dispose() => _release.TrySetResult();
+    }
+
+    // Writes notes to a daemon while it leads, without a pause: each save of its entries ends only once the node has
+    // more to save, as with many writers and a slow disk.
+    private sealed class SteadyWrites : IAsyncDisposable
+    {
+        private readonly RaftHost _raft;
+        private readonly int _notes;
+        private readonly int _bytes;
+        private readonly Action<Ready>? _beforeSave;
+        private readonly CancellationTokenSource _stop = new();
+        private readonly System.Collections.Concurrent.ConcurrentBag<Task> _writing = [];
+        private int _saves;
+
+        /// <param name="lab">The daemon.</param>
+        /// <param name="notes">How many notes to write during each save.</param>
+        /// <param name="bytes">How long each is.</param>
+        /// <param name="beforeSave">Run as each save starts, before more is written.</param>
+        public SteadyWrites(DaemonLab lab, int notes = 1, int bytes = 10, Action<Ready>? beforeSave = null)
+        {
+            (_raft, _notes, _bytes, _beforeSave) = (lab.Daemon.Raft, notes, bytes, beforeSave);
+            _raft.Saving = Saving;
+            // The first note, whose save brings the next. A daemon that doesn't lead yet starts with its no-op.
+            if (Status().State == "leader")
+                _writing.Add(WriteAsync());
+        }
+
+        /// <summary>How many saves have ended with more to save.</summary>
+        public int Saves => Volatile.Read(ref _saves);
+
+        private void Saving(Ready ready)
+        {
+            if (_stop.IsCancellationRequested || ready.Entries is not [.., { } last])
+                return;
+            _beforeSave?.Invoke(ready);
+            try
+            {
+                if (Status().State != "leader")
+                    return;
+                for (var i = 0; i < _notes; i++)
+                    _writing.Add(WriteAsync());
+                // Not for ever: a leader handing over refuses what's written.
+                var until = DateTime.UtcNow + TimeSpan.FromMilliseconds(250);
+                while (DateTime.UtcNow < until)
+                {
+                    if (Status().LastIndex > last.Index)
+                    {
+                        Interlocked.Increment(ref _saves);
+                        return;
+                    }
+                    Thread.Sleep(1);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // The writing is over.
+            }
+        }
+
+        private RaftStatus Status() => _raft.StatusAsync().WaitAsync(_stop.Token).GetAwaiter().GetResult();
+
+        private async Task WriteAsync()
+        {
+            // Random, so it isn't compressed to nothing on disk.
+            var text = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(_bytes / 2));
+            try
+            {
+                await _raft.NoteAsync(text, CancellationToken.None);
+            }
+            catch (DaemonException)
+            {
+                // It lost the lead before the note was applied.
+            }
+        }
+
+        /// <summary>Stops writing, and waits for what was written to be applied.</summary>
+        public async ValueTask DisposeAsync()
+        {
+            await _stop.CancelAsync();
+            // One by one, as a save under way may still add some.
+            while (_writing.TryTake(out var note))
+                await note;
+        }
     }
 
     // Daemons on ports of their own, each trusting the others' authorities, with peer identities.

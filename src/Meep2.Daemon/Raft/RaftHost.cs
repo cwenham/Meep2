@@ -38,11 +38,14 @@ internal sealed record RaftHostOptions(string Folder, string DaemonId, PeerTrust
     public int TickMs { get; init; } = 50;
 }
 
-/// <summary>Who leads this daemon's group now, as standby needs to know it (standby.md, "Who is active").</summary>
+/// <summary>
+/// Who leads this daemon's group now, as standby needs to know it (standby.md, "Who is active"). The leader and term
+/// are those of the last <see cref="Ready"/> saved and applied here, so a crash can't take them back (Q999).
+/// </summary>
 /// <param name="Group">The group's ID, or null when the daemon is in none.</param>
 /// <param name="Leader">The member that leads, if one is known.</param>
 /// <param name="Term">The term this daemon is in.</param>
-/// <param name="LeadsHere">Whether this daemon leads and has committed an entry of its term (its no-op).</param>
+/// <param name="LeadsHere">Whether this daemon leads, and an entry of its term (its no-op) is committed and applied here.</param>
 /// <param name="Self">This daemon's own role in the group, if it's a member.</param>
 /// <param name="Members">The group's members.</param>
 /// <param name="Problem">Why Raft isn't running here, if it isn't.</param>
@@ -98,6 +101,8 @@ internal sealed class RaftHost : IAsyncDisposable
     private RaftNotesTopic? _notes;
     private volatile RaftMachinesTopic? _machines;
     private Configuration _applied = Configuration.Empty;
+    // Who led, and what this daemon was doing, as of the last Ready that's done. The node may have moved on since.
+    private SoftState _soft;
     private string? _group;
     private string? _problem;
     private long _serial;
@@ -129,11 +134,13 @@ internal sealed class RaftHost : IAsyncDisposable
     /// <summary>Raised, on the loop, whenever <see cref="Leadership"/> changes. Handlers must be quick.</summary>
     public event Action<RaftLeadership>? LeadershipChanged;
 
-    // Works out who leads again, and says so if it changed. Run on the loop.
+    // Works out who leads again, and says so if it changed. Run on the loop. An entry of this daemon's own term is
+    // applied after everything from the terms before it, so once one is, this daemon knows all that was committed.
     private void UpdateLeadership()
     {
         RaftLeadership now = _node is { } node
-            ? new RaftLeadership(_group, _problem is null ? node.Leader : null, node.Term, _problem is null && node.CommittedInTerm,
+            ? new RaftLeadership(_group, _problem is null ? _soft.Leader : null, _soft.Term,
+                _problem is null && _soft.Role == RaftRole.Leader && _state?.Term == _soft.Term,
                 node.Configuration.Find(_options.DaemonId)?.Role, node.Configuration.Members, _problem)
             : RaftLeadership.None with { Problem = _problem };
         var before = _leadership;
@@ -263,8 +270,12 @@ internal sealed class RaftHost : IAsyncDisposable
     {
         if (_node is null || _disk is null || _state is null || _saving is not null)
             return;
-        while (_node.HasReady)
+        while (true)
         {
+            // Before each Ready, not once there are no more: while entries keep coming, there's always another.
+            Settle(_node, _disk, _state);
+            if (!_node.HasReady)
+                return;
             var ready = _node.TakeReady();
             if (ready.MustSync)
             {
@@ -279,12 +290,20 @@ internal sealed class RaftHost : IAsyncDisposable
                 _disk.Save(ready);
             Finish(ready, ready.Messages);
         }
-        _peers.Update(_node.Configuration, _node.Role == RaftRole.Leader ? _node.Followers.Keys : null);
+    }
+
+    // What the host does besides, between one Ready and the next, when nothing is being saved: keeps its connections
+    // and Leadership in step, and compacts the log. The node may hold more by now than has been saved.
+    private void Settle(RaftNode node, RaftDisk disk, ReplicatedState state)
+    {
+        _peers.Update(node.Configuration, node.Role == RaftRole.Leader ? node.Followers.Keys : null);
         UpdateLeadership();
-        if (_disk.WantsCompaction && _node.Applied > _node.SnapshotIndex && _state.Index == _node.Applied)
+        // What's applied here falls short of the node's when it has just taken the leader's snapshot, not yet saved.
+        if (disk.WantsCompaction && node.Applied > node.SnapshotIndex && state.Index == node.Applied)
         {
-            _node.Compact(_node.Applied, _state.Save());
-            _disk.NewGeneration(_node.Snapshot, _node.Entries(_node.SnapshotIndex + 1, _node.LastIndex));
+            node.Compact(node.Applied, state.Save());
+            // Only what was saved: what came since goes with the term it's of, in the next save.
+            disk.NewGeneration(node.Snapshot, node.Entries(node.SnapshotIndex + 1, node.Saved));
         }
     }
 
@@ -350,7 +369,10 @@ internal sealed class RaftHost : IAsyncDisposable
         }
         _node!.Advance();
         if (ready.Soft is { } soft)
+        {
+            _soft = soft;
             SoftChanged(soft);
+        }
         ReleaseApplied();
     }
 
@@ -592,6 +614,7 @@ internal sealed class RaftHost : IAsyncDisposable
         _state.Restore(disk.Start.Snapshot);
         _applied = disk.Start.Snapshot.Meta.Configuration;
         _node = new RaftNode(new RaftOptions { Id = _options.DaemonId, Random = new Random(), TickMs = _options.TickMs }, disk.Start);
+        _soft = _node.Soft;
         _peers.Update(_node.Configuration);
         _loggedLeader = null;
         _options.Log($"[raft] is in group {_group}, as {Describe(_node.Configuration.Find(_options.DaemonId)?.Role)}, from entry {_node.LastIndex} of term {_node.Term}");

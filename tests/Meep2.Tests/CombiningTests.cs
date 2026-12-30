@@ -123,21 +123,32 @@ public class CombiningTests
     public async Task Zip_gives_up_on_a_message_past_its_limit_its_time_or_its_deadline()
     {
         // Interval sends its first message at once, so each first pair is made straight away, and the right's second
-        // message comes 800ms later. The two sources start separately, so the right's first can be late, above all
-        // in a full run of the tests: every timing here leaves at least 160ms for that. The left's third comes at
-        // 160ms, and its first waits up to 300ms. The left's last comes, or gives up, at least 400ms before the
-        // right's second.
-        var runs = await Task.WhenAll(TestRun.Start("""
+        // message comes 800ms later. By then the left's last has come, or given up. The clock moves on only once what
+        // came before has been dealt with, so a busy machine changes nothing.
+        static async Task<TestRun> Stepped(string text)
+        {
+            var time = new FakeTime();
+            await using var running = TestRun.Begin(text, time: time);
+            for (var step = 0; step < 10; step++)
+            {
+                await running.Quiet();
+                time.Advance(TimeSpan.FromMilliseconds(80));
+            }
+            await Wait.For(running.Halted);
+            return running.Run;
+        }
+
+        var runs = await Task.WhenAll(Stepped("""
             + Interval 80ms count=6 payload="left"
             + Interval 800ms count=2 payload="right"
             Zip limit=2
                 Sink
-            """), TestRun.Start("""
+            """), Stepped("""
             + Interval 80ms count=2 payload="left"
             + Interval 800ms count=2 payload="right"
             Zip within=300ms
                 Sink
-            """), TestRun.Start("""
+            """), Stepped("""
             + Interval 80ms count=2 payload="left" @expires=300ms
             + Interval 800ms count=2 payload="right"
             Zip

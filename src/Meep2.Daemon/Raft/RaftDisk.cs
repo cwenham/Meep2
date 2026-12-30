@@ -177,8 +177,8 @@ internal sealed class RaftDisk : IDisposable
     }
 
     /// <summary>
-    /// Starts a new generation from a snapshot the host has just written, with the entries after it, and lets the old
-    /// one go.
+    /// Starts a new generation from a snapshot the host has just written, with the entries after it that have been
+    /// saved, and lets the old one go.
     /// </summary>
     public void NewGeneration(Snapshot snapshot, IReadOnlyList<Entry> after)
     {

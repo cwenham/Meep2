@@ -484,6 +484,9 @@ public sealed class TestRun
 
         public Pipeline Pipeline { get; } = pipeline;
 
+        /// <summary>Completes when the pipeline halts, on its own or because it was stopped.</summary>
+        public Task Halted { get; } = running;
+
         /// <summary>
         /// Waits until every module and source has started and has dealt with what has come so far: a source has once it
         /// first waits, so a Watch is watching by then and an Interval has set its timer. For tests that act on a
@@ -491,7 +494,7 @@ public sealed class TestRun
         /// </summary>
         public Task Quiet() => Wait.For(Pipeline.WhenQuietAsync());
 
-        public ValueTask DisposeAsync() => Stopping.StopAsync(Pipeline, running, Run.Unhandled);
+        public ValueTask DisposeAsync() => Stopping.StopAsync(Pipeline, Halted, Run.Unhandled);
     }
 }
 
