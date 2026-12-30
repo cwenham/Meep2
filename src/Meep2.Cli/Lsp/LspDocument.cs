@@ -7,7 +7,10 @@ using Meep2.Meeplang.Syntax;
 namespace Meep2.Cli;
 
 /// <summary>What <c>meep lsp</c> knows of an open file.</summary>
-internal sealed class LspDocument(string uri, string path)
+/// <param name="uri">What the editor calls it.</param>
+/// <param name="path">Its path.</param>
+/// <param name="draft">Works out what its text comes to.</param>
+internal sealed class LspDocument(string uri, string path, PipelineDraft draft)
 {
     public string Uri { get; } = uri;
 
@@ -26,7 +29,7 @@ internal sealed class LspDocument(string uri, string path)
     // Whether its text as it is now loaded.
     public bool Loaded { get; set; }
 
-    public PipelineDraft Draft { get; } = new();
+    public PipelineDraft Draft { get; } = draft;
 
     public PipelineGraph? Graph { get; set; }
 

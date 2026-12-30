@@ -7,6 +7,7 @@ using Meep2.Runtime;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Security;
 using Meep2.SDK.Tables;
+using Meep2.Security;
 
 namespace Meep2.Meeplang.Loading;
 
@@ -18,7 +19,7 @@ namespace Meep2.Meeplang.Loading;
 /// <param name="diagnostics">Where mistakes are reported.</param>
 internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnostics)
 {
-    private static readonly string[] s_defaults = ["buffer", "expires", "on-error", "keep-finished", "script-timeout", "script-memory", "key-limit", "state-flush", "state-snapshot", "state-memory", "state-damaged", "state-keep-removed", "standby", "standby-grace", "merge", "merge-tombstones", "database", "week-start", "reveal"];
+    private static readonly string[] s_defaults = ["buffer", "expires", "on-error", "keep-finished", "script-timeout", "script-memory", "key-limit", "state-flush", "state-snapshot", "state-memory", "state-damaged", "state-keep-removed", "standby", "standby-grace", "merge", "merge-tombstones", "database", "week-start", "reveal", "sensitive-databases", "sensitive-files"];
     private static readonly string[] s_modifiers = ["buffer", "bypass", "errors", "no-errors", "expires", "accept-expired", "on-error", "permission", "proof", "trust", "sensitivity", "lower", "expose", "clear", "state"];
 
     /// <summary>The sets of choices the pipeline declares, included files' first.</summary>
@@ -296,6 +297,8 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
                     return options with { PipelineReveal = revealed };
                 diagnostics.Error(whyNot, setting.Value.Span);
                 return options;
+            case "sensitive-databases" or "sensitive-files":
+                return options with { Marks = options.Marks.And(PipelineMarks(setting, options.MeepFolder ?? "")) };
             case "state-damaged":
             {
                 // A word, as written, quoted or not: carry-on would otherwise read as carry minus on.
@@ -385,6 +388,42 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
                 diagnostics.Error($"There's no default called {setting.Name}." + Suggestions.For(setting.Name, s_defaults), setting.NameSpan);
                 return options;
         }
+    }
+
+    // What the pipeline itself says of how sensitive some databases or files are, for it alone (Q841, Q937): a list, each a
+    // level and then what's at that level, as in "compromising shop, classified ~/data/clinic.db".
+    private Marks PipelineMarks(ArgumentSyntax setting, string meepFolder)
+    {
+        var databases = setting.Name == "sensitive-databases";
+        var example = databases ? "sensitive-databases = \"compromising shop\"" : "sensitive-files = \"classified ~/Medical/**\"";
+        if (!TryConstant(setting.Value, diagnostics, out var value))
+            return Marks.None;
+        var marks = new List<PlaceMark>();
+        foreach (var each in (value as string ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (each.Split((char[]?)null, 2, StringSplitOptions.TrimEntries) is not [var name, { Length: > 0 } named])
+            {
+                diagnostics.Error($"{setting.Name} needs a level and then what's at that level, as in {example}. {each} has only one of them.", setting.Value.Span);
+                continue;
+            }
+            if (LevelNames.ReadMarked(name, out var whyNot) is not { } level)
+            {
+                diagnostics.Error($"{setting.Name} starts each with its level, as in {example}. {whyNot}", setting.Value.Span);
+                continue;
+            }
+            try
+            {
+                var from = Directory.GetCurrentDirectory();
+                marks.Add(databases ? PlaceMark.Database(named, level, meepFolder, from) : PlaceMark.Files(named, level, from));
+            }
+            catch (FormatException exception)
+            {
+                diagnostics.Error(exception.Message, setting.Value.Span);
+            }
+        }
+        if (marks.Count == 0 && !diagnostics.HasErrors)
+            diagnostics.Error($"{setting.Name} needs text that says what's sensitive, as in {example}.", setting.Value.Span);
+        return new Marks(marks);
     }
 
     private NodeOptions With(NodeOptions options, LoadNode node, ModifierSyntax modifier)

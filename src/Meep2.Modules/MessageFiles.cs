@@ -17,6 +17,10 @@ internal sealed class MessageFiles(bool pathsQuoteMessages)
     /// <summary>Whether a file made for <paramref name="message"/> must be readable only by the person running Meep.</summary>
     public static bool KeptPrivate(Message message) => message.Sensitivity >= Sensitivity.Compromising;
 
+    /// <summary>The same, for a file at <paramref name="path"/>, which is also kept private if it's marked compromising or above.</summary>
+    public static bool KeptPrivate(Message message, string path, ModuleContext context) =>
+        KeptPrivate(message) || context.SensitivityOf(path) >= Sensitivity.Compromising;
+
     /// <summary>Makes the folder a file goes in, if it isn't there.</summary>
     /// <param name="path">The file.</param>
     /// <param name="keptPrivate">Whether a folder it makes is for the person running Meep alone.</param>
@@ -39,7 +43,7 @@ internal sealed class MessageFiles(bool pathsQuoteMessages)
     /// <param name="cancellationToken">Gives up.</param>
     public async Task WriteAsync(string path, string text, bool append, Message message, ModuleContext context, CancellationToken cancellationToken)
     {
-        var keptPrivate = KeptPrivate(message);
+        var keptPrivate = KeptPrivate(message, path, context);
         MakeFolder(path, keptPrivate);
         if (keptPrivate)
         {

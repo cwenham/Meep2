@@ -33,7 +33,7 @@ public sealed class Save(SaveParameters parameters) : APassthrough<Message>, IDr
     public static Exit ExitWith(SaveParameters parameters, bool forErrors)
     {
         ArgumentNullException.ThrowIfNull(parameters);
-        return Exit.Disk(parameters.Path.ReadsMessage ? "" : parameters.Path.WrittenStart, writtenInFull: true);
+        return Exit.Disk(FilePlace.Of(parameters.Path, parameters.Root), parameters.Path.ReadsMessage ? "" : parameters.Path.WrittenStart, writtenInFull: true);
     }
 
     /// <inheritdoc/>
@@ -59,7 +59,7 @@ public sealed class Save(SaveParameters parameters) : APassthrough<Message>, IDr
         var path = file.Path;
         try
         {
-            MessageFiles.MakeFolder(path, MessageFiles.KeptPrivate(message));
+            MessageFiles.MakeFolder(path, MessageFiles.KeptPrivate(message, path, context));
             if (Text(message) is not { } text)
             {
                 context.EmitError($"Save format=pem writes certificates, and a {message.GetType().Name} isn't one.");

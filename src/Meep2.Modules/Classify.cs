@@ -19,8 +19,15 @@ namespace Meep2.Modules;
 [Verb("Classify")]
 [ChecksPermission(MeepPermissions.FilesRead, "the tree's file, when file= names one")]
 [Emits(typeof(ClassifiedMessage))]
-public sealed class Classify(ClassifyParameters parameters) : AInflection<Message>, IAsyncDisposable
+public sealed class Classify(ClassifyParameters parameters) : AInflection<Message>, IReadsFiles<ClassifyParameters>, IAsyncDisposable
 {
+    /// <summary>The tree's file, if <c>file=</c> names one: what it was taught shows in what Classify says.</summary>
+    public static FilePlace FilesWith(ClassifyParameters parameters)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        return parameters.File is { } file ? FilePlace.Of(file) : FilePlace.Unknown;
+    }
+
     private readonly string[]? _against = parameters.Against?
         .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
 

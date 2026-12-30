@@ -2,6 +2,7 @@ using System.Globalization;
 using Meep2.Meeplang.Loading;
 using Meep2.Meeplang.Syntax;
 using Meep2.Runtime;
+using Meep2.Security;
 using Meep2.Shared;
 
 namespace Meep2.Meeplang.Editing;
@@ -34,6 +35,16 @@ public sealed record DraftUpdate(bool Loaded, PipelineShape? Shape, IReadOnlyLis
 /// </remarks>
 public sealed class PipelineDraft
 {
+    private readonly PipelineOptions _options;
+
+    /// <summary>A draft for a pipeline that nothing's known of but its text.</summary>
+    public PipelineDraft() => _options = PipelineLoader.Unhosted;
+
+    /// <summary>A draft for a pipeline that would run from this Meep folder, so what's marked sensitive there is taken into account.</summary>
+    /// <param name="meepFolder">Meep's folder.</param>
+    /// <param name="marks">What's marked there.</param>
+    public PipelineDraft(string meepFolder, MarksSource marks) => _options = PipelineLoader.Unhosted with { MeepFolder = meepFolder, Marks = marks };
+
     private Keyed? _last;
     private Keyed? _base;
 
@@ -67,7 +78,7 @@ public sealed class PipelineDraft
     {
         ArgumentNullException.ThrowIfNull(syntax);
         ArgumentNullException.ThrowIfNull(registry);
-        var (modules, diagnostics) = new PipelineLoader(registry).Define(syntax);
+        var (modules, diagnostics) = new PipelineLoader(registry).Define(syntax, _options);
         if (modules is null)
             return (new DraftUpdate(false, _last?.Shape, diagnostics, s_none), null);
         var (next, renamed) = Key(syntax, modules);
@@ -90,7 +101,7 @@ public sealed class PipelineDraft
         ArgumentNullException.ThrowIfNull(syntax);
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(keyOf);
-        var (modules, diagnostics) = new PipelineLoader(registry).Define(syntax);
+        var (modules, diagnostics) = new PipelineLoader(registry).Define(syntax, _options);
         if (modules is null)
             return ValueOrWhyNot<DraftUpdate>.Not("The running pipeline's text doesn't load here: " + string.Join("; ", diagnostics.Where(d => d.IsError).Select(d => d.ToString())));
         var keys = new Dictionary<ModuleSyntax, string>(ReferenceEqualityComparer.Instance);

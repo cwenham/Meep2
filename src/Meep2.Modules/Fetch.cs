@@ -388,8 +388,19 @@ public sealed class HttpFetch(FetchParameters parameters) : AInflection<Message>
 [StubbedWhenDry(DryRun.All)]
 [ChecksPermission(MeepPermissions.FilesRead, "each file it reads")]
 [Emits(typeof(FileText))]
-public sealed class FileFetch(FetchParameters parameters) : AInflection<Message>, IChosenByParameters<FetchParameters>, IDryTarget
+public sealed class FileFetch(FetchParameters parameters) : AInflection<Message>, IChosenByParameters<FetchParameters>, IReadsFiles<FetchParameters>, IDryTarget
 {
+    /// <summary>The file its address names, or the folder it's in, as far as the line says.</summary>
+    public static FilePlace FilesWith(FetchParameters parameters)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        var written = parameters.Url.WrittenStart;
+        if (!written.Contains("://", StringComparison.Ordinal))
+            return FilePlace.Of(parameters.Url, parameters.Root);
+        return Addresses.FilePath(written) is not { } path ? FilePlace.Unknown
+            : parameters.Url.ReadsMessage ? FilePlace.StartingWith(path) : FilePlace.Of(path);
+    }
+
     /// <summary>The file it would have read, with <c>root=</c> and <c>~</c> applied, checked as it would be (Q445, Q446).</summary>
     public DryAction Dry(Message message, ModuleContext context)
     {

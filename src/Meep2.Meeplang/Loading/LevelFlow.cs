@@ -5,6 +5,7 @@ using Meep2.Runtime;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
 using Meep2.SDK.Security;
+using Meep2.Security;
 
 namespace Meep2.Meeplang.Loading;
 
@@ -14,10 +15,12 @@ namespace Meep2.Meeplang.Loading;
 /// when they'd always be refused, and a warning when only some might be.
 /// </summary>
 /// <param name="ordered">The pipeline's nodes, wired, in the order it numbers them.</param>
-/// <param name="options">The pipeline's settings.</param>
+/// <param name="places">The pipeline's settings, and how sensitive the files its lines name are marked as.</param>
 /// <param name="diagnostics">Where mistakes are reported.</param>
-internal sealed class LevelFlow(IReadOnlyList<LoadNode> ordered, PipelineOptions options, Diagnostics diagnostics)
+internal sealed class LevelFlow(IReadOnlyList<LoadNode> ordered, MarkedPlaces places, Diagnostics diagnostics)
 {
+    private readonly PipelineOptions _options = places.Options;
+
     // For asking whether what might go to another machine could go to this one, if that's where it turns out to lead.
     private static readonly Exit s_nearest = Exit.To("localhost", encrypted: false, writtenInFull: true);
 
@@ -71,8 +74,9 @@ internal sealed class LevelFlow(IReadOnlyList<LoadNode> ordered, PipelineOptions
     }
 
     // Whether a module says anything of how sensitive messages are, or may be where it lets them out.
-    private static bool Says(LoadNode node) =>
+    private bool Says(LoadNode node) =>
         node.Options.Sensitivity != Sensitivity.Unmarked
+        || node.Candidates.Any(c => MarksOn(c) != MarkedRange.Unmarked)
         || node.Sensitivity != Sensitivity.Unmarked
         || !node.Options.Clear.IsUsual
         || node.Candidates.Any(c => c.Parameters.Value is IMarkingParameters);
@@ -81,8 +85,11 @@ internal sealed class LevelFlow(IReadOnlyList<LoadNode> ordered, PipelineOptions
     {
         var before = _leaving[node].Count;
         var source = node.Candidates[0];
-        var said = SensitivityLevels.Said(source.Sensitivity, node.Options.Sensitivity);
+        var marks = MarksOn(source);
+        var said = SensitivityLevels.Said(SensitivityLevels.Said(source.Sensitivity, node.Options.Sensitivity), marks.Least);
         Make(node, source, said, maybe: false, node);
+        if (marks.Most > said)
+            Make(node, source, marks.Most, maybe: true, node);
         return _leaving[node].Count != before;
     }
 
@@ -102,16 +109,29 @@ internal sealed class LevelFlow(IReadOnlyList<LoadNode> ordered, PipelineOptions
             }
             foreach (var candidate in candidates)
             {
-                var said = SensitivityLevels.Said(candidate.Sensitivity, node.Options.Sensitivity);
+                var marks = MarksOn(candidate);
+                var said = SensitivityLevels.Said(SensitivityLevels.Said(candidate.Sensitivity, node.Options.Sensitivity), marks.Least);
                 if (said > level)
                     Make(node, candidate, said, maybe: false, node);
                 else
                     Make(node, candidate, level, maybe, origin);
+                if (marks.Most > said && marks.Most > level)
+                    Make(node, candidate, marks.Most, maybe: true, node);
                 PassOn(node, candidate, carried, origin);
             }
         }
         return _leaving[node].Count != before;
     }
+
+    // How sensitive the files an inflection makes messages from are marked as (Q841, Q937), looked up once.
+    private MarkedRange MarksOn(Candidate candidate)
+    {
+        if (!_marks.TryGetValue(candidate, out var marks))
+            _marks[candidate] = marks = places.Among(candidate.Registration.FilesWith(candidate.Parameters.Value));
+        return marks;
+    }
+
+    private readonly Dictionary<Candidate, MarkedRange> _marks = [];
 
     // What an inflection makes at a level, and the errors it may emit about it.
     private void Make(LoadNode node, Candidate candidate, Sensitivity level, bool maybe, LoadNode origin)
@@ -206,15 +226,25 @@ internal sealed class LevelFlow(IReadOnlyList<LoadNode> ordered, PipelineOptions
         if (exit.Kind == ExitKind.None || exit.MayBeNone)
             return null;
         var clearance = node.Options.Clear;
-        var barrier = Stops(clearance.To(carried.Level, exit, options.Output));
+        // A file that only might be one that's marked is taken as one that isn't, as a mark may say more or less than that.
+        var marks = places.LimitAmong(exit.File);
+        exit = exit with { Mark = marks.Least };
+        if (exit.File.IsDatabase && exit.Place.Length == 0)
+            exit = exit with { Place = $"database {places.NameOf(exit.File)}" };
+        var barrier = Stops(clearance.To(carried.Level, exit, _options.Output));
         if (barrier == ExitBarrier.None)
         {
+            // What's read back from a database is only as sensitive as its mark says.
+            if (carried.Level >= Sensitivity.Compromising && clearance.IsUsual && exit.File.IsDatabase && marks.Most == Sensitivity.Unmarked)
+                return new Finding(false, carried, origin, exit, barrier);
             return carried.Level == Sensitivity.Delicate && clearance.IsUsual && exit.Kind is ExitKind.Network or ExitKind.Elsewhere
                 ? new Finding(false, carried, origin, exit, barrier)
                 : null;
         }
         // Somewhere that isn't known yet may turn out to be this machine, and an output that isn't, a terminal.
-        var always = Stops(clearance.To(carried.Level, exit.MayDiffer ? s_nearest : exit, options.Output == OutputPlace.Undecided ? OutputPlace.Terminal : options.Output)) != ExitBarrier.None;
+        var always = Stops(clearance.To(carried.Level, exit.MayDiffer ? s_nearest : exit, _options.Output == OutputPlace.Undecided ? OutputPlace.Terminal : _options.Output)) != ExitBarrier.None;
+        if (marks.Most > marks.Least)
+            always &= clearance.To(carried.Level, exit with { Mark = marks.Most }, _options.Output) != ExitBarrier.None;
         return new Finding(always && !carried.Maybe && !TypeFlow.IsError(carried.Type), carried, origin, exit, barrier);
     }
 
@@ -226,7 +256,7 @@ internal sealed class LevelFlow(IReadOnlyList<LoadNode> ordered, PipelineOptions
     {
         var exit = candidate.Registration.ExitWith(candidate.Parameters.Value, forErrors);
         yield return exit;
-        if (exit.Kind == ExitKind.Learned && options.Merge && node.Options.State != StateKeeping.Local)
+        if (exit.Kind == ExitKind.Learned && _options.Merge && node.Options.State != StateKeeping.Local)
             yield return Exit.To("the pipeline's other daemons", encrypted: true, writtenInFull: true);
         foreach (var script in candidate.Parameters.Scripts)
             yield return script.Exit;
@@ -247,7 +277,7 @@ internal sealed class LevelFlow(IReadOnlyList<LoadNode> ordered, PipelineOptions
     // A module that has taken a grave message keeps its state only in memory (Q854).
     private void WarnOfLostState(LoadNode node)
     {
-        if (options is { State: null, Output: not OutputPlace.Undecided } || node.Options.State == StateKeeping.None || !node.Registrations.Any(r => r.KeepsState))
+        if (_options is { State: null, Output: not OutputPlace.Undecided } || node.Options.State == StateKeeping.None || !node.Registrations.Any(r => r.KeepsState))
             return;
         var grave = (node.Registration.IsSource ? _leaving[node] : Arriving(node)).FirstOrDefault(a => a.Key.Level == Sensitivity.Grave && !TypeFlow.IsError(a.Key.Type));
         if (grave.Value is null)
@@ -262,7 +292,7 @@ internal sealed class LevelFlow(IReadOnlyList<LoadNode> ordered, PipelineOptions
     {
         var text = Say(node, finding);
         // Only what a log couldn't have, and a terminal could, is worth telling apart when it isn't known which it'll be.
-        if (finding is { Barrier: not ExitBarrier.None, Exit.Kind: ExitKind.Output } && options.Output == OutputPlace.Undecided
+        if (finding is { Barrier: not ExitBarrier.None, Exit.Kind: ExitKind.Output } && _options.Output == OutputPlace.Undecided
             && node.Options.Clear.To(finding.Carried.Level, finding.Exit, OutputPlace.Terminal) == ExitBarrier.None)
         {
             text += " Under meep run, your own terminal may have them all the same.";
@@ -273,7 +303,7 @@ internal sealed class LevelFlow(IReadOnlyList<LoadNode> ordered, PipelineOptions
             diagnostics.Warning(text, node.Syntax.VerbSpan);
     }
 
-    private static string Say(LoadNode node, Finding finding)
+    private string Say(LoadNode node, Finding finding)
     {
         var (_, carried, origin, exit, barrier) = finding;
         var verb = node.Syntax.Verb;
@@ -288,15 +318,19 @@ internal sealed class LevelFlow(IReadOnlyList<LoadNode> ordered, PipelineOptions
             _ => "wherever it goes",
         };
         var then = finding.IsError ? "" : " Such messages are refused as they come.";
+        var mark = exit.File.IsDatabase ? $"meep mark {places.Naming(exit.File)} {level}" : "";
         return barrier switch
         {
+            ExitBarrier.None when exit.File.IsDatabase => $"{reaches}{verb} saves it to {place}, which has no mark, so what's read back from there won't be. Mark it with {mark}, or write @clear={level} if that's all right.",
             ExitBarrier.None => $"{reaches}{(exit.MayDiffer ? "may leave" : "leaves")} this machine for {place}. If that's all right, say so with @clear={level}.",
             ExitBarrier.Grave => $"{reaches}nothing lets a grave message out of the pipeline. Keep it from reaching {verb}.{then}",
             ExitBarrier.NotEncrypted => $"{reaches}{(exit.Place.Length > 0 ? $"the connection to {place} isn't encrypted" : $"{verb} may send it over a connection that isn't encrypted")}, as it must be from compromising up, whatever @clear says. Use an encrypted address, such as an https:// or wss:// one.{then}",
+            _ when exit.Mark != Sensitivity.Unmarked && exit.Mark < carried.Level && (node.Options.Clear.IsUsual || exit.Mark <= node.Options.Clear.Most) =>
+                $"{reaches}{place} is marked {SensitivityLevels.NameOf(exit.Mark)}, so nothing above that goes there. Take the details out above {verb} and say so there with @lower, or raise the mark{(mark.Length > 0 ? $" with {mark}" : "")} if {place} may have them.{then}",
             _ when !node.Options.Clear.IsUsual =>
                 $"{reaches}{verb}'s line lets out nothing above {SensitivityLevels.NameOf(node.Options.Clear.Most)}, as it says @clear={SensitivityLevels.NameOf(node.Options.Clear.Most)}. Take the details out above it and say so there with @lower, or raise the limit.{then}",
             _ => $"{reaches}{verb} isn't cleared for it{(ByScript(node, exit) ? ", though its script could send it anywhere, as holds= lists meep.network.send" : "")}. "
-                + $"Take the details out above it and say so there with @lower, or write @clear={level} if {(exit.Kind is ExitKind.Network or ExitKind.Elsewhere && exit.Place.Length == 0 ? "that's all right" : $"{place} may have them")}.{then}",
+                + $"Take the details out above it and say so there with @lower, or {(mark.Length > 0 ? $"mark it with {mark}, or " : "")}write @clear={level}{(mark.Length > 0 ? "," : "")} if {(exit.Kind is ExitKind.Network or ExitKind.Elsewhere && exit.Place.Length == 0 ? "that's all right" : $"{place} may have them")}.{then}",
         };
     }
 
@@ -305,10 +339,22 @@ internal sealed class LevelFlow(IReadOnlyList<LoadNode> ordered, PipelineOptions
 
     private static string Is(Carried carried) => carried.Maybe ? "can be" : "is";
 
-    // A module by its name or its verb, and the line it's on.
-    private static string Written(LoadNode node)
+    // A module by its name or its verb, and the line it's on, with what it reads if that's marked.
+    private string Written(LoadNode node)
     {
         var span = node.Syntax.VerbSpan;
-        return $"{node.Label} on line {span.Line}{(span.File is { } file ? $" of {Path.GetFileName(file)}" : "")}";
+        return $"{node.Label} on line {span.Line}{(span.File is { } file ? $" of {Path.GetFileName(file)}" : "")}{Reading(node)}";
+    }
+
+    // ", which reads database shop", if that's marked.
+    private string Reading(LoadNode node)
+    {
+        foreach (var candidate in node.Candidates)
+        {
+            var files = candidate.Registration.FilesWith(candidate.Parameters.Value);
+            if (MarksOn(candidate) != MarkedRange.Unmarked)
+                return $", which reads {(files.IsDatabase ? $"database {(files.Kind == FilePlaceKind.Database ? places.NameOf(files) : files.Text)}" : files.Text)}";
+        }
+        return "";
     }
 }

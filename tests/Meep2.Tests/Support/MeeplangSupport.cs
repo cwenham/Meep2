@@ -344,9 +344,9 @@ public sealed class TestRun
     /// credential of its own if one's given (the owner's otherwise). Fails if it hasn't halted within <see cref="Wait.Limit"/>,
     /// or the limit given: a test with a time limit of its own gives it here, so there's only the one.
     /// </summary>
-    public static async Task<TestRun> Start(string text, bool run = true, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null, string? path = null, StateSettings? state = null, TimeProvider? time = null, Meep2.SDK.Machines.IMachineStore? machines = null, IEnumerable<Meep2.SDK.Library.Book>? books = null, TimeSpan? limit = null)
+    public static async Task<TestRun> Start(string text, bool run = true, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null, string? path = null, StateSettings? state = null, TimeProvider? time = null, Meep2.SDK.Machines.IMachineStore? machines = null, IEnumerable<Meep2.SDK.Library.Book>? books = null, TimeSpan? limit = null, Meep2.Security.MarksSource? marks = null)
     {
-        var testRun = Load(text, trust, credential, meepFolder, time: time, path: path, state: state, machines: machines, books: books);
+        var testRun = Load(text, trust, credential, meepFolder, time: time, path: path, state: state, machines: machines, books: books, marks: marks);
         if (run && testRun.Result.Pipeline is { } pipeline)
         {
             await using (pipeline)
@@ -359,17 +359,17 @@ public sealed class TestRun
     /// Loads the text and starts running it, for pipelines that don't halt on their own, such as ones that listen.
     /// Dispose the result to stop the pipeline and wait for it to finish.
     /// </summary>
-    public static Running Begin(string text, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null, IReadOnlyList<string>? meepNames = null, TimeProvider? time = null, StateSettings? state = null, IStandbyGroup? standby = null, Func<Meep2.SDK.Secrets.SecretAsker, Meep2.SDK.Secrets.ISecretStore>? secrets = null)
+    public static Running Begin(string text, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null, IReadOnlyList<string>? meepNames = null, TimeProvider? time = null, StateSettings? state = null, IStandbyGroup? standby = null, Func<Meep2.SDK.Secrets.SecretAsker, Meep2.SDK.Secrets.ISecretStore>? secrets = null, Meep2.Security.MarksSource? marks = null)
     {
-        var testRun = Load(text, trust, credential, meepFolder, meepNames, time, state: state, standby: standby, secrets: secrets);
+        var testRun = Load(text, trust, credential, meepFolder, meepNames, time, state: state, standby: standby, secrets: secrets, marks: marks);
         var pipeline = testRun.Result.Pipeline ?? throw new InvalidOperationException($"The pipeline didn't load:\n{testRun.Diagnostics}");
         return new Running(testRun, pipeline, pipeline.RunAsync());
     }
 
-    private static TestRun Load(string text, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null, IReadOnlyList<string>? meepNames = null, TimeProvider? time = null, string? path = null, StateSettings? state = null, Meep2.SDK.Machines.IMachineStore? machines = null, IStandbyGroup? standby = null, Func<Meep2.SDK.Secrets.SecretAsker, Meep2.SDK.Secrets.ISecretStore>? secrets = null, IEnumerable<Meep2.SDK.Library.Book>? books = null)
+    private static TestRun Load(string text, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null, IReadOnlyList<string>? meepNames = null, TimeProvider? time = null, string? path = null, StateSettings? state = null, Meep2.SDK.Machines.IMachineStore? machines = null, IStandbyGroup? standby = null, Func<Meep2.SDK.Secrets.SecretAsker, Meep2.SDK.Secrets.ISecretStore>? secrets = null, IEnumerable<Meep2.SDK.Library.Book>? books = null, Meep2.Security.MarksSource? marks = null)
     {
         var testRun = new TestRun(new LoadResult(null, []), new(), new(), new(), new SharedText());
-        var options = testRun.Options with { Trust = trust, MeepNames = meepNames ?? [], Time = time ?? TimeProvider.System, State = state, Machines = machines, StandbyGroup = standby, SecretStore = secrets };
+        var options = testRun.Options with { Trust = trust, MeepNames = meepNames ?? [], Time = time ?? TimeProvider.System, State = state, Machines = machines, StandbyGroup = standby, SecretStore = secrets, Marks = marks ?? Meep2.Security.MarksSource.None };
         if (credential is not null)
             options = options with { Credential = credential };
         if (meepFolder is not null)

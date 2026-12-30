@@ -1,5 +1,6 @@
 using Meep2.Meeplang.Compilation;
 using Meep2.SDK.Messages;
+using Meep2.Security;
 
 namespace Meep2.Meeplang.Loading;
 
@@ -67,6 +68,18 @@ public static class LevelNames
             return level;
         whyNot = "Nothing lets a grave message out of the pipeline. The most that @clear can let out is classified.";
         return null;
+    }
+
+    /// <summary>
+    /// The level <paramref name="written"/> names, as one a database or files can be marked (Q937): one that says they're
+    /// sensitive. Or null, with why not.
+    /// </summary>
+    public static Sensitivity? ReadMarked(string written, out string whyNot)
+    {
+        if (Read(written, out whyNot) is not { } level)
+            return null;
+        whyNot = PlaceMark.WhyNot(level);
+        return whyNot.Length == 0 ? level : null;
     }
 
     private static string All => string.Join(", ", Choices.Names(typeof(Sensitivity)));

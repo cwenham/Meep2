@@ -34,7 +34,7 @@ internal sealed class TableWriter(IDatabaseParameters parameters, string verb) :
     public SqliteConnection Connection(Message message, ModuleContext context)
     {
         var database = Database(context);
-        var keptPrivate = MessageFiles.KeptPrivate(message);
+        var keptPrivate = database.KeptPrivate(message, context);
         if (keptPrivate)
             _files.Check(database.Path, context);
         return _connection ??= database.OpenToWrite(keptPrivate);

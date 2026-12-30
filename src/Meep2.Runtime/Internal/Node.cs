@@ -30,7 +30,34 @@ internal abstract class Node(Pipeline pipeline, NodeSpec spec)
     }
 
     /// <summary>How sensitive something it says of itself may be: anything it has taken, or makes, may be quoted in it.</summary>
-    public Sensitivity MayQuote => SensitivityLevels.Highest(Info.Sensitivity, HighestTaken);
+    public Sensitivity MayQuote => SensitivityLevels.Said(SensitivityLevels.Highest(Info.Sensitivity, HighestTaken), SensitivityLevels.Highest(TakenElsewhere, _made));
+
+    // The most sensitive message its module has said it was making, which its state may be about too, as a Watch's is.
+    private volatile Sensitivity _made = Sensitivity.Unmarked;
+
+    /// <summary>Counts how sensitive a message the module makes is, as it says itself.</summary>
+    public void Makes(Sensitivity level)
+    {
+        if (level > _made)
+            _made = level;
+    }
+
+    /// <summary>
+    /// The most sensitive thing the module has taken other than in a message, such as a marked file
+    /// (<see cref="ModuleContext.Taken"/>); unmarked if none was.
+    /// </summary>
+    public Sensitivity TakenElsewhere => _takenElsewhere;
+
+    private volatile Sensitivity _takenElsewhere = Sensitivity.Unmarked;
+
+    /// <summary>Counts something the module has taken other than in a message.</summary>
+    public void Takes(Sensitivity level)
+    {
+        if (level <= TakenElsewhere)
+            return;
+        _takenElsewhere = level;
+        Remembers(level);
+    }
 
     /// <summary>How the module was added. A change to the running pipeline can replace it (goal 4).</summary>
     public NodeSpec Spec
@@ -137,6 +164,7 @@ internal abstract class Node(Pipeline pipeline, NodeSpec spec)
         lock (old._states)
             _states = new Dictionary<string, Meep2.SDK.State.ModuleState>(old._states, StringComparer.Ordinal);
         Remembers(old.HighestTaken);
+        Takes(old.TakenElsewhere);
     }
 
     /// <summary>How long the module takes to handle each message (<see cref="HandlingTimes"/>).</summary>

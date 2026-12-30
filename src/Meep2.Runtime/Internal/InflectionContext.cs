@@ -17,6 +17,9 @@ internal sealed class InflectionContext(InflectionNode node) : NodeContext<Infle
     private bool _finishing;
     private string? _errorWhileHandling;
 
+    // The most sensitive thing taken for the message being handled that wasn't in it, such as a marked file.
+    private Sensitivity _taken;
+
     // For a module that waits for receipts (Confirm, Q685): whether each passthrough module that gave one is above it.
     private readonly Dictionary<object, bool> _above = new(ReferenceEqualityComparer.Instance);
 
@@ -84,6 +87,24 @@ internal sealed class InflectionContext(InflectionNode node) : NodeContext<Infle
         _passedOn = false;
         _input = input;
         _errorWhileHandling = null;
+        _taken = Sensitivity.Unmarked;
+    }
+
+    public override void Taken(Sensitivity level)
+    {
+        if (level <= Sensitivity.Unmarked)
+            return;
+        _taken = SensitivityLevels.Highest(_taken, level);
+        Node.Takes(level);
+    }
+
+    // A new message, at least as sensitive as what was taken for it: once the message being handled is done with, nothing
+    // says what a module makes it from, so it may be anything taken since the module started.
+    private void Raise(Message message)
+    {
+        Raise(message, _current is null ? Node.TakenElsewhere : _taken);
+        if (!message.IsStamped)
+            Node.Makes(message.Sensitivity);
     }
 
     /// <summary>The first error the module emitted while handling the message, for its receipt (Q685), or null.</summary>
@@ -314,6 +335,7 @@ internal sealed class InflectionContext(InflectionNode node) : NodeContext<Infle
         }
         if (message is ErrorMessage error && _current is not null)
             _errorWhileHandling ??= error.Error;
+        Raise(message);
         Node.Pipeline.Emit(Node, Module, message, defaultParent: current);
         LetGoOfParents(message);
         LetGo(message); // a message it kept, passed on as it is
@@ -324,6 +346,7 @@ internal sealed class InflectionContext(InflectionNode node) : NodeContext<Infle
         ArgumentNullException.ThrowIfNull(message);
         if (message.IsStamped)
             throw new ArgumentException("Only a new message can be emitted later, not one that has been emitted before.", nameof(message));
+        Raise(message);
         Node.Pipeline.EmitLater(Node, Module, message, defaultParent: Current());
         LetGoOfParents(message);
     }
@@ -331,6 +354,7 @@ internal sealed class InflectionContext(InflectionNode node) : NodeContext<Infle
     public override Task<MessageOutcome> EmitLaterTracked(Message message)
     {
         ArgumentNullException.ThrowIfNull(message);
+        Raise(message);
         var outcome = Node.Pipeline.EmitTracked(Node, Module, message, defaultParent: Current(), Inheritance.LineageOnly);
         LetGoOfParents(message);
         return outcome;
@@ -341,6 +365,7 @@ internal sealed class InflectionContext(InflectionNode node) : NodeContext<Infle
         ArgumentNullException.ThrowIfNull(message);
         ArgumentNullException.ThrowIfNull(lease);
         var current = Current();
+        Raise(message);
         Node.Pipeline.EmitLeased(Node, Module, message, lease, defaultParent: current, holdUntilDone: _made ??= []);
         LetGoOfParents(message);
     }
@@ -349,6 +374,7 @@ internal sealed class InflectionContext(InflectionNode node) : NodeContext<Infle
     {
         ArgumentNullException.ThrowIfNull(message);
         var current = Current();
+        Raise(message);
         var outcome = Node.Pipeline.EmitTracked(Node, Module, message, defaultParent: current);
         LetGoOfParents(message);
         return outcome;
@@ -361,6 +387,7 @@ internal sealed class InflectionContext(InflectionNode node) : NodeContext<Infle
     public void EmitFailure(Message message, Exception exception)
     {
         var error = new ErrorMessage { Error = exception.Message, Exception = exception, Parents = new Parents(message) };
+        Raise(error, _taken);
         Node.Pipeline.Emit(Node, Module, error, defaultParent: message);
     }
 

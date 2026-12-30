@@ -72,7 +72,7 @@ internal static class CheckCommand
         var (registry, problems) = await workspace.RegistryForAsync(path, syntax, cancellationToken).ConfigureAwait(false);
         if (registry is null)
             return (problems, null);
-        var update = new PipelineDraft().Update(syntax, registry);
+        var update = workspace.NewDraft().Update(syntax, registry);
         return ([.. problems, .. update.Diagnostics], update.Shape);
     }
 }

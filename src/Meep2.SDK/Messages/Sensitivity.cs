@@ -50,6 +50,25 @@ public static class SensitivityLevels
     public static Sensitivity Said(Sensitivity one, Sensitivity other) =>
         one == Sensitivity.Unmarked ? other : other == Sensitivity.Unmarked ? one : Highest(one, other);
 
+    /// <summary>The lower of two levels, as of two limits that both hold.</summary>
+    public static Sensitivity Lowest(Sensitivity one, Sensitivity other) => one < other ? one : other;
+
     /// <summary>The level's name as a pipeline writes it: <c>compromising</c>.</summary>
     public static string NameOf(Sensitivity level) => level.ToString().ToLowerInvariant();
+
+    /// <summary>Reads a level's name, in any case.</summary>
+    /// <returns>Whether it is one.</returns>
+    public static bool TryRead(string? name, out Sensitivity level)
+    {
+        foreach (var each in Enum.GetValues<Sensitivity>())
+        {
+            if (NameOf(each).Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                level = each;
+                return true;
+            }
+        }
+        level = Sensitivity.Unmarked;
+        return false;
+    }
 }

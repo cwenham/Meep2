@@ -159,6 +159,22 @@ internal abstract class NodeContext<TNode>(TNode node) : ModuleContext, IPipelin
     public override void Notice(string text, bool quotesMessages = true) =>
         node.Pipeline.Notify($"{node.Info} {node.Pipeline.Discretion.Notice(node, text, quotesMessages)}");
 
+    public override Sensitivity SensitivityOf(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        return node.Pipeline.Marks.Of(path);
+    }
+
+    /// <summary>
+    /// Makes a new message at least as sensitive as <paramref name="taken"/>, what the module took other than in a message.
+    /// Its line's <c>@lower</c> still counts after that, as it does for what a message brings.
+    /// </summary>
+    protected static void Raise(Message message, Sensitivity taken)
+    {
+        if (taken > Sensitivity.Unmarked && taken > message.Sensitivity && !message.IsStamped)
+            message.SetSensitivity(taken);
+    }
+
     internal override string? WhyNotHeld(string permission, Message? message, PermissionTarget? target) =>
         node.Pipeline.Gates.WhyNot(message ?? node.Pipeline.Credential, Named(permission), target, Proofs);
 

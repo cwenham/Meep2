@@ -1,10 +1,12 @@
 using System.Text.Json.Nodes;
+using Meep2.Meeplang.Editing;
 using Meep2.Meeplang.Loading;
 using Meep2.Meeplang.Parsing;
 using Meep2.Meeplang.Syntax;
 using Meep2.Modules;
 using Meep2.Runtime;
 using Meep2.Plugins;
+using Meep2.Security;
 
 namespace Meep2.Cli;
 
@@ -28,6 +30,12 @@ internal sealed class LspWorkspace(PluginOptions? plugins, ModuleRegistry? verbs
     // Each open file's plugins, kept loaded while its #plugin lines stay the same.
     private readonly PluginRegistries? _plugins = plugins is null ? null : new PluginRegistries(new PluginInstaller(plugins with { Offline = true, DeveloperMode = false }), new PluginCatalog());
 
+    // What's marked sensitive in Meep's folder, looked at again as files are worked out.
+    private readonly MarksSource _marks = plugins is null ? MarksSource.None : MarksSource.In(plugins.Home, _ => { });
+
+    /// <summary>A draft for a file that would run from this Meep folder.</summary>
+    public PipelineDraft NewDraft() => plugins is null ? new PipelineDraft() : new PipelineDraft(plugins.Home, _marks);
+
     /// <summary>The open files.</summary>
     public IEnumerable<LspDocument> Documents => _documents.Values;
 
@@ -42,7 +50,7 @@ internal sealed class LspWorkspace(PluginOptions? plugins, ModuleRegistry? verbs
     public LspDocument Open(string uri, string path)
     {
         if (!_documents.TryGetValue(uri, out var document))
-            _documents[uri] = document = new LspDocument(uri, path);
+            _documents[uri] = document = new LspDocument(uri, path, NewDraft());
         return document;
     }
 

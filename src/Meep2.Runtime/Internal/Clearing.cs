@@ -22,6 +22,7 @@ internal sealed class Clearing(Pipeline pipeline)
         var clearance = node.Options.Clear;
         if (level <= Sensitivity.Unmarked && clearance.IsUsual)
             return null;
+        exit = exit with { Mark = pipeline.Marks.LimitOf(exit.File) };
         var barrier = clearance.To(level, exit, pipeline.Options.Output);
         if (barrier == ExitBarrier.None)
         {
@@ -44,8 +45,10 @@ internal sealed class Clearing(Pipeline pipeline)
                 $"{module} was given a {Name(level)} message to send, but doesn't say that its connection is encrypted, as it must be from compromising up.",
             ExitBarrier.NotEncrypted => $"{module} can't send a {Name(level)} message to {Or(place, "where it would go")}, since the connection isn't encrypted, as it must be from compromising up.",
             ExitBarrier.NeedsPermission => $"{module} can't send a {Name(level)} message to {Or(place, "another machine")}: {notHeld}",
+            _ when exit.Mark != Sensitivity.Unmarked && exit.Mark < level && (clearance.IsUsual || exit.Mark <= clearance.Most) =>
+                $"{module} can't {Act(exit.Kind, $"a {Name(level)} message", place)}: {Or(place, "the file")} is marked {Name(exit.Mark)}, so nothing above that goes there. If it may, raise its mark with meep mark. If not, take the details out above it, and say so with @lower.",
             _ when !clearance.IsUsual => $"{module} lets out nothing above {Name(clearance.Most)}, as its line says @clear={Name(clearance.Most)}, and this message is {Name(level)}.",
-            _ => $"{module} isn't cleared to {Act(exit.Kind, $"a {Name(level)} message", place)}. If that's all right, write @clear={Name(level)} on its line. If not, take the details out above it, and say so with @lower.",
+            _ => $"{module} isn't cleared to {Act(exit.Kind, $"a {Name(level)} message", place)}. If that's all right, write @clear={Name(level)} on its line{OrMark(exit, level, place)}. If not, take the details out above it, and say so with @lower.",
         };
         return new NotClearedException(Why(exit.Place), Why(exit.ChosenByMessage ? "" : exit.Place));
     }
@@ -77,6 +80,11 @@ internal sealed class Clearing(Pipeline pipeline)
         ExitKind.ThisMachine or ExitKind.Network => $"send {message}{(place.Length > 0 ? $" to {place}" : "")}",
         _ => $"let out {message}",
     };
+
+    // For a database, that marking it does as much, and covers what's read back from it too. Only one the pipeline named is
+    // named, since a message's choice may be private.
+    private string OrMark(Exit exit, Sensitivity level, string place) =>
+        exit.File.IsDatabase && place.Length > 0 ? $", or mark the database with meep mark {pipeline.Marks.Naming(exit.File)} {Name(level)}" : "";
 
     private static string Or(string place, string otherwise) => place.Length > 0 ? place : otherwise;
 

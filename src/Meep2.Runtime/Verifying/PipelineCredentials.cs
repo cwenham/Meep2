@@ -176,20 +176,8 @@ internal static class Targets
         return real;
     }
 
-    private static PermissionScope RealFileScope(PermissionScope scope)
-    {
-        var parts = scope.Pattern.Split('/');
-        var fixedParts = 0;
-        while (fixedParts < parts.Length && parts[fixedParts].AsSpan().IndexOfAny('*', '?') < 0)
-            fixedParts++;
-        var start = string.Join('/', parts[..fixedParts]);
-        if (start.Length == 0 || !(start.StartsWith('/') || start == "~" || start.StartsWith("~/", StringComparison.Ordinal)))
-            return scope; // a scope that doesn't start at a folder can't be read in real form
-        var real = Meep2.Shared.RealPaths.Of(start);
-        var rest = parts[fixedParts..];
-        var pattern = rest.Length == 0 ? real : $"{real.TrimEnd('/')}/{string.Join('/', rest)}";
-        return PermissionScope.TryParse(pattern) ?? scope;
-    }
+    private static PermissionScope RealFileScope(PermissionScope scope) =>
+        PermissionScope.TryParse(Meep2.Shared.RealPaths.OfPattern(scope.Pattern)) ?? scope;
 
     private static PermissionScope EndpointScope(PermissionScope scope)
     {

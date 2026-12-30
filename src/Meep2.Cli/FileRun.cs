@@ -27,6 +27,7 @@ internal sealed class FileRun(CommandContext context, string file, bool watch, s
     private readonly ModuleRegistry _registry = new ModuleRegistry().AddAssembly(CoreModules.Assembly).AddAssembly(RuntimeModules.Assembly);
     private PipelineWatcher? _watcher;
     private TrustStoreSource? _trust;
+    private MarksSource? _marks;
     private LocalMachinesWhenUsed? _machines;
     private SecretStoreProvider? _secrets;
     private ReplayRun? _replay;
@@ -164,6 +165,7 @@ internal sealed class FileRun(CommandContext context, string file, bool watch, s
         // A file read here earns its credential now; one from elsewhere gets what Build finds on its PipelineText.
         Credential = address.IsFile ? PipelineSources.CredentialForFile(file) : PipelineCredential.None("it came from somewhere that didn't say who vouches for it"),
         Trust = _trust ??= TrustStoreSource.Watching(TrustFolder.In(context.Plugins.Home), Log),
+        Marks = _marks ??= MarksSource.In(context.Plugins.Home, Log),
         SecretStore = (_secrets ??= new SecretStoreProvider(VaultOptions()) { Ask = CanAsk ? AskAsync : null }).For,
         LogError = Log,
         Reveal = Reveal,

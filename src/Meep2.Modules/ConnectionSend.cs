@@ -33,8 +33,8 @@ public abstract class ConnectionSend<TParameters> : APassthrough<Message>, IAsyn
     {
         if (parameters.Credential is not { } credential || parameters.Identity is not { } identity)
             return "";
-        context.DemandFile(MeepPermissions.FilesRead, message, Meep2.Shared.HomeFolder.Expand(credential), writtenInFull: true);
-        context.DemandFile(MeepPermissions.FilesRead, message, Meep2.Shared.HomeFolder.Expand(identity), writtenInFull: true);
+        context.DemandFile(MeepPermissions.FilesRead, message, Meep2.Shared.HomeFolder.Expand(credential), writtenInFull: true, carryMark: false);
+        context.DemandFile(MeepPermissions.FilesRead, message, Meep2.Shared.HomeFolder.Expand(identity), writtenInFull: true, carryMark: false);
         return $" proving with {credential}";
     }
 

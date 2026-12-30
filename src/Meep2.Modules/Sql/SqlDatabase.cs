@@ -28,8 +28,6 @@ internal interface IDatabaseParameters
 /// </remarks>
 internal sealed class SqlDatabase
 {
-    private const string Extension = ".sqlite";
-
     private SqlDatabase(string name, string path, bool inMeepFolder)
     {
         Name = name;
@@ -77,7 +75,7 @@ internal sealed class SqlDatabase
         {
             throw new InvalidOperationException($"This pipeline has no Meep folder to keep the database {name} in. Name a file for it with file=.", exception);
         }
-        return new SqlDatabase(name, System.IO.Path.Combine(folder, "databases", name + Extension), inMeepFolder: true);
+        return new SqlDatabase(name, DatabaseNames.FileOf(folder, name), inMeepFolder: true);
     }
 
     /// <summary>
@@ -92,6 +90,8 @@ internal sealed class SqlDatabase
             context.Demand(MeepPermissions.DataRead, message, Name, writtenInFull: writtenInFull);
         else
             context.DemandFile(MeepPermissions.FilesRead, message, Path, writtenInFull: writtenInFull);
+        // Everything read from it is as sensitive as it's marked, joins and sums included (Q855).
+        context.Taken(context.SensitivityOf(Path));
     }
 
     /// <summary>
@@ -110,14 +110,26 @@ internal sealed class SqlDatabase
             context.Demand(MeepPermissions.DataWrite, message, Name, writtenInFull: writtenInFull);
         else
             context.DemandFile(MeepPermissions.FilesWrite, message, Path, writtenInFull: writtenInFull);
-        context.DemandClear(stored, Exit.Disk(Describe(), writtenInFull: true));
+        context.DemandClear(stored, Exit.Disk(File, Describe(), writtenInFull: true));
+    }
+
+    /// <summary>Whether a file or folder made for <paramref name="message"/> is for the person running Meep alone, as the message or the database's mark says.</summary>
+    public bool KeptPrivate(Message message, ModuleContext context) => MessageFiles.KeptPrivate(message, Path, context);
+
+    private FilePlace File => InMeepFolder ? FilePlace.Database(Name) : FilePlace.DatabaseFile(Path);
+
+    /// <summary>The database a line's parameters name, before any message comes.</summary>
+    public static FilePlace PlaceOf(IDatabaseParameters parameters)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        return parameters.File is { } file ? FilePlace.DatabaseFile(file) : FilePlace.Database(parameters.Database ?? "");
     }
 
     /// <summary>Where a line's parameters say it writes, before any message comes.</summary>
     public static Exit ExitOf(IDatabaseParameters parameters)
     {
         ArgumentNullException.ThrowIfNull(parameters);
-        return Exit.Disk((parameters.File ?? parameters.Database) is { } name ? $"database {name}" : "", writtenInFull: true);
+        return Exit.Disk(PlaceOf(parameters), (parameters.File ?? parameters.Database) is { } name ? $"database {name}" : "", writtenInFull: true);
     }
 
     /// <summary>

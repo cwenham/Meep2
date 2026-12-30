@@ -32,9 +32,9 @@ internal sealed class CertificatePool(TimeProvider time, TimeSpan idleTime)
     /// </summary>
     public async Task<CertificateLease> RentAsync(string certificate, string? key, SDK.Modules.ModuleContext context, CancellationToken cancellationToken)
     {
-        context.DemandFile(SDK.Security.MeepPermissions.FilesRead, null, certificate);
+        context.DemandFile(SDK.Security.MeepPermissions.FilesRead, null, certificate, carryMark: false);
         if (key is not null)
-            context.DemandFile(SDK.Security.MeepPermissions.FilesRead, null, key);
+            context.DemandFile(SDK.Security.MeepPermissions.FilesRead, null, key, carryMark: false);
         var loading = Task.Run(() => Rent(certificate, key), CancellationToken.None);
         try
         {

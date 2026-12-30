@@ -332,6 +332,9 @@ public sealed class Pipeline : IAsyncDisposable
     /// <summary>Whether its messages may leave it where its modules would let them out.</summary>
     internal Clearing Clearing { get; }
 
+    /// <summary>How sensitive the files and databases its modules name are marked as, now.</summary>
+    internal MarkedPlaces Marks => new(Options, Name);
+
     /// <summary>What the pipeline's gates need, against its trust store and its own <c>#permission</c> directives.</summary>
     internal Gatekeeper Gates { get; }
 

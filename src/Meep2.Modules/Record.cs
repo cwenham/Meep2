@@ -45,7 +45,7 @@ public sealed class Record(RecordParameters parameters) : APassthrough<Message>,
     public static Exit ExitWith(RecordParameters parameters, bool forErrors)
     {
         ArgumentNullException.ThrowIfNull(parameters);
-        return Exit.Disk(parameters.Path.ReadsMessage ? "" : parameters.Path.WrittenStart, writtenInFull: true);
+        return Exit.Disk(FilePlace.Of(parameters.Path, parameters.Root), parameters.Path.ReadsMessage ? "" : parameters.Path.WrittenStart, writtenInFull: true);
     }
 
     /// <summary>How long a segment stays open before it's written, if it doesn't fill first.</summary>

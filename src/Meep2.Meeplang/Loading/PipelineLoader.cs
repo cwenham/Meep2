@@ -52,13 +52,14 @@ public sealed class PipelineLoader(ModuleRegistry registry)
         if (!diagnostics.HasErrors)
         {
             var load = new Load(registry, syntax, diagnostics);
-            if (load.Prepare(options ?? s_unhosted) && !diagnostics.HasErrors)
+            if (load.Prepare(options ?? Unhosted) && !diagnostics.HasErrors)
                 modules = load.Define(load.Options);
         }
         return new(diagnostics.HasErrors ? null : modules, InOrder(diagnostics));
     }
 
-    private static readonly PipelineOptions s_unhosted = PipelineOptions.Default with { Output = OutputPlace.Undecided };
+    /// <summary>The options of a pipeline that's only looked at.</summary>
+    internal static PipelineOptions Unhosted { get; } = PipelineOptions.Default with { Output = OutputPlace.Undecided };
 
     // The problems in the order of the lines they're on, each once: every copy Distribute makes of a line has the same.
     private static List<Diagnostic> InOrder(Diagnostics diagnostics) =>

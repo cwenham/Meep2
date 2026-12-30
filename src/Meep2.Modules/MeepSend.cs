@@ -138,8 +138,8 @@ public sealed class MeepSend(MeepSendParameters parameters) : APassthrough<Messa
         context.DemandClear(message, Exit.To(address.Host!, encrypted: true, written.HostWrittenInFull));
         if (parameters.Credential is { } credential && parameters.Identity is { } identity)
         {
-            context.DemandFile(MeepPermissions.FilesRead, message, HomeFolder.Expand(credential), writtenInFull: true);
-            context.DemandFile(MeepPermissions.FilesRead, message, HomeFolder.Expand(identity), writtenInFull: true);
+            context.DemandFile(MeepPermissions.FilesRead, message, HomeFolder.Expand(credential), writtenInFull: true, carryMark: false);
+            context.DemandFile(MeepPermissions.FilesRead, message, HomeFolder.Expand(identity), writtenInFull: true, carryMark: false);
         }
         return reach;
     }

@@ -38,7 +38,7 @@ internal sealed record MessagePath(string Path, IReadOnlyList<TextPiece> Pieces)
     public void DemandWrite(Message message, ModuleContext context)
     {
         Demand(MeepPermissions.FilesWrite, message, context);
-        context.DemandClear(message, Exit.Disk(Path, WrittenInFull));
+        context.DemandClear(message, Exit.Disk(FilePlace.Of(Path), Path, WrittenInFull));
     }
 
     /// <summary>

@@ -34,6 +34,7 @@ public sealed class ModuleRegistration
         _emitted = FindEmitted(moduleType, parametersType);
         _untrustedWith = FindUntrustedWith(moduleType, parametersType);
         _exitWith = FindExitWith(moduleType, parametersType);
+        _filesWith = FindFilesWith(moduleType, parametersType);
         _undeclaredExit = Exit.Undeclared(moduleType);
         KeepsState = moduleType.IsDefined(typeof(KeepsStateAttribute), inherit: false);
         Reconfigure = FindReconfigure(moduleType, parametersType);
@@ -193,6 +194,13 @@ public sealed class ModuleRegistration
     public Exit ExitWith(object? parameters, bool forErrors) =>
         parameters is not null && _exitWith is { } exit ? exit(parameters, forErrors) : _undeclaredExit;
 
+    /// <summary>
+    /// The files that, with these parameters, it makes messages from, as its class says
+    /// (<see cref="IReadsFiles{TParameters}"/>), or <see cref="FilePlace.Unknown"/>.
+    /// </summary>
+    public FilePlace FilesWith(object? parameters) =>
+        parameters is not null && _filesWith is { } files ? files(parameters) : FilePlace.Unknown;
+
     /// <summary>Whether its parameters can rule it out (<see cref="IChosenByParameters{TParameters}"/>).</summary>
     public bool IsChosenByParameters => WhyNot is not null;
 
@@ -256,6 +264,22 @@ public sealed class ModuleRegistration
         var forErrors = Expression.Parameter(typeof(bool), "forErrors");
         var call = Expression.Call(method, Expression.Convert(parameters, argument), forErrors);
         return Expression.Lambda<Func<object, bool, Exit>>(call, parameters, forErrors).Compile();
+    }
+
+    // The inflection's IReadsFiles.FilesWith, taking its parameters record.
+    private readonly Func<object, FilePlace>? _filesWith;
+
+    private static Func<object, FilePlace>? FindFilesWith(Type moduleType, Type? parametersType)
+    {
+        if (FindContract(moduleType, parametersType, typeof(IReadsFiles<>)) is not { } contract)
+            return null;
+        var argument = contract.GetGenericArguments()[0];
+        var method = moduleType.GetMethod("FilesWith", BindingFlags.Public | BindingFlags.Static, [argument]);
+        if (method is null || method.ReturnType != typeof(FilePlace))
+            return null;
+        var parameters = Expression.Parameter(typeof(object), "parameters");
+        var call = Expression.Call(method, Expression.Convert(parameters, argument));
+        return Expression.Lambda<Func<object, FilePlace>>(call, parameters).Compile();
     }
 
     // The inflection's IEmitsByParameters.Emitted, taking its parameters record.

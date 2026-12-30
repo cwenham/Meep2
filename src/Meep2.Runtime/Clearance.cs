@@ -33,9 +33,21 @@ public sealed record Clearance
     /// </summary>
     public Sensitivity Most { get; }
 
-    /// <summary>The most sensitive message it lets out by an exit, before counting what the way there needs.</summary>
-    public Sensitivity At(Exit exit, OutputPlace output) =>
-        !IsUsual ? Most : exit.Kind switch
+    /// <summary>
+    /// The most sensitive message it lets out by an exit, before counting what the way there needs. A file or a database
+    /// that's marked (<see cref="Exit.Mark"/>) may have what it's marked as in place of what's usual, and no more than that
+    /// whatever the line says (sensitivity.md, Q937).
+    /// </summary>
+    public Sensitivity At(Exit exit, OutputPlace output)
+    {
+        var most = IsUsual ? UsualAt(exit, output) : Most;
+        if (exit.Mark == Sensitivity.Unmarked)
+            return most;
+        return IsUsual ? exit.Mark : SensitivityLevels.Lowest(Most, exit.Mark);
+    }
+
+    private static Sensitivity UsualAt(Exit exit, OutputPlace output) =>
+        exit.Kind switch
         {
             ExitKind.Output => output == OutputPlace.Terminal ? Sensitivity.Classified : Sensitivity.Delicate,
             // Another program on this machine is no further away than a file it could read.

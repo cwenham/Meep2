@@ -41,6 +41,7 @@ internal sealed class DaemonApi(MeepDaemon daemon)
             ("GET", []) => Allowed(request, Capabilities.None, () => About(request.Access)),
             ("GET", ["mcp"]) => Allowed(request, Capabilities.Observe, Mcp),
             ("GET", ["verbs"]) => Allowed(request, Capabilities.Observe, () => Verbs(request)),
+            ("GET", ["marks", "effects"]) => Allowed(request, Capabilities.Observe, MarkEffects),
             ("GET", ["listener"]) => Allowed(request, Capabilities.Observe, () => Answer.Json(200, daemon.Listener, DaemonJson.Default.ListenerInfo)),
             ("POST", ["subscribe"]) => Allowed(request, Capabilities.Observe, () => Subscribe(request)),
             ("POST", ["stop"]) => Allowed(request, Capabilities.Control, () => Stop(request)),
@@ -171,6 +172,21 @@ internal sealed class DaemonApi(MeepDaemon daemon)
     // What a client's meep.state.read or .write must be scoped to for the daemon's machines, as in
     // meep.state.read:machines, since they belong to no one pipeline (Q561).
     internal const string MachinesScope = "machines";
+
+    // GET /marks/effects: what the marks, read again now, would have loading each running pipeline say (Q937). A pipeline
+    // carries on whatever they are, with each message judged as it comes.
+    private Answer MarkEffects()
+    {
+        daemon.ReloadMarks();
+        var effects = new List<MarkEffects>();
+        foreach (var hosted in daemon.Hosted.OrderBy(h => h.Name, StringComparer.Ordinal))
+        {
+            if (hosted.Ended is not null || hosted.Live?.MarkProblems() is not { Count: > 0 } problems)
+                continue;
+            effects.Add(new MarkEffects(hosted.Name, [.. problems.Select(p => p.ToString())]));
+        }
+        return Answer.Json(200, effects, DaemonJson.Default.IReadOnlyListMarkEffects);
+    }
 
     // GET /machines: the daemon's machines, where it keeps them now; ?model=<name> lists one model's (Q561).
     private async Task<Answer> ListMachinesAsync(ApiRequest request)

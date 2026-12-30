@@ -19,9 +19,9 @@ internal sealed class Candidate(ModuleRegistration registration, BoundParameters
 
     /// <summary>
     /// How sensitive what it makes is by its own nature (<see cref="ModuleRegistration.Sensitivity"/>), or unmarked if
-    /// it doesn't say. One that brings in text from outside can't promise that it's benign.
+    /// it doesn't say. One that brings in text from outside can't promise that it's benign, nor can one whose script may read files.
     /// </summary>
-    public Sensitivity Sensitivity => Untrusted ? SensitivityLevels.Highest(Registration.Sensitivity, Sensitivity.Unmarked) : Registration.Sensitivity;
+    public Sensitivity Sensitivity => Untrusted || Parameters.Scripts.Any(script => script.ReadsFiles) ? SensitivityLevels.Highest(Registration.Sensitivity, Sensitivity.Unmarked) : Registration.Sensitivity;
 
     /// <summary>The inflection's input type. Only modules that handle messages have candidates that are asked.</summary>
     public Type InputType => Registration.InputType ?? typeof(Message);

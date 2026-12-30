@@ -39,7 +39,9 @@ public sealed class Learn(LearnParameters parameters) : AInflection<Message>, IA
     public static Exit ExitWith(LearnParameters parameters, bool forErrors)
     {
         ArgumentNullException.ThrowIfNull(parameters);
-        return !forErrors && (parameters.Text is null or { ReadsMessage: true } || parameters.Class.ReadsMessage) ? Exit.Learned : Exit.None;
+        if (forErrors || (parameters.Text is { ReadsMessage: false } && !parameters.Class.ReadsMessage))
+            return Exit.None;
+        return parameters.File is { } file ? Exit.LearnedIn(FilePlace.Of(file)) : Exit.Learned;
     }
 
     private BayesTree.TreeHold? _tree;

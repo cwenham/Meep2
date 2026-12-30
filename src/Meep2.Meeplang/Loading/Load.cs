@@ -43,6 +43,9 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         var choices = _options.Choices();
         var constants = _options.Constants(choices);
         options = _options.WithDefaults(options);
+        // Nobody knows what the list would have marked, so nothing runs until it can be read (Q937).
+        if (options.Marks.WhyNotRead is { Length: > 0 } unread)
+            diagnostics.Error(unread, syntax.Modules.FirstOrDefault()?.VerbSpan ?? default);
         _modules = TemplateExpander.Expand(syntax, diagnostics, name => registry.TryGetVerb(name, out _) || registry.IsPlugin(name));
         _modules = CopyDistributedBranches(_modules, diagnostics);
         if (diagnostics.HasErrors)
@@ -84,7 +87,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         types.Check();
         if (diagnostics.HasErrors)
             return false;
-        var levels = new LevelFlow(_ordered, options, diagnostics);
+        var levels = new LevelFlow(_ordered, new MarkedPlaces(options, Name), diagnostics);
         levels.Flow();
         levels.Check();
         if (diagnostics.HasErrors)
@@ -100,6 +103,9 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         };
         return true;
     }
+
+    // The pipeline's name, which is its file's.
+    private string Name => Path.GetFileNameWithoutExtension(syntax.Source.Path) is { Length: > 0 } name ? name : "Pipeline";
 
     // A merged pipeline (merging.md): not standby too, and no verb whose state can't merge unless it says where its
     // state stays (Q598).
@@ -137,7 +143,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
     /// </summary>
     internal LoadedModules? Define(PipelineOptions options)
     {
-        var builder = new PipelineBuilder(Path.GetFileNameWithoutExtension(syntax.Source.Path) is { Length: > 0 } name ? name : "Pipeline", options);
+        var builder = new PipelineBuilder(Name, options);
         var infos = new Dictionary<LoadNode, ModuleInfo>();
         var standIns = new Dictionary<LoadNode, StandInSource>();
         for (var index = 0; index < _ordered.Count; index++)

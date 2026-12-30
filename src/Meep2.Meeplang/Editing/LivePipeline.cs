@@ -83,6 +83,19 @@ public sealed class LivePipeline
     }
 
     /// <summary>
+    /// What the marks on databases and files (<see cref="PipelineOptions.Marks"/>) would have loading the pipeline again say,
+    /// as they are now, that it wouldn't say without them (sensitivity.md, Q937). It carries on running whatever they are, with
+    /// each message judged as it comes.
+    /// </summary>
+    public IReadOnlyList<Diagnostic> MarkProblems()
+    {
+        var state = _state;
+        var loader = new PipelineLoader(state.Registry);
+        var without = loader.Define(state.Syntax, _options with { Marks = Meep2.Security.MarksSource.None }).Diagnostics;
+        return [.. loader.Define(state.Syntax, _options).Diagnostics.Except(without)];
+    }
+
+    /// <summary>
     /// Builds the pipeline again from the text it runs from now, as when its host restarts it after it failed
     /// (Q112). Edits made while it ran are kept.
     /// </summary>

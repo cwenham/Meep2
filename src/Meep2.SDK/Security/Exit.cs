@@ -43,6 +43,18 @@ public readonly record struct Exit
     /// </summary>
     public bool MayBeNone { get; init; }
 
+    /// <summary>
+    /// The file it is, for a file or a database, so the mark on it can be looked up; or <see cref="FilePlace.Unknown"/>.
+    /// </summary>
+    public FilePlace File { get; init; }
+
+    /// <summary>
+    /// How sensitive the file is marked as (<c>meep mark</c>), which is then the most sensitive message it may have
+    /// (sensitivity.md, Q937); or <see cref="Messages.Sensitivity.Unmarked"/> if it has no mark. The runtime and the loader
+    /// look it up: a module only says which <see cref="File"/> it is.
+    /// </summary>
+    public Messages.Sensitivity Mark { get; init; }
+
     /// <summary>Nothing of the message goes anywhere.</summary>
     public static Exit None => default;
 
@@ -55,6 +67,9 @@ public readonly record struct Exit
     /// <summary>What a module has learned, which keeps what it's taught for good, and doesn't show it on its line (Q933).</summary>
     public static Exit Learned { get; } = new(ExitKind.Learned);
 
+    /// <summary>What a module has learned, kept in a file of its own, whose mark says how much of it that may have.</summary>
+    public static Exit LearnedIn(FilePlace file) => Learned with { File = file };
+
     /// <summary>
     /// What Meep saves of a module's work, so a restart carries on from it, and may give its other daemons, as the store of
     /// a pipeline's state machines is. Everything but a grave message may be in it (Q854).
@@ -66,6 +81,12 @@ public readonly record struct Exit
     /// <param name="writtenInFull">Whether the pipeline wrote that in full, so no message chose it.</param>
     public static Exit Disk(string place, bool writtenInFull = false) =>
         new(ExitKind.Disk) { Place = place, ChosenByMessage = !writtenInFull };
+
+    /// <summary>A file or a database on this machine's disk, which <c>meep mark</c> may say how sensitive it is.</summary>
+    /// <param name="file">Which file.</param>
+    /// <param name="place">Its path or its name, for people.</param>
+    /// <param name="writtenInFull">Whether the pipeline wrote that in full, so no message chose it.</param>
+    public static Exit Disk(FilePlace file, string place, bool writtenInFull = false) => Disk(place, writtenInFull) with { File = file };
 
     /// <summary>An address on the network, encrypted if its scheme is https, wss or meep.</summary>
     /// <param name="address">The address.</param>

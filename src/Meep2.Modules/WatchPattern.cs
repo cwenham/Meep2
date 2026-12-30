@@ -59,6 +59,19 @@ internal sealed class WatchPattern
         return new WatchPattern(root, full, recursive, hidden);
     }
 
+    /// <summary>The files a path names, for looking up the marks on them before any is watched.</summary>
+    public static FilePlace PlaceOf(string written)
+    {
+        try
+        {
+            return FilePlace.Of(Parse(written, hidden: true).Pattern);
+        }
+        catch (FormatException)
+        {
+            return FilePlace.Unknown; // the module says what's wrong with it
+        }
+    }
+
     /// <summary>Whether the file at <paramref name="path"/>, a full path, is one of those watched.</summary>
     public bool Matches(string path)
     {

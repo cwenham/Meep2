@@ -411,6 +411,14 @@ A verb in Meep's own modules that reads, writes, listens or sends must make thes
 
 Only the pipeline's author can say that what you make is less sensitive than its input, with `@lower`. Your code can still read any ancestor with `message.Fam` or `message.Parents`, though expressions, templates and scripts can't read a more sensitive one. If you make something of an ancestor's content, name it in `Parents` too, so the result is as sensitive as it is. A message with another message in a property of its own, as `Zipped` has two, can't be lowered.
 
+**Reading a marked file:** people can say how sensitive a file is with `meep mark` ([verbs.md](verbs.md#marking-databases-and-files-meep-mark)). `context.DemandFile` with `MeepPermissions.FilesRead` looks up the file's mark, and what you make for that message is at least that sensitive. What you make later, such as when you're flushed, is as sensitive as the most sensitive file read so far. There are three things to know:
+
+- **Say which files at load,** so the loader can tell before anything runs. Implement `IReadsFiles<TParameters>`, whose `FilesWith` returns a `FilePlace`: `FilePlace.Of(path)`, or `FilePlace.Unknown` if the parameters don't say.
+- **Pass `carryMark: false`** if nothing in the file reaches your messages, as when it's a key or a certificate. Do the same if each message is about a different file, and give each its own level, as `Watch` does: `Sensitivity = context.SensitivityOf(path)`.
+- **If you read it some other way,** without `DemandFile`, call `context.Taken(level)`.
+
+For what you write, `Exit.Disk(FilePlace.Of(path), path, writtenInFull)` has the mark looked up as the limit.
+
 **What an error can say:** an error's text is left out of the log and traces when the message is `delicate` or above, as it may quote it. If part of it is safe to show, give that as `SafeText`: `context.Emit(new ErrorMessage { Error = $"Can't write {path}: the disk is full.", SafeText = "The disk is full.", Exception = exception })`. It must never quote the message, or anything worked out from it, such as a path. Without it, only the exception's type is shown. `context.Notice` works the same way: pass `quotesMessages: false` if the text can't quote a message, and it's always shown.
 
 **Where messages leave:** a verb that writes, sends or keeps what's in a message says where it goes, so the loader can check it before anything runs, and asks before it lets each message out:
@@ -792,6 +800,7 @@ Before calling a verb done:
 - [ ] `[Emits]` for every message type it makes, or `[EmitsInput]`.
 - [ ] `[Role]` if the worked-out [role](#roles) isn't right: `Inlet` for a source fed from outside, `Filter` for a filter, `Outlet` for a module that sends messages out, passthrough or not.
 - [ ] `[Untrusted]` if what it makes is text from outside, such as requests or a server's replies.
+- [ ] `IReadsFiles` if it makes messages from files, so marks on them count as the pipeline loads.
 - [ ] `[Sensitivity]` if what it makes is sensitive by its nature, or if it brings in nothing of its own (`Benign`).
 - [ ] `IHasExit` and `DemandClear` if anything in a message leaves the pipeline by it, and `[KeepsState]` if it keeps saved state.
 - [ ] `writtenInFull:` on each file or endpoint check whose target the pipeline wrote in full (`WrittenInFull()`, `HostWrittenInFull()` on the parameter's pieces).

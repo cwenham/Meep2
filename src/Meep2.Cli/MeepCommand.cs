@@ -143,6 +143,17 @@ public static class MeepCommand
           meep machines [--model <name>] [--json]
                                                 List the daemon's state machines, and where each is
           meep machines forget <model> [<name>] Forget one machine, or every machine of a model
+          meep mark database <name or path> <level> [--lower]
+                                                Say how sensitive a database is, for every pipeline: delicate,
+                                                compromising, classified or grave. What's read from it is at least
+                                                that sensitive, and nothing above that is written to it. A name is
+                                                one of Meep's databases; a path has a / in it. Lowering a mark
+                                                needs --lower.
+          meep mark files <pattern> <level> [--lower]
+                                                The same, for the files a path or a quoted pattern names
+          meep mark list                        Show what's marked, and as what
+          meep mark remove database <name or path>
+          meep mark remove files <pattern>      Take a mark away
           meep raft init [--address <meep://host:port>] [--heartbeat <200ms>] [--election <2s>]
                                                 Make a Raft group of one: this daemon
           meep raft add <host> [--witness]      Add the daemon on <host> as a learner, then a voter or witness
@@ -242,6 +253,7 @@ public static class MeepCommand
             ["pin", .. var rest] when rest.Length > 0 => await Pinning.PinAsync(rest, output, error).ConfigureAwait(false),
             ["state", .. var rest] => await StateCommands.RunAsync(rest, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
             ["machines", .. var rest] => await MachinesCommands.RunAsync(rest, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
+            ["mark", .. var rest] => await new MarkCommand(context).RunAsync(rest).ConfigureAwait(false),
             ["raft", .. var rest] => await RaftCommands.RunAsync(rest, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
             ["replay", .. var rest] => await ReplayCommands.RunAsync(rest, context.Options().Home, output, error).ConfigureAwait(false),
             ["secrets", .. var rest] => await SecretsCommands.RunAsync(rest, context.Options().Home, output, error, cancellationToken).ConfigureAwait(false),

@@ -573,6 +573,51 @@ An author who implements `IHasExit` gets the exact rules, as Meep's own verbs do
 
 **The cost.** `ChainBenchmarks` and the expression benchmarks, run three times each, turn and turn about with step 4 on the same Mac, showed no difference beyond the noise, which was large that day. They use unmarked messages, and none of them writes or sends, so they don't measure the check itself.
 
+## As built: step 6
+
+Built 30 December 2026: `meep mark`, its list, `sensitive-databases` and `sensitive-files`, marks as limits on what's written, and the warning about databases nobody marked. All of it is as in Q937, apart from Q968. How to use it is in [verbs.md](../../verbs.md#marking-databases-and-files-meep-mark).
+
+The list isn't watched. Meep looks at the file when a message needs it, at most once a second, so an idle pipeline costs nothing.
+
+**Q968. Can a pipeline's own mark raise the limit on what's written?** Q937 says that the higher of the two marks wins. That's right for reading, and it's built. For writing it would leave a hole. Say that `meep mark` has `shop` as compromising, and one pipeline has `sensitive-databases = "classified shop"`. It could then store classified rows that every other pipeline reads back as only compromising. `@clear` can't do that, so this shouldn't either. So where `meep mark` marks a place, that's the limit, and the pipeline's own mark sets one only where `meep mark` says nothing. *Recommendation: as built.*
+
+**Answer:** As recommended and built.
+
+**Q969. What counts as reading a marked file?** Q937 names `Query`, `Read`, `Fetch` and `Watch`. I included these too, because each would let marked content out unmarked:
+
+- **`Replay`:** each message has its recorded level or the recording's mark, whichever is higher.
+- **`Classify` and `Learn` with `file=`:** a marked tree's verdicts are as sensitive as the mark, and `Learn` may teach it messages up to that level without `@clear`.
+- **`meep.read`, `exists`, `list` and `stat` in Lua.** I also found that a script which read an unmarked file made a `benign` message from it, where `Read` and `Fetch` make an `unmarked` one. Now a script whose `holds=` lists `meep.files.read` does the same as they do.
+- **Names alone.** What `Watch` makes says only that a file is there and when it changed, but a name such as `diagnosis.pdf` says enough.
+
+These don't count: keys, credentials and certificates, since nothing in them reaches a message, and Liquid templates. A program started by `Run` can open files that Meep can't see, so the docs say to put `@sensitivity` on its line. *Recommendation: as built.*
+
+**Answer:** As recommended and built.
+
+**Q970. How long does a module stay marked by what it has read?** An inflection's output for a message counts only the files it read for that message, so one `Fetch` can read a marked file and then an unmarked one. What it makes later, from messages it kept, counts everything it has read, because Meep can't tell which part came from which. The same goes for a source, such as a plugin's, that reads several files. `Watch` gives each file its own level. *Recommendation: as built.*
+
+**Answer:** As recommended and built.
+
+**Q971. Should a place be markable as `benign`?** I refuse it now, since a mark says that something is sensitive. But it could be useful for a place that's public, such as a folder in a public repository:
+
+```
+meep mark files "~/Projects/*/docs/AgentChats/**" benign
+```
+
+By the same rule, nothing above `benign` could be written there, by any pipeline. It would do what `@clear=benign` does on one line (Q859), but for every pipeline, including one written next year by somebody who has forgotten that the folder is public. It wouldn't make what's read from there `benign`, since other programs write there too. Unmarked messages would be refused there as well, so every pipeline that writes to such a folder would need `@lower=benign` or `@sensitivity=benign`. *Recommendation: yes, since it guards against the leak that started this design. It's a small change, and I'd make it before step 7.*
+
+**Answer:** As recommended.
+
+**Q972. Which lines does `meep mark` name?** Those in pipelines that this folder's daemon is running, and only the ones the change affects: new errors, and new warnings. It can't see pipelines under `meep run`, which follow the change all the same. A daemon from before this version doesn't know of marks, so the command says to restart it. Clients can ask for the same with `GET /marks/effects`. *Recommendation: as built.*
+
+**Answer:** As recommended and built.
+
+**Q973. Should `meep mark remove` need `--lower`?** It takes away more protection than lowering does. But you have to type `remove` and the name, so it isn't a slip as `compromising` for `classified` would be, and it says what the level was. *Recommendation: as built, without it.*
+
+**Answer:** As recommended and built.
+
+**The cost.** `ChainBenchmarks` and the expression benchmarks, run twice each, turn and turn about with step 5 on the same Mac, showed no difference beyond the noise. They run with nothing marked, and read no files.
+
 ## What it won't do
 
 - **Notice what's sensitive.** Nothing is marked unless a line, a verb, a setting or `meep mark` marks it.

@@ -817,7 +817,7 @@ Interval 1h
 - **A verb can say so itself.** What it makes is then at that level whatever the line says, and `@sensitivity` only raises it.
 - **`benign` lasts only while nothing is added.** `Interval`, `Extract`, `Render`, `Batch` and other verbs that bring in nothing of their own keep the level of what they were given. A `Fetch` or a `Read` brings in a file or a page nobody has spoken for, so what it makes is `unmarked` unless its line says `@sensitivity=benign`.
 - **It's an error on a module that only passes on what it receives,** such as `Where` or `Save`. Use `Mark`.
-- **Recordings, saved state and `meep://`** carry each message's level. Files, tables and other programs don't, so what's read back from them is `unmarked`.
+- **Recordings, saved state and `meep://`** carry each message's level. Files, tables and other programs don't, so what's read back from them is `unmarked`, unless [the file or database is marked](#marking-databases-and-files-meep-mark).
 
 **What it does.** It decides [where a message may go](#leaving-the-pipeline-clear). And from `delicate` up, the text of an error is left out of the log, `meep run`'s output and traces, since it may quote the message:
 
@@ -888,6 +888,7 @@ Interval 1h
 - **To send a `classified` message to another machine** the pipeline needs `meep.sensitivity.send:classified` as well, which your own have.
 - **`WriteLine` in the daemon writes to its log,** which others may read. Under `meep run` it's your own terminal, unless you send the output to a file or another program, or use `--detach`.
 - **Files, folders and databases made for `compromising` messages and above** can be read only by your account. A file that's there already keeps its permissions, and the log says so if others can read it.
+- **A file or database that's been marked** has [a limit of its own](#marking-databases-and-files-meep-mark), in place of the table's.
 - **A `Run` whose `holds=` lists `meep.network.send`** counts as sending to another machine, since its script could, unless that's scoped to this machine's addresses.
 - **A reply to a `Listen`'s request** goes wherever the request came from, over its connection. Behind a proxy on the same machine, such as nginx or Caddy, that's another machine if the proxy adds `X-Forwarded-For` or `Forwarded`, and encrypted only if it says `https`. Have yours add them, or its clients look like programs on this machine.
 - **An error that's too sensitive for an `@errors` line** goes past it to the next, rather than becoming another error, and the log says so once.
@@ -902,6 +903,55 @@ chats.meep(3,9): error: What reaches Send is compromising, from Fetch on line 2,
 ```
 
 If only some might be, as below a `Mark … where`, or only in the daemon, it's a warning. `Where msg.Sensitivity < compromising` above the line answers both. Each message is checked as it comes either way. `meep check --verbose` gives the most sensitive message at each module, and so does hovering over a verb in the editor.
+
+### Marking databases and files: `meep mark`
+
+`@sensitivity` covers one line of one pipeline. `meep mark` says how sensitive a database or some files are, for every pipeline that runs from this Meep folder:
+
+```sh
+meep mark database shop compromising              # one of Meep's own, as in database="shop"
+meep mark database ~/data/clinic.db classified    # any other, by its path, with a / in it
+meep mark files "~/Medical/**" classified         # a path or a pattern, in quotes
+meep mark list
+meep mark remove database shop
+```
+
+The level is `delicate`, `compromising`, `classified` or `grave`.
+
+**What's read** is at least as sensitive as the mark, whatever the line says:
+
+- Every row that `Query` reads from a marked database is, even a count or a sum.
+- So is what `Read`, `Fetch` and Lua's `meep.read` make from a marked file, what `Replay` replays from a marked recording, each file `Watch` finds, and the verdicts of a `Classify` whose `file=` is marked. An error about reading it is too.
+- [`@lower`](#lowering-a-level) works as it does on any line.
+
+**What's written** can be no more sensitive than the mark. The mark takes the place of the [usual limit](#leaving-the-pipeline-clear) for `Insert`, `Update`, `Save`, `Record`, and `Learn` with `file=`:
+
+- A database marked `compromising` refuses a `classified` row, which would come back out as only `compromising`. One marked `classified` takes it, with no `@clear` on the line.
+- With `@clear` too, the lower of the two is the limit.
+- Nothing `grave` goes in, whatever the mark.
+- What's made in a place marked `compromising` or above can be read only by your account.
+
+**Mark the whole database, not a row.** If one table in it is classified, treat all of it as classified. If a pipeline only needs something harmless from it, put `@lower` on the line that leaves the rest out.
+
+**When you store something `compromising` in a database with no mark,** the pipeline warns as it loads, with the command that marks it, since what's read back would be `unmarked`. Marking the database ends the warning, and so does `@clear` on the line.
+
+- **Running pipelines follow a change within a second or so,** without a restart. If a line of one that the daemon is running would now be refused, `meep mark` names the line.
+- **Lowering a mark needs `--lower`,** so a slip can't take protection away.
+- **A mark is on the file, however it's named:** by a link, by another way of writing the path, or by `file=` instead of `database=`. If more than one mark is on a file, the highest counts.
+- **It isn't part of the file.** If you copy or move the file, or take it to another machine, mark it there.
+- **You can mark something that isn't there yet.** The command says that it isn't, in case the name was mistyped.
+- **The list is `~/.meep/marks`,** which no pipeline can read or write. If a line in it can't be understood, no pipeline loads, and the error names the line. Those already running keep the marks they had.
+- **It covers what verbs read, not programs.** Meep can't see which files a program started by `Run` opens, so put `@sensitivity` on that line.
+
+**In one pipeline,** say the same under `defaults`, each as a level and what's at that level:
+
+```
+defaults
+    sensitive-databases = "compromising shop, classified ~/data/clinic.db"
+    sensitive-files = "classified ~/Medical/**"
+```
+
+It goes with the pipeline to other machines. What's read is as sensitive as the higher of this and `meep mark` says. For what's written, `meep mark` is the limit if it marks the place, since other pipelines read from there too.
 
 ### `grave` is for extreme cases
 
@@ -967,6 +1017,7 @@ Runs SQL, usually a `SELECT`, and emits a `Row` for each row, in order. Put `Bat
 - Example: `Query "SELECT Name, Total FROM Orders WHERE Customer = {msg.Customer} ORDER BY Total DESC"`
 - Emits: `Row`, whose columns are read by name, as `msg.Total`, or by position, as `msg[0]`. A column wins over a member every message has, so `msg.Id` on a row of stored messages is the stored one. Values follow the column's declared type: `BOOLEAN` is true or false, `DECIMAL` a decimal, `DATETIME` a UTC time, `UUID` a UUID, and `JSON` a value whose members can be read in turn (`msg.Address.City`); other values are as SQLite holds them. Its text, as `{msg}` gives it, is the row as a JSON object.
 - Needs: `meep.data.read` for a database in Meep's folder, or `meep.files.read` for a file, for each message.
+- Its rows are as sensitive as the database is marked: with [`meep mark database`](#marking-databases-and-files-meep-mark), for every pipeline, or `@sensitivity=` on this line.
 - The database is opened read-only, so SQL that would change it fails: change it with Insert, Update and Delete. A database or table that isn't there is an error, not an empty answer. No rows emit nothing.
 
 ### Insert

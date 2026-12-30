@@ -192,6 +192,13 @@ public sealed class DaemonClient : IDisposable
     public Task<RaftNote> RaftNoteAsync(string text, CancellationToken cancellationToken = default) =>
         SendAsync(HttpMethod.Post, "raft/notes", JsonContent.Create(new RaftNoteRequest(text), DaemonJson.Default.RaftNoteRequest), DaemonJson.Default.RaftNote, cancellationToken);
 
+    /// <summary>
+    /// Has the daemon read the marks on databases and files again, and say what they'd stop its running pipelines from doing
+    /// (<c>meep mark</c>, sensitivity.md, Q937).
+    /// </summary>
+    public Task<IReadOnlyList<MarkEffects>> MarkEffectsAsync(CancellationToken cancellationToken = default) =>
+        SendAsync(HttpMethod.Get, "marks/effects", null, DaemonJson.Default.IReadOnlyListMarkEffects, cancellationToken);
+
     /// <summary>The daemon's state machines, or one model's (<c>meep machines</c>, Q561).</summary>
     public Task<MachineList> MachinesAsync(string? model = null, CancellationToken cancellationToken = default) =>
         SendAsync(HttpMethod.Get, $"machines{(model is null ? "" : $"?model={Uri.EscapeDataString(model)}")}", null, DaemonJson.Default.MachineList, cancellationToken);

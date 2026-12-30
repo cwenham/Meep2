@@ -35,8 +35,15 @@ namespace Meep2.Modules;
 [ChecksPermission(MeepPermissions.FilesRead, "each recording it reads")]
 [Role(VerbRole.Inlet)]
 [Untrusted]
-public sealed class Replay(ReplayParameters parameters) : ASource
+public sealed class Replay(ReplayParameters parameters) : ASource, IReadsFiles<ReplayParameters>
 {
+    /// <summary>The recordings it reads: each message is at least as sensitive as they're marked, whatever it was recorded as.</summary>
+    public static FilePlace FilesWith(ReplayParameters parameters)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        return FilePlace.Of(parameters.Path);
+    }
+
     /// <inheritdoc/>
     protected override async Task RunAsync(ModuleContext context, CancellationToken cancellationToken)
     {

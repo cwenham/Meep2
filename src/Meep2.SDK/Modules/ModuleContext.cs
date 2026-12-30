@@ -406,14 +406,38 @@ public abstract class ModuleContext
     /// would for a path the message chose (lineage-holds.md, Q372). False unless set, so a check that doesn't say is
     /// narrowed.
     /// </param>
+    /// <param name="carryMark">
+    /// Whether what the module makes next is made from the file, so for <see cref="MeepPermissions.FilesRead"/> it's at least
+    /// as sensitive as the file is marked (<see cref="SensitivityOf"/>, <see cref="Taken"/>). Set it to false for a file
+    /// that's only for the module's own use, as a key or a certificate is, or if the module marks each message itself.
+    /// </param>
     /// <exception cref="PermissionDeniedException">The message, or the pipeline, doesn't hold it for this file.</exception>
     /// <exception cref="FormatException"><paramref name="permission"/> isn't a permission's name.</exception>
-    public void DemandFile(string permission, Message? message, string path, Attenuation? within = null, bool writtenInFull = false)
+    public void DemandFile(string permission, Message? message, string path, Attenuation? within = null, bool writtenInFull = false, bool carryMark = true)
     {
         ArgumentNullException.ThrowIfNull(path);
         var file = PermissionTarget.File(Path.GetFullPath(path)) with { WrittenInFull = writtenInFull };
         if ((WhyNotWithin(within, permission, file) ?? WhyNotHeld(permission, message, file)) is { } why)
             throw new PermissionDeniedException(PermissionName.Parse(permission), why);
+        if (carryMark && permission == MeepPermissions.FilesRead)
+            Taken(SensitivityOf(file.Text));
+    }
+
+    /// <summary>
+    /// How sensitive what's in the file at <paramref name="path"/> is, as <c>meep mark</c> or the pipeline's
+    /// <c>sensitive-files</c> or <c>sensitive-databases</c> says (sensitivity.md, Q841, Q937); or
+    /// <see cref="Sensitivity.Unmarked"/> if nothing does.
+    /// </summary>
+    public virtual Sensitivity SensitivityOf(string path) => Sensitivity.Unmarked;
+
+    /// <summary>
+    /// Says that the module has taken in something as sensitive as <paramref name="level"/> other than in a message, such as
+    /// the contents of a marked file, so what it makes from it is at least that sensitive: everything it emits for the message
+    /// it's handling, errors included, or for a source, everything from now on. <see cref="DemandFile"/> calls it for a file
+    /// the module reads. To mark one message alone, set its <see cref="Message.Sensitivity"/> instead.
+    /// </summary>
+    public virtual void Taken(Sensitivity level)
+    {
     }
 
     /// <summary>

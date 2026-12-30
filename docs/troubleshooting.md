@@ -216,7 +216,17 @@ Something above marked these messages, and this line would let them out of the p
 - If the private part can be left out, make something without it above the line, such as with a `Render`, and put `@lower=benign` on that.
 - If only the harmless ones should go, put `Where msg.Sensitivity < compromising` above it.
 
+When it says that the place is marked, that mark is the limit, whatever `@clear` says. `meep mark list` shows the marks, and `meep mark database shop classified` raises one, if the place may have such messages. A mark under the pipeline's `defaults` can't raise one made with `meep mark`.
+
 When it says that the connection isn't encrypted, only an encrypted address will do. When it says "nothing lets a grave message out", nothing will: use `classified` if you meant "very private". A `NotCleared` error while the pipeline runs means the same, for a message the loader couldn't be sure of.
+
+### "Insert saves it to database shop, which has no mark, so what's read back from there won't be"
+
+This is only a warning. The line stores `compromising` messages, and a database's rows don't carry a level, so a `Query` that reads them back would make `unmarked` ones. Run the `meep mark` command it gives, and everything any pipeline reads from that database is `compromising` ([Marking databases and files](verbs.md#marking-databases-and-files-meep-mark)). If that's not what you want, `@clear=compromising` on the line ends the warning.
+
+### "Line 4 of ~/.meep/marks isn't a mark: …"
+
+The list that `meep mark` keeps has been damaged or edited by hand. Nothing loads until it's put right, because Meep can't tell what that line was protecting. Pipelines that are running keep the marks they had. Correct the line, such as `database shop compromising`, or delete it and mark the place again.
 
 ### "Send #3 can't send a classified message to example.com: …"
 

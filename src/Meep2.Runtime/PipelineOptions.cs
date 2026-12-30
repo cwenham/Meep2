@@ -113,6 +113,13 @@ public sealed record PipelineOptions
     public TrustStoreSource? Trust { get; init; }
 
     /// <summary>
+    /// How sensitive databases and files are marked as (sensitivity.md, Q937): this machine's list, kept current, in the
+    /// daemon, <c>meep run</c>, <c>meep check</c> and the editor, with what the pipeline's <c>sensitive-databases</c> and
+    /// <c>sensitive-files</c> add once it loads. None unless set.
+    /// </summary>
+    public MarksSource Marks { get; init; } = MarksSource.None;
+
+    /// <summary>
     /// How a module reaches the vault: given who is asking (the module, its pipeline and who vouches for it, and its
     /// plugin), the store bound to them. The host opens the vault on the first read and checks the vault's allow-list
     /// against the asker. Null means there are no secrets, and asking throws.

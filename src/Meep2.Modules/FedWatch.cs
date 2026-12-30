@@ -27,8 +27,15 @@ namespace Meep2.Modules;
 [KeepsStateAs("Watch")]
 [ChecksPermission(MeepPermissions.FilesRead, "the folder it watches, each file it reports, and each path a message names")]
 [Emits(typeof(FileEvent))]
-public sealed class FedWatch(FedWatchParameters parameters) : AInflection<Message>, IDisposable
+public sealed class FedWatch(FedWatchParameters parameters) : AInflection<Message>, IReadsFiles<FedWatchParameters>, IDisposable
 {
+    /// <summary>The files its line names: each event about one is as sensitive as that file is marked.</summary>
+    public static FilePlace FilesWith(FedWatchParameters parameters)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        return parameters.Path is { } path ? WatchPattern.PlaceOf(path) : FilePlace.Unknown;
+    }
+
     private readonly List<WatchedPath> _adding = [];
     private FileWatch? _watch;
     private StateMap<string, AddedPath>? _added;
@@ -97,7 +104,7 @@ public sealed class FedWatch(FedWatchParameters parameters) : AInflection<Messag
 
         // Everything it names is checked before any of it is done, so a message is refused whole (Q793).
         foreach (var path in asked.Named)
-            context.DemandFile(MeepPermissions.FilesRead, message, path);
+            context.DemandFile(MeepPermissions.FilesRead, message, path, carryMark: false);
 
         foreach (var (file, item) in asked.Done)
         {
