@@ -519,7 +519,7 @@ A template file's name is relative to the pipeline's file. Whatever wrote it, th
 
 The media type comes from the extension before `.liquid`: `.txt` is `text/plain`, `.md` `text/markdown`, `.html` `text/html`, `.svg` `image/svg+xml`, `.json` `application/json`, `.xml` `application/xml`, `.csv` `text/csv`; anything else, and a template written on the line, is `text/plain`.
 
-A template reads the message as `msg`, its ancestors as `fam`, and the pipeline's constants by name, spelt as in Meeplang (`msg.Items`, `fam.Weather.daily`). It reads what a Lua script can: properties, JSON members, dictionary entries and list items, counting from 0 as Liquid does, and never calls a method. A member the message doesn't have renders as nothing, so `{% if msg.Note %}` copes with what's optional. After a `Batch`, `fam` finds each message by the `as` name of the module it came from, wherever it came in the batch. Partials are named relative to the pipeline's folder, in full, and get `.liquid` if they don't end with it: `{% render "parts/header" %}` is `parts/header.liquid`.
+A template reads the message as `msg`, its ancestors as `fam`, and the pipeline's constants by name, spelt as in Meeplang (`msg.Items`, `fam.Weather.daily`). It reads what a Lua script can: properties, JSON members, dictionary entries and list items, counting from 0 as Liquid does, and never calls a method. The `json` filter writes what's in a message, not what it was made from. A member the message doesn't have renders as nothing, so `{% if msg.Note %}` copes with what's optional. After a `Batch`, `fam` finds each message by the `as` name of the module it came from, wherever it came in the batch. Partials are named relative to the pipeline's folder, in full, and get `.liquid` if they don't end with it: `{% render "parts/header" %}` is `parts/header.liquid`.
 
 Values written into the output are escaped for its media type: HTML and XML (SVG included) escape `&`, `<`, `>` and quotes; JSON escapes quotes, backslashes and line breaks; Markdown puts a backslash before its marks (`` \ ` * _ { } [ ] ( ) # + - ! | < > ~ = ``), so a headline with `**` in it prints its stars; and every type drops control characters except tabs and line breaks. The template's own text is never escaped. Liquid's `raw` filter lets one value through as it is; `escape=none` lets them all through. Use either only when you know what the messages hold: a value from outside, such as a headline from a feed, could then put its own markup into a page, or commands into what goes to a printer or a terminal.
 
@@ -720,6 +720,7 @@ What Meep does on the machine is gated by permissions Meep defines itself, under
 | `meep.peer.send`, `.receive`, `.vouch` | a daemon's peer credential, for `meep://`: checked by the other daemon, not held by pipelines | `send`: the inbox; `receive`: the host name the sender wrote |
 | `meep.scripts.run` | Run, and any verb that takes a script, scoped by the script's language | the language, as in `meep.scripts.run:lua` |
 | `meep.sensitivity.reveal` | [`reveal`](#how-sensitive-a-message-is-sensitivity) under `defaults` | the level: one held for `compromising` covers `delicate` too. `grave` can't be held |
+| `meep.sensitivity.lower` | [`@lower` and `@expose`](#lowering-a-level) | the level lowered from: one held for `compromising` covers those below it too. `grave` can't be held |
 | `meep.daemon.observe`, `.inject`, `.control` | the daemon's clients: see [the daemon's clients](#the-daemons-clients) | — |
 
 **A pipeline's own credential.** Every message a source emits descends from a verification the runtime makes when the pipeline starts, of the pipeline's own credential. So the messages hold what the pipeline does, and a gate, or a check in a verb, finds it on every line. Which credential a pipeline gets depends on where it came from:
@@ -728,7 +729,7 @@ What Meep does on the machine is gated by permissions Meep defines itself, under
 - its signer's, for one signed by a key you trust, unless that key has been revoked in the trust store (`meep trust revoke`), which takes the credential from pipelines already running as well;
 - none, for one nobody vouches for, such as a file, or an include, someone else could have written or changed. It can compute, but not touch files or the network. A pipeline built in code holds none unless the code that builds it says who vouches for it.
 
-The owner's and a signer's hold every `meep.files.*`, `meep.network.*`, `meep.data.*`, `meep.scripts.run` and `meep.sensitivity.reveal` permission, unscoped, but never a name people define: a gate on `ReadNotes` still needs a verified credential of its own, even though a Listen's requests descend from the pipeline too. A message sent in through the daemon's inject descends from whoever sent it: the pipeline's own credential for the daemon's own user, or the verified credential of the client that sent it, so it holds no more than that client's credential does. A pipeline a client starts holds no more of Meep's permissions than the client's credential does, as if `#holds` listed them, and nothing once that client's key is revoked.
+The owner's and a signer's hold every `meep.files.*`, `meep.network.*`, `meep.data.*`, `meep.scripts.run` and `meep.sensitivity.*` permission, unscoped, but never a name people define: a gate on `ReadNotes` still needs a verified credential of its own, even though a Listen's requests descend from the pipeline too. A message sent in through the daemon's inject descends from whoever sent it: the pipeline's own credential for the daemon's own user, or the verified credential of the client that sent it, so it holds no more than that client's credential does. A pipeline a client starts holds no more of Meep's permissions than the client's credential does, as if `#holds` listed them, and nothing once that client's key is revoked.
 
 `meep trust init` isn't needed for any of this: Meep's permissions and a pipeline's credential work without a trust store. But a store that's there and can't be read, such as one others could change, holds everything back, Meep's own permissions included, until it's fixed, since it might narrow them.
 
@@ -804,12 +805,13 @@ They're in that order, so `Where msg.Sensitivity < compromising` works.
 **Marking.** `@sensitivity` on a line gives everything the module makes a level, its errors included. [`Mark`](#mark) raises messages part-way down.
 
 ```
-Fetch "~/chats/today.md" @sensitivity=compromising
-    Extract split="\n\n"                            // compromising too: it's made from the above
-        Mark classified where msg.Text.Contains("PRIVATE KEY")
+Interval 1h
+    Fetch "~/chats/today.md" @sensitivity=compromising
+        Extract split="\n\n"                        // compromising too: it's made from the above
+            Mark classified where msg.Text.Contains("PRIVATE KEY")
 ```
 
-- **What's made from a message is at least as sensitive as it is.** A `Batch` or `Zip` is as sensitive as the most sensitive message in it. Nothing lowers a level yet.
+- **What's made from a message is at least as sensitive as it is.** A `Batch` or `Zip` is as sensitive as the most sensitive message in it. Only [`@lower`](#lowering-a-level) says otherwise.
 - **A verb can say so itself.** What it makes is then at that level whatever the line says, and `@sensitivity` only raises it.
 - **`benign` lasts only while nothing is added.** `Interval`, `Extract`, `Render`, `Batch` and other verbs that bring in nothing of their own keep the level of what they were given. A `Fetch` or a `Read` brings in a file or a page nobody has spoken for, so what it makes is `unmarked` unless its line says `@sensitivity=benign`.
 - **It's an error on a module that only passes on what it receives,** such as `Where` or `Save`. Use `Mark`.
@@ -828,6 +830,32 @@ The same goes for what a module says of itself once it has taken such a message,
 - **`meep run --reveal=compromising`** shows errors about messages up to that level, for that run.
 - **`reveal = compromising`** under `defaults` does it whenever the pipeline runs. The pipeline needs `meep.sensitivity.reveal` for that level, which your own have, since others may read the daemon's log. Without it, the text stays hidden and the log says why.
 - **Nothing shows a `grave` message's.**
+
+### Lowering a level
+
+What's made from a compromising message is compromising, even if it's only a count. `@lower` says how sensitive what a line makes is, once whatever was private has been left out:
+
+```
+Interval 1h
+    Fetch "~/chats/today.json" @sensitivity=compromising
+        Extract "$" as Chat
+            Render liquid'{{ msg.text | size }} characters' @lower=benign
+                Save "~/status/{fam.Chat.project}.txt" @expose="fam.Chat.project"
+```
+
+It's your word for it: Meep can't tell whether anything private is left.
+
+- **It's the most sensitive the result is.** What's less sensitive already stays as it was. It takes `benign`, `delicate` or `compromising`, written on the line, so nothing in a message can choose it.
+- **It covers what the module makes, not its errors,** which may quote what it was given.
+- **It's an error on a module that passes on what it receives,** such as `Where`, `Save` or `Mark`, or makes something that holds it, such as `Batch`. Put it on a `Render`, `Extract` or `Run`.
+- **The pipeline needs `meep.sensitivity.lower`** for the level it lowers from, which your own have up to `classified`. If it doesn't hold it, the message goes on at the level it had, and the log says so once.
+- **Nothing lowers a `grave` message.**
+
+**What can be read below it.** `fam.Chat` is still the whole chat, and what's made from it there would be marked `benign`. So an expression, template or script can't read a message that's more sensitive than its own, whether by `fam`, `msg.Parent` or `msg.Parents`: it's an error, for `fam?.Chat` too. A template can still ask whether there is one (`{% if fam.Chat %}`).
+
+**`@expose`** names the members that are fit to use on its line, in quotes, separated by spaces. Each exposes everything inside it, so `fam.Chat.project` covers `fam.Chat.project.name`. It works on any line, in Meeplang's expressions and Liquid templates but not in Lua, and needs the same permission as `@lower`, for the ancestor's level. It never exposes a `grave` one.
+
+**What leaves the pipeline** leaves such ancestors behind too: `Record` and `Send "meep://…"` write them as stubs, without content, even with `family=full`. The pipeline's own saved state keeps them.
 
 ## Databases
 
@@ -939,6 +967,7 @@ Records each message, with its family, to a file that `Replay` and `meep run --r
 - A path that changes, as one with a date does each day, starts a new recording. A recording already there is continued with another run. Files and folders it makes are readable by their owner only.
 - Messages are written in segments, compressed, each closed after a minute or 4 MB. Text and bytes longer than `bodies=` are cut there, with their whole length and a hash.
 - The values of `Authorization`, `Proxy-Authorization`, `Cookie` and `Set-Cookie` are left out. `redact="X-Api-Key, X-Token"` leaves out more; `redact=none` leaves out nothing.
+- An ancestor more sensitive than the message, above an [`@lower`](#lowering-a-level), is always a stub, whatever `family` says.
 - `family=named` records a message's ancestors as stubs, but for those the pipeline reads with `fam.X`, and credentials, verifications and proofs, which are always recorded whole. A Liquid template's `fam.Weather` and `fam["Weather"]` count. A template that reads `fam` any other way, as `fam[msg.Kind]` or `{% for a in fam %}`, could read any ancestor, so every one is recorded whole, and loading the pipeline says so. `full` records every ancestor whole; `stubs`, none.
 - `keep=14d` and `max=1GB` delete this module's oldest recordings: files its path matches, with any hole standing for any text, that are recordings of this pipeline. The one being written is never deleted.
 - `sign=true` signs each segment with this machine's authority key (`meep trust init` makes it), as an SSH signature in the `meep-recording` namespace. A daemon that trusts the key for recordings (`meep trust add-authority <name> <its authority.key.pub> --recordings`) then believes, on replay, what only this one saw: which challenges its Listens issued, and which client certificates TLS proved.
@@ -990,7 +1019,7 @@ Sends messages on. Every Send is a passthrough: messages carry on downstream bef
 
 - `Send "meep://blackberry.local/Frames"` sends each message, with its family, to an inbox on another daemon (a `Listen "meep://…"`), at the port in the address or 7380, the daemon's usual one. It proves who it is with this daemon's peer identity (`meep trust peer`), or `credential=` and `identity=`, and the other daemon's credential must verify here and hold `meep.peer.receive` for the host name written, before anything is sent. Both daemons trust each other's authority: `meep trust add-authority`. A message the other daemon can't make, such as one with a [choice](expressions.md#choices) its version doesn't have, arrives as a stub with no content, and its Listen says why.
 - A Meep Send holds each message until the other daemon acknowledges it, up to its `window=` (256), so each arrives at least once while both daemons run: after a reconnect it sends again from the first not acknowledged, and the other daemon drops any it took already. It sends them in order, though that isn't promised. While the other daemon is down it tries again after a random wait of up to 1 second, then up to 2, 4 and so on to 30, so senders that lost the same daemon don't all come back at once. A deadline travels as the time the message had left; `deadlines=trip` takes off half the round trip, and `deadlines=utc` sends the time it expires, for daemons whose clocks agree. A message that expires while it waits is dropped. When the pipeline finishes, it waits up to `drain=` (10 s) for what it holds to be acknowledged. When the pipeline is asked to stop, it doesn't wait. What it holds is in memory, so it's lost if this daemon stops.
-- `family=` says which ancestors travel with their content: `named` (the default), those the other pipeline names in `fam.X`; `full`; or `stubs`. Text and bytes longer than `bodies=` (1 MB) are cut, as Record cuts them. A deadline travels as the time it had left, so clocks that disagree don't change it.
+- `family=` says which ancestors travel with their content: `named` (the default), those the other pipeline names in `fam.X`; `full`; or `stubs`. One more sensitive than the message, above an [`@lower`](#lowering-a-level), is always a stub. Text and bytes longer than `bodies=` (1 MB) are cut, as Record cuts them. A deadline travels as the time it had left, so clocks that disagree don't change it.
 
 ## Acknowledging and confirming
 

@@ -1,4 +1,5 @@
 using Meep2.SDK.Library;
+using Meep2.SDK.Messages;
 
 namespace Meep2.Meeplang.Compilation;
 
@@ -64,6 +65,21 @@ internal sealed class CompileScope
 
     /// <summary>The library's books' names, for suggestions.</summary>
     public IEnumerable<string> BookNames { get; init; } = [];
+
+    /// <summary>The members of more sensitive ancestors that the line's <c>@expose</c> says its expressions may read (sensitivity.md, Q843).</summary>
+    public Exposures Exposed { get; private init; } = Exposures.None;
+
+    /// <summary>This scope, for the expressions on a line with an <c>@expose</c>.</summary>
+    public CompileScope Exposing(Exposures exposed) => exposed.IsNone ? this : new(Constants, Fam, MessageType, ModuleNames, NoMessageType)
+    {
+        MessageName = MessageName,
+        Library = Library,
+        BookNames = BookNames,
+        Choices = Choices,
+        WeekStart = WeekStart,
+        ReadsFam = ReadsFam,
+        Exposed = exposed,
+    };
 
     /// <summary>This scope, for a condition on each of a book's items, which it calls <c>item</c>.</summary>
     public CompileScope ForItems() => new(Constants, Fam, MessageType, ModuleNames, NoMessageType)

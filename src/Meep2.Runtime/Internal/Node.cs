@@ -7,7 +7,10 @@ namespace Meep2.Runtime.Internal;
 /// <summary>One module's place in a running pipeline: its instances, its downstream modules and its counts.</summary>
 internal abstract class Node(Pipeline pipeline, NodeSpec spec)
 {
-    private NodeSpec _spec = spec;
+    private NodeSpec _spec = Joining(pipeline, spec);
+
+    // The levels, as bits, that the module has said it can't lower a message from (Lowering).
+    private int _saidNotLowered;
 
     public Pipeline Pipeline { get; } = pipeline;
 
@@ -35,9 +38,25 @@ internal abstract class Node(Pipeline pipeline, NodeSpec spec)
         get => _spec;
         protected set
         {
-            _spec = value;
+            _spec = Joining(Pipeline, value);
             Label = value.Info.ToString();
+            Volatile.Write(ref _saidNotLowered, 0);
         }
+    }
+
+    // What the line's @expose may use depends on what this pipeline holds.
+    private static NodeSpec Joining(Pipeline pipeline, NodeSpec spec)
+    {
+        if (!spec.Options.Exposed.IsNone)
+            spec.Options.Exposed.WhyNotHeld = level => pipeline.Lowering.WhyNotHeld(level);
+        return spec;
+    }
+
+    /// <summary>Whether to say that the module can't lower messages of <paramref name="level"/>: true once, until its line changes.</summary>
+    public bool FirstNotLowered(Sensitivity level)
+    {
+        var bit = 1 << ((int)level + 1);
+        return (Volatile.Read(ref _saidNotLowered) & bit) == 0 && (Interlocked.Or(ref _saidNotLowered, bit) & bit) == 0;
     }
 
     public ModuleInfo Info => Spec.Info;

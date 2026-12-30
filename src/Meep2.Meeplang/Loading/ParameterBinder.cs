@@ -375,7 +375,7 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
             return TextWithValuesOf(syntax, name, result);
 
         if (type == typeof(Template))
-            return scripts.ResolveTemplate(syntax, text => (Computed<string>)Convert(text, typeof(Computed<string>), name, result)!, _label, _scriptSettings);
+            return scripts.ResolveTemplate(syntax, text => (Computed<string>)Convert(text, typeof(Computed<string>), name, result)!, _label, _scriptSettings, scope.Exposed);
 
         if (type == typeof(Meep2.SDK.Machines.MachineChoice))
         {

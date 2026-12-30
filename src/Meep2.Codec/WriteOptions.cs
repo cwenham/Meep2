@@ -64,6 +64,14 @@ public sealed record WriteOptions
     /// </summary>
     public IReadOnlySet<string> FamNames { get; init; } = new HashSet<string>();
 
+    /// <summary>
+    /// Whether ancestors more sensitive than the message being written, as above an <c>@lower</c>, are written with content
+    /// as other ancestors are. Without it they're stubs, whatever the rule, so what goes on to a file or another daemon
+    /// is no more sensitive than the message says it is (sensitivity.md, Q843). A pipeline's own saved state keeps them,
+    /// for its <c>@expose</c> to read after a restart.
+    /// </summary>
+    public bool MoreSensitiveAncestors { get; init; }
+
     /// <summary>What to say of where the modules that made the messages are.</summary>
     public OriginRule Origins { get; init; }
 

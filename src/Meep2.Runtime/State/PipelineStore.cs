@@ -340,6 +340,7 @@ internal sealed class PipelineStore : IAsyncDisposable
     {
         Family = FamilyRule.Named,
         FamNames = _pipeline.Options.FamNames,
+        MoreSensitiveAncestors = true,
         Clock = _pipeline.Options.Time,
     };
 

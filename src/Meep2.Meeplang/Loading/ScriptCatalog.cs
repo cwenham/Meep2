@@ -2,6 +2,7 @@ using Meep2.Meeplang.Compilation;
 using Meep2.Meeplang.Parsing;
 using Meep2.Meeplang.Syntax;
 using Meep2.Scripting;
+using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
 using Meep2.SDK.Security;
 
@@ -71,11 +72,11 @@ internal sealed class ScriptCatalog
 
     /// <summary>
     /// The template a parameter's value means, with the module's <c>timeout=</c>, or the pipeline's limit if it
-    /// doesn't say.
+    /// doesn't say, and its <c>@expose</c>.
     /// </summary>
     /// <exception cref="BindException">The value isn't a template, or names one that can't be used.</exception>
-    public Template ResolveTemplate(ExpressionSyntax value, Func<ExpressionSyntax, Computed<string>> name, string label, ScriptSettings? settings) =>
-        Templates.Resolve(value, name, label, settings?.Limits ?? _limits);
+    public Template ResolveTemplate(ExpressionSyntax value, Func<ExpressionSyntax, Computed<string>> name, string label, ScriptSettings? settings, Exposures exposed) =>
+        Templates.Resolve(value, name, label, settings?.Limits ?? _limits, exposed);
 
     /// <summary>Every name a script can be used by, for suggestions and tools.</summary>
     public IEnumerable<string> Names => _named.Keys;

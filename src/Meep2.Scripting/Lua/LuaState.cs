@@ -95,6 +95,7 @@ internal sealed unsafe class LuaState : IDisposable
     {
         ObjectDisposedException.ThrowIf(_state == 0, this);
         (_message, _context, _holds, _denied) = (message, context, holds, null);
+        _reader.For = message;
         lua_settop(_state, 0);
         lua_rawgeti(_state, RegistryIndex, _run);
         lua_rawgeti(_state, RegistryIndex, _chunk);
@@ -428,6 +429,8 @@ internal sealed unsafe class LuaState : IDisposable
                     : number;
             case TypeString:
                 return ToText(state, index);
+            case TypeUserData when ViewAt(state, index) is UnreadableMessage unreadable:
+                throw new ScriptException(ScriptFailure.Result, $"{_source.Name} returned a message it can't read. {unreadable.Refused().Message}", _source);
             case TypeUserData when ViewAt(state, index) is { } view:
                 return view;
             case TypeTable:
@@ -565,8 +568,10 @@ internal sealed unsafe class LuaState : IDisposable
     private static int Length(nint state) => Callback(state, static (self, L) =>
     {
         var target = self.ViewAt(L, 1);
-        lua_pushinteger(L, target is null ? 0 : self._reader.Length(target));
-        return 1;
+        var length = target is null ? 0 : self._reader.Length(target);
+        lua_pushboolean(L, 1);
+        lua_pushinteger(L, length);
+        return 2;
     });
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -595,13 +600,15 @@ internal sealed unsafe class LuaState : IDisposable
     {
         var text = self.ViewAt(L, 1) switch
         {
+            UnreadableMessage unreadable => throw unreadable.Refused(),
             Message message => message.ToText(),
             JsonElement json => json.GetRawText(),
             null => "",
             var other => other.ToString() ?? "",
         };
+        lua_pushboolean(L, 1);
         PushString(L, text);
-        return 1;
+        return 2;
     });
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]

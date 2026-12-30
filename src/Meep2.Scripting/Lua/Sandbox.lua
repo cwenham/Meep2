@@ -130,7 +130,11 @@ local VIEW = {
         error(value, 2)
     end,
     __newindex = function() error("a message can't be changed", 2) end,
-    __len = function(view) return vlen(view) end,
+    __len = function(view)
+        local ok, length = vlen(view)
+        if ok then return length end
+        error(length, 2)
+    end,
     __pairs = function(view)
         return function(_, key)
             local ok, k, v = vnext(view, key)
@@ -138,7 +142,11 @@ local VIEW = {
             error(k, 2)
         end, view, nil
     end,
-    __tostring = function(view) return vtostring(view) end,
+    __tostring = function(view)
+        local ok, text = vtostring(view)
+        if ok then return text end
+        error(text, 2)
+    end,
     __eq = function(a, b) return veq(a, b) end,
     __metatable = "message",
 }

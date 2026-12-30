@@ -103,16 +103,24 @@ public static class MeepPermissions
     /// </summary>
     public const string SensitivityReveal = "meep.sensitivity.reveal";
 
+    /// <summary>
+    /// Saying that something is less sensitive than what it was made from: <c>@lower</c>, and <c>@expose</c> for what's
+    /// read of a more sensitive ancestor (sensitivity.md, Q844). It's scoped by the highest level it may lower from, as in
+    /// <c>meep.sensitivity.lower:compromising</c>, which covers the levels below it too. Without a scope that's classified:
+    /// nothing lowers a grave message.
+    /// </summary>
+    public const string SensitivityLower = "meep.sensitivity.lower";
+
     /// <summary>Every permission Meep defines, in the order above.</summary>
     public static IReadOnlyList<string> All { get; } =
-        [FilesRead, FilesWrite, NetworkListen, NetworkSend, DataRead, DataWrite, ScriptsRun, SecretsRead, SecretsWrite, DaemonObserve, DaemonInject, DaemonControl, PeerSend, PeerReceive, PeerVouch, StateRead, StateWrite, SensitivityReveal];
+        [FilesRead, FilesWrite, NetworkListen, NetworkSend, DataRead, DataWrite, ScriptsRun, SecretsRead, SecretsWrite, DaemonObserve, DaemonInject, DaemonControl, PeerSend, PeerReceive, PeerVouch, StateRead, StateWrite, SensitivityReveal, SensitivityLower];
 
     /// <summary>
     /// What a pipeline's own credential holds when it holds anything (Q252): every permission for what a pipeline does on
     /// the machine. Not the daemon's, which are for the daemon's clients rather than its pipelines.
     /// </summary>
     public static IReadOnlyList<PermissionName> ForPipelines { get; } =
-        [new(FilesRead), new(FilesWrite), new(NetworkListen), new(NetworkSend), new(DataRead), new(DataWrite), new(ScriptsRun), new(SecretsRead), new(SensitivityReveal)];
+        [new(FilesRead), new(FilesWrite), new(NetworkListen), new(NetworkSend), new(DataRead), new(DataWrite), new(ScriptsRun), new(SecretsRead), new(SensitivityReveal), new(SensitivityLower)];
 
     private static readonly Dictionary<string, Permission> s_definitions =
         All.ToDictionary(name => name, name => new Permission(new PermissionName(name)), StringComparer.Ordinal);

@@ -119,6 +119,22 @@ public sealed record NodeOptions
     public Sensitivity Sensitivity { get; init; }
 
     /// <summary>
+    /// The most sensitive the messages this module makes are, whatever they're made from, but not its errors, which may
+    /// quote that (sensitivity.md, Q842); or <see cref="Sensitivity.Unmarked"/> to leave them as sensitive as it. The
+    /// pipeline must hold <see cref="MeepPermissions.SensitivityLower"/> for the level it lowers from (Q844), and nothing
+    /// lowers a grave message, or one that holds others (<see cref="HeldMessages"/>): what can't be lowered keeps its
+    /// level, and the pipeline says so once. Meeplang's <c>@lower=benign</c>.
+    /// </summary>
+    public Sensitivity Lower { get; init; }
+
+    /// <summary>
+    /// The members of more sensitive ancestors that this module's expressions and templates may read (Q843). They're
+    /// given it as they're compiled; the pipeline that has the module says whether it may. Meeplang's
+    /// <c>@expose="fam.Transcript.project"</c>.
+    /// </summary>
+    public Exposures Exposed { get; init; } = Exposures.None;
+
+    /// <summary>
     /// What the messages an inflection makes are trusted with of what was verified before them: <see cref="Trust"/> if
     /// it's set, nothing for one that brings in text from outside, unless <see cref="TrustAll"/> is set, and otherwise
     /// null, for everything.

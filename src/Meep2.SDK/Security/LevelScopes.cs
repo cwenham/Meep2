@@ -4,26 +4,26 @@ namespace Meep2.SDK.Security;
 
 /// <summary>
 /// Scopes that are a level of sensitivity rather than a pattern: <c>meep.sensitivity.reveal:compromising</c> is held for
-/// everything up to compromising, so it covers <c>meep.sensitivity.reveal:delicate</c> (sensitivity.md, Q846).
+/// everything up to compromising, so it covers <c>meep.sensitivity.reveal:delicate</c> (sensitivity.md, Q844, Q846).
 /// </summary>
 internal static class LevelScopes
 {
     /// <summary>Whether the scopes of the permission called <paramref name="name"/> are levels.</summary>
-    public static bool Uses(string name) => name == MeepPermissions.SensitivityReveal;
+    public static bool Uses(string name) => name is MeepPermissions.SensitivityReveal or MeepPermissions.SensitivityLower;
 
     /// <summary>Whether a permission held for <paramref name="held"/> is held for <paramref name="needed"/>, a level's name. A name that isn't a level's covers nothing.</summary>
     public static bool Covers(PermissionScope held, string needed) =>
-        Level(held.Pattern) is { } most && Level(needed) is { } level && level <= most;
+        Level(held.Pattern) is { } most && Enum.TryParse<Sensitivity>(needed, ignoreCase: true, out var level) && level <= most;
 
     /// <summary>Why <paramref name="scope"/> can't be the scope of such a permission, or null if it can.</summary>
     public static string? WhyNot(string name, PermissionScope? scope) =>
         scope is null || Level(scope.Pattern) is not null
             ? null
             : scope.Pattern == SensitivityLevels.NameOf(Sensitivity.Grave)
-                ? $"{name} can't be held for grave messages: nothing lets their text out."
+                ? $"{name} can't be held for grave messages: nothing {(name == MeepPermissions.SensitivityLower ? "lowers them" : "lets their text out")}."
                 : $"{name} is scoped by a level, delicate, compromising or classified, as in {name}:compromising, and {scope.Pattern} isn't one.";
 
-    // The levels it can be held for: those that hide something, but not grave, which nothing lets out.
+    // The levels it can be held for: those that hide something, but not grave, which nothing lets out or lowers.
     private static Sensitivity? Level(string name) => name switch
     {
         "delicate" => Sensitivity.Delicate,

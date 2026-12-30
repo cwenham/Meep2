@@ -204,6 +204,14 @@ The message descends from a module with `@trust`, which keeps what's made from i
 
 The error is about a message that's `delicate` or above, because of `@sensitivity`, `Mark` or the verb that made it, so its text is kept out of the log and traces ([How sensitive a message is](verbs.md#how-sensitive-a-message-is-sensitivity)). To see it, run the pipeline with `meep run --reveal=compromising`, or whichever level the line names, or handle the error in the pipeline with an `@errors` branch, which gets all of it. In a pipeline the daemon hosts, `reveal = compromising` under `defaults` puts it in the daemon's log. Nothing shows the text of an error about a `grave` message.
 
+### "fam.Chat is compromising and this message is benign, so what's made from it here would be marked too low"
+
+A line above has `@lower`, so this message is less sensitive than the one it was made from, and an expression, template or script here reads that one. Read what you need above the `@lower`, and put it in what that line makes. Or, if a member is fit to use here, name it on this line, as in `@expose="fam.Chat.project"` ([Lowering a level](verbs.md#lowering-a-level)). Nothing exposes a `grave` message.
+
+### The log says "makes messages that stay compromising, though its line says @lower=benign"
+
+The rest of the message says why. The pipeline may not hold `meep.sensitivity.lower` for that level: check its `#holds`, and who vouches for it. A `grave` message is never lowered, and nor is one that holds others, such as a `Batch`. The messages went on at their own level, so nothing was marked too low.
+
 ### A pipeline won't load: "@trust narrows what the messages a module makes are trusted with, but … only passes on the messages it receives"
 
 `@trust` narrows what the messages a module makes are trusted with, and modules such as `Where`, `Tap`, `WriteLine` and `Save` make none: what they pass on keeps the module that made it. Move `@trust` to the module the text comes in by, such as the `Listen` or `Fetch` above.

@@ -84,7 +84,9 @@ internal static class Stamper
         message.ExpiresTimestamp = expires;
         message.ExpiresClock = clock;
         message.Tracking = tracking;
-        message.SetSensitivity(sensitivity);
+
+        // @lower says how sensitive what the module makes is, but not a copy it made on the way and didn't emit.
+        message.SetSensitivity(isParent ? sensitivity : pipeline.Lowering.Of(from, message, sensitivity));
 
         // Receipts of the passthrough modules its parents went through, for a Confirm below (Q685).
         if (inheritance == Inheritance.All)

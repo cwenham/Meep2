@@ -235,14 +235,20 @@ public class LanguageServerTests
     {
         const string Uri = "file:///tmp/marked.meep";
         var replies = await Converse(
-            Open(Uri, "Interval 1s @sensitivity=delicate @"),
+            Open(Uri, "Interval 1s @sensitivity=delicate @\nInterval 1s @lower=benign @expose=\"fam.X.Y\""),
             At(1, "textDocument/completion", Uri, 0, 35),
-            At(2, "textDocument/hover", Uri, 0, 16));
+            At(2, "textDocument/hover", Uri, 0, 16),
+            At(3, "textDocument/hover", Uri, 1, 14),
+            At(4, "textDocument/hover", Uri, 1, 29));
 
         var labels = replies.Single(r => r["id"]?.GetValue<int>() == 1)["result"]!["items"]!.AsArray().Select(i => i!["label"]!.GetValue<string>());
         await Assert.That(labels).Contains("@sensitivity");
-        var modifier = replies.Single(r => r["id"]?.GetValue<int>() == 2)["result"]!["contents"]!["value"]!.GetValue<string>();
-        await Assert.That(modifier).StartsWith("**@sensitivity** (modifier):");
+        await Assert.That(labels).Contains("@lower");
+        await Assert.That(labels).Contains("@expose");
+        string Hover(int id) => replies.Single(r => r["id"]?.GetValue<int>() == id)["result"]!["contents"]!["value"]!.GetValue<string>();
+        await Assert.That(Hover(2)).StartsWith("**@sensitivity** (modifier):");
+        await Assert.That(Hover(3)).StartsWith("**@lower** (modifier):");
+        await Assert.That(Hover(4)).StartsWith("**@expose** (modifier):");
     }
 
     [Test]

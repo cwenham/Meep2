@@ -28,6 +28,10 @@ internal sealed class LspHover(LspWorkspace workspace)
             return Markdown(ModuleTrust);
         if (word is "sensitivity" && at > 0 && document.Text.Split('\n')[lineNumber][at - 1] == '@')
             return Markdown(ModuleSensitivity);
+        if (word is "lower" && at > 0 && document.Text.Split('\n')[lineNumber][at - 1] == '@')
+            return Markdown(ModuleLower);
+        if (word is "expose" && at > 0 && document.Text.Split('\n')[lineNumber][at - 1] == '@')
+            return Markdown(ModuleExpose);
         var notes = NotesAt(document, lineNumber);
         if (word is null || !workspace.RegistryFor(parameters).TryGetVerb(word, out var inflections))
             return notes.Count > 0 ? Markdown(string.Join("\n\n", notes)) : null;
@@ -94,6 +98,18 @@ internal sealed class LspHover(LspWorkspace workspace)
         "- `classified`: for your eyes only, such as medical histories\n" +
         "- `grave`: could endanger a life. For extreme cases only.\n\n" +
         "Without it, they're `unmarked`: nobody has said. `Mark` raises the level of messages part-way down.";
+
+    private const string ModuleLower =
+        "**@lower** (modifier): what the module makes is no more sensitive than this, whatever it's made from, as in " +
+        "`Render \"counts.md.liquid\" @lower=benign`. It's you saying so: check that nothing sensitive is left in it. " +
+        "The module's errors keep their level, as they may quote what it was given.\n\n" +
+        "It needs `meep.sensitivity.lower`, for the level it lowers from. Nothing lowers a grave message. Below it, " +
+        "`fam` can't read what's more sensitive than the message, unless the line names what's fit to use with `@expose`.";
+
+    private const string ModuleExpose =
+        "**@expose** (modifier): the members of more sensitive ancestors that are fit to use on this line, below an " +
+        "`@lower`, as in `@expose=\"fam.Transcript.project fam.Transcript.file\"`. Each exposes everything inside it. " +
+        "It needs `meep.sensitivity.lower`, for the ancestor's level, and nothing exposes a grave one.";
 
     private const string Proof =
         "**@proof** (modifier): how a gate's credentials must have been proven, not only presented. `signed` accepts a " +

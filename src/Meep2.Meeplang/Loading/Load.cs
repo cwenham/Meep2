@@ -56,8 +56,9 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         scripts.Machines = new MachineCatalog(syntax, diagnostics, scope, scripts);
         foreach (var node in _ordered)
         {
-            _verbs.Bind(node, scope, scripts);
-            node.Options = _options.For(node);
+            var exposed = _options.Exposed(node.Syntax, scope);
+            _verbs.Bind(node, scope.Exposing(exposed), scripts);
+            node.Options = _options.For(node) with { Exposed = exposed };
         }
         if (options.MeepFolder is { } meepFolder)
             MeepsOwnPaths.Check(_ordered, meepFolder, diagnostics);

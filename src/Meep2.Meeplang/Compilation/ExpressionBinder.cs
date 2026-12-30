@@ -18,7 +18,7 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
         LiteralSyntax literal => Expression.Constant(literal.Value, literal.Value?.GetType() ?? typeof(object)),
         TemplateSyntax template => Template(template),
         NameSyntax name => Name(name),
-        MemberSyntax or CallSyntax or IndexSyntax => Postfix(syntax, static value => value),
+        MemberSyntax or CallSyntax or IndexSyntax => Postfix(syntax, IsExposed(syntax), static value => value),
         UnarySyntax unary => Unary(unary),
         BinarySyntax binary => Binary(binary),
         IsSyntax test => Is(test),
@@ -140,24 +140,27 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
     // A chain of members, calls and indexes, bound from the inside out, each step handing its value to the rest of the
     // chain (then). After a ?., the rest of the chain is only worked out when the value before it isn't null, as in C#:
     // in msg.Exception?.Message.Length, a message without an exception makes the whole chain null, not an error.
-    private Expression Postfix(ExpressionSyntax syntax, Func<Expression, Expression> then)
+    // Whether the line exposes what the whole chain reads with fam (exposed) decides whether its ancestor may be read.
+    private Expression Postfix(ExpressionSyntax syntax, bool exposed, Func<Expression, Expression> next)
     {
+        // Any step can reach another message, such as msg.Parent.
+        Func<Expression, Expression> then = value => next(Reached(value, exposed));
         switch (syntax)
         {
             case MemberSyntax { Target: NameSyntax { Name: "fam" } } fam:
                 // fam?.Name is null when no message from Name comes before this one; fam.Name fails.
-                return fam.NullConditional ? IfNotNull(Fam(fam), then) : then(Fam(fam));
+                return fam.NullConditional ? IfNotNull(Fam(fam, exposed), next) : next(Fam(fam, exposed));
             case MemberSyntax { NullConditional: false, Target: NameSyntax set } one when scope.Choices.TryGet(set.Name, out var choices):
                 return then(ChoiceOf(choices, one.Member, one.MemberSpan, scope.WeekStart));
             case IndexSyntax { Target: NameSyntax set } one when scope.Choices.TryGet(set.Name, out var choices):
                 return then(ChoiceNamedBy(choices, one.Index));
             case MemberSyntax { NullConditional: true } member:
-                return Postfix(member.Target, target => ConditionalMemberOf(target, member.Member, member.MemberSpan, then));
+                return Postfix(member.Target, exposed, target => ConditionalMemberOf(target, member.Member, member.MemberSpan, then));
             case MemberSyntax member:
-                return Postfix(member.Target, target => then(MemberOf(target, member.Member, member.MemberSpan)));
+                return Postfix(member.Target, exposed, target => then(MemberOf(target, member.Member, member.MemberSpan)));
             case CallSyntax { Callee: MemberSyntax method } call when method.Target is not NameSyntax { Name: "fam" }:
                 // target?.Method(…) is null when the target is, and its arguments aren't worked out then.
-                return Postfix(method.Target, target =>
+                return Postfix(method.Target, exposed, target =>
                 {
                     var arguments = call.Arguments.Select(Bind).ToArray();
                     return method.NullConditional
@@ -169,20 +172,60 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
             case IndexSyntax { Target: NameSyntax { Name: "library" } } book:
                 return then(LibraryBook(book));
             case IndexSyntax index:
-                return Postfix(index.Target, target => then(IndexOf(target, index)));
+                return Postfix(index.Target, exposed, target => then(IndexOf(target, index)));
             default:
-                return then(Bind(syntax));
+                return next(Bind(syntax));
         }
     }
 
-    private Expression Fam(MemberSyntax member)
+    // A value that is, or may turn out to be, a message is refused if it's more sensitive than the one it's reached from.
+    private Expression Reached(Expression value, bool exposed) =>
+        messageType is not null && (typeof(Message).IsAssignableFrom(value.Type) || value.Type == typeof(object) || value.Type.IsInterface)
+            ? Expression.Call(Dynamic.ReachedMethod.MakeGenericMethod(value.Type), message, value, Exposing(exposed))
+            : value;
+
+    private ConstantExpression Exposing(bool exposed) => Expression.Constant(exposed ? scope.Exposed : null, typeof(Exposures));
+
+    // Whether a chain starts with something the line exposes, as fam.Transcript.project does when @expose names it, and
+    // in fam.Transcript.project.Length or fam.Transcript.project.Trim() too.
+    private bool IsExposed(ExpressionSyntax syntax)
+    {
+        if (scope.Exposed.IsNone)
+            return false;
+        var members = new Stack<string>();
+        while (true)
+        {
+            switch (syntax)
+            {
+                case MemberSyntax { Target: NameSyntax { Name: "fam" } } fam:
+                    return scope.Exposed.Covers(fam.Member, members);
+                case MemberSyntax member:
+                    members.Push(member.Member);
+                    syntax = member.Target;
+                    break;
+                case CallSyntax { Callee: MemberSyntax method }:
+                    members.Clear(); // what's called, and what's read of its answer, come after the member exposed
+                    syntax = method.Target;
+                    break;
+                case IndexSyntax index:
+                    members.Clear();
+                    syntax = index.Target;
+                    break;
+                default:
+                    return false;
+            }
+        }
+    }
+
+    private Expression Fam(MemberSyntax member, bool exposed)
     {
         var fam = (NameSyntax)member.Target;
         if (messageType is null)
             throw new BindException("fam is only there when a message arrives, so it can't be used here.", fam.Span);
         var target = scope.Fam(member.Member)
             ?? throw new BindException($"There's no module called {member.Member} for fam to find." + Suggestions.For(member.Member, scope.ModuleNames), member.MemberSpan);
-        var found = Expression.Call(member.NullConditional ? Dynamic.FamIfAnyMethod : Dynamic.FamMethod, message, Expression.Constant(member.Member));
+        var found = Expression.Call(member.NullConditional ? Dynamic.FamIfAnyMethod : Dynamic.FamMethod, message, Expression.Constant(member.Member),
+            Exposing(exposed));
         return target.Type is { } type ? Expression.Convert(found, type) : Expression.Convert(found, typeof(object));
     }
 

@@ -19,7 +19,7 @@ namespace Meep2.Meeplang.Loading;
 internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnostics)
 {
     private static readonly string[] s_defaults = ["buffer", "expires", "on-error", "keep-finished", "script-timeout", "script-memory", "key-limit", "state-flush", "state-snapshot", "state-memory", "state-damaged", "state-keep-removed", "standby", "standby-grace", "merge", "merge-tombstones", "database", "week-start", "reveal"];
-    private static readonly string[] s_modifiers = ["buffer", "bypass", "errors", "no-errors", "expires", "accept-expired", "on-error", "permission", "proof", "trust", "sensitivity", "state"];
+    private static readonly string[] s_modifiers = ["buffer", "bypass", "errors", "no-errors", "expires", "accept-expired", "on-error", "permission", "proof", "trust", "sensitivity", "lower", "expose", "state"];
 
     /// <summary>The sets of choices the pipeline declares, included files' first.</summary>
     public DeclaredChoices Choices()
@@ -109,6 +109,20 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
         return null;
     }
 
+    /// <summary>
+    /// The members of more sensitive ancestors a line's <c>@expose</c> says its expressions and templates may read, which
+    /// they're given as they're compiled, so it's worked out before they are.
+    /// </summary>
+    /// <param name="module">The line.</param>
+    /// <param name="scope">What names mean on it, to check that each member is one there is.</param>
+    public Exposures Exposed(ModuleSyntax module, CompileScope scope)
+    {
+        var members = new List<IReadOnlyList<string>>();
+        foreach (var modifier in module.Modifiers.Where(m => m.Name == "expose"))
+            members.AddRange(ExposedNames.Read(modifier, scope, diagnostics));
+        return members.Count == 0 ? Exposures.None : new Exposures(members);
+    }
+
     /// <summary>A module's options, from its modifiers and from which message types its expressions fit.</summary>
     public NodeOptions For(LoadNode node)
     {
@@ -143,7 +157,21 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
         {
             diagnostics.Error($"@sensitivity says how sensitive the messages a module makes are, but {node.Syntax.Verb} only passes on the messages it receives, as they are. Put it on the module that makes them, or mark them on a line of their own, as in Mark {SensitivityLevels.NameOf(options.Sensitivity)}.", level.Span);
         }
+        if (options.Lower != Sensitivity.Unmarked && node.Syntax.Modifiers.LastOrDefault(m => m.Name == "lower") is { } lower)
+            CheckLowered(options, node, lower);
         return WithHandlesType(options, node);
+    }
+
+    // @lower is only for what a module makes itself, of what it can leave things out of (Q842).
+    private void CheckLowered(NodeOptions options, LoadNode node, ModifierSyntax lower)
+    {
+        var verb = node.Syntax.Verb;
+        if (options.Sensitivity != Sensitivity.Unmarked)
+            diagnostics.Error($"@sensitivity says what {verb} makes is at least that sensitive, and @lower that it's at most that sensitive, so use one or the other.", lower.Span);
+        else if (OnlyPassesOn(node))
+            diagnostics.Error($"@lower says that what a module makes is less sensitive than what it's made from, but {verb} passes on the messages it receives with everything in them. Put it on a module that makes something of them, such as a Render or an Extract.", lower.Span);
+        else if (Registrations(node).All(r => r.Emits.Count > 0 && !r.EmitsInput && r.Emits.All(HeldMessages.In)))
+            diagnostics.Error($"What {verb} makes holds the messages it's made from, which are as sensitive as they were, so it can't be lowered. Put @lower on what's made from it, such as a Render.", lower.Span);
     }
 
     // A module that takes a script is gated on meep.scripts.run for its language, and on a named script's own
@@ -408,6 +436,10 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
                     : options;
             case "sensitivity":
                 return Level(modifier) is { } level ? options with { Sensitivity = level } : options;
+            case "lower":
+                return Lowered(modifier) is { } lowered ? options with { Lower = lowered } : options;
+            case "expose":
+                return options; // read already, by Exposed
             case "trust":
                 if (WritesAll(modifier))
                     return options with { TrustAll = true };
@@ -436,6 +468,20 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
         if (level != Sensitivity.Unmarked)
             return level;
         diagnostics.Error("Unmarked means nobody has said how sensitive a message is, so @sensitivity=unmarked says nothing. Leave it out, or give a level.", modifier.Value.Span);
+        return null;
+    }
+
+    // @lower's level (Q842); or null, having reported why.
+    private Sensitivity? Lowered(ModifierSyntax modifier)
+    {
+        if (modifier.Value is null)
+        {
+            diagnostics.Error("@lower needs the level of what the module makes, as in @lower=benign.", modifier.Span);
+            return null;
+        }
+        if (LevelNames.ReadLowered(syntax.TextOf(modifier.Value.Span), out var whyNot) is { } level)
+            return level;
+        diagnostics.Error(whyNot, modifier.Value.Span);
         return null;
     }
 

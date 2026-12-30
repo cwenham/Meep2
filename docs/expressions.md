@@ -178,6 +178,7 @@ Interval 30s as Clock
 - The search goes back one generation at a time, so the nearest match wins. When two are equally far back, as after a `Batch` or `Zip`, the one through the earlier parent wins.
 - The loader knows what type each module emits, so `fam.Check.StatusCode` is checked when the pipeline loads, just as `msg` is. A name that isn't a module in the pipeline is an error at load, with a suggestion if one is close.
 - If no ancestor came from that module, working the expression out fails for that message: "No message from Check comes before this one." `fam?.Check` is null instead, so `fam?.Check?.StatusCode ?? 0` works either way.
+- An ancestor more sensitive than the message, above an [`@lower`](verbs.md#lowering-a-level), can't be read, unless the line's `@expose` names the member. That's an error with `fam?.` too, and by `msg.Parent`.
 - `fam` on its own, without a module's name, is an error.
 
 ### library

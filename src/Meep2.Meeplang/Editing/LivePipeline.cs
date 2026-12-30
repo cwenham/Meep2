@@ -167,7 +167,7 @@ public sealed class LivePipeline
         return ChangeAsync(MeeplangParser.Parse(new SourceFile(Syntax.Source.Path, text)), cancellationToken: cancellationToken);
     }
 
-    // What a module is made from: its parameters as written, the constants, choices and templates they might use, the day weeks
+    // What a module is made from: its parameters as written, what its expressions may read (@expose), the constants, choices and templates they might use, the day weeks
     // start on, which comparisons of days are compiled with (Q929), and the classes that make it, which differ when a
     // plugin is reloaded. A module whose fingerprint changes gets new parameters.
     private static Dictionary<ModuleSyntax, string> Fingerprints(PipelineSyntax syntax, LoadedModules modules)
@@ -176,8 +176,11 @@ public sealed class LivePipeline
         var choices = string.Join(';', syntax.Choices.Concat(syntax.Included.SelectMany(i => i.Choices)).Select(c => c.Name + "=" + string.Join('\0', c.Choices.Select(one => one.Name))));
         return modules.Infos.Keys.ToDictionary(
             module => module,
-            module => $"{ModuleMatcher.ParametersOf(syntax, module)}|{constants}|{choices}|{modules.Builder.Options.WeekStart}|{modules.Templates.Fingerprint}|{string.Join(',', modules.Types[module].Select(t => t.AssemblyQualifiedName + "@" + t.Assembly.GetHashCode()))}");
+            module => $"{ModuleMatcher.ParametersOf(syntax, module)}|{Exposed(module)}|{constants}|{choices}|{modules.Builder.Options.WeekStart}|{modules.Templates.Fingerprint}|{string.Join(',', modules.Types[module].Select(t => t.AssemblyQualifiedName + "@" + t.Assembly.GetHashCode()))}");
     }
+
+    private static string Exposed(ModuleSyntax module) =>
+        string.Join(' ', module.Modifiers.Where(m => m is { Name: "expose", Value: not null }).Select(m => ExpressionText.Of(m.Value!)));
 
     /// <summary>
     /// The pipeline as a graph: its modules, each with a key that lasts while the pipeline is changed and restarted,

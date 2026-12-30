@@ -68,6 +68,7 @@ public sealed class Pipeline : IAsyncDisposable
         Options = options;
         Gates = new Gatekeeper(() => Options, () => Credential);
         Discretion = new Discretion(this);
+        Lowering = new Lowering(this);
         Credential = PipelineCredentials.Verify(options, Gates.Store);
         AbortToken = _abort.Token;
         StoppingToken = _stopSources.Token;
@@ -323,6 +324,9 @@ public sealed class Pipeline : IAsyncDisposable
 
     /// <summary>What the pipeline says of its messages in its log, its traces and its notices.</summary>
     internal Discretion Discretion { get; }
+
+    /// <summary>Whether its lines may say that what they make is less sensitive than what it's made from.</summary>
+    internal Lowering Lowering { get; }
 
     /// <summary>What the pipeline's gates need, against its trust store and its own <c>#permission</c> directives.</summary>
     internal Gatekeeper Gates { get; }

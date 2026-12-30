@@ -1,6 +1,6 @@
 # Sensitivity: how bad it would be if a message leaked
 
-Written 24 December 2026, on the branch `sensitivity` from `main` at 2497ba4. Questions are numbered from Q835. Every question up to Q937 was answered by 29 December. Steps 1 to 3 of the [order of work](#order-of-work) are built, and what I decided while building them is in [Q944 to Q951](#as-built-steps-1-to-3).
+Written 24 December 2026, on the branch `sensitivity` from `main` at 2497ba4. Questions are numbered from Q835. Every question up to Q937 was answered by 29 December. Steps 1 to 4 of the [order of work](#order-of-work) are built. What I decided while building them is in [Q944 to Q951](#as-built-steps-1-to-3) and [Q952 to Q958](#as-built-step-4), all answered.
 
 ## The problem
 
@@ -465,6 +465,51 @@ So `Interval … → Fetch … @sensitivity=benign` makes benign messages, and w
 | 1 step, making new ones | 1.82 and 1.78 µs, 266 B | 1.81 and 1.60 µs, 266 B |
 | 4 steps, passing messages on | 1.84 and 1.81 µs, 138–150 B | 1.79 and 1.70 µs, 148 B |
 | 4 steps, making new ones | 2.86 and 2.85 µs, 591–599 B | 2.89 and 2.66 µs, 594 B |
+
+## As built: step 4
+
+Built 29 December 2026: `@lower`, `meep.sensitivity.lower`, what `fam` may read, and `@expose`. `Edit` can be built from here.
+
+**Q952. What should happen when a pipeline may not lower a message?** It may lack the permission for that level, or the message may be grave. I let the message go on at the level it had, and the log says so once for each module and level: "Render #4 makes messages that stay compromising, though its line says @lower=benign: …". An error in its place would stop the pipeline's work, and the message is safe as it is: from step 5, whatever it reaches refuses it if it's too sensitive. *Recommendation: as built.*
+
+**Answer:** As built.
+
+**Q953. Should `@lower` set the level, or only limit it?** I made it a limit: with `@lower=delicate`, an unmarked message stays unmarked. Setting it would raise some messages, which is `@sensitivity`'s job. So the two can't go on one line. `@lower=classified` is an error too, since only a grave message is above that and nothing lowers one. *Recommendation: as built.*
+
+**Answer:** As built.
+
+**Q954. Can a `Batch` or a `Zip` be lowered?** I refuse it as the pipeline loads. A `Batch` holds its messages whole, so its level would say that they're harmless when each of them says it isn't. `@lower` goes on what's made from the batch, such as a `Render`. A plugin's message that holds others is found as it's emitted, and stays as it was, as in Q952. *Recommendation: as built.*
+
+**Answer:** As built.
+
+**Q955. Which ways of reading a more sensitive message should be refused?** Q843 names `fam.X`. The same message can be reached in other ways, so I refuse them all: `msg.Parent`, `msg.Parents[0]`, `msg.Fam["X"]`, and the same in Liquid and Lua. Three things are still allowed:
+
+- **Asking whether there is one,** as `{% if fam.Chat %}` does. In an expression, `fam.Chat` alone is refused.
+- **A verb's own code,** which may read any ancestor. A plugin is trusted code, and [writing-verbs.md](../../writing-verbs.md) says to name the ancestor as a parent if it makes something of it.
+- **The library.** A book's items are messages, but they aren't ancestors.
+
+*Recommendation: as built.*
+
+**Answer:** As built.
+
+**Q956. How much should `@expose` cover?** It covers the member named and everything inside it, on that line only. It works in expressions and Liquid. Lua has no `fam`, so a script takes what it needs from above the `@lower`. `@expose="fam.Chat"` is an error, since it would expose the whole chat, and so is a member that the message's type doesn't have. If the pipeline doesn't hold the permission, reading the member fails, rather than the pipeline failing to load, because its credential can change while it runs. *Recommendation: as built.*
+
+**Answer:** As built.
+
+**Q957. What should Liquid's `json` filter write of a message?** While testing I found that `{{ msg | json }}` wrote the message's whole family, so it got round Q843. It also wrote the pipeline's own credential, which every message descends from, with the name of the account that runs it. It does that on `main` too, whatever a message's level. I made it write what's in the message, and not its parents, the module that made it, or its leases. A template that wants those can still name them. *Recommendation: as built.*
+
+**Answer:** As built.
+
+**Q958. Who should keep the content of more sensitive ancestors?** By Q843, `Record` and `meep://` write them as stubs, whatever `family=` says. There are two exceptions:
+
+- **The pipeline's own saved state** keeps them, by the rules it had. Otherwise `@expose` would stop working after a restart. The files are private to your account, and Q936 covers encrypting them.
+- **Credentials and what verified them** are always written, as they were, because permissions further down depend on them.
+
+*Recommendation: as built, with Q854 deciding in step 7 what goes to other machines with the state.*
+
+**Answer:** As recommended and built.
+
+**The cost.** Reading a member with `fam.X` takes 19 to 21 ns, where it took 18 to 19 ns, with nothing more allocated. `ChainBenchmarks` and the other expression benchmarks, run twice each, turn and turn about with steps 1 to 3 on the same Mac, showed no difference beyond the noise.
 
 ## What it won't do
 

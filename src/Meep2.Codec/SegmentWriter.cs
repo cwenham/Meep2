@@ -22,8 +22,9 @@ namespace Meep2.Codec;
 /// <para>
 /// A message's family is written as <see cref="WriteOptions.Family"/> says: its ancestors as stubs (ID, type, emitter,
 /// time, parents), with content for those the pipeline names in a <c>fam.X</c>. Verifications and what they verified are
-/// always written whole, since that's what a stub keeps of what was verified (Q415). A message held as a field, as
-/// <c>Zipped</c> holds two, is written whole and referred to.
+/// always written whole, since that's what a stub keeps of what was verified (Q415). An ancestor more sensitive than the
+/// message, as above an <c>@lower</c>, is a stub unless <see cref="WriteOptions.MoreSensitiveAncestors"/>. A message held
+/// as a field, as <c>Zipped</c> holds two, is written whole and referred to.
 /// </para>
 /// <para>
 /// A message that can't be written, such as one whose property throws, is written as a stub with the reason and counted
@@ -44,6 +45,9 @@ public sealed class SegmentWriter
     private readonly CborWriter _table = new(CborConformanceMode.Lax);
     private long _baseTicks = -1;
     private long _lastTicks;
+
+    // The most sensitive an ancestor of the message being written may be and keep its content.
+    private Sensitivity _mostSensitive;
 
     /// <summary>Starts a segment, with room for <paramref name="capacity"/> bytes of entries before it grows.</summary>
     public SegmentWriter(WriteOptions? options = null, int capacity = 64 * 1024)
@@ -214,6 +218,7 @@ public sealed class SegmentWriter
                 WriteAgain(_written[root].Index);
             return;
         }
+        _mostSensitive = _options.MoreSensitiveAncestors ? Sensitivity.Grave : root.Sensitivity;
         var stack = new Stack<Pending>();
         // The messages begun and not yet written: the ones that lead to the one at the top, which can't be written
         // before it. The rest of the stack is only what they need besides.
@@ -288,11 +293,13 @@ public sealed class SegmentWriter
         }
     }
 
-    // Whether an ancestor keeps its content: always for what was verified, and otherwise as the options say.
+    // Whether an ancestor keeps its content: always for what was verified, never for one more sensitive than the message
+    // it's written for unless the options let it, and otherwise as they say.
     private bool WantsContent(Message ancestor) => ancestor switch
     {
         MessageStub => false,
         VerifiedMessage or Credential or Certificate or Grant or ConnectionProof or PipelineCredential or Permission or AuthorityKey => true,
+        _ when ancestor.Sensitivity > _mostSensitive => false,
         _ => _options.Family switch
         {
             FamilyRule.Full => true,

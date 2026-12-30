@@ -109,7 +109,8 @@ public abstract record Message
     /// <remarks>
     /// A message is at least as sensitive as its parents. When it's emitted, the runtime sets this to the highest of
     /// theirs and its own: what the module gave it here, or what its verb (<see cref="SensitivityAttribute"/>) and its
-    /// line (<c>@sensitivity</c>) say. So a module can raise it but can't lower it.
+    /// line (<c>@sensitivity</c>) say. So a module can raise it but can't lower it: only its line can, with
+    /// <c>@lower</c>.
     /// </remarks>
     public Sensitivity Sensitivity
     {

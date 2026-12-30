@@ -38,5 +38,22 @@ public static class LevelNames
         return whyNot.Length == 0 ? level : null;
     }
 
+    /// <summary>
+    /// The level <paramref name="written"/> names, as one that what a module makes can be lowered to (Q842): one that says
+    /// something and that there's a level above to lower from. Or null, with why not.
+    /// </summary>
+    public static Sensitivity? ReadLowered(string written, out string whyNot)
+    {
+        if (Read(written, out whyNot) is not { } level)
+            return null;
+        whyNot = level switch
+        {
+            Sensitivity.Unmarked => "Unmarked means nobody has said how sensitive a message is, and @lower is you saying so. If nothing in it is sensitive, say benign.",
+            Sensitivity.Classified or Sensitivity.Grave => $"Only a grave message {(level == Sensitivity.Grave ? "is as sensitive as that" : "is more sensitive than classified")}, and nothing lowers one, so @lower={SensitivityLevels.NameOf(level)} would do nothing.",
+            _ => "",
+        };
+        return whyNot.Length == 0 ? level : null;
+    }
+
     private static string All => string.Join(", ", Choices.Names(typeof(Sensitivity)));
 }
