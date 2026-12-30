@@ -407,6 +407,22 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
             throw new BindException($"{name} needs one of: {string.Join(", ", Choices.Names(type))}.", syntax.Span);
         }
 
+        // A range such as 1..10, for a parameter type that reads text, as Interval's range= does.
+        if (syntax is BinarySyntax { Operator: ".." } range && !IsStandard(type) && FindParse(type) is { } rangeParse)
+        {
+            if (ExpressionCompiler.UsesMessage(syntax))
+                throw new BindException($"{name} has to be the same for every message, so it can't use msg or fam.", syntax.Span);
+            var bounds = $"{RangeBound(ExpressionCompiler.Evaluate(range.Left, scope).Value)}..{RangeBound(ExpressionCompiler.Evaluate(range.Right, scope).Value)}";
+            try
+            {
+                return rangeParse.Invoke(null, [bounds, CultureInfo.InvariantCulture]);
+            }
+            catch (TargetInvocationException exception) when (exception.InnerException is FormatException or ArgumentException)
+            {
+                throw new BindException(exception.InnerException.Message, syntax.Span);
+            }
+        }
+
         // A type of its own that reads itself from text takes a bare word as that text, as Replay's speed=max does.
         if (syntax is NameSyntax { Name: not ("msg" or "fam") } bareWord && !scope.Constants.ContainsKey(bareWord.Name)
             && !IsStandard(type) && FindParse(type) is not null)
@@ -517,6 +533,14 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
         type.GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IParsable<>))
             ? type.GetMethod("Parse", BindingFlags.Public | BindingFlags.Static, [typeof(string), typeof(IFormatProvider)])
             : null;
+
+    private static string RangeBound(object? value) => value switch
+    {
+        null => "",
+        string text => text,
+        IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
+        _ => value.ToString() ?? "",
+    };
 
     private static string Describe(Type type)
     {

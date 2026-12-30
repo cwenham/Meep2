@@ -49,6 +49,13 @@ public static class ExpressionText
                 text.Append(unary.Operator == "not" ? "not " : unary.Operator);
                 Write(text, unary.Operand, inner: true);
                 break;
+            case BinarySyntax { Operator: ".." } range:
+                Open(text, inner);
+                Write(text, range.Left, inner: true);
+                text.Append("..");
+                Write(text, range.Right, inner: true);
+                Close(text, inner);
+                break;
             case BinarySyntax binary:
                 Open(text, inner);
                 Write(text, binary.Left, inner: true);

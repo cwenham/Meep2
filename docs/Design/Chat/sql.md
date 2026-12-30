@@ -232,6 +232,29 @@ Built. `[StoredBy(typeof(PlaceColumn))]` goes on a plugin's value type, a class 
 
 A test stores a `Visit` with a `Spot` in SQLite as `latitude longitude` in a `LOCATION` column, reads it back as a `Spot`, and checks that a PostgreSQL-like map takes the other mapping the `Spot` names.
 
+**Q938.** SQL could reach past the database it was run on, so a permission for one was a permission for all. This was found on 28 December 2026, while designing sensitivity levels, and confirmed on 2.0.74. What should SQL be allowed to reach? With only `meep.data.read:open`:
+
+- `ATTACH DATABASE '…/shop.sqlite' AS o; SELECT … FROM o.T` read `shop`, or any SQLite file on the disk, Meep's own folder included.
+- `VACUUM INTO '…'` wrote a new file, though `Query` opens its database read-only.
+- `PRAGMA temp_store_directory='…'` moved SQLite's temporary files to any folder, for every pipeline in the process. On a Mac, `PRAGMA lock_proxy_file='…'` made a file anywhere.
+- `PRAGMA hard_heap_limit=60000` made every other pipeline's SQL run out of memory, and SQLite doesn't let SQL raise that limit again.
+- `PRAGMA locking_mode=EXCLUSIVE` locked writers out of a database that isn't in write-ahead mode.
+
+With only `meep.data.write:open`, `Delete from T where "0); ATTACH …; DELETE FROM o.T; --"` deleted rows from `shop`, since a `where` can hold more than one statement.
+
+- **a. Only the database the module names, and a `PRAGMA` may ask but not set** (recommended, built). SQLite asks Meep about each thing a statement would do as it prepares it (its "authorizer"), and Meep refuses `ATTACH`, which `VACUUM` uses too, and any `PRAGMA` given a value, except the ten whose value says what's asked about, such as `table_info(Orders)`. A setting SQLite adds later is refused too. The errors say what to do instead. The cost is under half a microsecond a statement, on the Mac.
+- **b. The same, but refuse only the `PRAGMA`s known to reach further**, the five above. Settings for the connection alone would then work, such as `case_sensitive_like` and `cache_size`, but the list would need checking against each new SQLite.
+- **c. `ATTACH` for a database the pipeline holds a permission for.** Then one `SELECT` could join two databases. Meep can see which file is attached, but not when its name is worked out by the SQL, and a message's own permissions would have to be checked as well as the pipeline's. If joins across databases are wanted, a parameter that names the second database would be clearer, as `also="shop"`, checked as `database=` is.
+
+**Answer:** a.
+
+**Q939.** Should connections be pooled? Microsoft.Data.Sqlite keeps closed connections and hands them to the next to open the same database, with what SQL left on them. So a pipeline with only `meep.data.read:open` could run `CREATE TEMP VIEW Orders AS SELECT …` in a `Query`, and another pipeline's `SELECT … FROM Orders` then read the forged rows.
+
+- **a. No** (recommended, built). Each module opens its own connection at its first message and keeps it, so a pool saves little: opening one took 0.2 ms more on the Mac, once for each module, and again after an error from SQLite. A database's file is also let go when its pipeline stops.
+- **b. Yes, dropping temporary tables, views and triggers first.** Settings left on a connection would have to be put back too, and anything SQLite adds later.
+
+**Answer:** a. No.
+
 ## What was built
 
 All of it is in the core, with no plugin: `Microsoft.Data.Sqlite` 11.0.1 (MIT), which brings SQLite 3.53 for each platform, linux-arm64 included.
@@ -240,6 +263,7 @@ All of it is in the core, with no plugin: `Microsoft.Data.Sqlite` 11.0.1 (MIT), 
 
 - `Query.cs`: an inflection emitting a `Row` for each row (`Row.cs`), opening the database read-only (Q764), each hole a parameter (`SqlText.cs`), its permission demanded with `writtenInFull` as Q765 says.
 - `Insert.cs`, `Update.cs`, `Delete.cs`: outlets (passthroughs), sharing `TableWriter.cs` (the connection, tables' schemas, making a table, finding a row by its key), `SqlWrites.cs` (a batch in one transaction, the errors), `MessageValues.cs` (a message's values by the convention) and `TableSchema.cs`.
+- `ConfinedConnection.cs`: keeps SQL to the database it's run on (Q938).
 - `SqlDatabase.cs`: which database, its folder and its permissions; write-ahead mode for databases Meep makes or keeps, with `synchronous=NORMAL`.
 
 **In the SDK:**
@@ -253,7 +277,7 @@ All of it is in the core, with no plugin: `Microsoft.Data.Sqlite` 11.0.1 (MIT), 
 
 **Message types:** each built-in message type a pipeline might store has its `[Table]`, plural as SQL tables usually are (`Ticks`, `HttpRequests`, `Errors`), `[Indexed]` on what's looked up (a file's `Path`, a request's `Path`, a response's `Url`), and `[NotStored]` on bodies kept as text already and on live things.
 
-**Tests:** `tests/Meep2.Tests/SqlTests.cs`, 38 of them, with a keyed `Order` type and an `Orders` source, and a `Visit` with a `Spot` stored by `[StoredBy]`, in `Support/SqlSupport.cs`: each verb, the convention, holes and injection, quotes, read-only queries, permissions and `@trust`, batches, errors, existing rows, JSON keys, keywords, the defaults, the column types' extension points, `[StoredBy]`, secret headers, and a `Row` through a recording.
+**Tests:** `tests/Meep2.Tests/SqlTests.cs`, with a keyed `Order` type and an `Orders` source, and a `Visit` with a `Spot` stored by `[StoredBy]`, in `Support/SqlSupport.cs`: each verb, the convention, holes and injection, quotes, read-only queries, permissions and `@trust`, batches, errors, existing rows, JSON keys, keywords, the defaults, the column types' extension points, `[StoredBy]`, secret headers, a `Row` through a recording, and what SQL can't reach (Q938, Q939).
 
 **Docs:** a Databases section in `docs/verbs.md`, the new permissions in its table, `docs/codemap.md`, `docs/writing-verbs.md` (the parameter types, the table attributes and column types), and the VS Code grammar.
 

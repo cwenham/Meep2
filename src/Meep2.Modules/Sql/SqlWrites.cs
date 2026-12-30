@@ -101,13 +101,13 @@ internal static class SqlWrites
         }
         catch (Exception exception) when (exception is RowException or EvaluationException or SqliteException or IOException or UnauthorizedAccessException)
         {
-            if (exception is SqliteException)
-                writer.Forget();
             var reason = exception switch
             {
-                SqliteException sqlite => TableWriter.Reason(sqlite),
+                SqliteException sqlite => writer.Refused ?? TableWriter.Reason(sqlite),
                 _ => exception.Message,
             };
+            if (exception is SqliteException)
+                writer.Forget();
             var prefix = items.Count > 1 && at < items.Count
                 ? $"{writer.Verb} wrote none of the batch's {items.Count} messages, as message {at + 1} ({TableWriter.Describe(items[at])}) failed: "
                 : $"{writer.Verb} failed for {TableWriter.Describe(items[Math.Min(at, items.Count - 1)])}: ";

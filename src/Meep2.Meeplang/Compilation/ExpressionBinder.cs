@@ -416,6 +416,9 @@ internal sealed class ExpressionBinder(CompileScope scope, Type? messageType, Pa
 
     private Expression Binary(BinarySyntax binary)
     {
+        if (binary.Operator == "..")
+            throw new BindException("A range such as 1..10 is only used for a parameter that takes one, as range=1..10.", binary.Span);
+
         // When the left's type tests settle an and or an or for this message type, the right is never worked out, so
         // it needn't fit: msg is Number or msg.Count > 1 lets every Number through, though a Number has no Count.
         if (binary.Operator is "and" or "or" && Settled(binary.Left) is { } known && known == (binary.Operator == "or"))
