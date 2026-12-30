@@ -164,6 +164,9 @@ internal sealed class InflectionNode : Node
     /// <summary>Claims the flush <see cref="NeedsLastFlush"/> asks for. False if it no longer does.</summary>
     public bool TakeLastFlush() => _context.TakeLastFlush();
 
+    /// <summary>Whether the module keeps a message that carries a lease, which its source may be waiting for.</summary>
+    public bool KeepsLeased => _context.KeepsLeased;
+
     /// <summary>Starts the loop that handles messages.</summary>
     public Task Start()
     {
@@ -272,6 +275,12 @@ internal sealed class InflectionNode : Node
 
     /// <summary>Lets go of every message the module keeps, as the pipeline halts or gives up.</summary>
     public void AbandonKept() => _context.AbandonKept();
+
+    /// <summary>
+    /// Lets go of the messages with leases that the module still keeps after its last flush, as the pipeline stops, so
+    /// the sources waiting for those leases can finish. Does nothing if a last flush is still to come.
+    /// </summary>
+    public void AbandonLeased() => _context.AbandonLeased();
 
     // Runs work between two messages, or at once if the loop is waiting for messages, and completes once it has run.
     // Nothing polls (P2): whoever holds the module runs what's queued before letting go, then looks again.

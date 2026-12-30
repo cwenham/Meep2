@@ -281,7 +281,9 @@ public abstract class ModuleContext
     /// While flushing, whether it's because nothing else is left for the pipeline to do, as when its sources have
     /// finished or it's stopping: the last chance to emit the messages the module keeps now. A module that then keeps
     /// more, as when one above it lets out a part-filled batch, is flushed again. False for a flush the module asked for
-    /// with <see cref="FlushAfter"/>, and while handling a message.
+    /// with <see cref="FlushAfter"/>, and while handling a message. When the pipeline is stopping and a module keeps a
+    /// message with a lease, it comes before the sources have finished, as one may be waiting for that lease; leases the
+    /// module still keeps after it are let go.
     /// </summary>
     public virtual bool Finishing => false;
 
