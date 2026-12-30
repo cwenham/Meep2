@@ -109,6 +109,12 @@ public sealed class RaftNode
     /// <summary>The highest index handed out to apply.</summary>
     public long Applied => _log.Applied;
 
+    /// <summary>
+    /// The highest index the host has saved. Entries after it came since the last <see cref="Ready"/> was taken, and
+    /// are in the next.
+    /// </summary>
+    public long Saved => _log.Stable;
+
     /// <summary>The latest snapshot's index.</summary>
     public long SnapshotIndex => _log.Snapshot.Meta.Index;
 

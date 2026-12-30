@@ -504,3 +504,43 @@ Saves are done off the loop, and the host told itself who leads only once the sa
 - **The fix:** what asks who leads asks the node: `meep raft lead`, the leader its refusal names, and a follower asking the leader to move a machine (Q558), which could ask the old leader or none. The host keeps the leader it last logged only to log each change once.
 - **A handover still waits for `Leadership`, not the node.** `meep raft lead` lets standby go when it returns. With three voters the others can elect the new leader while the old one is still saving its vote, so the old one's node knows a save before its `Leadership` does. Returning in between would let standby start its pipelines again on the old leader.
 - **Tests:** `RaftHost.Saving` lets a test hold a save up, as a slow disk does. `RaftDaemonTests` holds up the new leader's first save and asks it to lead, and holds up the old leader's vote during a handover; the first failed without the fix, and the second fails if the handover asks the node.
+
+## Steady writes put off the host's other work (found while fixing the test above)
+
+After each `Ready`, the host also connects to new members and lets go of old ones, works out `Leadership`, and compacts the log. It did these only once the node had no more `Ready`s. But while a save is under way the node takes the next entries, so with entries arriving during every save there was always another, and that work never came.
+
+Checked on 30 December 2026, with a test that writes the next note during each save, for 30 seconds:
+
+- **A new member was never connected to,** so it was never added, until the writing stopped.
+- **A new leader's `Leadership.LeadsHere` stayed false,** so its standby pipelines wouldn't have started.
+- **The log was never compacted,** and only grew.
+- **A leader that lost the lead did hear so,** though it had been written to just as steadily. It takes no more notes itself, and a new leader sends each follower one append and waits for the answer before it sends more, so there's a pause.
+
+What changed in `RaftHost`:
+
+- **That work is done before each `Ready` is taken** (`Settle`), not after the last. Nothing is being saved then, so it has the disk to itself. The node may hold entries that aren't saved yet, though, which it never did before.
+- **`Leadership` is as of the last `Ready` saved and applied,** not the node's latest (Q999). `LeadsHere` needs an entry of this daemon's own term to be applied here, not only committed. When the host has nothing left to do, both are the same as before.
+- **Compaction writes only the entries already saved.** The rest go in the next save, with the term they're of. The simulation found no harm in writing them early, but this way the folder never holds anything that hasn't been through a save.
+
+Notes per second were the same within the noise: 16 writers on the leader of two daemons on one Mac made 179 to 318 with the change and 210 to 355 without, four runs each.
+
+**Tests.** `RaftDaemonTests` has one each for the member, the new leader and compaction, and each fails without the change. The compaction test also opens a copy of the folder as a crash just afterwards would leave it. The simulation has hosts that take input while they save, as `RaftHost` does (`SavesAside`). Until now its hosts kept input waiting. The usual run has 100 seeds of it, and 1,600 passed.
+
+**Q999.** What does `Leadership` say while the node is ahead of what's been saved?
+
+- **What the last `Ready` saved and applied said.** As built. Standby hears of a new leader or term once it's on this daemon's disk, as it always has. A leader that's deposed during a save tells standby at the end of the next one: two saves at most, rather than one.
+- **What the node says now, at the end of each save.** A deposed leader's pipelines stop up to one save sooner. But standby could act on a term that a crash then takes back: a follower that has told its leader of a newer term stops the leader's pipelines until there's a new election (Q570).
+- **At once when this daemon stops leading, even during a save; otherwise as built.** The soonest stop, which matters if a disk stalls for seconds. But `Leadership` would then say that this daemon is the leader and doesn't lead, until the save is done.
+
+The first. A save takes milliseconds, and followers refuse a deposed leader's frames either way.
+
+**Answer:** The first, as built.
+
+**Q1000.** Compaction still runs on the host's loop, and now it also does so under load. Should it move off, as saves did?
+
+- **Leave it on the loop.** As built. The loop answers nothing while the snapshot is written and synced. With the thousand notes a group keeps at 4 KB each, the longest pause seen on the Mac was a third of a second. The election timeout is 2 seconds unless it's set.
+- **Write it off the loop, as a save.** The loop would only make the snapshot's bytes. It's more to get right: a save has to wait for the compaction, and a crash between them has to leave either generation whole.
+
+The first, until a pause is seen to matter. It hasn't been measured on the Pis' SD cards, which is where it might.
+
+**Answer:** The first, as built.

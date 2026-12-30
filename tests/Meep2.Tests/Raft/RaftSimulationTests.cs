@@ -59,6 +59,10 @@ public class RaftSimulationTests
         await RunSeeds(Seeds(150), new SimulationOptions { TroubleEveryMs = 500, MaxDownMs = 1500 });
 
     [Test]
+    public async Task Hosts_that_take_input_while_they_save() =>
+        await RunSeeds(Seeds(100), new SimulationOptions { SavesAside = true, MaxSyncMs = 100, SnapshotEvery = 10, Clients = 6 });
+
+    [Test]
     public async Task The_same_seed_gives_the_same_run()
     {
         var first = new RaftSimulation(42).Run();
@@ -75,6 +79,8 @@ public class RaftSimulationTests
         var usual = Runs(new SimulationOptions());
         var lease = Runs(new SimulationOptions { Lease = true });
         var witness = Runs(new SimulationOptions { Witness = true, MembershipChanges = false });
+        var aside = Runs(new SimulationOptions { SavesAside = true, MaxSyncMs = 100, SnapshotEvery = 10, Clients = 6 });
+        Console.WriteLine($"saving aside: {aside.Sum(r => r.SnapshotsWhileWritten)} snapshots taken with entries unsaved, of {aside.Sum(r => r.Snapshots)}");
         Console.WriteLine($"usual: {usual.Sum(r => r.Elections)} leaders, {usual.Sum(r => r.Commits)} commits, {usual.Sum(r => r.ReadsChecked)} reads, " +
             $"{usual.Sum(r => r.Snapshots)} snapshots taken, {usual.Sum(r => r.SnapshotsInstalled)} sent, {usual.Sum(r => r.ConfigurationsCommitted)} configurations, {usual.Sum(r => r.Events)} events");
         Console.WriteLine($"lease: {lease.Sum(r => r.LeaseReads)} lease reads of {lease.Sum(r => r.ReadsChecked)}");
@@ -83,6 +89,7 @@ public class RaftSimulationTests
         await Assert.That(usual.Sum(r => r.ConfigurationsCommitted)).IsGreaterThan(60);
         await Assert.That(lease.Sum(r => r.LeaseReads)).IsGreaterThan(100);
         await Assert.That(witness.Sum(r => r.WitnessLeaders)).IsGreaterThan(0);
+        await Assert.That(aside.Sum(r => r.SnapshotsWhileWritten)).IsGreaterThan(50);
     }
 
     [Test]
