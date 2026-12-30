@@ -48,6 +48,12 @@ internal sealed record SimulationOptions
 
     public int SnapshotChunkBytes { get; init; } = 64;
 
+    /// <summary>
+    /// A host that takes input while it saves, and sends a leader's appends before, as <c>RaftHost</c> does; otherwise
+    /// input waits for the save.
+    /// </summary>
+    public bool SavesAside { get; init; }
+
     /// <summary>A host that sends before it saves, which the checks must catch.</summary>
     public bool SendBeforeSaving { get; init; }
 
@@ -132,6 +138,9 @@ internal sealed class RaftSimulation
     public int WritesAcked => _checker.Acked;
 
     public int Snapshots { get; private set; }
+
+    /// <summary>How many of <see cref="Snapshots"/> were taken while the node held entries not yet saved.</summary>
+    public int SnapshotsWhileWritten { get; private set; }
 
     public long LeaseReads => _members.Values.Sum(m => m.LeaseReads);
 
@@ -490,7 +499,12 @@ internal sealed class RaftSimulation
         return bytes;
     }
 
-    internal void Snapshotted() => Snapshots++;
+    internal void Snapshotted(bool written)
+    {
+        Snapshots++;
+        if (written)
+            SnapshotsWhileWritten++;
+    }
 
     internal void Installed() => SnapshotsInstalled++;
 
@@ -608,12 +622,13 @@ internal sealed class SimDisk
         _unsynced.Clear();
     }
 
-    /// <summary>A snapshot the host wrote itself, whole and synced, as StateFile.WriteWhole does.</summary>
-    public void Compact(Snapshot snapshot)
+    /// <summary>A snapshot the host wrote itself, with the entries after it, whole and synced, as StateFile.WriteWhole does.</summary>
+    public void Compact(Snapshot snapshot, IReadOnlyList<Entry> after)
     {
         Sync();
         Snapshot = snapshot;
-        Log.RemoveAll(e => e.Index <= snapshot.Meta.Index);
+        Log.Clear();
+        Log.AddRange(after);
     }
 }
 
@@ -701,14 +716,17 @@ internal sealed class SimMember(RaftSimulation sim, string id, Configuration con
         });
     }
 
-    // Runs input to the node now, or once the host has finished saving.
+    // Runs input to the node now, or once the host has finished saving, unless it saves aside.
     public void Do(Action input)
     {
         if (!IsUp)
             return;
         if (_busy)
         {
-            _waiting.Enqueue(input);
+            if (sim.Options.SavesAside)
+                input(); // it's in the next save
+            else
+                _waiting.Enqueue(input);
             return;
         }
         input();
@@ -722,8 +740,18 @@ internal sealed class SimMember(RaftSimulation sim, string id, Configuration con
             var ready = Node.TakeReady();
             sim.Checker.Saving(this, ready);
             _disk.Write(ready);
+            var after = ready.Messages;
             if (sim.Options.SendBeforeSaving)
-                SendAll(ready);
+            {
+                SendAll(after);
+                after = [];
+            }
+            else if (sim.Options.SavesAside && Node.Role == RaftRole.Leader)
+            {
+                var early = ready.Messages.ToLookup(m => m.Term == _disk.Hard.Term && m.Kind is MessageKind.Append or MessageKind.Heartbeat or MessageKind.Snapshot);
+                SendAll(early[true]);
+                after = [.. early[false]];
+            }
             if (ready.MustSync)
             {
                 _busy = true;
@@ -733,7 +761,7 @@ internal sealed class SimMember(RaftSimulation sim, string id, Configuration con
                     if (incarnation != _incarnation)
                         return;
                     _disk.Sync();
-                    Finish(ready);
+                    Finish(ready, after);
                     _busy = false;
                     while (IsUp && !_busy && _waiting.Count > 0)
                     {
@@ -745,20 +773,19 @@ internal sealed class SimMember(RaftSimulation sim, string id, Configuration con
                 return;
             }
             _disk.Sync(); // a commit index alone, written without a sync
-            Finish(ready);
+            Finish(ready, after);
         }
     }
 
-    private void SendAll(Ready ready)
+    private void SendAll(IEnumerable<RaftMessage> messages)
     {
-        foreach (var message in ready.Messages)
+        foreach (var message in messages)
             sim.Send(message);
     }
 
-    private void Finish(Ready ready)
+    private void Finish(Ready ready, IReadOnlyList<RaftMessage> messages)
     {
-        if (!sim.Options.SendBeforeSaving)
-            SendAll(ready);
+        SendAll(messages);
         if (ready.Snapshot is { } snapshot)
         {
             _state.Restore(snapshot);
@@ -816,9 +843,9 @@ internal sealed class SimMember(RaftSimulation sim, string id, Configuration con
             return;
         var data = _state.Save();
         var meta = new SnapshotMeta(node.Applied, node.TermAt(node.Applied)!.Value, ConfigurationAt(node, node.Applied));
-        _disk.Compact(new Snapshot(meta, data));
+        _disk.Compact(new Snapshot(meta, data), node.Entries(node.Applied + 1, node.Saved));
         node.Compact(node.Applied, data);
-        sim.Snapshotted();
+        sim.Snapshotted(written: node.Saved < node.LastIndex);
     }
 
     internal static Configuration ConfigurationAt(RaftNode node, long index)
