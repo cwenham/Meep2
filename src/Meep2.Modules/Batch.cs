@@ -27,8 +27,10 @@ namespace Meep2.Modules;
 /// </para>
 /// </remarks>
 [Verb("Batch", Usage = "takes a size, as in Batch 100, a time, as in Batch within=1s, or the module to gather back by, as in Batch by fam.Chat")]
+[KeepsState]
 [StateMerges(false)]
 [Emits(typeof(Batched))]
+[Sensitivity(Sensitivity.Benign)]
 public sealed class Batch(BatchParameters parameters) : AInflection<Message>, IChosenByParameters<BatchParameters>
 {
     private readonly List<Held> _items = [];

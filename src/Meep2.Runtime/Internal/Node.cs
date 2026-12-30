@@ -7,12 +7,57 @@ namespace Meep2.Runtime.Internal;
 /// <summary>One module's place in a running pipeline: its instances, its downstream modules and its counts.</summary>
 internal abstract class Node(Pipeline pipeline, NodeSpec spec)
 {
-    private NodeSpec _spec = spec;
+    private NodeSpec _spec = Joining(pipeline, spec);
+
+    // The levels, as bits, that the module has said it can't lower a message from (Lowering).
+    private int _said;
 
     public Pipeline Pipeline { get; } = pipeline;
 
     /// <summary>The message the module is handling now and the span tracing it, if tracing is on (OpenTelemetry).</summary>
     public (Message Message, System.Diagnostics.Activity Span)? Handling { get; set; }
+
+    /// <summary>
+    /// The most sensitive message the module has taken, for what it makes that says nothing of where it came from: a
+    /// message it emits with no parents as it's flushed or from another thread, or a fault that isn't about one message.
+    /// Either may quote anything the module has taken. A source takes none.
+    /// </summary>
+    public virtual Sensitivity HighestTaken => Sensitivity.Benign;
+
+    /// <summary>Counts a level as taken, as that of what the module before it, whose state it has, took.</summary>
+    protected virtual void Remembers(Sensitivity level)
+    {
+    }
+
+    /// <summary>How sensitive something it says of itself may be: anything it has taken, or makes, may be quoted in it.</summary>
+    public Sensitivity MayQuote => SensitivityLevels.Said(SensitivityLevels.Highest(Info.Sensitivity, HighestTaken), SensitivityLevels.Highest(TakenElsewhere, _made));
+
+    // The most sensitive message its module has said it was making, which its state may be about too, as a Watch's is.
+    private volatile Sensitivity _made = Sensitivity.Unmarked;
+
+    /// <summary>Counts how sensitive a message the module makes is, as it says itself.</summary>
+    public void Makes(Sensitivity level)
+    {
+        if (level > _made)
+            _made = level;
+    }
+
+    /// <summary>
+    /// The most sensitive thing the module has taken other than in a message, such as a marked file
+    /// (<see cref="ModuleContext.Taken"/>); unmarked if none was.
+    /// </summary>
+    public Sensitivity TakenElsewhere => _takenElsewhere;
+
+    private volatile Sensitivity _takenElsewhere = Sensitivity.Unmarked;
+
+    /// <summary>Counts something the module has taken other than in a message.</summary>
+    public void Takes(Sensitivity level)
+    {
+        if (level <= TakenElsewhere)
+            return;
+        _takenElsewhere = level;
+        Remembers(level);
+    }
 
     /// <summary>How the module was added. A change to the running pipeline can replace it (goal 4).</summary>
     public NodeSpec Spec
@@ -20,10 +65,42 @@ internal abstract class Node(Pipeline pipeline, NodeSpec spec)
         get => _spec;
         protected set
         {
-            _spec = value;
+            _spec = Joining(Pipeline, value);
             Label = value.Info.ToString();
+            Volatile.Write(ref _said, 0);
         }
     }
+
+    // What the line's @expose may use depends on what this pipeline holds.
+    private static NodeSpec Joining(Pipeline pipeline, NodeSpec spec)
+    {
+        if (!spec.Options.Exposed.IsNone)
+            spec.Options.Exposed.WhyNotHeld = level => pipeline.Lowering.WhyNotHeld(level);
+        return spec;
+    }
+
+    /// <summary>Whether to say that the module can't lower messages of <paramref name="level"/>: true once, until its line changes.</summary>
+    public bool FirstNotLowered(Sensitivity level) => First(1 << ((int)level + 1));
+
+    /// <summary>Whether to say that errors too sensitive for the module to let out pass it by: true once, until its line changes.</summary>
+    public bool FirstErrorNotCleared() => First(1 << 8);
+
+    /// <summary>Whether to say that the module's state is no longer saved, as it has taken a grave message: true once, until its line changes.</summary>
+    public bool FirstNotSaved() => First(1 << 9);
+
+    private const int StaysHere = 1 << 10;
+
+    /// <summary>
+    /// Whether the module's state is no longer copied to the group's other daemons, as it became too sensitive for its
+    /// line (<see cref="State.StateCopies"/>): once it is, that lasts until its line changes, so a follower isn't sent parts of it.
+    /// </summary>
+    public bool StateStaysHere => (Volatile.Read(ref _said) & StaysHere) != 0;
+
+    /// <summary>Stops copying the module's state: true the first time, until its line changes.</summary>
+    public bool KeepStateHere() => First(StaysHere);
+
+    // Whether something the module says once hasn't been said since its line last changed; each has a bit of its own.
+    private bool First(int bit) => (Volatile.Read(ref _said) & bit) == 0 && (Interlocked.Or(ref _said, bit) & bit) == 0;
 
     public ModuleInfo Info => Spec.Info;
 
@@ -97,6 +174,8 @@ internal abstract class Node(Pipeline pipeline, NodeSpec spec)
     {
         lock (old._states)
             _states = new Dictionary<string, Meep2.SDK.State.ModuleState>(old._states, StringComparer.Ordinal);
+        Remembers(old.HighestTaken);
+        Takes(old.TakenElsewhere);
     }
 
     /// <summary>How long the module takes to handle each message (<see cref="HandlingTimes"/>).</summary>

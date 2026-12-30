@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Globalization;
 using System.Security.Cryptography;
 using Meep2.SDK.Hashing;
+using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
 using Meep2.SDK.Numbers;
 using Meep2.SDK.Scheduling;
@@ -25,8 +26,10 @@ namespace Meep2.Modules;
 /// (Q737). One that reached its <c>count</c> stays finished (Q508).
 /// </remarks>
 [Verb("Interval")]
+[KeepsState]
 [StateMerges(false)]
 [Emits(typeof(Tick))]
+[Sensitivity(Sensitivity.Benign)]
 public sealed class Interval(IntervalParameters parameters) : ASource, IReconfigurable<IntervalParameters>
 {
     // The longest a schedule waits before looking at the clock again, so a machine that slept, or a clock set right
@@ -123,14 +126,14 @@ public sealed class Interval(IntervalParameters parameters) : ASource, IReconfig
                 // Past its until=, or no day fits.
                 context.Notice(parameters.Schedule.Until is { } until
                     ? $"won't tick again: its last day was {until.ToString("d MMM yyyy", CultureInfo.InvariantCulture)}"
-                    : "won't tick again: no day fits its schedule");
+                    : "won't tick again: no day fits its schedule", quotesMessages: false);
                 return;
             }
             if (announce)
             {
                 // A schedule can be silent for days, which looks like it isn't working: say what it waits for (Q790).
                 var now = time.GetUtcNow().UtcDateTime;
-                context.Notice($"waits until {timetable.Describe(next, now)} ({Schedule.ZoneName(timetable.Zone)})");
+                context.Notice($"waits until {timetable.Describe(next, now)} ({Schedule.ZoneName(timetable.Zone)})", quotesMessages: false);
                 announce = false;
             }
             try
@@ -219,7 +222,7 @@ public sealed class Interval(IntervalParameters parameters) : ASource, IReconfig
                     EmitTick(context, count + skipped + i, due);
                 }
                 if (missed - skipped > MostMissed)
-                    context.Notice($"missed {missed - skipped:N0} ticks while it wasn't running, and emitted the first {MostMissed:N0} of them");
+                    context.Notice($"missed {missed - skipped:N0} ticks while it wasn't running, and emitted the first {MostMissed:N0} of them", quotesMessages: false);
                 break;
         }
         count += missed;

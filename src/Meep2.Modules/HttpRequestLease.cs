@@ -1,6 +1,7 @@
 using System.Text;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
+using Meep2.SDK.Security;
 using Microsoft.AspNetCore.Http;
 
 namespace Meep2.Modules;
@@ -14,6 +15,9 @@ internal sealed class HttpRequestLease(HttpContext http, string url, int default
     private bool _abandoned;
 
     public string Url => url;
+
+    /// <summary>Where an answer goes, which decides how sensitive one may be (sensitivity.md, Q848).</summary>
+    public Exit Exit { get; } = Served.To(http);
 
     /// <summary>Sends the response, from bytes or a stream. Returns false if the request has already been answered.</summary>
     public async Task<bool> AnswerAsync(int status, string? contentType, ReadOnlyMemory<byte> body, Stream? stream, CancellationToken cancellationToken)

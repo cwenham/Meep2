@@ -11,8 +11,15 @@ namespace Meep2.Modules;
 [Verb("Read")]
 [ChecksPermission(MeepPermissions.FilesRead, "the file it reads")]
 [Emits(typeof(FileText))]
-public sealed class Read(ReadParameters parameters) : ASource
+public sealed class Read(ReadParameters parameters) : ASource, IReadsFiles<ReadParameters>
 {
+    /// <summary>The file it reads.</summary>
+    public static FilePlace FilesWith(ReadParameters parameters)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        return FilePlace.Of(parameters.Path);
+    }
+
     /// <inheritdoc/>
     protected override async Task RunAsync(ModuleContext context, CancellationToken cancellationToken)
     {

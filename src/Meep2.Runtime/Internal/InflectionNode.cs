@@ -41,6 +41,7 @@ internal sealed class InflectionNode : Node
     private CancellationTokenSource? _expiry;
     private CancellationTokenRegistration _expiryLink;
     private volatile bool _stopped;
+    private volatile Sensitivity _highestTaken = Sensitivity.Benign; // only the loop raises it, once it has started
 
     public InflectionNode(Pipeline pipeline, NodeSpec spec, int bufferSize)
         : base(pipeline, spec)
@@ -67,6 +68,10 @@ internal sealed class InflectionNode : Node
         if (spec.Options.HandlesType is { } handlesType)
             _handlesType = new TypeCheck(handlesType);
     }
+
+    public override Sensitivity HighestTaken => _highestTaken;
+
+    protected override void Remembers(Sensitivity level) => _highestTaken = SensitivityLevels.Highest(_highestTaken, level);
 
     /// <summary>The identities of the module's inflections, which the messages they emit record.</summary>
     public IEnumerable<ModuleInfo> InflectionInfos => _slots.Select(slot => slot.Spec.Info);
@@ -552,6 +557,7 @@ internal sealed class InflectionNode : Node
         slot.InputType = input;
         slot.Requires = [.. RequiresPermissionAttribute.Of(module.ModuleType)];
         slot.DefaultProofs = [.. DefaultProofAttribute.Of(module.ModuleType)];
+        slot.Exit = Exit.Undeclared(module.ModuleType);
         return module;
     }
 
@@ -648,6 +654,8 @@ internal sealed class InflectionNode : Node
             while (reader.TryRead(out var arrival))
             {
                 var message = arrival.Message;
+                if (message.Sensitivity > _highestTaken)
+                    _highestTaken = message.Sensitivity;
                 if (Volatile.Read(ref _jobCount) != 0)
                     await RunJobsAsync().ConfigureAwait(false);
                 if (Pipeline.HasLossless && !RoomBelow())
@@ -702,6 +710,9 @@ internal sealed class InflectionNode : Node
                 _context.Begin(message, slot.Spec.Info, arrival.Input);
                 try
                 {
+                    // A module that doesn't say where it lets messages out doesn't ask whether they may go, so this does.
+                    if (slot.Exit.Kind != ExitKind.None && message is not WouldHave)
+                        _context.DemandClear(message, slot.Exit);
                     await slot.Module!.Handle(message, _context, cancellationToken).ConfigureAwait(false);
                     Counters.Handled();
                     if (message is ErrorMessage error && TookCareOf() && !ReferenceEquals(error.AnsweredBy, slot.Spec.Info) && !ReferenceEquals(error.LeftAloneBy, slot.Spec.Info))
@@ -732,6 +743,14 @@ internal sealed class InflectionNode : Node
                         Tracing.Denied(this, slot.Spec.Info, message, refusal, denial);
                     Pipeline.Emit(this, slot.Spec.Info, denial, defaultParent: message);
                 }
+                catch (NotClearedException notCleared)
+                {
+                    // The message is too sensitive to leave the pipeline here (ModuleContext.DemandClear): a guard doing
+                    // its job, as a refusal is, so the module isn't restarted, and nothing was written or sent.
+                    Counters.Denied();
+                    refused = notCleared.Message;
+                    Pipeline.Clearing.Refused(this, slot.Spec.Info, message, notCleared);
+                }
                 catch (SecretUnavailableException unavailable)
                 {
                     // A secret it needs is missing, or the vault is locked or damaged: not the module's fault, and
@@ -759,7 +778,7 @@ internal sealed class InflectionNode : Node
                     if (Metrics.Duration.Enabled)
                         Metrics.RecordDuration(this, took);
                     if (span is not null)
-                        Tracing.EndHandling(this, span, outcome, failure);
+                        Tracing.EndHandling(this, message, span, outcome, failure);
                     Pipeline.Release(message, outcome);
                 }
             }
@@ -888,6 +907,9 @@ internal sealed class InflectionNode : Node
 
         // The kinds of proof its verb needs unless the line's @proof says otherwise ([DefaultProof]); none for any.
         public Proof[] DefaultProofs { get; set; } = [];
+
+        /// <summary>Where it may let a message out, if its class doesn't say so itself (<see cref="Exit.Undeclared"/>).</summary>
+        public Exit Exit { get; set; }
 
         public bool Broken { get; set; }
 

@@ -32,8 +32,9 @@ public sealed record DryAction(string? Target)
 
     /// <summary>
     /// What a module would act on, checked with <paramref name="demand"/>, which demands what the module would demand
-    /// (<see cref="ModuleContext.DemandFile"/>, <see cref="ModuleContext.DemandEndpoint"/>): refused, with why, if it
-    /// throws <see cref="PermissionDeniedException"/>.
+    /// (<see cref="ModuleContext.DemandFile"/>, <see cref="ModuleContext.DemandEndpoint"/>,
+    /// <see cref="ModuleContext.DemandClear(Message, Exit)"/>): refused, with why, if it throws
+    /// <see cref="PermissionDeniedException"/> or <see cref="NotClearedException"/>.
     /// </summary>
     public static DryAction Demanding(string? target, Action demand)
     {
@@ -46,6 +47,10 @@ public sealed record DryAction(string? Target)
         catch (PermissionDeniedException denied)
         {
             return new DryAction(target) { Refused = denied.Reason };
+        }
+        catch (NotClearedException notCleared)
+        {
+            return new DryAction(target) { Refused = notCleared.Message };
         }
     }
 }

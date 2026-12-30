@@ -37,7 +37,7 @@ public sealed class PermissionDefinitions
         All = [.. _byName.Values];
         Problems =
         [
-            .. All.Select(definition => MeepPermissions.WhyNotKnown(definition.Name.Name)).OfType<string>(),
+            .. All.Select(definition => MeepPermissions.WhyNotKnown(definition.Name)).OfType<string>(),
             .. All.SelectMany(definition => References(definition).Select(failure => $"{definition.Name.Name}: {failure.Reason}")),
         ];
     }

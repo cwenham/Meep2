@@ -73,7 +73,7 @@ internal abstract class NodeContext<TNode>(TNode node) : ModuleContext, IPipelin
     {
         ArgumentNullException.ThrowIfNull(message);
         var would = new WouldHave(Module.ToString(), target, message) { Refused = refused };
-        node.Pipeline.Options.WouldHave?.Invoke(would);
+        node.Pipeline.Options.WouldHave?.Invoke(node.Pipeline.Discretion.Of(would));
         if (emit)
             Emit(would);
     }
@@ -142,6 +142,8 @@ internal abstract class NodeContext<TNode>(TNode node) : ModuleContext, IPipelin
         }
 
         public ValueTask<IReadOnlyList<SecretInfo>> ListAsync(CancellationToken cancellationToken) => inner.ListAsync(cancellationToken);
+
+        public ValueTask<OwnKey> OwnKeyAsync(string purpose, CancellationToken cancellationToken) => inner.OwnKeyAsync(purpose, cancellationToken);
     }
 
     public override string? HostId => node.Pipeline.Options.HostId;
@@ -156,10 +158,30 @@ internal abstract class NodeContext<TNode>(TNode node) : ModuleContext, IPipelin
 
     public override void CountDenied() => node.Counters.Denied();
 
-    public override void Notice(string text) => node.Pipeline.Notify($"{node.Info} {text}");
+    public override void Notice(string text, bool quotesMessages = true) =>
+        node.Pipeline.Notify($"{node.Info} {node.Pipeline.Discretion.Notice(node, text, quotesMessages)}");
+
+    public override Sensitivity SensitivityOf(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        return node.Pipeline.Marks.Of(path);
+    }
+
+    /// <summary>
+    /// Makes a new message at least as sensitive as <paramref name="taken"/>, what the module took other than in a message.
+    /// Its line's <c>@lower</c> still counts after that, as it does for what a message brings.
+    /// </summary>
+    protected static void Raise(Message message, Sensitivity taken)
+    {
+        if (taken > Sensitivity.Unmarked && taken > message.Sensitivity && !message.IsStamped)
+            message.SetSensitivity(taken);
+    }
 
     internal override string? WhyNotHeld(string permission, Message? message, PermissionTarget? target) =>
         node.Pipeline.Gates.WhyNot(message ?? node.Pipeline.Credential, Named(permission), target, Proofs);
+
+    internal override NotClearedException? WhyNotCleared(Sensitivity level, Exit exit) =>
+        node.Pipeline.Clearing.WhyNot(node, Module, level, exit);
 
     internal override Message? OwnCredential => node.Pipeline.Credential;
 

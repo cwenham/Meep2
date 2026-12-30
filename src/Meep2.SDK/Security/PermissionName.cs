@@ -81,7 +81,9 @@ public sealed record PermissionName
             return false;
         if (Scope is null)
             return true;
-        return needed.Scope is not null && Scope.Contains(needed.Scope);
+        if (needed.Scope is null)
+            return false;
+        return LevelScopes.Uses(Name) ? LevelScopes.Covers(Scope, needed.Scope.Pattern) : Scope.Contains(needed.Scope);
     }
 
     /// <summary>
@@ -92,7 +94,7 @@ public sealed record PermissionName
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(target);
-        return name == Name && (Scope is null || Scope.Matches(target));
+        return name == Name && (Scope is null || (LevelScopes.Uses(name) ? LevelScopes.Covers(Scope, target) : Scope.Matches(target)));
     }
 
     /// <summary>The name, then a colon and the scope if there is one.</summary>

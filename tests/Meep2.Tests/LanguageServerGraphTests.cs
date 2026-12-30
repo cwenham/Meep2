@@ -305,6 +305,126 @@ public class LanguageServerGraphTests
         await Assert.That(await lsp.RequestAsync("meep/graph", GraphRequest("file:///tmp/not-open.meep"))).IsNull();
     }
 
+    private const string RefusedText = """
+        Interval 1h
+            Fetch "patients.txt" @sensitivity=compromising as Patients
+                Where msg.Text != ""
+                    Send "https://example.com/in"
+                Save "copy.txt"
+        """;
+
+    [Test]
+    public async Task A_text_refused_for_whats_sensitive_in_it_is_drawn_all_the_same_with_the_way_it_would_go()
+    {
+        const string Uri = "file:///tmp/refused.meep";
+        await using var lsp = new LspSession();
+        await lsp.OpenAsync(Uri, "Interval 1h\n    WriteLine \"x\"\n");
+        await lsp.ChangeAsync(Uri, RefusedText, 2);
+
+        var answer = (await lsp.RequestAsync("meep/graph", GraphRequest(Uri)))!;
+
+        // It doesn't load, but the graph is of this text.
+        await Assert.That(answer["current"]!.GetValue<bool>()).IsFalse();
+        await Assert.That(answer["builtFrom"]!.GetValue<int>()).IsEqualTo(2);
+        await Assert.That(answer["changed"]).IsNull();
+        var why = answer["problems"]!.AsArray().Single()!["message"]!.GetValue<string>();
+        await Assert.That(why).StartsWith("What reaches Send is compromising, from Patients on line 2, and Send isn't cleared for it.");
+        var graph = GraphIn(answer);
+        string LinkTo(string verb, Func<GraphLink, string?> of) => of(graph.Links.Single(l => graph.Modules.Single(m => m.Key == l.To).Verb == verb)) ?? "-";
+        // The whole way from what makes it sensitive, and nothing else.
+        await Assert.That(LinkTo("Where", l => l.Refused)).IsEqualTo(why);
+        await Assert.That(LinkTo("Send", l => l.Refused)).IsEqualTo(why);
+        await Assert.That(LinkTo("Fetch", l => l.Refused)).IsEqualTo("-");
+        await Assert.That(LinkTo("Save", l => l.Refused)).IsEqualTo("-");
+        await Assert.That(LinkTo("Save", l => l.Level)).IsEqualTo("compromising");
+        await Assert.That(LinkTo("Fetch", l => l.Level)).IsEqualTo("-");
+
+        // The hover says how sensitive what's at a module is, though it doesn't load.
+        var hover = await lsp.RequestAsync("textDocument/hover", new JsonObject
+        {
+            ["textDocument"] = LspSession.Document(Uri),
+            ["position"] = new JsonObject { ["line"] = 3, ["character"] = 14 },
+        });
+        await Assert.That(hover!["contents"]!["value"]!.GetValue<string>()).Contains("compromising");
+
+        // A text that's wrong in another way leaves that graph, and mending it takes the reasons off.
+        await lsp.ChangeAsync(Uri, RefusedText.Replace("Save \"copy.txt\"", "Save \"copy.txt", StringComparison.Ordinal), 3);
+        var broken = (await lsp.RequestAsync("meep/graph", GraphRequest(Uri)))!;
+        await Assert.That(broken["builtFrom"]!.GetValue<int>()).IsEqualTo(2);
+        await Assert.That(broken["changed"]).IsNotNull();
+        await lsp.ChangeAsync(Uri, RefusedText.Replace("/in\"", "/in\" @clear=compromising", StringComparison.Ordinal), 4);
+        var mended = (await lsp.RequestAsync("meep/graph", GraphRequest(Uri)))!;
+        await Assert.That(mended["current"]!.GetValue<bool>()).IsTrue();
+        await Assert.That(GraphIn(mended).Links.All(l => l.Refused is null)).IsTrue();
+        await Assert.That(Keys(GraphIn(mended))).IsEqualTo(Keys(graph));
+    }
+
+    [Test]
+    public async Task Ways_that_share_a_link_are_each_drawn_from_where_they_start()
+    {
+        const string Uri = "file:///tmp/ways.meep";
+        await using var lsp = new LspSession();
+        await lsp.OpenAsync(Uri, """
+            defaults
+                standby = on
+
+            Interval 1h
+                Fetch "chats.txt" @sensitivity=compromising as Chats
+                    Fetch "scans.txt" @sensitivity=classified as Scans
+                        Where msg.Text != "" as Both
+                            Send "https://example.com/in" as First
+                            Save "copy.txt" as Second
+                    Render meep'clean' @lower=benign as Cleaned
+                        Send "https://example.com/clean" as Third
+                    Changed by msg.Text as Kept
+            """);
+
+        var answer = (await lsp.RequestAsync("meep/graph", GraphRequest(Uri)))!;
+
+        var graph = GraphIn(answer);
+        var names = graph.Modules.ToDictionary(m => m.Key, m => m.Name ?? m.Verb);
+        var refused = graph.Links.Where(l => l.Refused is not null).ToDictionary(l => $"{names[l.From]}>{names[l.To]}", l => l.Refused!);
+        await Assert.That(refused.Keys).IsEquivalentTo(["Scans>Both", "Both>First", "Both>Second", "Chats>Kept"]);
+        await Assert.That(refused["Both>First"]).Contains("What reaches Send is classified");
+        await Assert.That(refused["Both>Second"]).Contains("What reaches Save is classified");
+        // The state of a module in a standby pipeline would go to the other daemons.
+        await Assert.That(refused["Chats>Kept"]).Contains("Changed's state can't be copied to the group's other daemons");
+        await Assert.That(answer["problems"]!.AsArray().Count).IsEqualTo(3);
+    }
+
+    [Test]
+    public async Task An_edit_can_put_a_refused_text_right_but_not_leave_one()
+    {
+        const string Uri = "file:///tmp/refused.meep";
+        await using var lsp = new LspSession();
+        await lsp.OpenAsync(Uri, RefusedText);
+        var graph = GraphIn((await lsp.RequestAsync("meep/graph", GraphRequest(Uri)))!);
+        var send = graph.Modules.Single(m => m.Verb == "Send").Key;
+
+        JsonObject Edit(params (string Module, string Kind, string? Name, string? Value)[] edits) => new()
+        {
+            ["textDocument"] = new JsonObject { ["uri"] = Uri, ["version"] = 1 },
+            ["preview"] = true,
+            ["edits"] = new JsonArray([.. edits.Select(e => (JsonNode)new JsonObject { ["module"] = e.Module, ["kind"] = e.Kind, ["name"] = e.Name, ["value"] = e.Value })]),
+        };
+
+        var mended = (await lsp.RequestAsync("meep/applyEdits", Edit((send, "set-modifier", "clear", "compromising"))))!;
+        await Assert.That(mended["edits"]!.AsArray().Single()!["newText"]!.GetValue<string>()).Contains("@clear=compromising");
+        await Assert.That(GraphIn(mended).Links.All(l => l.Refused is null)).IsTrue();
+
+        // One edit may leave it refused, if a later one mends it; and if none does, the error says so.
+        await Assert.That(await lsp.RequestAsync("meep/applyEdits", Edit((send, "set-modifier", "buffer", "9"), (send, "set-modifier", "clear", "compromising")))).IsNotNull();
+        var refused = await lsp.SendRequestAsync("meep/applyEdits", Edit((send, "set-modifier", "buffer", "9")));
+        await Assert.That(refused["error"]!["message"]!.GetValue<string>()).StartsWith("After the edits the text wouldn't load: What reaches Send is compromising");
+        // Sending what may be sent somewhere that isn't cleared is refused, and blamed on the edit that does it.
+        await lsp.ChangeAsync(Uri, RefusedText.Replace("/in\"", "/in\" @clear=compromising", StringComparison.Ordinal), 2);
+        var taken = Edit((send, "remove-modifier", "clear", null), (send, "set-modifier", "buffer", "9"));
+        taken["textDocument"]!["version"] = 2;
+        var blamed = await lsp.SendRequestAsync("meep/applyEdits", taken);
+        await Assert.That(blamed["error"]!["message"]!.GetValue<string>()).StartsWith("Edit 1 of 2").And.Contains("no edit after it mends it");
+        await Assert.That(blamed["error"]!["data"]!["edit"]!.GetValue<int>()).IsEqualTo(0);
+    }
+
     [Test]
     public async Task Keys_agree_with_the_daemons_through_typing_saving_and_reloading()
     {

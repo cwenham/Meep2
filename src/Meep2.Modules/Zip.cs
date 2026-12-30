@@ -28,8 +28,10 @@ namespace Meep2.Modules;
 /// lease is kept for the restart, and what has one is let go for its source to send again (Q510).
 /// </remarks>
 [Verb("Zip")]
+[KeepsState]
 [StateMerges(false)]
 [Emits(typeof(Zipped))]
+[Sensitivity(Sensitivity.Benign)]
 public sealed class Zip(ZipParameters parameters) : AInflection<Message>
 {
     private const string InOrder = "";

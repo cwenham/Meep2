@@ -37,6 +37,7 @@ public static class Dynamic
     internal static readonly MethodInfo FormatMethod = Method(nameof(Format));
     internal static readonly MethodInfo ConvertToMethod = Method(nameof(ConvertTo));
     internal static readonly MethodInfo FamMethod = Method(nameof(Fam));
+    internal static readonly MethodInfo ReachedMethod = Method(nameof(Reached));
     internal static readonly MethodInfo ConcatMethod = typeof(string).GetMethod(nameof(string.Concat), [typeof(string[])])!;
 
     /// <summary>
@@ -306,12 +307,54 @@ public static class Dynamic
             : $"{Describe(value)} can't be used as {ExpressionBinder.FriendlyName(type)}.");
     }
 
-    /// <summary>Finds the nearest ancestor emitted by the named module: <c>fam.Name</c>.</summary>
-    public static Message Fam(Message message, string name) =>
-        message.Fam[name] ?? throw new EvaluationException($"No message from {name} comes before this one.");
+    /// <summary>
+    /// Finds the nearest ancestor emitted by the named module: <c>fam.Name</c>. One more sensitive than the message can only
+    /// be read if the line exposes what's read of it (sensitivity.md, Q843).
+    /// </summary>
+    /// <param name="message">The message whose ancestor it is.</param>
+    /// <param name="name">The module's name.</param>
+    /// <param name="exposed">The line's <c>@expose</c>, if it names the member read, or null.</param>
+    public static Message Fam(Message message, string name, Exposures? exposed) =>
+        FamIfAny(message, name, exposed) ?? throw new EvaluationException($"No message from {name} comes before this one.");
 
-    /// <summary>Finds the nearest ancestor emitted by the named module, or null if there's none: <c>fam?.Name</c>.</summary>
-    public static Message? FamIfAny(Message message, string name) => message.Fam[name];
+    /// <summary>
+    /// Finds the nearest ancestor emitted by the named module, or null if there's none: <c>fam?.Name</c>. One that's too
+    /// sensitive to read is still an error, since null would hide the mistake.
+    /// </summary>
+    /// <param name="message">The message whose ancestor it is.</param>
+    /// <param name="name">The module's name.</param>
+    /// <param name="exposed">The line's <c>@expose</c>, if it names the member read, or null.</param>
+    public static Message? FamIfAny(Message message, string name, Exposures? exposed)
+    {
+        if (message.Fam[name] is not { } ancestor)
+            return null;
+        if (!AncestorReads.Allows(message, ancestor))
+        {
+            var written = $"fam.{name}";
+            if (exposed is null)
+                throw AncestorReads.Refused(message, ancestor, written);
+            exposed.Demand(message, ancestor, written);
+        }
+        return ancestor;
+    }
+
+    /// <summary>
+    /// A value an expression reached from the message, such as <c>msg.Parent</c>: refused if it's a message more sensitive
+    /// than that one (sensitivity.md, Q843).
+    /// </summary>
+    /// <param name="message">The message the expression is worked out for.</param>
+    /// <param name="value">The value.</param>
+    /// <param name="exposed">The line's <c>@expose</c>, if it names what the value was reached through, or null.</param>
+    public static T Reached<T>(Message message, T value, Exposures? exposed)
+    {
+        if (value is not Message other || AncestorReads.Allows(message, other))
+            return value;
+        var written = $"The {other.GetType().Name} read here";
+        if (exposed is null)
+            throw AncestorReads.Refused(message, other, written);
+        exposed.Demand(message, other, written);
+        return value;
+    }
 
     /// <summary>Turns JSON values into ordinary values: text, numbers, true or false, or null. Objects and arrays stay JSON.</summary>
     internal static object? Normalize(object? value)

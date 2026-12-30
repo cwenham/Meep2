@@ -118,6 +118,22 @@ public abstract class ModuleContext
     }
 
     /// <summary>
+    /// A key of the module's plugin's own, for a purpose it names, which Meep makes and keeps in the vault: for hashing or
+    /// encrypting what the module keeps, so its file alone doesn't show it (sensitivity.md, Q935). It's no secret anyone
+    /// put there, so it needs no permission and nobody allows it; another plugin asking for the same purpose gets another
+    /// key. Put <see cref="UsesOwnKeyAttribute"/> on the module's class, so the vault is opened before the pipeline starts.
+    /// </summary>
+    /// <param name="purpose">What the key is for, such as <c>tree words</c>. The same purpose has the same key each time.</param>
+    /// <param name="cancellationToken">Cancels waiting for the vault to open.</param>
+    /// <returns>The key, or <see cref="OwnKey.None"/> where there's no vault, so the module does without.</returns>
+    /// <exception cref="SecretUnavailableException">There's a vault, and it's locked or damaged, or couldn't be opened.</exception>
+    public ValueTask<OwnKey> OwnKeyAsync(string purpose, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(purpose);
+        return SecretStore?.OwnKeyAsync(purpose, cancellationToken) ?? ValueTask.FromResult(OwnKey.None);
+    }
+
+    /// <summary>
     /// Meep's own folder, <c>~/.meep</c> or <c>MEEP_HOME</c>, where the daemon's socket, the trust store, settings
     /// and the vault live. A plugin reads its settings from <c>settings/&lt;plugin&gt;.json</c> here, rather than
     /// guessing a path. A host that gives a pipeline no Meep folder throws.
@@ -190,8 +206,14 @@ public abstract class ModuleContext
     /// Emits an error in place of the message being handled. Modules use this for failures they expect, such as a
     /// server that doesn't answer, so the runtime doesn't have to replace them.
     /// </summary>
-    public void EmitError(string error, Exception? exception = null) =>
-        Emit(new ErrorMessage { Error = error, Exception = exception });
+    /// <param name="error">What went wrong, in words, which may quote the message.</param>
+    /// <param name="exception">The exception behind it, if there was one.</param>
+    /// <param name="safeText">
+    /// What can be said of it however sensitive the message is, as in "The disk is full.", quoting nothing of the message
+    /// (<see cref="ErrorMessage.SafeText"/>); empty if there's nothing to say.
+    /// </param>
+    public void EmitError(string error, Exception? exception = null, string safeText = "") =>
+        Emit(new ErrorMessage { Error = error, Exception = exception, SafeText = safeText });
 
     /// <summary>Whether this is a dry run, and which modules it stubs (<c>meep run --dry</c>, Q437).</summary>
     public virtual DryRun Dry => DryRun.Off;
@@ -402,14 +424,38 @@ public abstract class ModuleContext
     /// would for a path the message chose (lineage-holds.md, Q372). False unless set, so a check that doesn't say is
     /// narrowed.
     /// </param>
+    /// <param name="carryMark">
+    /// Whether what the module makes next is made from the file, so for <see cref="MeepPermissions.FilesRead"/> it's at least
+    /// as sensitive as the file is marked (<see cref="SensitivityOf"/>, <see cref="Taken"/>). Set it to false for a file
+    /// that's only for the module's own use, as a key or a certificate is, or if the module marks each message itself.
+    /// </param>
     /// <exception cref="PermissionDeniedException">The message, or the pipeline, doesn't hold it for this file.</exception>
     /// <exception cref="FormatException"><paramref name="permission"/> isn't a permission's name.</exception>
-    public void DemandFile(string permission, Message? message, string path, Attenuation? within = null, bool writtenInFull = false)
+    public void DemandFile(string permission, Message? message, string path, Attenuation? within = null, bool writtenInFull = false, bool carryMark = true)
     {
         ArgumentNullException.ThrowIfNull(path);
         var file = PermissionTarget.File(Path.GetFullPath(path)) with { WrittenInFull = writtenInFull };
         if ((WhyNotWithin(within, permission, file) ?? WhyNotHeld(permission, message, file)) is { } why)
             throw new PermissionDeniedException(PermissionName.Parse(permission), why);
+        if (carryMark && permission == MeepPermissions.FilesRead)
+            Taken(SensitivityOf(file.Text));
+    }
+
+    /// <summary>
+    /// How sensitive what's in the file at <paramref name="path"/> is, as <c>meep mark</c> or the pipeline's
+    /// <c>sensitive-files</c> or <c>sensitive-databases</c> says (sensitivity.md, Q841, Q937); or
+    /// <see cref="Sensitivity.Unmarked"/> if nothing does.
+    /// </summary>
+    public virtual Sensitivity SensitivityOf(string path) => Sensitivity.Unmarked;
+
+    /// <summary>
+    /// Says that the module has taken in something as sensitive as <paramref name="level"/> other than in a message, such as
+    /// the contents of a marked file, so what it makes from it is at least that sensitive: everything it emits for the message
+    /// it's handling, errors included, or for a source, everything from now on. <see cref="DemandFile"/> calls it for a file
+    /// the module reads. To mark one message alone, set its <see cref="Message.Sensitivity"/> instead.
+    /// </summary>
+    public virtual void Taken(Sensitivity level)
+    {
     }
 
     /// <summary>
@@ -470,6 +516,48 @@ public abstract class ModuleContext
                 reach |= each;
         }
         return reach;
+    }
+
+    /// <summary>
+    /// Refuses <paramref name="message"/> if it's too sensitive to leave the pipeline by <paramref name="exit"/>, going by
+    /// what's usual for such a place, or by the line's <c>@clear</c> (sensitivity.md, Q848). Call it before anything of the
+    /// message is written or sent, and only if something of it would be: <c>Fetch "https://example.com/feed"</c> tells the
+    /// other end nothing about the message that triggered it. If it refuses, it throws <see cref="NotClearedException"/>,
+    /// which the runtime turns into a <see cref="NotCleared"/> error about the message, without counting it as the
+    /// module failing. Say where the module lets messages out with <see cref="IHasExit{TParameters}"/> too.
+    /// </summary>
+    /// <exception cref="NotClearedException">It may not go there.</exception>
+    public void DemandClear(Message message, Exit exit)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        DemandClear(message.Sensitivity, exit);
+    }
+
+    /// <summary>
+    /// Refuses something as sensitive as <paramref name="level"/> if that's too sensitive to leave the pipeline by
+    /// <paramref name="exit"/>, as <see cref="DemandClear(Message, Exit)"/> does for a whole message.
+    /// </summary>
+    /// <exception cref="NotClearedException">It may not go there.</exception>
+    public void DemandClear(Sensitivity level, Exit exit)
+    {
+        if (exit.Kind != ExitKind.None && WhyNotCleared(level, exit) is { } refusal)
+            throw refusal;
+    }
+
+    /// <summary>Whether something as sensitive as <paramref name="level"/> may leave the pipeline by <paramref name="exit"/>, as <see cref="DemandClear(Sensitivity, Exit)"/> checks.</summary>
+    public bool IsClear(Sensitivity level, Exit exit) => exit.Kind == ExitKind.None || WhyNotCleared(level, exit) is null;
+
+    /// <summary>
+    /// The refusal for something as sensitive as <paramref name="level"/> that may not leave the pipeline by
+    /// <paramref name="exit"/>, or null if it may. The runtime provides it; on its own, a context lets out only what nobody
+    /// has said is sensitive.
+    /// </summary>
+    internal virtual NotClearedException? WhyNotCleared(Sensitivity level, Exit exit)
+    {
+        if (level <= Sensitivity.Unmarked)
+            return null;
+        var why = $"This context isn't part of a pipeline, so nothing says that a {SensitivityLevels.NameOf(level)} message may leave it.";
+        return new NotClearedException(why, why);
     }
 
     /// <summary>
@@ -581,7 +669,13 @@ public abstract class ModuleContext
     /// closed before anything came from it: the daemon logs it, and <c>meep run</c> writes it to standard error. It
     /// doesn't go into the pipeline.
     /// </summary>
-    public virtual void Notice(string text)
+    /// <param name="text">What to say, to follow the module's name, as in "waits until 07:00".</param>
+    /// <param name="quotesMessages">
+    /// Whether the text may quote a message the module has taken, or something worked out from one, such as a path. Then
+    /// it's left out if any of those messages was delicate or above, as an error's is (sensitivity.md, Q845). True unless
+    /// the module says otherwise, so a notice that doesn't say is safe.
+    /// </param>
+    public virtual void Notice(string text, bool quotesMessages = true)
     {
     }
 

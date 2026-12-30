@@ -28,8 +28,11 @@ namespace Meep2.Modules;
 [Role(VerbRole.Outlet)]
 [ChecksPermission(MeepPermissions.DataWrite, "the database it names, or the pipeline's own")]
 [ChecksPermission(MeepPermissions.FilesWrite, "the database file= names")]
-public sealed class Delete(DeleteParameters parameters) : APassthrough<Message>, IDryTarget, IDisposable
+public sealed class Delete(DeleteParameters parameters) : APassthrough<Message>, IDryTarget, IHasExit<DeleteParameters>, IDisposable
 {
+    /// <summary>Nowhere: it takes rows away, and keeps nothing of the message that picked them.</summary>
+    public static Exit ExitWith(DeleteParameters parameters, bool forErrors) => Exit.None;
+
     private readonly TableWriter _writer = new(parameters, "Delete");
 
     /// <inheritdoc/>
@@ -40,14 +43,14 @@ public sealed class Delete(DeleteParameters parameters) : APassthrough<Message>,
             context.LeftAlone(error);
             return ValueTask.CompletedTask;
         }
-        if (SqlWrites.Demand(_writer, message, parameters.Where?.WrittenInFull ?? true, context))
+        if (SqlWrites.Demand(_writer, message, parameters.Where?.WrittenInFull ?? true, Sensitivity.Benign, context))
             SqlWrites.Run(_writer, message, context, (connection, item, transaction) => Remove(connection, item, transaction, context));
         return ValueTask.CompletedTask;
     }
 
     /// <summary>The table it would have deleted from, in the database it names, checked as it would be (Q445, Q446).</summary>
     public DryAction Dry(Message message, ModuleContext context) =>
-        SqlWrites.Dry(_writer, parameters.From?.Name ?? MessageValues.TableOf(SqlWrites.First(message)), message, parameters.Where?.WrittenInFull ?? true, context);
+        SqlWrites.Dry(_writer, parameters.From?.Name ?? MessageValues.TableOf(SqlWrites.First(message)), message, parameters.Where?.WrittenInFull ?? true, Sensitivity.Benign, context);
 
     private void Remove(SqliteConnection connection, Message message, SqliteTransaction? transaction, ModuleContext context)
     {

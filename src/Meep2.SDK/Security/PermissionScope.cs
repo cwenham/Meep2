@@ -85,6 +85,40 @@ public sealed record PermissionScope
         return innerPattern == prefix || innerPattern.StartsWith(prefix + "/", StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Whether anything could be within both this scope and <paramref name="other"/>, as <c>/a/*.txt</c> and <c>/a/b*</c>
+    /// both have <c>/a/b.txt</c> in them.
+    /// </summary>
+    public bool Meets(PermissionScope other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        return Meet(Expand(Pattern).Split('/'), Expand(other.Pattern).Split('/'), "**", static (one, two) =>
+            Meet([.. one.Select(c => c.ToString())], [.. two.Select(c => c.ToString())], "*", static (a, b) => a == b || a == "?" || b == "?"));
+    }
+
+    // Whether two patterns, as pieces of which one kind stands for any number, have something they both match. Each
+    // place in one is tried against each in the other once, from the ends back.
+    private static bool Meet(string[] one, string[] two, string any, Func<string, string, bool> pieceMeets)
+    {
+        var meets = new bool[one.Length + 1, two.Length + 1];
+        for (var i = one.Length; i >= 0; i--)
+        {
+            for (var j = two.Length; j >= 0; j--)
+            {
+                var (first, second) = (i < one.Length ? one[i] : null, j < two.Length ? two[j] : null);
+                meets[i, j] = (first, second) switch
+                {
+                    (null, null) => true,
+                    _ when first == any => meets[i + 1, j] || (second is not null && meets[i, j + 1]),
+                    _ when second == any => meets[i, j + 1] || (first is not null && meets[i + 1, j]),
+                    (null, _) or (_, null) => false,
+                    _ => pieceMeets(first, second) && meets[i + 1, j + 1],
+                };
+            }
+        }
+        return meets[0, 0];
+    }
+
     /// <summary>The scope as written.</summary>
     public override string ToString() => Pattern;
 

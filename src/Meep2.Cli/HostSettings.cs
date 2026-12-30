@@ -1,4 +1,6 @@
 using System.Globalization;
+using Meep2.Meeplang.Loading;
+using Meep2.SDK.Messages;
 
 namespace Meep2.Cli;
 
@@ -53,6 +55,9 @@ internal sealed record HostSettings
     /// <summary>--dry, --dry=all: outlets and Run, and with all Fetch, say what they would have done instead (meep run only, Q437).</summary>
     public Meep2.SDK.Modules.DryRun Dry { get; set; }
 
+    /// <summary>--reveal: show the text of errors about messages up to this level of sensitivity (meep run only, Q846).</summary>
+    public Sensitivity Reveal { get; set; } = Sensitivity.Unmarked;
+
     /// <summary>The options as words again, for running meep with them in the background or as a service.</summary>
     public IEnumerable<string> Options()
     {
@@ -78,6 +83,11 @@ internal sealed record HostSettings
         {
             yield return "--sample";
             yield return sample.ToString(CultureInfo.InvariantCulture);
+        }
+        if (Reveal != Sensitivity.Unmarked)
+        {
+            yield return "--reveal";
+            yield return SensitivityLevels.NameOf(Reveal);
         }
         if (SocketGroup is not null)
         {
@@ -158,6 +168,17 @@ internal sealed record HostSettings
                 case "--dry=all":
                     settings.Dry = Meep2.SDK.Modules.DryRun.All;
                     break;
+                case ['-', '-', 'r', 'e', 'v', 'e', 'a', 'l', '=', .. var level]:
+                    if (RevealOption.Read(level, error) is not { } written)
+                        return null;
+                    settings.Reveal = written;
+                    break;
+                case "--reveal":
+                    if (RevealOption.Read(next, error) is not { } revealed)
+                        return null;
+                    settings.Reveal = revealed;
+                    i++;
+                    break;
                 case "--replay" when next is not null && !next.StartsWith("--", StringComparison.Ordinal):
                     settings.Replay = next;
                     i++;
@@ -180,6 +201,7 @@ internal sealed record HostSettings
             ? hosts
             : null;
 
+    // delicate, compromising or classified; or null, having said why not.
     // 0.1, or 10%.
     private static double? Share(string? text)
     {

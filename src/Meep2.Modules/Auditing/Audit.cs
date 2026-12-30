@@ -40,6 +40,7 @@ namespace Meep2.Modules.Auditing;
 /// </remarks>
 [Verb("Audit")]
 [Emits(typeof(AuditFinding))]
+[Sensitivity(Sensitivity.Benign)]
 public sealed class Audit(AuditParameters parameters) : AInflection<ICarriesCertificate>
 {
     private const string RsaKey = "1.2.840.113549.1.1.1";

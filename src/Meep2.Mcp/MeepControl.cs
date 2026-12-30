@@ -91,7 +91,7 @@ public sealed class MeepControl(DaemonClient client, MeepMcpOptions options)
     }
 
     /// <summary>A short sample of the messages passing a module.</summary>
-    [Description("Samples messages passing a module for a few seconds. A tap carries request headers and message content, so it is off unless content is allowed.")]
+    [Description("Samples messages passing a module for a few seconds. A tap carries request headers and message content, so it is off unless content is allowed. The content of a message marked as sensitive (delicate or above) is left out, with hidden set, and nothing here can show it.")]
     public async Task<string> TapAsync(
         [Description("The pipeline's name.")] string pipeline,
         [Description("The module's name, or its verb and number, as the graph shows it.")] string module,
@@ -117,14 +117,22 @@ public sealed class MeepControl(DaemonClient client, MeepMcpOptions options)
         var messages = new List<JsonObject>();
         try
         {
-            await foreach (var (message, dropped) in client.TapAsync(name, module, where, sample, timeout.Token).ConfigureAwait(false))
+            // It never asks for marked messages to be revealed, whatever its credential holds: what it's told goes to a model.
+            var count = 0;
+            await foreach (var tapped in client.TapAsync(name, module, new TapRequest { Where = where, Sample = sample }, timeout.Token).ConfigureAwait(false))
             {
+                if (tapped is not TappedMessage message)
+                {
+                    messages.Add(new JsonObject { ["notice"] = (tapped as TapNotice)?.Text });
+                    continue;
+                }
                 messages.Add(new JsonObject
                 {
-                    ["dropped"] = dropped,
-                    ["message"] = JsonNode.Parse(message.GetRawText()),
+                    ["dropped"] = message.Dropped,
+                    ["withheld"] = message.Withheld,
+                    ["message"] = JsonNode.Parse(message.Message.GetRawText()),
                 });
-                if (messages.Count >= limit)
+                if (++count >= limit)
                     break;
             }
         }
@@ -198,7 +206,7 @@ public sealed class MeepControl(DaemonClient client, MeepMcpOptions options)
     }
 
     /// <summary>Reads a pipeline's saved state.</summary>
-    [Description("Reads a pipeline's saved state, optionally with each container's entries. State may hold business data, so it needs state.")]
+    [Description("Reads a pipeline's saved state, optionally with each container's entries. State may hold business data, so it needs state. The entries of a container that may hold marked messages are left out, with hidden set.")]
     public async Task<string> StateAsync(
         [Description("The pipeline's name.")] string pipeline,
         [Description("Include each container's entries; false unless set.")] bool entries = false,
@@ -206,7 +214,7 @@ public sealed class MeepControl(DaemonClient client, MeepMcpOptions options)
     {
         Require(MeepMcpAllow.State);
         var name = Named(pipeline);
-        return Json(await client.StateAsync(name, entries, cancellationToken).ConfigureAwait(false), DaemonJson.Default.StateDetail);
+        return Json(await client.StateAsync(name, entries, cancellationToken: cancellationToken).ConfigureAwait(false), DaemonJson.Default.StateDetail);
     }
 
     // Every tool with a pipeline argument goes through this, so --pipeline restricts the work, not just the listing.

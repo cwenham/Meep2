@@ -123,6 +123,24 @@ public class LanguageServerTests
     }
 
     [Test]
+    public async Task It_says_how_sensitive_messages_are_and_describes_clearing_them()
+    {
+        const string Uri = "file:///tmp/cleared.meep", Unfinished = "file:///tmp/unfinished.meep";
+        var replies = await Converse(
+            Open(Uri, "Interval 1s @sensitivity=compromising\n    WriteLine @clear=compromising"),
+            Open(Unfinished, "Interval 1s\n    WriteLine @c"),
+            At(1, "textDocument/completion", Unfinished, 1, 16),
+            At(2, "textDocument/hover", Uri, 1, 16),
+            At(3, "textDocument/hover", Uri, 1, 6));
+
+        string Hover(int id) => replies.Single(r => r["id"]?.GetValue<int>() == id)["result"]!["contents"]!["value"]!.GetValue<string>();
+        var labels = replies.Single(r => r["id"]?.GetValue<int>() == 1)["result"]!["items"]!.AsArray().Select(i => i!["label"]!.GetValue<string>());
+        await Assert.That(labels).Contains("@clear");
+        await Assert.That(Hover(2)).StartsWith("**@clear** (modifier): the most sensitive message that may leave the pipeline here");
+        await Assert.That(Hover(3)).Contains("Sensitivity: up to compromising, from Interval on line 1.");
+    }
+
+    [Test]
     public async Task It_completes_and_describes_permission_gates()
     {
         const string Uri = "file:///tmp/gated.meep";
@@ -228,6 +246,27 @@ public class LanguageServerTests
         await Assert.That(modifier).StartsWith("**@trust** (modifier):");
         var directive = replies.Single(r => r["id"]?.GetValue<int>() == 3)["result"]!["contents"]!["value"]!.GetValue<string>();
         await Assert.That(directive).StartsWith("**#holds** (directive):");
+    }
+
+    [Test]
+    public async Task How_sensitive_a_line_is_can_be_completed_and_hovered_over()
+    {
+        const string Uri = "file:///tmp/marked.meep";
+        var replies = await Converse(
+            Open(Uri, "Interval 1s @sensitivity=delicate @\nInterval 1s @lower=benign @expose=\"fam.X.Y\""),
+            At(1, "textDocument/completion", Uri, 0, 35),
+            At(2, "textDocument/hover", Uri, 0, 16),
+            At(3, "textDocument/hover", Uri, 1, 14),
+            At(4, "textDocument/hover", Uri, 1, 29));
+
+        var labels = replies.Single(r => r["id"]?.GetValue<int>() == 1)["result"]!["items"]!.AsArray().Select(i => i!["label"]!.GetValue<string>());
+        await Assert.That(labels).Contains("@sensitivity");
+        await Assert.That(labels).Contains("@lower");
+        await Assert.That(labels).Contains("@expose");
+        string Hover(int id) => replies.Single(r => r["id"]?.GetValue<int>() == id)["result"]!["contents"]!["value"]!.GetValue<string>();
+        await Assert.That(Hover(2)).StartsWith("**@sensitivity** (modifier):");
+        await Assert.That(Hover(3)).StartsWith("**@lower** (modifier):");
+        await Assert.That(Hover(4)).StartsWith("**@expose** (modifier):");
     }
 
     [Test]

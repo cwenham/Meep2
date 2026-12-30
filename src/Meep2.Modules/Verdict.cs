@@ -54,11 +54,20 @@ internal sealed record Verdict(bool Rejects, bool Requeue = false, string? Reaso
         context.Emit(message);
     }
 
-    /// <summary>The error that made a message fail, for the queue's records: its own, or the first in a batch.</summary>
-    public static string? ErrorIn(Message message) => message switch
+    /// <summary>
+    /// The error that made a message fail, for the queue's records: its own, or the first in a batch. If the message is too
+    /// sensitive to go where the queue is, it's only what the error can say anywhere, or nothing (sensitivity.md, Q848).
+    /// </summary>
+    public static string? ErrorIn(Message message, IReadOnlyList<IAckLease> leases, ModuleContext context)
     {
-        ErrorMessage error => error.Error,
-        Batched batch => batch.Items.OfType<ErrorMessage>().FirstOrDefault()?.Error,
-        _ => null,
-    };
+        var error = message switch
+        {
+            ErrorMessage itself => itself,
+            Batched batch => batch.Items.OfType<ErrorMessage>().FirstOrDefault(),
+            _ => null,
+        };
+        if (error is null || leases.All(lease => context.IsClear(message.Sensitivity, lease.Exit)))
+            return error?.Error;
+        return error.SafeText.Length > 0 ? error.SafeText : null;
+    }
 }

@@ -118,14 +118,15 @@ public class DaemonTests
         var evens = new List<long>();
         string? injected = null;
 
-        await foreach (var (message, _) in lab.Client.TapAsync("ticker", "Printer", where: "msg.Count % 2 == 0", cancellationToken: stop.Token))
+        await foreach (var tapped in lab.Client.TapAsync("ticker", "Printer", new TapRequest { Where = "msg.Count % 2 == 0" }, stop.Token))
         {
-            evens.Add(message.GetProperty("content").GetProperty("Count").GetInt64());
+            evens.Add(((TappedMessage)tapped).Message.GetProperty("content").GetProperty("Count").GetInt64());
             if (evens.Count == 3)
                 break;
         }
-        await foreach (var (message, _) in lab.Client.TapAsync("ticker", "Printer", cancellationToken: stop.Token))
+        await foreach (var tapped in lab.Client.TapAsync("ticker", "Printer", cancellationToken: stop.Token))
         {
+            var message = ((TappedMessage)tapped).Message;
             if (message.GetProperty("type").GetString() == "Tick")
             {
                 await lab.Client.InjectAsync("ticker", "Printer", "hello");
@@ -192,7 +193,7 @@ public class DaemonTests
         await lab.Client.StartAsync(lab.Write("ticker.meep", Ticker));
 
         var noModule = await Assert.That(async () => await First(lab.Client.TapAsync("ticker", "Fetch"))).Throws<DaemonException>();
-        var badCondition = await Assert.That(async () => await First(lab.Client.TapAsync("ticker", "1", where: "msg is Tik"))).Throws<DaemonException>();
+        var badCondition = await Assert.That(async () => await First(lab.Client.TapAsync("ticker", "1", new TapRequest { Where = "msg is Tik" }))).Throws<DaemonException>();
         var noPipeline = await Assert.That(async () => await First(lab.Client.TapAsync("nothing", "1"))).Throws<DaemonException>();
 
         await Assert.That(noModule!.Message).IsEqualTo("ticker has no module called Fetch. Its modules are Interval #1, WriteLine #2.");

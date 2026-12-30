@@ -17,6 +17,8 @@ internal sealed class TcpServerClient(string address, string host, int port, Sen
 {
     public override string Endpoint { get; } = Peers.Endpoint(host, port);
 
+    public override Exit Exit { get; } = Exit.To(host, encrypted: false);
+
     private readonly Framing _framing = Framing.For(parameters.End, parameters.Length);
     private readonly SemaphoreSlim _writing = new(1, 1);
     private volatile TcpClient? _client;

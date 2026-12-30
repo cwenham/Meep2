@@ -26,6 +26,14 @@ internal sealed class LspHover(LspWorkspace workspace)
             return Markdown(Holds);
         if (word is "trust" && at > 0 && document.Text.Split('\n')[lineNumber][at - 1] == '@')
             return Markdown(ModuleTrust);
+        if (word is "sensitivity" && at > 0 && document.Text.Split('\n')[lineNumber][at - 1] == '@')
+            return Markdown(ModuleSensitivity);
+        if (word is "lower" && at > 0 && document.Text.Split('\n')[lineNumber][at - 1] == '@')
+            return Markdown(ModuleLower);
+        if (word is "expose" && at > 0 && document.Text.Split('\n')[lineNumber][at - 1] == '@')
+            return Markdown(ModuleExpose);
+        if (word is "clear" && at > 0 && document.Text.Split('\n')[lineNumber][at - 1] == '@')
+            return Markdown(ModuleClear);
         var notes = NotesAt(document, lineNumber);
         if (word is null || !workspace.RegistryFor(parameters).TryGetVerb(word, out var inflections))
             return notes.Count > 0 ? Markdown(string.Join("\n\n", notes)) : null;
@@ -45,13 +53,16 @@ internal sealed class LspHover(LspWorkspace workspace)
                 markdown.Append($"\n\nChecks {string.Join("; ", inflection.Checks)}.");
             if (inflection.Untrusted)
                 markdown.Append("\n\nBrings in text from outside: what it makes can trigger what the pipeline names in full, but can't choose a file, a host or a script's call, or pass a gate, unless `@trust` lists what to trust it with.");
+            if (inflection.FollowsInstructions)
+                markdown.Append("\n\nFollows instructions in the text it's given, so whoever wrote the text has a say in what it makes.");
             foreach (var parameter in inflection.Parameters)
                 AppendParameter(markdown, parameter);
         }
         return Markdown(markdown.ToString());
     }
 
-    // What the parameters of the module written on this line say they mean, as Interval's next times (Q745).
+    // What the parameters of the module written on this line say they mean, as Interval's next times (Q745), and how
+    // sensitive the messages at it can be, if anything says they're more than usual (Q858).
     private static IReadOnlyList<string> NotesAt(LspDocument document, int lineNumber)
     {
         if (document.Shape is not { } shape)
@@ -59,7 +70,10 @@ internal sealed class LspHover(LspWorkspace workspace)
         var line = lineNumber + 1;
         var module = shape.Modules.FirstOrDefault(m =>
             m.Syntax.Written.Extent is var extent && extent.File is null && extent.StartLine <= line && line <= extent.EndLine && m.CopyOf is null);
-        return module?.Notes(shape.Describing(TimeProvider.System)) ?? [];
+        if (module is null)
+            return [];
+        var notes = module.Notes(shape.Describing(TimeProvider.System));
+        return module.Levels.AreMarked ? [.. notes, module.Levels.ToString()] : notes;
     }
 
     // On a template's name with holes, as Render "mail/{msg.Kind}.html.liquid", the templates it can reach (Q405).
@@ -81,6 +95,39 @@ internal sealed class LspHover(LspWorkspace workspace)
 
     private static JsonObject Markdown(string text) =>
         new() { ["contents"] = new JsonObject { ["kind"] = "markdown", ["value"] = text } };
+
+    private const string ModuleSensitivity =
+        "**@sensitivity** (modifier): how bad it would be if what the module makes got out, as in `@sensitivity=compromising`. " +
+        "What's made from its messages is at least as sensitive. From `delicate` up, the text of errors about them is left out " +
+        "of the log and traces, as it may quote them.\n\n" +
+        "- `benign`: nothing sensitive at all, such as a bus timetable\n" +
+        "- `delicate`: low-threat details, such as names and email addresses\n" +
+        "- `compromising`: high-threat details, such as API keys, passwords and chat logs\n" +
+        "- `classified`: for your eyes only, such as medical histories\n" +
+        "- `grave`: could endanger a life. For extreme cases only.\n\n" +
+        "Without it, they're `unmarked`: nobody has said. `Mark` raises the level of messages part-way down.";
+
+    private const string ModuleLower =
+        "**@lower** (modifier): what the module makes is no more sensitive than this, whatever it's made from, as in " +
+        "`Render \"counts.md.liquid\" @lower=benign`. It's you saying so: check that nothing sensitive is left in it. " +
+        "The module's errors keep their level, as they may quote what it was given.\n\n" +
+        "It needs `meep.sensitivity.lower`, for the level it lowers from. Nothing lowers a grave message. Below it, " +
+        "`fam` can't read what's more sensitive than the message, unless the line names what's fit to use with `@expose`.";
+
+    private const string ModuleExpose =
+        "**@expose** (modifier): the members of more sensitive ancestors that are fit to use on this line, below an " +
+        "`@lower`, as in `@expose=\"fam.Transcript.project fam.Transcript.file\"`. Each exposes everything inside it. " +
+        "It needs `meep.sensitivity.lower`, for the ancestor's level, and nothing exposes a grave one.";
+
+    private const string ModuleClear =
+        "**@clear** (modifier): the most sensitive message that may leave the pipeline here, as in " +
+        "`Send \"https://example.com/in\" @clear=compromising`. It's exact: `@clear=benign` lets nothing out but what's marked " +
+        "benign. The message isn't changed. One that's more sensitive isn't let out, and gives a `NotCleared` error.\n\n" +
+        "Without it, `delicate` messages may go anywhere, and `compromising` ones only to files and databases, and to " +
+        "programs, on this machine. A daemon's `WriteLine` goes to a log, so it's as anywhere; under `meep run`, your own terminal " +
+        "may have up to `classified`.\n\n" +
+        "Whatever it says, nothing from `compromising` up goes to another machine unencrypted; sending a " +
+        "`classified` one needs `meep.sensitivity.send:classified` too; and nothing lets a `grave` message out.";
 
     private const string Proof =
         "**@proof** (modifier): how a gate's credentials must have been proven, not only presented. `signed` accepts a " +

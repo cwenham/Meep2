@@ -18,14 +18,15 @@ internal sealed class DraftEditRun
     private readonly RegistryLookup _registryFor;
 
     private PipelineSyntax _text;
-    private PipelineShape? _keyed; // the text as the edits so far left it, keyed, or null if it doesn't load
-    private PipelineShape _followed; // the last of those texts that loaded
+    private PipelineShape? _keyed; // the text as the edits so far left it, keyed, or null if its modules can't be told
+    private PipelineShape _followed; // the last of those texts whose modules could be
+    private bool _loads; // whether the text as the edits so far left it loads
     private DraftUpdate? _update;
     private int _brokenBy = -1; // the edit after which the text stopped loading
     private List<Tracked> _tracked = []; // modules the edits wrote, in _followed's lines
     private readonly List<Pending> _pending = []; // and the lines of those written where the text didn't load
 
-    /// <summary>Starts from a draft whose last text that loaded is <paramref name="syntax"/>.</summary>
+    /// <summary>Starts from a draft whose last text that loaded, or could be drawn, is <paramref name="syntax"/>.</summary>
     public DraftEditRun(PipelineDraft draft, PipelineSyntax syntax, IReadOnlyList<SourceEdit> edits, Func<string, PipelineSyntax> parse, RegistryLookup registryFor)
     {
         var start = draft.Shape ?? throw new ArgumentException("The draft's text doesn't load.", nameof(draft));
@@ -36,6 +37,7 @@ internal sealed class DraftEditRun
         _text = syntax;
         _keyed = start;
         _followed = start;
+        _loads = draft.Loads;
     }
 
     /// <summary>Makes every edit, in order, and gives the text they make, its update and the modules they added.</summary>
@@ -46,7 +48,7 @@ internal sealed class DraftEditRun
             await MakeAsync(i, cancellationToken).ConfigureAwait(false);
         if (_update is null)
             throw new DraftEditException(-1, "There are no edits to make.", []);
-        if (_keyed is not { } keyed)
+        if (!_loads || _keyed is not { } keyed)
             throw DoesNotLoad();
         var keys = keyed.Modules.ToDictionary(m => m.Syntax, m => m.Key, s_sameLine);
         var added = _tracked
@@ -79,13 +81,17 @@ internal sealed class DraftEditRun
         }
         var (registry, problems) = await _registryFor(next, cancellationToken).ConfigureAwait(false);
         _update = registry is null ? new DraftUpdate(false, null, problems, new Dictionary<string, string>()) : _draft.Preview(next, registry);
-        var loaded = _update.Loaded ? _update.Shape : null;
-        if (loaded is not null)
-            Follow(i, loaded, next, changed);
+        // One whose messages are only too sensitive for where they'd go still has its modules, for the next edit to mend.
+        var shape = _update.CanBeDrawn ? _update.Shape : null;
+        if (_loads && !_update.Loaded)
+            _brokenBy = i;
+        if (shape is not null)
+            Follow(i, shape, next, changed);
         else
             Hold(i, changed);
         _text = next;
-        _keyed = loaded;
+        _keyed = shape;
+        _loads = _update.Loaded;
     }
 
     // Edit i, with its module named as SourceEditor names it: a key or +N becomes the module's number now.
@@ -119,11 +125,9 @@ internal sealed class DraftEditRun
         _followed = loaded;
     }
 
-    // Edit i left text that doesn't load: remembers which edit broke it, and the line it wrote, if any, to find later.
+    // Edit i left text whose modules can't be told: remembers the line it wrote, if any, to find later.
     private void Hold(int i, EditedText changed)
     {
-        if (_keyed is not null)
-            _brokenBy = i;
         if (changed.AddedLine is { } added)
             _pending.Add(new Pending(i, changed.Text.Split('\n')[added - 1].Trim()));
     }

@@ -40,7 +40,19 @@ public sealed class PipelineLoader(ModuleRegistry registry)
     /// Loads a parsed file as far as a builder, knowing which module of it each module line became, so a running
     /// pipeline can be changed into it (goal 4). Null, with the problems, if it doesn't load.
     /// </summary>
+    /// <param name="syntax">The file.</param>
+    /// <param name="options">The pipeline's options; or null when it's only looked at, so it isn't known what will run it.</param>
     internal WithDiagnostics<LoadedModules> Define(PipelineSyntax syntax, PipelineOptions? options = null)
+    {
+        var drawn = DefineToDraw(syntax, options);
+        return drawn.Errors.Any() ? drawn with { Value = null } : drawn;
+    }
+
+    /// <summary>
+    /// Loads a parsed file as <see cref="Define"/> does, but gives its modules, with the errors, when all that's wrong is that
+    /// messages too sensitive for it would leave somewhere: it mustn't run, and a drawing can show where (sensitivity.md, Q858).
+    /// </summary>
+    internal WithDiagnostics<LoadedModules> DefineToDraw(PipelineSyntax syntax, PipelineOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(syntax);
         var diagnostics = new Diagnostics(syntax.Source.Path);
@@ -50,11 +62,14 @@ public sealed class PipelineLoader(ModuleRegistry registry)
         if (!diagnostics.HasErrors)
         {
             var load = new Load(registry, syntax, diagnostics);
-            if (load.Prepare(options ?? PipelineOptions.Default) && !diagnostics.HasErrors)
+            if (load.Prepare(options ?? Unhosted) || load.OnlyRefused)
                 modules = load.Define(load.Options);
         }
-        return new(diagnostics.HasErrors ? null : modules, InOrder(diagnostics));
+        return new(modules, InOrder(diagnostics));
     }
+
+    /// <summary>The options of a pipeline that's only looked at.</summary>
+    internal static PipelineOptions Unhosted { get; } = PipelineOptions.Default with { Output = OutputPlace.Undecided };
 
     // The problems in the order of the lines they're on, each once: every copy Distribute makes of a line has the same.
     private static List<Diagnostic> InOrder(Diagnostics diagnostics) =>

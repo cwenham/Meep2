@@ -3,7 +3,7 @@
 // boxes it doesn't join.
 import { readFileSync } from "fs";
 import { join } from "path";
-import { ElkNode, GraphAnswer, Measure, Point, drawingOf, elkGraphOf, noiseOf, pointsOf, roundedPath, tapColour } from "./graphModel";
+import { ElkNode, GraphAnswer, Measure, Point, drawingOf, elkGraphOf, isStale, noiseOf, pointsOf, roundedPath, tapColour } from "./graphModel";
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const ELK: new () => { layout(graph: unknown): Promise<unknown> } = require("elkjs/lib/elk.bundled.js");
@@ -74,6 +74,40 @@ const busierDrawing = drawingOf(busier);
 const busierPlain = busierDrawing.lines.filter((l) => l.kind === "tap" && l.from === keyOf("Parse") && !l.errors);
 check(busierPlain.length === 4 && busierPlain.every((l) => l.noise === 0.5), `Four plain Taps' noise is ${busierPlain.map((l) => l.noise)}, not 0.5.`);
 check(busierDrawing.advice.length === 2 && busierDrawing.advice[0].text.startsWith("Parse has 4 Taps,"), `With four plain Taps, the advice is: ${busierDrawing.advice.map((a) => a.text).join(" / ")}`);
+
+// How sensitive what a line carries is: nothing said of it in a pipeline that marks nothing.
+check(drawing.levels.length === 0 && !drawing.refused, "A pipeline that marks nothing has levels in its legend.");
+check(drawing.lines.every((l) => l.refused === undefined && l.hover.length === 1), "A line that nothing's said of says more than what it carries.");
+
+// Marks from compromising up, on tree lines and beside a Tap line's own label, and a refused way in red with its reason.
+const marked = structuredClone(graph);
+const linkOf = (key: string) => marked.links.find((l) => l.key === key)!;
+const lineOf = (key: string) => markedDrawing.lines.find((l) => l.key === key)!;
+const [plainTree, refusedTree] = kinds("tree");
+linkOf(plainTree.key).level = "delicate";
+linkOf(parsePlain[0].key).level = "classified";
+linkOf(parseErrors[0].key).level = "compromising";
+Object.assign(linkOf(refusedTree.key), { level: "compromising", refused: "What reaches Send is compromising." });
+const markedDrawing = drawingOf(marked);
+check(lineOf(plainTree.key).label === undefined && lineOf(plainTree.key).hover[1] === "What it carries can be delicate.", "A line that can carry delicate messages has a mark, or its hover doesn't say so.");
+check(lineOf(parsePlain[0].key).label === "●●", `A classified line's label is ${lineOf(parsePlain[0].key).label}.`);
+check(lineOf(parseErrors[0].key).label === "errors ●", `A compromising errors line's label is ${lineOf(parseErrors[0].key).label}.`);
+check(lineOf(refusedTree.key).label === "⊘ ●" && lineOf(refusedTree.key).refused !== undefined, `A refused line's label is ${lineOf(refusedTree.key).label}.`);
+check(lineOf(refusedTree.key).hover[2]?.endsWith("What reaches Send is compromising.") === true, `A refused line's hover says ${lineOf(refusedTree.key).hover.join(" / ")}.`);
+const [saves, passes] = ["Save #6", "WriteLine #11"].map(keyOf);
+const refusing = structuredClone(graph);
+refusing.links.find((l) => l.to === saves)!.refused = "Too sensitive.";
+refusing.links.find((l) => l.to === passes)!.refused = "Too sensitive.";
+refusing.links.push({ key: "x", from: passes, to: saves, input: 1, port: "main", types: ["Tick"], refused: "Too sensitive." });
+const stubOut = (key: string) => drawingOf(refusing).stubs.find((s) => s.module === key && s.side === "out")!;
+check(stubOut(saves).refused === "Too sensitive." && stubOut(saves).label.startsWith("⊘ "), `The arrow out of an outlet that would refuse says ${stubOut(saves).label}.`);
+check(stubOut(passes).refused === undefined, "The arrow out of an outlet the refused way only goes through is refused.");
+check(markedDrawing.levels.join() === "compromising,classified" && markedDrawing.refused, `The legend has ${markedDrawing.levels.join()}.`);
+
+// A text that's only refused is drawn as it is now, not dimmed as an earlier one is.
+check(!isStale({ ...answer, version: 4, current: true, builtFrom: 4 }), "A graph of the text as it loads is stale.");
+check(!isStale({ ...answer, version: 4, current: false, builtFrom: 4 }), "A graph of the text as it's refused is stale.");
+check(isStale({ ...answer, version: 4, current: false, builtFrom: 3 }), "A graph of an earlier text isn't stale.");
 
 // Colours: pastel to brown.
 check([1, 2, 3, 4, 6, 9].map(noiseOf).join() === "0,0,0.25,0.5,1,1", `noiseOf gives ${[1, 2, 3, 4, 6, 9].map(noiseOf)}.`);

@@ -51,6 +51,8 @@ public sealed class Check(CheckParameters parameters) : AInflection<Message>
             context.EmitError($"{key} couldn't be checked: {exception.Message}", exception);
             return;
         }
+        // Where it is came of every message that moved it.
+        context.Taken(record?.Sensitivity ?? Sensitivity.Unmarked);
         context.Emit(MachineMover.StateOf(model, key, record, model.Start, changed: record is null ? null : false));
     }
 }

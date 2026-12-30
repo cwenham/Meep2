@@ -27,6 +27,7 @@ internal sealed class FileRun(CommandContext context, string file, bool watch, s
     private readonly ModuleRegistry _registry = new ModuleRegistry().AddAssembly(CoreModules.Assembly).AddAssembly(RuntimeModules.Assembly);
     private PipelineWatcher? _watcher;
     private TrustStoreSource? _trust;
+    private MarksSource? _marks;
     private LocalMachinesWhenUsed? _machines;
     private SecretStoreProvider? _secrets;
     private ReplayRun? _replay;
@@ -40,6 +41,18 @@ internal sealed class FileRun(CommandContext context, string file, bool watch, s
 
     /// <summary>Whether it's a dry run, with <c>--dry</c>: what the stubbed modules would have done is written out.</summary>
     public DryRun Dry { get; init; }
+
+    /// <summary>
+    /// How sensitive a message may be for the text of errors about it to be shown, with <c>--reveal</c>
+    /// (sensitivity.md, Q846). The person running it asked, so the pipeline needs no permission for it.
+    /// </summary>
+    public Sensitivity Reveal { get; init; } = Sensitivity.Unmarked;
+
+    /// <summary>
+    /// Where <c>WriteLine</c> writes, which decides how sensitive a line may be (sensitivity.md, Q848): your own terminal,
+    /// or, when the output goes to a file or another program, as a background run's does, the same as a log.
+    /// </summary>
+    public OutputPlace Output { get; init; } = Console.IsOutputRedirected ? OutputPlace.Log : OutputPlace.Terminal;
 
     /// <summary>Runs the pipeline until it ends or Ctrl+C. Returns 0, or 1 if it didn't load, 2 for a bad address, 3 if it stopped on an error.</summary>
     public async Task<int> RunAsync()
@@ -152,10 +165,11 @@ internal sealed class FileRun(CommandContext context, string file, bool watch, s
         // A file read here earns its credential now; one from elsewhere gets what Build finds on its PipelineText.
         Credential = address.IsFile ? PipelineSources.CredentialForFile(file) : PipelineCredential.None("it came from somewhere that didn't say who vouches for it"),
         Trust = _trust ??= TrustStoreSource.Watching(TrustFolder.In(context.Plugins.Home), Log),
+        Marks = _marks ??= MarksSource.In(context.Plugins.Home, Log),
         SecretStore = (_secrets ??= new SecretStoreProvider(VaultOptions()) { Ask = CanAsk ? AskAsync : null }).For,
-        UnhandledError = e => Log(e.AnsweredBy is { } answerer
-            ? $"error from {e.EmittedBy?.ToString() ?? "the pipeline"}, answered by {answerer}: {e.Error}"
-            : $"error from {e.EmittedBy?.ToString() ?? "the pipeline"}: {e.Error}"),
+        LogError = Log,
+        Reveal = Reveal,
+        Output = Output,
         Notice = Log,
     };
 

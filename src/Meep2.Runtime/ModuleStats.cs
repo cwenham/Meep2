@@ -23,7 +23,8 @@ namespace Meep2.Runtime;
 /// <param name="Denied">
 /// Messages refused because they lacked a permission the module needs: at its <c>@permission</c> gate, or by its own
 /// check (<see cref="SDK.Modules.ModuleContext.Demand"/>). Each became a <see cref="SDK.Security.PermissionDenied"/>
-/// error, or, for an error refused, passed the module by. Each is in <paramref name="Received"/> too. Also what the
+/// error, or, for an error refused, passed the module by. Each is in <paramref name="Received"/> too. Also messages too
+/// sensitive to leave the pipeline there (<see cref="SDK.Security.NotCleared"/>), and what the
 /// module refused before it became a message, which isn't,
 /// such as requests a Listen with <c>signature=required</c> answered with 401 (<see cref="SDK.Modules.ModuleContext.CountDenied"/>).
 /// </param>

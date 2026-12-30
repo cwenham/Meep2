@@ -16,6 +16,11 @@ public readonly record struct ContainerId(int Number, string Verb, string? Infle
 /// <c>[key, value or nothing for a deletion, when written]</c>. A message an entry holds is a codec segment of its own
 /// inside it, so it can be read when it's needed and not before.
 /// </summary>
+/// <remarks>
+/// After its entries come, for one set aside, the place in the header of the text it came from and whether it stays on
+/// this daemon; and last, for one that may hold something marked, how sensitive that is (sensitivity.md, Q951). So a chunk
+/// has 7 items, or 8 with a level, or 9 and 10 when it's set aside.
+/// </remarks>
 public static class StateChunks
 {
     /// <summary>
@@ -29,7 +34,7 @@ public static class StateChunks
             return null;
         var writer = new CborStateWriter(options);
         var cbor = writer.Cbor;
-        cbor.WriteStartArray(7);
+        cbor.WriteStartArray(Items(aside: false, container.Sensitivity));
         cbor.WriteInt32(id.Number);
         cbor.WriteTextString(id.Verb);
         Text(cbor, id.Inflection);
@@ -40,6 +45,7 @@ public static class StateChunks
         cbor.WriteStartArray(null);
         container.WriteEntries(writer, all, now.ToUniversalTime().Ticks);
         cbor.WriteEndArray();
+        Level(cbor, container.Sensitivity);
         cbor.WriteEndArray();
         if (changed && !all)
             container.Version++;
@@ -55,7 +61,7 @@ public static class StateChunks
     {
         ArgumentNullException.ThrowIfNull(saved);
         var cbor = new CborWriter(CborConformanceMode.Lax);
-        cbor.WriteStartArray(aside is null ? 7 : 9);
+        cbor.WriteStartArray(Items(aside is not null, saved.Sensitivity));
         cbor.WriteInt32(id.Number);
         cbor.WriteTextString(id.Verb);
         Text(cbor, id.Inflection);
@@ -71,6 +77,7 @@ public static class StateChunks
             cbor.WriteInt32(place);
             cbor.WriteBoolean(saved.Local);
         }
+        Level(cbor, saved.Sensitivity);
         cbor.WriteEndArray();
         return cbor.Encode();
     }
@@ -113,6 +120,18 @@ public static class StateChunks
         return cbor.Encode();
     }
 
+    // How many items a chunk has. Its level comes last, and only if it has one, so what nobody marked takes no more room.
+    private static int Items(bool aside, Sensitivity level) => (aside ? 9 : 7) + (level > Sensitivity.Unmarked ? 1 : 0);
+
+    private static void Level(CborWriter cbor, Sensitivity level)
+    {
+        if (level > Sensitivity.Unmarked)
+            cbor.WriteInt32((int)level);
+    }
+
+    /// <summary>The level written as this number. One that this Meep doesn't know counts as the highest, as nothing says it isn't.</summary>
+    internal static Sensitivity LevelOf(int written) => written is >= 0 and <= (int)Sensitivity.Grave ? (Sensitivity)written : Sensitivity.Grave;
+
     private static void Text(CborWriter cbor, string? text)
     {
         if (text is null)
@@ -143,6 +162,9 @@ public sealed class SavedContainer
 
     /// <summary>When it last changed, in UTC.</summary>
     public DateTime Changed { get; internal set; }
+
+    /// <summary>How sensitive what it holds may be, unmarked or above (<see cref="StateContainer.Sensitivity"/>).</summary>
+    public Sensitivity Sensitivity { get; internal set; }
 
     /// <summary>For one set aside: whether its module said <c>@state=local</c>, so it never leaves the daemon.</summary>
     public bool Local { get; set; }
@@ -198,6 +220,7 @@ public sealed class SavedContainer
         }
         if (whole)
             container.ForgetUnseen(Entries.Keys.ToHashSet());
+        container.Holds(Sensitivity);
         return Entries.Count;
     }
 
@@ -229,6 +252,7 @@ public sealed class SavedContainer
         }
         container.Version = Version;
         container.IsRestored = true;
+        container.Holds(Sensitivity);
     }
 }
 
@@ -359,6 +383,7 @@ public sealed class SavedState
                 containers[chunk.Id] = container = new SavedContainer(chunk.Shape, chunk.Version, messages) { Local = chunk.Local };
             container.Shape = chunk.Shape;
             container.Version = chunk.Version;
+            container.Sensitivity = chunk.Level;
             container.Changed = written;
             foreach (var entry in chunk.Entries)
             {
@@ -398,8 +423,8 @@ public sealed class SavedState
                     throw new RecordingFormatException($"A container in the state has more than {limits.MaxEntries:N0} entries.");
             }
             reader.ReadEndArray();
-            int? aside = items >= 9 ? reader.ReadInt32() : null;
-            return new Parsed(id, shape, version, entries, aside, aside is not null && reader.ReadBoolean());
+            var (aside, local, level) = StateFrames.ReadRest(reader, items.Value);
+            return new Parsed(id, shape, version, entries, aside, local, level);
         }
         catch (Exception exception) when (exception is CborContentException or InvalidOperationException or OverflowException or ArgumentException || exception is FormatException and not RecordingFormatException)
         {
@@ -407,7 +432,7 @@ public sealed class SavedState
         }
     }
 
-    private sealed record Parsed(ContainerId Id, string? Shape, long Version, List<ReadOnlyMemory<byte>> Entries, int? Aside, bool Local);
+    private sealed record Parsed(ContainerId Id, string? Shape, long Version, List<ReadOnlyMemory<byte>> Entries, int? Aside, bool Local, Sensitivity Level);
 
     // An entry's key, as the object it reads as, and whether the entry is a deletion.
     private static (object Key, bool Deleted) KeyOf(ReadOnlyMemory<byte> entry)

@@ -28,6 +28,8 @@ namespace Meep2.Daemon;
 /// <list type="bullet">
 /// <item><c>GET /</c>: the daemon and what you may do.</item>
 /// <item><c>GET /verbs?pipeline=…</c>: the verbs its build has, or a pipeline's, plugins included (observe).</item>
+/// <item><c>GET /marks/effects</c>: reads the marks on databases and files again (<c>meep mark</c>), and says what they'd stop
+/// running pipelines from doing (observe).</item>
 /// <item><c>GET /listener</c>: where it takes clients from other machines, and the certificate it shows them (observe).</item>
 /// <item>
 /// <c>GET /pipelines</c>, <c>GET /pipelines/{name}</c>: what's running, each module's counts, and how many messages
@@ -41,7 +43,7 @@ namespace Meep2.Daemon;
 /// <c>GET /pipelines/{name}/graph</c>: its modules, where each is written, its verb's role, and the links between
 /// them with the message types they carry (observe). See <see cref="PipelineGraph"/>.
 /// </item>
-/// <item><c>GET /pipelines/{name}/modules/{module}/tap?where=…&amp;sample=…</c>: the messages passing a module, as a live stream (observe).</item>
+/// <item><c>GET /pipelines/{name}/modules/{module}/tap?where=…&amp;sample=…&amp;reveal=…</c>: the messages passing a module, as a live stream (observe).</item>
 /// <item><c>POST /pipelines/{name}/modules/{module}/inject</c>: sends text, or JSON, into a module (inject).</item>
 /// <item><c>POST /pipelines</c>, <c>DELETE /pipelines/{name}</c>, <c>POST /stop</c>: start and stop pipelines, and the daemon (control).</item>
 /// <item><c>GET /ws</c>: a WebSocket that carries all of the above, both ways, over one connection (Q108). See <see cref="SocketSession"/>.</item>
@@ -72,6 +74,7 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
 
     private readonly DaemonOptions _options;
     private readonly TrustStoreSource _trust;
+    private readonly MarksSource _marks;
     private readonly ConcurrentDictionary<string, HostedPipeline> _pipelines = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _stopping = new();
     private readonly TaskCompletionSource _stopRequested = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -94,6 +97,7 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
         ArgumentNullException.ThrowIfNull(options);
         _options = options;
         _trust = TrustStoreSource.Watching(TrustFolder.In(options.Plugins.Home), Log);
+        _marks = MarksSource.In(options.Plugins.Home, Log);
         _secrets = new Meep2.Secrets.SecretStoreProvider(Meep2.Secrets.SecretStoreOptions.ForDaemon(options.Plugins.Home));
         Access = new DaemonAccess(new ClientGate(_trust, options.MeepNames), Log);
     }
@@ -224,6 +228,7 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
             Log($"meep daemon takes clients with credentials at {remote.Url}{(remote.ClientCertificate == Meep2.Modules.ClientCertificates.Required ? ", which must show a certificate from a root in the trust store" : "")}");
         // The trust store is read and watched from now, so one that can't be read is reported as the daemon starts.
         _ = _trust.Current;
+        _marks.Reload();
         _pruning = PruneEveryAsync(_stopping.Token);
         await StartConfiguredAsync(cancellationToken).ConfigureAwait(false);
     }
@@ -393,7 +398,7 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
             throw new DaemonException(400, $"Only a file on this machine can be watched, and {address} isn't one.");
         var hosted = Reserve(name ?? address.Name, address, developerMode);
         hosted.Starter = starter;
-        var bootstrap = new PipelineBootstrap(hosted, Log, _trust, _options, Machines, _secrets, StandbyHost, MergeHost);
+        var bootstrap = new PipelineBootstrap(hosted, Log, _options, new HostServices(_trust, _marks, _secrets) { Machines = Machines, Standby = StandbyHost, Merge = MergeHost });
         var pipeline = bootstrap.Build(text, _options.Catalog, ((ISubscriptionHost)this).Identity.Id);
         hosted.Bootstrap = pipeline;
         hosted.Finished = Task.Run(() => RunBootstrapAsync(hosted, bootstrap, pipeline), CancellationToken.None);
@@ -515,6 +520,9 @@ public sealed class MeepDaemon : IAsyncDisposable, ISubscriptionHost
             // The daemon is stopping.
         }
     }
+
+    /// <summary>Reads the marks on databases and files again now, as <c>meep mark</c> asks once it has changed one.</summary>
+    internal void ReloadMarks() => _marks.Reload();
 
     /// <summary>Writes a line to the daemon's log.</summary>
     internal void Log(string text)

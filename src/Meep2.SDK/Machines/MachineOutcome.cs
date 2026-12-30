@@ -1,3 +1,5 @@
+using Meep2.SDK.Messages;
+
 namespace Meep2.SDK.Machines;
 
 /// <summary>
@@ -19,6 +21,10 @@ public sealed record MachineOutcome(MachineOutcomeKind Kind, MachineRecord? Befo
     /// <see cref="Before"/> and <see cref="After"/> set; null if there was none.
     /// </summary>
     public MachineOutcome? Rehomed { get; init; }
+
+    /// <summary>How sensitive the machine is, as far as it was looked at: what's said of it is as sensitive as that.</summary>
+    public Sensitivity Sensitivity =>
+        new[] { Before, After, Rehomed?.Before, Rehomed?.After }.Aggregate(Sensitivity.Unmarked, (highest, record) => SensitivityLevels.Highest(highest, record?.Sensitivity ?? Sensitivity.Unmarked));
 
     /// <summary>The machine moved from <paramref name="before"/> to <paramref name="after"/>, as the message picked <paramref name="target"/>.</summary>
     public static MachineOutcome Moved(MachineRecord? before, string target, MachineRecord after) => new(MachineOutcomeKind.Moved, before, after, target);

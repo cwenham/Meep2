@@ -452,6 +452,8 @@ GitHub                3          3          3          0        0         0     
 meep tap 05-github GitHub --where "msg.StatusCode != 200"
 ```
 
+What's in a message that's been [marked as sensitive](verbs.md#how-sensitive-a-message-is-sensitivity) stays hidden unless you add `--reveal=compromising`, or whichever level it has.
+
 Two things work differently in the daemon:
 
 - Lines from `WriteLine` go to the daemon's output, not the terminal you started the pipeline from.

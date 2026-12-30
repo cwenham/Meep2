@@ -19,6 +19,7 @@ Parameters are written in kebab case (`max-size`, `save-every`). The positional 
 | Where | — | Filter (emits its input) | filter (declared) |
 | Changed | — | Filter (emits its input, and `Gone` with `per`) | filter (declared) |
 | Tap | — | Emits its input | tap (declared) |
+| Mark | — | Emits its input | step |
 | Batch | — | Inflection | step |
 | Zip | — | Inflection | step |
 | Expect | — | Inflection | step |
@@ -34,6 +35,7 @@ Parameters are written in kebab case (`max-size`, `save-every`). The positional 
 | Insert | — | Passthrough | outlet (declared) |
 | Update | — | Passthrough | outlet (declared) |
 | Delete | — | Passthrough | outlet (declared) |
+| Audit | — | Inflection | step |
 | Verify | Credential, Certificate, Permission | Inflection | step |
 | Parse | Text | Inflection | step |
 | Authorise (or Authorize) | Permission, Certificate, Authority | Inflection | step |
@@ -46,7 +48,7 @@ Parameters are written in kebab case (`max-size`, `save-every`). The positional 
 | Ack | — | Emits its input | step |
 | Reject | — | Emits its input | step |
 
-37 verbs, 59 inflections in all, counting `Authorise` and `Authorize` once. Plugins add more: MeepQ, for example, adds `Listen.RabbitMQ` and `Send.RabbitMQ`, which `Confirm`, `Ack` and `Reject` work with.
+39 verbs, 61 inflections in all, counting `Authorise` and `Authorize` once. Plugins add more: MeepQ, for example, adds `Listen.RabbitMQ` and `Send.RabbitMQ`, which `Confirm`, `Ack` and `Reject` work with.
 
 Verbs that touch the machine need Meep's own permissions, which every pipeline you run holds unless it starts with less: see [Meep's own permissions](#meeps-own-permissions).
 
@@ -310,6 +312,16 @@ Receives everything another named module emits, as if indented under it.
 - Positional: `from` (a module name)
 - Example: `Tap Schedule @errors`
 
+### Mark
+Raises how [sensitive](#how-sensitive-a-message-is-sensitivity) messages are, where they're found to be so part-way down a pipeline.
+
+- Positional: `level`: `delicate`, `compromising`, `classified` or `grave`
+- `where`: which messages to mark, as in `Mark classified where msg.Text.Contains("PRIVATE KEY")`. Without it, all of them.
+- Every message goes on. It isn't a filter: one the condition is false for, or doesn't fit, goes on as it was.
+- It never lowers a level. A message that's as sensitive already goes on as it is.
+- What goes on is a copy with a new `Id`, whose parent is the message that came. Modules above keep the message as it was, so mark it as early as you can: with `@sensitivity` on the line it comes in by, if everything from there is sensitive.
+- If the condition can't be worked out for a message, an error goes on in its place, since the message might have needed marking.
+
 ### Batch
 Gathers messages into a `Batched` message: so many at a time, whatever came within a while of the first, or everything that came from one message further up.
 
@@ -445,7 +457,7 @@ Interval 1m
 - Emits: `State`, with `Changed` false, or unset for a machine no message has moved yet, which is in its start state.
 - On a daemon in a Raft group, it reads the daemon's own copy, which can be a moment behind the leader's. With `consistency=leader`, it sees every move committed before the message came, by asking the leader to confirm where the log is, at the cost of a round trip; with no leader, it's an error after 15 seconds.
 
-`meep machines` lists a daemon's machines, where each is and how many times it has moved, with `--model <name>` for one model's and `--json` for all of it. `meep machines forget <model> [<name>]` forgets one machine, or every machine of a model, so the next `Change` starts it at its start. In a Raft group they're the group's, and forgetting goes through its log. Through the daemon, these need `meep.state.read:machines` and `meep.state.write:machines`; with no daemon running, they open `~/.meep/machines` themselves.
+`meep machines` lists a daemon's machines, where each is and how many times it has moved, with `--model <name>` for one model's and `--json` for all of it. One that a [marked message](#how-sensitive-a-message-is-sensitivity) has moved is listed without its name unless you add `--reveal=<level>`. `meep machines forget <model> [<name>]` forgets one machine, or every machine of a model, so the next `Change` starts it at its start. In a Raft group they're the group's, and forgetting goes through its log. Through the daemon, these need `meep.state.read:machines` and `meep.state.write:machines`; with no daemon running, they open `~/.meep/machines` themselves.
 
 ## Scripts
 
@@ -509,7 +521,7 @@ A template file's name is relative to the pipeline's file. Whatever wrote it, th
 
 The media type comes from the extension before `.liquid`: `.txt` is `text/plain`, `.md` `text/markdown`, `.html` `text/html`, `.svg` `image/svg+xml`, `.json` `application/json`, `.xml` `application/xml`, `.csv` `text/csv`; anything else, and a template written on the line, is `text/plain`.
 
-A template reads the message as `msg`, its ancestors as `fam`, and the pipeline's constants by name, spelt as in Meeplang (`msg.Items`, `fam.Weather.daily`). It reads what a Lua script can: properties, JSON members, dictionary entries and list items, counting from 0 as Liquid does, and never calls a method. A member the message doesn't have renders as nothing, so `{% if msg.Note %}` copes with what's optional. After a `Batch`, `fam` finds each message by the `as` name of the module it came from, wherever it came in the batch. Partials are named relative to the pipeline's folder, in full, and get `.liquid` if they don't end with it: `{% render "parts/header" %}` is `parts/header.liquid`.
+A template reads the message as `msg`, its ancestors as `fam`, and the pipeline's constants by name, spelt as in Meeplang (`msg.Items`, `fam.Weather.daily`). It reads what a Lua script can: properties, JSON members, dictionary entries and list items, counting from 0 as Liquid does, and never calls a method. The `json` filter writes what's in a message, not what it was made from. A member the message doesn't have renders as nothing, so `{% if msg.Note %}` copes with what's optional. After a `Batch`, `fam` finds each message by the `as` name of the module it came from, wherever it came in the batch. Partials are named relative to the pipeline's folder, in full, and get `.liquid` if they don't end with it: `{% render "parts/header" %}` is `parts/header.liquid`.
 
 Values written into the output are escaped for its media type: HTML and XML (SVG included) escape `&`, `<`, `>` and quotes; JSON escapes quotes, backslashes and line breaks; Markdown puts a backslash before its marks (`` \ ` * _ { } [ ] ( ) # + - ! | < > ~ = ``), so a headline with `**` in it prints its stars; and every type drops control characters except tabs and line breaks. The template's own text is never escaped. Liquid's `raw` filter lets one value through as it is; `escape=none` lets them all through. Use either only when you know what the messages hold: a value from outside, such as a headline from a feed, could then put its own markup into a page, or commands into what goes to a printer or a terminal.
 
@@ -523,6 +535,10 @@ Teaches a named naive Bayes tree that each message belongs to a class, then pass
 - Example: `Learn "topics" class="Science"`
 - Needs: `meep.files.read` for the tree's file when `file=` names one, and `meep.files.write` for it when it saves (`save-every` above 0, the default 5), for each message it learns from. A tree in its own place in `~/.meep/trees` needs neither.
 - A tree stays in memory while any Learn, Classify or Forget uses it. When the last lets go, as when its pipelines end, it's saved (unless every Learn had `save-every=0`) and leaves memory, to be loaded from its file when it's next named. A tree kept in memory only, with `save-every=0`, is gone once no pipeline uses it.
+- If you have a vault (`meep secrets init`), a tree keeps a hash of each word in place of the word, made with a key that's in the vault, so its file alone doesn't show what it learned from. The answers are the same. The names of its classes stay readable. Without a vault, the file holds the words.
+  - A tree from before you made the vault is changed over the next time it's used and saved, and Meep says so once. Older copies of the file, as in a backup, still have the words.
+  - It can't be changed back, and it needs that key from then on. A tree whose words are hashed gives an error on a machine with another vault, or with none: `Forget "topics"` starts it afresh there. So to move one, take `~/.meep/secrets` along with it.
+  - If the vault is locked, a pipeline with `Learn`, `Classify` or `Forget` asks for its passphrase as it starts.
 
 ### Classify
 Emits a `ClassifiedMessage` with the class and score a named tree gives each message.
@@ -709,6 +725,9 @@ What Meep does on the machine is gated by permissions Meep defines itself, under
 | `meep.data.write` | Insert, Update and Delete, on a database in Meep's folder | the database's name |
 | `meep.peer.send`, `.receive`, `.vouch` | a daemon's peer credential, for `meep://`: checked by the other daemon, not held by pipelines | `send`: the inbox; `receive`: the host name the sender wrote |
 | `meep.scripts.run` | Run, and any verb that takes a script, scoped by the script's language | the language, as in `meep.scripts.run:lua` |
+| `meep.sensitivity.reveal` | [`reveal`](#how-sensitive-a-message-is-sensitivity) under `defaults` | the level: one held for `compromising` covers `delicate` too. `grave` can't be held |
+| `meep.sensitivity.lower` | [`@lower` and `@expose`](#lowering-a-level) | the level lowered from: one held for `compromising` covers those below it too. `grave` can't be held |
+| `meep.sensitivity.send` | sending a `classified` message to another machine, with [`@clear=classified`](#leaving-the-pipeline-clear) | the level, `classified`. `grave` can't be held |
 | `meep.daemon.observe`, `.inject`, `.control` | the daemon's clients: see [the daemon's clients](#the-daemons-clients) | — |
 
 **A pipeline's own credential.** Every message a source emits descends from a verification the runtime makes when the pipeline starts, of the pipeline's own credential. So the messages hold what the pipeline does, and a gate, or a check in a verb, finds it on every line. Which credential a pipeline gets depends on where it came from:
@@ -717,7 +736,7 @@ What Meep does on the machine is gated by permissions Meep defines itself, under
 - its signer's, for one signed by a key you trust, unless that key has been revoked in the trust store (`meep trust revoke`), which takes the credential from pipelines already running as well;
 - none, for one nobody vouches for, such as a file, or an include, someone else could have written or changed. It can compute, but not touch files or the network. A pipeline built in code holds none unless the code that builds it says who vouches for it.
 
-The owner's and a signer's hold every `meep.files.*`, `meep.network.*`, `meep.data.*` and `meep.scripts.run` permission, unscoped, but never a name people define: a gate on `ReadNotes` still needs a verified credential of its own, even though a Listen's requests descend from the pipeline too. A message sent in through the daemon's inject descends from whoever sent it: the pipeline's own credential for the daemon's own user, or the verified credential of the client that sent it, so it holds no more than that client's credential does. A pipeline a client starts holds no more of Meep's permissions than the client's credential does, as if `#holds` listed them, and nothing once that client's key is revoked.
+The owner's and a signer's hold every `meep.files.*`, `meep.network.*`, `meep.data.*`, `meep.scripts.run` and `meep.sensitivity.*` permission, unscoped, but never a name people define: a gate on `ReadNotes` still needs a verified credential of its own, even though a Listen's requests descend from the pipeline too. A message sent in through the daemon's inject descends from whoever sent it: the pipeline's own credential for the daemon's own user, or the verified credential of the client that sent it, so it holds no more than that client's credential does. A pipeline a client starts holds no more of Meep's permissions than the client's credential does, as if `#holds` listed them, and nothing once that client's key is revoked.
 
 `meep trust init` isn't needed for any of this: Meep's permissions and a pipeline's credential work without a trust store. But a store that's there and can't be read, such as one others could change, holds everything back, Meep's own permissions included, until it's fixed, since it might narrow them.
 
@@ -776,6 +795,234 @@ Listen "http://127.0.0.1:8081/inbox/" @trust="meep.files.write:~/inbox/**"
 
 **Gates on them.** A verb checks Meep's permissions in its own code, against what it's about to touch, so only scoped ones cost more than a kept answer. `meep lsp` shows what each verb checks when you hover over it, as in "Checks meep.files.write, on each file it writes". `@permission=meep.files.write` on any module works too, and `@proof=signed` there means only a proven request may cause it, not the pipeline itself.
 
+## How sensitive a message is: `@sensitivity`
+Every message has a level, `msg.Sensitivity`, saying how bad it would be if it got out. Meep uses it to keep text out of places it would leak from. It says nothing about whether the text can be trusted: that's [`@trust`](#meeps-own-permissions).
+
+| Level | For | Examples |
+|---|---|---|
+| `benign` | Nothing sensitive at all | A bus timetable, a timer's tick |
+| `unmarked` | Nobody has said, so it isn't a promise that it's harmless | What most messages are |
+| `delicate` | Low-threat details | Names, email addresses |
+| `compromising` | High-threat details | API keys, passwords, phone numbers, personal photos, chat logs |
+| `classified` | For your eyes only, and catastrophic if leaked | Medical histories, unpublished vulnerabilities, trade secrets |
+| `grave` | Could endanger a life. For [extreme cases](#grave-is-for-extreme-cases), not to be used casually: it locks everything down | The whereabouts of dissidents |
+
+They're in that order, so `Where msg.Sensitivity < compromising` works.
+
+**Marking.** `@sensitivity` on a line gives everything the module makes a level, its errors included. [`Mark`](#mark) raises messages part-way down.
+
+```
+Interval 1h
+    Fetch "~/chats/today.md" @sensitivity=compromising
+        Extract split="\n\n"                        // compromising too: it's made from the above
+            Mark classified where msg.Text.Contains("PRIVATE KEY")
+```
+
+- **What's made from a message is at least as sensitive as it is.** A `Batch` or `Zip` is as sensitive as the most sensitive message in it. Only [`@lower`](#lowering-a-level) says otherwise.
+- **A verb can say so itself.** What it makes is then at that level whatever the line says, and `@sensitivity` only raises it.
+- **`benign` lasts only while nothing is added.** `Interval`, `Extract`, `Render`, `Batch` and other verbs that bring in nothing of their own keep the level of what they were given. A `Fetch` or a `Read` brings in a file or a page nobody has spoken for, so what it makes is `unmarked` unless its line says `@sensitivity=benign`.
+- **It's an error on a module that only passes on what it receives,** such as `Where` or `Save`. Use `Mark`.
+- **Recordings, saved state and `meep://`** carry each message's level. Files, tables and other programs don't, so what's read back from them is `unmarked`, unless [the file or database is marked](#marking-databases-and-files-meep-mark).
+
+**What it does.** It decides [where a message may go](#leaving-the-pipeline-clear). And from `delicate` up, the text of an error is left out of the log, `meep run`'s output and traces, since it may quote the message:
+
+```
+error from Save #2, on a compromising message (01a2a974-…): IOException. Its text is hidden, as it may quote the message.
+```
+
+The same goes for what a module says of itself once it has taken such a message, and for the target in a dry run. The `ErrorMessage` keeps its text, so an `@errors` branch can still handle it. Counts, types, times and IDs are always shown.
+
+**Showing it while you debug:**
+
+- **`meep run --reveal=compromising`** shows errors about messages up to that level, for that run.
+- **`reveal = compromising`** under `defaults` does it whenever the pipeline runs. The pipeline needs `meep.sensitivity.reveal` for that level, which your own have, since others may read the daemon's log. Without it, the text stays hidden and the log says why.
+- **Nothing shows a `grave` message's.**
+
+<a id="watching-marked-messages"></a>
+**Watching from outside the pipeline.** `meep tap`, `meep state show --json`, `meep machines` and the [daemon's other clients](clients.md#what-a-client-sees-of-marked-messages) show a marked message's type, ID, times and level, but not its content until you ask:
+
+```sh
+meep tap chats Fetch --reveal=compromising
+meep state show chats --json --reveal=compromising
+meep machines --reveal=compromising
+```
+
+- **You have to ask each time,** even as the daemon's own user, so that nothing private is shown by surprise while others can see your screen.
+- **A client with a credential needs `meep.sensitivity.reveal`** for that level as well, as in `meep.sensitivity.reveal:compromising`, which covers `delicate` too.
+- **A tap's `--where` isn't tried on what's hidden,** since whether a guess was right would give the content away. The tap says that some messages were held back.
+- **An assistant using [`meep-mcp`](meep-mcp.md) never sees it,** as it can't ask.
+
+### Lowering a level
+
+What's made from a compromising message is compromising, even if it's only a count. `@lower` says how sensitive what a line makes is, once whatever was private has been left out:
+
+```
+Interval 1h
+    Fetch "~/chats/today.json" @sensitivity=compromising
+        Extract "$" as Chat
+            Render liquid'{{ msg.text | size }} characters' @lower=benign
+                Save "~/status/{fam.Chat.project}.txt" @expose="fam.Chat.project"
+```
+
+It's your word for it: Meep can't tell whether anything private is left.
+
+- **It's the most sensitive the result is.** What's less sensitive already stays as it was. It takes `benign`, `delicate` or `compromising`, written on the line, so nothing in a message can choose it.
+- **It covers what the module makes, not its errors,** which may quote what it was given.
+- **It's an error on a module that passes on what it receives,** such as `Where`, `Save` or `Mark`, or makes something that holds it, such as `Batch`. Put it on a `Render`, `Extract` or `Run`.
+- **The pipeline needs `meep.sensitivity.lower`** for the level it lowers from, which your own have up to `classified`. If it doesn't hold it, the message goes on at the level it had, and the log says so once.
+- **Nothing lowers a `grave` message.**
+
+**What can be read below it.** `fam.Chat` is still the whole chat, and what's made from it there would be marked `benign`. So an expression, template or script can't read a message that's more sensitive than its own, whether by `fam`, `msg.Parent` or `msg.Parents`: it's an error, for `fam?.Chat` too. A template can still ask whether there is one (`{% if fam.Chat %}`).
+
+**`@expose`** names the members that are fit to use on its line, in quotes, separated by spaces. Each exposes everything inside it, so `fam.Chat.project` covers `fam.Chat.project.name`. It works on any line, in Meeplang's expressions and Liquid templates but not in Lua, and needs the same permission as `@lower`, for the ancestor's level. It never exposes a `grave` one.
+
+**What leaves the pipeline** leaves such ancestors behind too: `Record` and `Send "meep://…"` write them as stubs, without content, even with `family=full`. The pipeline's own saved state keeps them.
+
+### Leaving the pipeline: `@clear`
+
+A message that's too sensitive for where a module would put it doesn't go: nothing of it is written or sent, and the module emits a `NotCleared` error about it. The message itself still goes on to the lines below, as it does past any `Save` or `WriteLine`, and each of those that would let it out asks again. Without anything on the line, this is what may leave:
+
+| Level | `WriteLine` | `Save`, `Record`, `Insert`, `Update`, or another program on this machine | Another machine | `Learn` |
+|---|---|---|---|---|
+| `benign`, `unmarked` | yes | yes | yes | yes |
+| `delicate` | yes | yes | yes, with a warning as it loads | yes |
+| `compromising` | only to your terminal | yes | no | no |
+| `classified` | only to your terminal | no | no | no |
+| `grave` | never | never | never | never |
+
+`@clear` says what may leave by one line, where it writes or sends:
+
+```
+Interval 1h
+    Fetch "~/chats/today.md" @sensitivity=compromising
+        Send "https://example.com/in" @clear=compromising
+        Render liquid'{{ msg.text | size }} characters' @lower=benign
+            WriteLine @clear=benign
+```
+
+- **It's exact, below what's usual as well as above it.** With `@clear=benign`, even an unmarked message is refused, so a line that should only ever publish what somebody has called harmless can say so.
+- **It doesn't change the message.** To say that what's left is less sensitive, use [`@lower`](#lowering-a-level).
+- **Only what would leave counts.** `WriteLine "one came"` and `Fetch "https://example.com/feed"` say nothing of the message that set them off, so they need no `@clear`. `Fetch "https://example.com/?who={msg.Name}"` does. An `Insert` counts by the values it stores.
+- **Nothing from `compromising` up goes to another machine unencrypted,** whatever `@clear` says. Use `https://`, `wss://` or `meep://`. Another machine is any address but `localhost` and the loopback ones.
+- **To send a `classified` message to another machine** the pipeline needs `meep.sensitivity.send:classified` as well, which your own have.
+- **`WriteLine` in the daemon writes to its log,** which others may read. Under `meep run` it's your own terminal, unless you send the output to a file or another program, or use `--detach`.
+- **Files, folders and databases made for `compromising` messages and above** can be read only by your account. A file that's there already keeps its permissions, and the log says so if others can read it.
+- **A file or database that's been marked** has [a limit of its own](#marking-databases-and-files-meep-mark), in place of the table's.
+- **A `Run` whose `holds=` lists `meep.network.send`** counts as sending to another machine, since its script could, unless that's scoped to this machine's addresses.
+- **A reply to a `Listen`'s request** goes wherever the request came from, over its connection. Behind a proxy on the same machine, such as nginx or Caddy, that's another machine if the proxy adds `X-Forwarded-For` or `Forwarded`, and encrypted only if it says `https`. Have yours add them, or its clients look like programs on this machine.
+- **An error that's too sensitive for an `@errors` line** goes past it to the next, rather than becoming another error, and the log says so once.
+- **A verb from a plugin that doesn't say where messages go** is taken at its worst: one that sends is held to send unencrypted, and an outlet to send anywhere.
+
+**State that goes to other daemons.** With [`standby = on`](#standby) or [`merge = on`](#merging), the group's other daemons get a copy of what a module remembers, so from `compromising` up its line needs `@clear`, as `Changed` does here:
+
+```
+defaults
+    standby = on
+
+Interval 5m
+    Fetch "https://example.com/rota.json" @sensitivity=compromising
+        Changed by msg.Text @clear=compromising
+            Save "~/rota/today.json"
+```
+
+- **Or write `@state=local`,** which keeps its state on the daemon that runs it. After a failover the module starts afresh.
+- **Without either, it's an error** if everything that reaches the module is that sensitive. If only some might be, it's a warning, and copying stops when the first one comes: the other daemons drop what they have of that module's state, and the log says so once.
+- **`Change`** keeps its machines in the group's log, so in a group it needs `@clear` from `compromising` up as well.
+- **State keeps the level** of the most sensitive message that went into it, over a restart too, unless the module had nothing left in it when the pipeline stopped. `meep state clear` forgets both. A machine keeps its level until it's forgotten.
+- **A `grave` message's state is never saved or copied.**
+
+**A tree remembers.** What `Learn` is taught stays in the tree, which may be shared, so it needs `@clear` from `compromising` up. If a class's name came from a message, as in `class=msg.Sender`, the tree remembers that message's level, and any verdict that lists the class is as sensitive. The words don't count, or a spam filter taught on private mail could never give a harmless answer. So somebody who can send many messages and see the scores could test whether a word they've guessed is in the tree. The tree's file [doesn't show its words](#learn) if you have a vault.
+
+**Text that gives orders.** Some verbs from plugins follow instructions in the text they're given, as [MeepAgent](https://github.com/cwenham/MeepAgent)'s `Prompt` does when it asks a language model. Whoever wrote the text can then try to talk the model into giving away something else it was given. So there's a warning as the pipeline loads where three things meet at such a verb: text from outside, something `delicate` or above, and a line below it that could send that to another machine:
+
+```
+digest.meep(5,1): warning: Prompt follows instructions in the text it's given, and text from outside reaches it, from Fetch on line 2. So does something compromising, from Fetch on line 4, and Send on line 6 can send what Prompt makes off this machine. Whoever wrote the text could have Prompt put what's compromising in there. Keep one or the other from reaching Prompt, or take the details out on a line between Prompt and Send, and say so there with @lower.
+```
+
+`@lower` on the `Prompt` line itself doesn't stop the warning, since the text could ask for the details to be left in. On a line below it, such as an `Extract` that takes only a yes or a no from the answer, it does. What the model's own provider gets is a separate matter, which `@clear` on the `Prompt` line decides.
+
+**Before it runs.** Meep works out how sensitive what reaches each module can be as the pipeline loads. If a message would always be refused, it's an error:
+
+```
+chats.meep(3,9): error: What reaches Send is compromising, from Fetch on line 2, and Send isn't cleared for it. Take the details out above it and say so there with @lower, or write @clear=compromising if example.com may have them.
+```
+
+If only some might be, as below a `Mark … where`, or only in the daemon, it's a warning. `Where msg.Sensitivity < compromising` above the line answers both. Each message is checked as it comes either way. `meep check --verbose` gives the most sensitive message at each module, and so does hovering over a verb in the editor. The [graph beside a file](../editors/vscode/README.md#the-pipeline-graph) marks each line that can carry something `compromising` or above, and draws the way to a line that would refuse it in red.
+
+### Marking databases and files: `meep mark`
+
+`@sensitivity` covers one line of one pipeline. `meep mark` says how sensitive a database or some files are, for every pipeline that runs from this Meep folder:
+
+```sh
+meep mark database shop compromising              # one of Meep's own, as in database="shop"
+meep mark database ~/data/clinic.db classified    # any other, by its path, with a / in it
+meep mark files "~/Medical/**" classified         # a path or a pattern, in quotes
+meep mark list
+meep mark remove database shop
+```
+
+The level is `delicate`, `compromising`, `classified` or `grave`, or `benign` for [a place that's public](#a-public-place).
+
+**What's read** is at least as sensitive as the mark, whatever the line says:
+
+- Every row that `Query` reads from a marked database is, even a count or a sum.
+- So is what `Read`, `Fetch` and Lua's `meep.read` make from a marked file, what `Replay` replays from a marked recording, each file `Watch` finds, and the verdicts of a `Classify` whose `file=` is marked. An error about reading it is too.
+- [`@lower`](#lowering-a-level) works as it does on any line.
+
+**What's written** can be no more sensitive than the mark. The mark takes the place of the [usual limit](#leaving-the-pipeline-clear) for `Insert`, `Update`, `Save`, `Record`, and `Learn` with `file=`:
+
+- A database marked `compromising` refuses a `classified` row, which would come back out as only `compromising`. One marked `classified` takes it, with no `@clear` on the line.
+- With `@clear` too, the lower of the two is the limit.
+- Nothing `grave` goes in, whatever the mark.
+- What's made in a place marked `compromising` or above can be read only by your account.
+
+**Mark the whole database, not a row.** If one table in it is classified, treat all of it as classified. If a pipeline only needs something harmless from it, put `@lower` on the line that leaves the rest out.
+
+**When you store something `compromising` in a database with no mark,** the pipeline warns as it loads, with the command that marks it, since what's read back would be `unmarked`. Marking the database ends the warning, and so does `@clear` on the line.
+
+- **Running pipelines follow a change within a second or so,** without a restart. If a line of one that the daemon is running would now be refused, `meep mark` names the line.
+- **Lowering a mark needs `--lower`,** so a slip can't take protection away.
+- **A mark is on the file, however it's named:** by a link, by another way of writing the path, or by `file=` instead of `database=`. If more than one mark is on a file, the highest counts.
+- **It isn't part of the file.** If you copy or move the file, or take it to another machine, mark it there.
+- **You can mark something that isn't there yet.** The command says that it isn't, in case the name was mistyped.
+- **The list is `~/.meep/marks`,** which no pipeline can read or write. If a line in it can't be understood, no pipeline loads, and the error names the line. Those already running keep the marks they had.
+- **It covers what verbs read, not programs.** Meep can't see which files a program started by `Run` opens, so put `@sensitivity` on that line.
+
+<a id="a-public-place"></a>
+**A public place,** such as a folder in a public repository, can be marked `benign`:
+
+```sh
+meep mark files "~/Projects/*/docs/AgentChats/**" benign
+```
+
+Then no pipeline can write anything there that hasn't been called `benign`, not even an `unmarked` message, whatever `@clear` says. So the line that makes what's written needs `@sensitivity=benign`, or `@lower=benign` once the private part is out.
+
+- What's read from there is still `unmarked`, as other programs may write there too.
+- It counts over any other mark on the same file, since what's in a public folder is public.
+- To mark the place as sensitive later, take the `benign` mark off first.
+
+**In one pipeline,** say the same under `defaults`, each as a level and what's at that level:
+
+```
+defaults
+    sensitive-databases = "compromising shop, classified ~/data/clinic.db"
+    sensitive-files = "classified ~/Medical/**"
+```
+
+It goes with the pipeline to other machines. What's read is as sensitive as the higher of this and `meep mark` says. For what's written, `meep mark` is the limit if it marks the place, since other pipelines read from there too.
+
+### `grave` is for extreme cases
+
+`grave` is there for a message whose contents have to be handled like plutonium. Most pipelines will never need it, and it isn't for things that are merely very private: that's `classified`. Marking a message `grave` makes Meep lock everything down and post a guard at every exit, and none of them can be talked round:
+
+- It can be filtered, counted, transformed and dropped, and that's all.
+- It can't be written, saved, recorded, sent, learned or shown. `@clear`, `@lower`, `@expose`, `reveal` and the permissions behind them all stop at `classified`.
+- What's made from it is `grave` too, even a count of its words.
+- It doesn't move a [state machine](#change), whose store would remember it.
+- A module that has taken one keeps its state only in memory, so a restart loses it. The pipeline warns of that as it loads; `@state=none` says it's all right.
+
+What does get out is that it was there: counts, times and IDs, and the fixed text of a `WriteLine "one came"`.
+
 ## Databases
 
 Four verbs read and write SQLite databases, which come with Meep. The lazy way needs nothing but the verb: `Insert` under a source stores each message in a table named after its type, in the pipeline's own database, making both if they aren't there, and `Query` reads them back. A database with a schema of its own works too, made with whatever tool you like; Meep then matches messages to its columns by name. Design: [sql.md](Design/Chat/sql.md).
@@ -828,6 +1075,7 @@ Runs SQL, usually a `SELECT`, and emits a `Row` for each row, in order. Put `Bat
 - Example: `Query "SELECT Name, Total FROM Orders WHERE Customer = {msg.Customer} ORDER BY Total DESC"`
 - Emits: `Row`, whose columns are read by name, as `msg.Total`, or by position, as `msg[0]`. A column wins over a member every message has, so `msg.Id` on a row of stored messages is the stored one. Values follow the column's declared type: `BOOLEAN` is true or false, `DECIMAL` a decimal, `DATETIME` a UTC time, `UUID` a UUID, and `JSON` a value whose members can be read in turn (`msg.Address.City`); other values are as SQLite holds them. Its text, as `{msg}` gives it, is the row as a JSON object.
 - Needs: `meep.data.read` for a database in Meep's folder, or `meep.files.read` for a file, for each message.
+- Its rows are as sensitive as the database is marked: with [`meep mark database`](#marking-databases-and-files-meep-mark), for every pipeline, or `@sensitivity=` on this line.
 - The database is opened read-only, so SQL that would change it fails: change it with Insert, Update and Delete. A database or table that isn't there is an error, not an empty answer. No rows emit nothing.
 
 ### Insert
@@ -888,6 +1136,7 @@ Records each message, with its family, to a file that `Replay` and `meep run --r
 - A path that changes, as one with a date does each day, starts a new recording. A recording already there is continued with another run. Files and folders it makes are readable by their owner only.
 - Messages are written in segments, compressed, each closed after a minute or 4 MB. Text and bytes longer than `bodies=` are cut there, with their whole length and a hash.
 - The values of `Authorization`, `Proxy-Authorization`, `Cookie` and `Set-Cookie` are left out. `redact="X-Api-Key, X-Token"` leaves out more; `redact=none` leaves out nothing.
+- An ancestor more sensitive than the message, above an [`@lower`](#lowering-a-level), is always a stub, whatever `family` says.
 - `family=named` records a message's ancestors as stubs, but for those the pipeline reads with `fam.X`, and credentials, verifications and proofs, which are always recorded whole. A Liquid template's `fam.Weather` and `fam["Weather"]` count. A template that reads `fam` any other way, as `fam[msg.Kind]` or `{% for a in fam %}`, could read any ancestor, so every one is recorded whole, and loading the pipeline says so. `full` records every ancestor whole; `stubs`, none.
 - `keep=14d` and `max=1GB` delete this module's oldest recordings: files its path matches, with any hole standing for any text, that are recordings of this pipeline. The one being written is never deleted.
 - `sign=true` signs each segment with this machine's authority key (`meep trust init` makes it), as an SSH signature in the `meep-recording` namespace. A daemon that trusts the key for recordings (`meep trust add-authority <name> <its authority.key.pub> --recordings`) then believes, on replay, what only this one saw: which challenges its Listens issued, and which client certificates TLS proved.
@@ -939,7 +1188,7 @@ Sends messages on. Every Send is a passthrough: messages carry on downstream bef
 
 - `Send "meep://blackberry.local/Frames"` sends each message, with its family, to an inbox on another daemon (a `Listen "meep://…"`), at the port in the address or 7380, the daemon's usual one. It proves who it is with this daemon's peer identity (`meep trust peer`), or `credential=` and `identity=`, and the other daemon's credential must verify here and hold `meep.peer.receive` for the host name written, before anything is sent. Both daemons trust each other's authority: `meep trust add-authority`. A message the other daemon can't make, such as one with a [choice](expressions.md#choices) its version doesn't have, arrives as a stub with no content, and its Listen says why.
 - A Meep Send holds each message until the other daemon acknowledges it, up to its `window=` (256), so each arrives at least once while both daemons run: after a reconnect it sends again from the first not acknowledged, and the other daemon drops any it took already. It sends them in order, though that isn't promised. While the other daemon is down it tries again after a random wait of up to 1 second, then up to 2, 4 and so on to 30, so senders that lost the same daemon don't all come back at once. A deadline travels as the time the message had left; `deadlines=trip` takes off half the round trip, and `deadlines=utc` sends the time it expires, for daemons whose clocks agree. A message that expires while it waits is dropped. When the pipeline finishes, it waits up to `drain=` (10 s) for what it holds to be acknowledged. When the pipeline is asked to stop, it doesn't wait. What it holds is in memory, so it's lost if this daemon stops.
-- `family=` says which ancestors travel with their content: `named` (the default), those the other pipeline names in `fam.X`; `full`; or `stubs`. Text and bytes longer than `bodies=` (1 MB) are cut, as Record cuts them. A deadline travels as the time it had left, so clocks that disagree don't change it.
+- `family=` says which ancestors travel with their content: `named` (the default), those the other pipeline names in `fam.X`; `full`; or `stubs`. One more sensitive than the message, above an [`@lower`](#lowering-a-level), is always a stub. Text and bytes longer than `bodies=` (1 MB) are cut, as Record cuts them. A deadline travels as the time it had left, so clocks that disagree don't change it.
 
 ## Acknowledging and confirming
 
@@ -1030,9 +1279,9 @@ A module can be commented out to try something, and put back. While it's gone it
 
 **Name the modules that keep state, if you expect to change their parameters later,** as in `Interval 5m as Poll` or `Expect by msg.Topic every=15m as Heartbeats`. A name tells Meep which module is which when the text no longer does: when one is taken out and comes back with a new period, or when one of two alike is deleted and the other edited in the same save. Without a name, the first starts afresh, and in the second the module left can take the deleted one's state. A parameter that changes what the state means, such as `Expect`'s `by`, still starts it afresh, named or not.
 
-On a module, `@state=none` keeps its state in memory only, forgotten on a restart, as it was before state was saved. `@state=local` saves it but will never send it to another daemon.
+On a module, `@state=none` keeps its state in memory only, forgotten on a restart, as it was before state was saved. `@state=local` saves it but will never send it to another daemon. State that's [too sensitive for the other daemons](#leaving-the-pipeline-clear) is treated the same unless the line has `@clear`.
 
-`meep state show <pipeline>` lists what's saved; with `--json`, every entry too, its value as JSON: times in UTC, durations as Meeplang writes them, bytes in base64, a verb's own records as a list of their fields, and each saved message whole, as a tap shows it. `meep state clear <pipeline>` forgets it, or one module's with `--module`, or with `--removed` only what's set aside from modules taken out, which `meep state show` lists last with when each will be forgotten. It doesn't touch the daemon's Raft log, which is in `~/.meep/raft` (see `clients.md`). Through the daemon, these need `meep.state.read` and `meep.state.write` for the pipeline, as in `meep.state.read:greenhouse`. A pipeline the daemon is running is stopped, cleared and started again.
+`meep state show <pipeline>` lists what's saved; with `--json`, every entry too, its value as JSON: times in UTC, durations as Meeplang writes them, bytes in base64, a verb's own records as a list of their fields, and each saved message whole, as a tap shows it. The entries of a container that [marked messages](#watching-marked-messages) went into are left out unless you add `--reveal=<level>`. `meep state clear <pipeline>` forgets it, or one module's with `--module`, or with `--removed` only what's set aside from modules taken out, which `meep state show` lists last with when each will be forgotten. It doesn't touch the daemon's Raft log, which is in `~/.meep/raft` (see `clients.md`). Through the daemon, these need `meep.state.read` and `meep.state.write` for the pipeline, as in `meep.state.read:greenhouse`. A pipeline the daemon is running is stopped, cleared and started again.
 
 ### Standby
 
@@ -1051,7 +1300,7 @@ defaults
 - A planned move loses nothing. `meep raft lead <member>`, and stopping the daemon that leads, stop its standby pipelines first and wait up to 5 seconds for the member taking over to have their last changes, then hand leadership over. A stopping daemon hands it to the voter furthest along.
 - Each change carries the leader's term. A follower refuses changes from a term older than one it knows of, and tells the daemon that sent them, which stops the pipeline: a leader cut off from the group can't overwrite what the new one has done.
 - Times in the state, such as when an `Interval` was last due, are moved by the difference between the leader's clock and the follower's when it's 50 ms or more, as Raft measures it. Times in held messages are left as they were.
-- A module with `@state=local` keeps its state on the daemon that runs it, and starts afresh on another.
+- A module with `@state=local` keeps its state on the daemon that runs it, and starts afresh on another. So does one that took a message [too sensitive for its line](#leaving-the-pipeline-clear) to send there.
 - Only members of the group can follow, each proving who it is with its peer identity (`meep trust peer`), at the daemon's `@standby` inbox. A follower that falls more than 4,096 changes or 64 MB behind is cut off and starts again from a copy of the whole state, as one may after a failover, when it had changes the new leader didn't.
 - `meep raft status` lists the standby pipelines: those running here, with how far behind each follower is, and those followed here. `meep state show <pipeline>` says the same for one.
 - `meep run` doesn't stand by: it isn't in a group, so the pipeline just runs.
@@ -1068,9 +1317,10 @@ defaults
 
 - Every member that loads it runs it, witnesses included. Each connects to the others' `@merge` inbox, takes a copy of their merged state, and then each change as it's written. What it takes is merged into its own state and written to its own `~/.meep/state/<pipeline>`, so it also passes on what it heard to a member that can't reach the first.
 - Only state made to merge does: counters, which each daemon adds to, and latest values, where the latest write wins. Each write is stamped with a hybrid clock, the wall clock moved past anything already seen from another daemon, and the daemon's ID. A removal is kept for 7 days (`merge-tombstones` under `defaults`), so it beats the writes before it; a member away for longer drops what it had from before that.
-- `Learn`, `Classify` and `Forget` keep their trees in the pipeline's state as counters, one for each word in each class and one for each class's documents, instead of in files. What every member learns adds up, so `Classify` gives the same answer on each once their changes have merged: learn everywhere, classify anywhere. The first time a tree is opened this way, a tree file from before is taken in once as this daemon's own counts, and left where it was; a copy of the same file taken in on two members counts twice. `Forget` takes away what this daemon has seen of a class, so what another member learned meanwhile stays. A tree named `shared:`, or kept in a file of its own with `file=`, can't be used in a merged pipeline, and `save-every` does nothing there.
+- `Learn`, `Classify` and `Forget` keep their trees in the pipeline's state as counters, one for each word in each class and one for each class's documents, instead of in files. What every member learns adds up, so `Classify` gives the same answer on each once their changes have merged: learn everywhere, classify anywhere. The words are kept as they are, since each daemon's vault has a key of its own, and a tree file whose words are hashed can't be taken in. The first time a tree is opened this way, a tree file from before is taken in once as this daemon's own counts, and left where it was; a copy of the same file taken in on two members counts twice. `Forget` takes away what this daemon has seen of a class, so what another member learned meanwhile stays. A tree named `shared:`, or kept in a file of its own with `file=`, can't be used in a merged pipeline, and `save-every` does nothing there.
 - `Expect` keeps the last sighting of each key as a latest value, so a key seen on any member counts as seen on all. Each key has an owner among the group's voters, chosen by rendezvous hashing of the key and the voters' IDs, and only the owner reports it `Missing` or `Late`: once, not once per member. A member that joins or leaves takes or gives up only its own share of the keys. An owner not heard from for 5 seconds is stood in for by the next in line, so during a partition both sides may report a key: at least once, never not at all. So is a member that doesn't run the pipeline yet, 5 seconds after this one started: start a merged pipeline on every member at about the same time, or the first stands in for the rest until they do. `standby-grace` holds reports for that long after the pipeline starts here, as for standby.
 - `Batch`, `Zip`, `Interval`, `Enumerate`, `Changed` and a `Watch` with `existing=changed` can't merge: in a merged pipeline each must say `@state=local`, so each member keeps its own (each member's `Interval` ticks), or `@state=none`. A plugin's verb that keeps state that doesn't merge keeps it on each member, and says so once.
+- What's [too sensitive for its line](#leaving-the-pipeline-clear) isn't merged. Counts that other members had merged from a module before it took such a message stay with them.
 - Members merge only while they run the same text of the pipeline, and of the files it includes. While a rolling upgrade is under way, `meep raft status` says which don't, and they catch up in full when the texts match again.
 - Only members of the group can merge, each proving who it is with its peer identity. Merging needs no grant beyond that; `meep.state.read` and `.write` still guard `meep state show` and `clear`.
 - `meep raft status` lists merged pipelines, each with the members it merges with, when each was last heard from, and how many entries came from each. `meep state show <pipeline>` marks containers `counters` or `latest`, with how many daemons wrote to them, how many removals they hold, and how many of their keys this daemon owns. `meep list` gives whom a merged pipeline merges with as its reason.

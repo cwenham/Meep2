@@ -84,7 +84,7 @@ public sealed class MergeDaemonTests
     // How many documents each class has, as a daemon's saved state holds the tree's counters.
     private static async Task<Dictionary<string, long>> DocumentsAsync(DaemonLab lab, CancellationToken token)
     {
-        var state = await lab.Client.StateAsync("topics", entries: true, token);
+        var state = await lab.Client.StateAsync("topics", entries: true, cancellationToken: token);
         var tree = state.Containers.SingleOrDefault(c => c.Verb == "Pipeline" && c.Name == "tree:topics");
         var documents = new Dictionary<string, long>(StringComparer.Ordinal);
         foreach (var entry in tree?.Entries ?? [])
@@ -219,7 +219,7 @@ public sealed class MergeDaemonTests
     // The keys the Expect with a number holds on a daemon, as its saved state has them.
     private static async Task<string> KeysAsync(DaemonLab lab, int module, CancellationToken token)
     {
-        var state = await lab.Client.StateAsync("watchers", entries: true, token);
+        var state = await lab.Client.StateAsync("watchers", entries: true, cancellationToken: token);
         var keys = state.Containers.SingleOrDefault(c => c.Verb == "Expect" && c.Module == module)?.Entries ?? [];
         return string.Join(",", keys.Select(e => e.Key).Order(StringComparer.Ordinal));
     }

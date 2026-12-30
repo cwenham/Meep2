@@ -47,7 +47,7 @@ public static class MachineMover
             {
                 return MachineOutcome.Failed(record, $"{model.Name} {key.Name} is in {record!.Value}, which {model.Name} no longer has, and couldn't be moved to {transition.To.Chain}: {exception.Message}");
             }
-            var commit = await store.MoveAsync(new MachineMove(key, record!.Version, record.Value, transition.To.Chain, transition.Remembered, model.Hash, id, now), cancellationToken).ConfigureAwait(false);
+            var commit = await store.MoveAsync(new MachineMove(key, record!.Version, record.Value, transition.To.Chain, transition.Remembered, model.Hash, id, now) { Sensitivity = message.Sensitivity }, cancellationToken).ConfigureAwait(false);
             switch (commit.Outcome)
             {
                 case MoveOutcome.Moved:
@@ -85,7 +85,7 @@ public static class MachineMover
             return MachineOutcome.Failed(record, $"{model.Name} {key.Name} didn't move from {at.Chain} to {move.To.Chain}: {exception.Message}") with { Rehomed = rehomed };
         }
 
-        var moved = await store.MoveAsync(new MachineMove(key, record?.Version ?? 0, at.Chain, move.To.Chain, move.Remembered, model.Hash, transitionId, now), cancellationToken).ConfigureAwait(false);
+        var moved = await store.MoveAsync(new MachineMove(key, record?.Version ?? 0, at.Chain, move.To.Chain, move.Remembered, model.Hash, transitionId, now) { Sensitivity = message.Sensitivity }, cancellationToken).ConfigureAwait(false);
         return moved.Outcome switch
         {
             MoveOutcome.Moved => MachineOutcome.Stale(moved.Now) with { Rehomed = rehomed },

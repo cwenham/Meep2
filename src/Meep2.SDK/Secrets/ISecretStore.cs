@@ -29,4 +29,14 @@ public interface ISecretStore
     /// <summary>Lists what the vault holds, without values.</summary>
     /// <exception cref="SecretUnavailableException">There's no vault, or it's locked or damaged.</exception>
     ValueTask<IReadOnlyList<SecretInfo>> ListAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The key the module's plugin has for a purpose of its own (<see cref="OwnKey"/>), made the first time it's asked for.
+    /// It isn't a secret anyone put in the vault, so no allow-list or permission is asked.
+    /// </summary>
+    /// <param name="purpose">What the plugin has it for, such as <c>tree words</c>.</param>
+    /// <param name="cancellationToken">Cancels waiting for the vault to open.</param>
+    /// <returns>The key, or <see cref="OwnKey.None"/> if there's no vault.</returns>
+    /// <exception cref="SecretUnavailableException">There's a vault, and it's locked or damaged, or couldn't be opened.</exception>
+    ValueTask<OwnKey> OwnKeyAsync(string purpose, CancellationToken cancellationToken);
 }

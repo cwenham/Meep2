@@ -6,6 +6,7 @@ using Meep2.Meeplang.Compilation;
 using Meep2.Meeplang.Parsing;
 using Meep2.Meeplang.Syntax;
 using Meep2.SDK.Library;
+using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
 
 namespace Meep2.Meeplang.Loading;
@@ -374,7 +375,7 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
             return TextWithValuesOf(syntax, name, result);
 
         if (type == typeof(Template))
-            return scripts.ResolveTemplate(syntax, text => (Computed<string>)Convert(text, typeof(Computed<string>), name, result)!, _label, _scriptSettings);
+            return scripts.ResolveTemplate(syntax, text => (Computed<string>)Convert(text, typeof(Computed<string>), name, result)!, _label, _scriptSettings, scope.Exposed);
 
         if (type == typeof(Meep2.SDK.Machines.MachineChoice))
         {
@@ -388,6 +389,9 @@ internal sealed class ParameterBinder(CompileScope scope, Diagnostics diagnostic
             result.Scripts.Add(use);
             return use.Script;
         }
+
+        if (type == typeof(Sensitivity))
+            return LevelNames.Read(pipeline.TextOf(syntax.Span), out var notALevel) ?? throw new BindException(notALevel, syntax.Span);
 
         if (type.IsEnum)
         {

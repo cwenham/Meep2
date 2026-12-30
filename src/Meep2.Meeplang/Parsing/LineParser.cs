@@ -421,7 +421,7 @@ internal sealed class LineParser(SourceFile source, bool isInclude = false)
                 _diagnostics.Error($"{word.Text} isn't a permission's name. {Usage}", word.Span);
                 return;
             }
-            if (MeepPermissions.WhyNotKnown(permission.Name) is { } unknown)
+            if (MeepPermissions.WhyNotKnown(permission) is { } unknown)
             {
                 _diagnostics.Error(unknown, word.Span);
                 return;

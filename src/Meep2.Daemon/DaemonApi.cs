@@ -41,6 +41,7 @@ internal sealed class DaemonApi(MeepDaemon daemon)
             ("GET", []) => Allowed(request, Capabilities.None, () => About(request.Access)),
             ("GET", ["mcp"]) => Allowed(request, Capabilities.Observe, Mcp),
             ("GET", ["verbs"]) => Allowed(request, Capabilities.Observe, () => Verbs(request)),
+            ("GET", ["marks", "effects"]) => Allowed(request, Capabilities.Observe, MarkEffects),
             ("GET", ["listener"]) => Allowed(request, Capabilities.Observe, () => Answer.Json(200, daemon.Listener, DaemonJson.Default.ListenerInfo)),
             ("POST", ["subscribe"]) => Allowed(request, Capabilities.Observe, () => Subscribe(request)),
             ("POST", ["stop"]) => Allowed(request, Capabilities.Control, () => Stop(request)),
@@ -50,7 +51,7 @@ internal sealed class DaemonApi(MeepDaemon daemon)
             ("DELETE", ["pipelines", var name]) => await AllowedAsync(request, Capabilities.Control, () => StopAsync(name)).ConfigureAwait(false),
             ("GET", ["pipelines", var name, "graph"]) => Allowed(request, Capabilities.Observe, () => Answer.Json(200, daemon.Find(name).Graph(), DaemonJson.Default.PipelineGraph)),
             ("GET", ["pipelines", var name, "stats"]) => Allowed(request, Capabilities.Observe, () => Stats(daemon.Find(name), request.Query)),
-            ("GET", ["pipelines", var name, "modules", var module, "tap"]) => Allowed(request, Capabilities.Observe, () => Tap(daemon.Find(name), module, request.Query)),
+            ("GET", ["pipelines", var name, "modules", var module, "tap"]) => Allowed(request, Capabilities.Observe, () => Tap(daemon.Find(name), module, request)),
             ("POST", ["pipelines", var name, "modules", var module, "inject"]) => Allowed(request, Capabilities.Inject, () => Inject(daemon.Find(name), module, request)),
             ("GET", ["pipelines", var name, "source"]) => Allowed(request, Capabilities.Observe, () => Source(name)),
             ("GET", ["pipelines", var name, "state"]) => await StateAllowedAsync(request, MeepPermissions.StateRead, name, () => StateAsync(name, request)).ConfigureAwait(false),
@@ -168,20 +169,44 @@ internal sealed class DaemonApi(MeepDaemon daemon)
         return await handler().ConfigureAwait(false);
     }
 
+    // How sensitive a message a request may see the content of: what its reveal= asks for, if its client may (Q847).
+    private Sensitivity RevealOf(ApiRequest request)
+    {
+        if (request.Query.GetValueOrDefault("reveal") is not { Length: > 0 } asked)
+            return Sensitivity.Unmarked;
+        if (LevelNames.ReadRevealed(asked, out var whyNot) is not { } level)
+            throw new DaemonException(400, whyNot);
+        daemon.Access.Reveal(request.Access, level);
+        return level;
+    }
+
     // What a client's meep.state.read or .write must be scoped to for the daemon's machines, as in
     // meep.state.read:machines, since they belong to no one pipeline (Q561).
     internal const string MachinesScope = "machines";
 
-    // GET /machines: the daemon's machines, where it keeps them now; ?model=<name> lists one model's (Q561).
+    // GET /marks/effects: what the marks, read again now, would have loading each running pipeline say (Q937). A pipeline
+    // carries on whatever they are, with each message judged as it comes.
+    private Answer MarkEffects()
+    {
+        daemon.ReloadMarks();
+        var effects = new List<MarkEffects>();
+        foreach (var hosted in daemon.Hosted.OrderBy(h => h.Name, StringComparer.Ordinal))
+        {
+            if (hosted.Ended is not null || hosted.Live?.MarkProblems() is not { Count: > 0 } problems)
+                continue;
+            effects.Add(new MarkEffects(hosted.Name, [.. problems.Select(p => p.ToString())]));
+        }
+        return Answer.Json(200, effects, DaemonJson.Default.IReadOnlyListMarkEffects);
+    }
+
+    // GET /machines: the daemon's machines, where it keeps them now; ?model=<name> lists one model's (Q561), and
+    // ?reveal=<level> names those that marked messages moved.
     private async Task<Answer> ListMachinesAsync(ApiRequest request)
     {
         var store = daemon.Machines;
         var members = (await daemon.Raft.StatusAsync().ConfigureAwait(false)).Members;
         var model = request.Query.GetValueOrDefault("model");
-        var machines = store.All()
-            .Where(m => model is null || m.Key.Model == model)
-            .Select(m => new MachineDetail(m.Key.Model, m.Key.Name, m.Value.Value, m.Value.Version, m.Value.Changed, m.Value.Transition))
-            .ToList();
+        var machines = MachineReports.Of(store.All(), model, RevealOf(request));
         var models = store.Models()
             .Where(m => model is null || m.Key == model)
             .Select(m => new MachineModelDetail(m.Key, m.Value.Hash, ByHost(m.Value.By, members)))
@@ -205,6 +230,7 @@ internal sealed class DaemonApi(MeepDaemon daemon)
     private async Task<Answer> ForgetMachinesAsync(string model, string? name, ApiRequest request)
     {
         var store = daemon.Machines;
+        var level = name is null ? Sensitivity.Unmarked : store.Read(new Meep2.SDK.Machines.MachineKey(model, name))?.Sensitivity ?? Sensitivity.Unmarked;
         int forgotten;
         try
         {
@@ -214,13 +240,15 @@ internal sealed class DaemonApi(MeepDaemon daemon)
         {
             throw new DaemonException(409, exception.Message);
         }
-        daemon.Log($"[machines] forgot {(name is null ? $"every {model}" : $"{model} {name}")} ({forgotten}), by {request.Access.Who}");
+        daemon.Log($"[machines] forgot {(name is null ? $"every {model}" : level > Sensitivity.Unmarked ? $"one {model}" : $"{model} {name}")} ({forgotten}), by {request.Access.Who}");
         return Answer.Json(200, new MachinesForgotten(store.Describe, model, name, forgotten), DaemonJson.Default.MachinesForgotten);
     }
 
-    // GET /pipelines/<name>/state: what its state folder holds, written first if it's running. ?entries=true lists entries.
+    // GET /pipelines/<name>/state: what its state folder holds, written first if it's running. ?entries=true lists entries,
+    // but for those that may be of marked messages, which take ?reveal=<level> too.
     private async Task<Answer> StateAsync(string name, ApiRequest request)
     {
+        var reveal = RevealOf(request);
         var running = daemon.Hosted.FirstOrDefault(h => h.Name == name && h.Ended is null)?.Pipeline;
         if (running is not null)
             await running.FlushStateAsync().ConfigureAwait(false);
@@ -230,7 +258,7 @@ internal sealed class DaemonApi(MeepDaemon daemon)
         var entries = request.Query.GetValueOrDefault("entries") is "true" or "1";
         var standby = daemon.StandbyHost.Status().FirstOrDefault(s => s.Pipeline == name);
         var merging = daemon.MergeHost.Status().FirstOrDefault(s => s.Pipeline == name);
-        var report = StateReports.Read(folder, name, running is not null, entries) with { Standby = standby, Merging = merging };
+        var report = StateReports.Read(folder, name, running is not null, entries, reveal) with { Standby = standby, Merging = merging };
         if (running?.LiveContainers() is { Count: > 0 } live)
             report = report with { Containers = [.. report.Containers.Select(c => StateReports.WithLive(c, live))] };
         return Answer.Json(200, report, DaemonJson.Default.StateDetail);
@@ -568,13 +596,15 @@ internal sealed class DaemonApi(MeepDaemon daemon)
         }
     }
 
-    // Each message passing a module, as JSON, until the pipeline stops or the client goes.
-    private static Events Tap(HostedPipeline hosted, string module, IReadOnlyDictionary<string, string> query)
+    // Each message passing a module, as JSON, until the pipeline stops or the client goes. ?reveal=<level> shows what's in
+    // marked ones (Q847).
+    private Events Tap(HostedPipeline hosted, string module, ApiRequest request)
     {
+        var query = request.Query;
         var pipeline = Running(hosted);
         var info = FindModule(pipeline, module);
         var where = WhereOf(query, hosted.Registry, pipeline.Options.WeekStart);
-        var options = new DebugTapOptions { Where = where is null ? null : where.Matches, Sample = SampleOf(query) };
+        var options = new DebugTapOptions { Where = where is null ? null : where.Matches, Sample = SampleOf(query), Reveal = RevealOf(request) };
 
         return new Events(Stream);
 
@@ -593,8 +623,21 @@ internal sealed class DaemonApi(MeepDaemon daemon)
             {
                 using (tap)
                 {
-                    await foreach (var message in tap.Messages.ReadAllAsync(cancellationToken).ConfigureAwait(false))
-                        yield return Tapped(message, tap.Dropped);
+                    // Whoever watches is told once that some are held back, which may be all of them.
+                    var toldWithheld = where is null;
+                    while (true)
+                    {
+                        var more = tap.Messages.WaitToReadAsync(cancellationToken).AsTask();
+                        if (!toldWithheld && await Task.WhenAny(tap.Withholding, more).ConfigureAwait(false) == tap.Withholding)
+                        {
+                            toldWithheld = true;
+                            yield return Withheld(await tap.Withholding.ConfigureAwait(false));
+                        }
+                        if (!await more.ConfigureAwait(false))
+                            break;
+                        while (tap.Messages.TryRead(out var message))
+                            yield return Tapped(message, tap, options.Reveal);
+                    }
                 }
             }
             if (!cancellationToken.IsCancellationRequested)
@@ -627,14 +670,33 @@ internal sealed class DaemonApi(MeepDaemon daemon)
         return sample;
     }
 
-    private static ApiEvent Tapped(Message message, long dropped) => new("message", writer =>
+    private static ApiEvent Tapped(Message message, DebugTap tap, Sensitivity reveal)
     {
-        writer.WriteStartObject();
-        writer.WriteNumber("dropped", dropped);
-        writer.WritePropertyName("message");
-        MessageJson.Write(writer, message);
-        writer.WriteEndObject();
-    });
+        var (dropped, withheld) = (tap.Dropped, tap.Withheld);
+        return new("message", writer =>
+        {
+            writer.WriteStartObject();
+            writer.WriteNumber("dropped", dropped);
+            writer.WriteNumber("withheld", withheld);
+            writer.WritePropertyName("message");
+            MessageJson.Write(writer, message, reveal);
+            writer.WriteEndObject();
+        });
+    }
+
+    // That a tap with a condition holds back messages it can't test it on.
+    private static ApiEvent Withheld(Sensitivity level)
+    {
+        var name = SensitivityLevels.NameOf(level);
+        var how = level == Sensitivity.Grave ? "Grave messages are never shown." : $"To test and show {name} ones, ask with reveal={name}.";
+        return new("withheld", writer =>
+        {
+            writer.WriteStartObject();
+            writer.WriteString("sensitivity", name);
+            writer.WriteString("reason", $"Some messages are held back, as testing the condition on them would tell what's in them. {how}");
+            writer.WriteEndObject();
+        });
+    }
 
     // Text, or JSON, sent into a module as a test.
     // It holds what whoever sent it does (Q311): the pipeline's own credential for the daemon's own user, or the client's.

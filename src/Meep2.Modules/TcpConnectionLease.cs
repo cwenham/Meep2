@@ -2,6 +2,7 @@ using System.Net.Sockets;
 using System.Text;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
+using Meep2.SDK.Security;
 
 namespace Meep2.Modules;
 
@@ -28,12 +29,15 @@ internal sealed class TcpConnectionLease : Lease, IConnectionLease
             from.Count(bytesReceived: received, bytesSent: sent);
         });
         Remote = client.Client.RemoteEndPoint?.ToString() ?? "a client";
+        Exit = remote is null ? Exit.Somewhere(encrypted: false) : Exit.To(Peers.ClientOf(remote.Address), encrypted: false);
     }
 
     /// <summary>The counts for where the connection comes from.</summary>
     public Tally From { get; }
 
     public Stream Stream { get; }
+
+    public Exit Exit { get; }
 
     public string Remote { get; }
 

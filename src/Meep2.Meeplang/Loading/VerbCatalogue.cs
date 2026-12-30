@@ -71,6 +71,7 @@ public static class VerbCatalogue
             Requires = [.. registration.RequiredPermissions.Select(p => p.ToString())],
             Checks = registration.CheckedPermissions,
             Untrusted = registration.Untrusted,
+            FollowsInstructions = registration.FollowsInstructions,
             Description = docs.Summary(type, "T:" + type.FullName),
             Class = type.FullName,
             Source = SourceLocator.Find(type),

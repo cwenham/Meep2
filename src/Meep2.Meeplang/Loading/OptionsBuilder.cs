@@ -4,8 +4,10 @@ using Meep2.Meeplang.Parsing;
 using Meep2.Meeplang.Syntax;
 using Meep2.Codec.State;
 using Meep2.Runtime;
+using Meep2.SDK.Messages;
 using Meep2.SDK.Security;
 using Meep2.SDK.Tables;
+using Meep2.Security;
 
 namespace Meep2.Meeplang.Loading;
 
@@ -17,8 +19,8 @@ namespace Meep2.Meeplang.Loading;
 /// <param name="diagnostics">Where mistakes are reported.</param>
 internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnostics)
 {
-    private static readonly string[] s_defaults = ["buffer", "expires", "on-error", "keep-finished", "script-timeout", "script-memory", "key-limit", "state-flush", "state-snapshot", "state-memory", "state-damaged", "state-keep-removed", "standby", "standby-grace", "merge", "merge-tombstones", "database", "week-start"];
-    private static readonly string[] s_modifiers = ["buffer", "bypass", "errors", "no-errors", "expires", "accept-expired", "on-error", "permission", "proof", "trust", "state"];
+    private static readonly string[] s_defaults = ["buffer", "expires", "on-error", "keep-finished", "script-timeout", "script-memory", "key-limit", "state-flush", "state-snapshot", "state-memory", "state-damaged", "state-keep-removed", "standby", "standby-grace", "merge", "merge-tombstones", "database", "week-start", "reveal", "sensitive-databases", "sensitive-files"];
+    private static readonly string[] s_modifiers = ["buffer", "bypass", "errors", "no-errors", "expires", "accept-expired", "on-error", "permission", "proof", "trust", "sensitivity", "lower", "expose", "clear", "state"];
 
     /// <summary>The sets of choices the pipeline declares, included files' first.</summary>
     public DeclaredChoices Choices()
@@ -108,6 +110,20 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
         return null;
     }
 
+    /// <summary>
+    /// The members of more sensitive ancestors a line's <c>@expose</c> says its expressions and templates may read, which
+    /// they're given as they're compiled, so it's worked out before they are.
+    /// </summary>
+    /// <param name="module">The line.</param>
+    /// <param name="scope">What names mean on it, to check that each member is one there is.</param>
+    public Exposures Exposed(ModuleSyntax module, CompileScope scope)
+    {
+        var members = new List<IReadOnlyList<string>>();
+        foreach (var modifier in module.Modifiers.Where(m => m.Name == "expose"))
+            members.AddRange(ExposedNames.Read(modifier, scope, diagnostics));
+        return members.Count == 0 ? Exposures.None : new Exposures(members);
+    }
+
     /// <summary>A module's options, from its modifiers and from which message types its expressions fit.</summary>
     public NodeOptions For(LoadNode node)
     {
@@ -137,7 +153,26 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
             else if (!node.Untrusted)
                 diagnostics.Error($"@trust=all trusts what a verb that brings in text from outside makes, such as Listen's or Fetch.HTTP's, with what was verified before it, but {node.Syntax.Verb}'s messages are trusted with it already, so it would do nothing.", all.Span);
         }
+        if (options.Sensitivity != Sensitivity.Unmarked && OnlyPassesOn(node)
+            && node.Syntax.Modifiers.LastOrDefault(m => m.Name == "sensitivity") is { } level)
+        {
+            diagnostics.Error($"@sensitivity says how sensitive the messages a module makes are, but {node.Syntax.Verb} only passes on the messages it receives, as they are. Put it on the module that makes them, or mark them on a line of their own, as in Mark {SensitivityLevels.NameOf(options.Sensitivity)}.", level.Span);
+        }
+        if (options.Lower != Sensitivity.Unmarked && node.Syntax.Modifiers.LastOrDefault(m => m.Name == "lower") is { } lower)
+            CheckLowered(options, node, lower);
         return WithHandlesType(options, node);
+    }
+
+    // @lower is only for what a module makes itself, of what it can leave things out of (Q842).
+    private void CheckLowered(NodeOptions options, LoadNode node, ModifierSyntax lower)
+    {
+        var verb = node.Syntax.Verb;
+        if (options.Sensitivity != Sensitivity.Unmarked)
+            diagnostics.Error($"@sensitivity says what {verb} makes is at least that sensitive, and @lower that it's at most that sensitive, so use one or the other.", lower.Span);
+        else if (OnlyPassesOn(node))
+            diagnostics.Error($"@lower says that what a module makes is less sensitive than what it's made from, but {verb} passes on the messages it receives with everything in them. Put it on a module that makes something of them, such as a Render or an Extract.", lower.Span);
+        else if (Registrations(node).All(r => r.Emits.Count > 0 && !r.EmitsInput && r.Emits.All(HeldMessages.In)))
+            diagnostics.Error($"What {verb} makes holds the messages it's made from, which are as sensitive as they were, so it can't be lowered. Put @lower on what's made from it, such as a Render.", lower.Span);
     }
 
     // A module that takes a script is gated on meep.scripts.run for its language, and on a named script's own
@@ -257,6 +292,13 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
                 }
                 return options with { WeekStart = (DayOfWeek)start };
             }
+            case "reveal":
+                if (LevelNames.ReadRevealed(syntax.TextOf(setting.Value.Span), out var whyNot) is { } revealed)
+                    return options with { PipelineReveal = revealed };
+                diagnostics.Error(whyNot, setting.Value.Span);
+                return options;
+            case "sensitive-databases" or "sensitive-files":
+                return options with { Marks = options.Marks.And(PipelineMarks(setting, options.MeepFolder ?? "")) };
             case "state-damaged":
             {
                 // A word, as written, quoted or not: carry-on would otherwise read as carry minus on.
@@ -348,6 +390,47 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
         }
     }
 
+    // What the pipeline itself says of how sensitive some databases or files are, for it alone (Q841, Q937): a list, each a
+    // level and then what's at that level, as in "compromising shop, classified ~/data/clinic.db".
+    private Marks PipelineMarks(ArgumentSyntax setting, string meepFolder)
+    {
+        var databases = setting.Name == "sensitive-databases";
+        var example = databases ? "sensitive-databases = \"compromising shop\"" : "sensitive-files = \"classified ~/Medical/**\"";
+        if (!TryConstant(setting.Value, diagnostics, out var value))
+            return Marks.None;
+        var marks = new List<PlaceMark>();
+        foreach (var each in (value as string ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (each.Split((char[]?)null, 2, StringSplitOptions.TrimEntries) is not [var name, { Length: > 0 } named])
+            {
+                diagnostics.Error($"{setting.Name} needs a level and then what's at that level, as in {example}. {each} has only one of them.", setting.Value.Span);
+                continue;
+            }
+            if (LevelNames.ReadMarked(name, out var whyNot) is not { } level)
+            {
+                diagnostics.Error($"{setting.Name} starts each with its level, as in {example}. {whyNot}", setting.Value.Span);
+                continue;
+            }
+            if (level == Sensitivity.Benign)
+            {
+                diagnostics.Error($"{setting.Name} is for what's sensitive, and benign says that it isn't. To keep anything else out of a place that's public, mark it for every pipeline with meep mark, or write @clear=benign on the line that writes there.", setting.Value.Span);
+                continue;
+            }
+            try
+            {
+                var from = Directory.GetCurrentDirectory();
+                marks.Add(databases ? PlaceMark.Database(named, level, meepFolder, from) : PlaceMark.Files(named, level, from));
+            }
+            catch (FormatException exception)
+            {
+                diagnostics.Error(exception.Message, setting.Value.Span);
+            }
+        }
+        if (marks.Count == 0 && !diagnostics.HasErrors)
+            diagnostics.Error($"{setting.Name} needs text that says what's sensitive, as in {example}.", setting.Value.Span);
+        return new Marks(marks);
+    }
+
     private NodeOptions With(NodeOptions options, LoadNode node, ModifierSyntax modifier)
     {
         switch (modifier.Name)
@@ -395,6 +478,14 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
                 return Proofs(modifier) is { } proofs
                     ? options with { Proofs = [.. options.Proofs.Union(proofs)] }
                     : options;
+            case "sensitivity":
+                return Level(modifier) is { } level ? options with { Sensitivity = level } : options;
+            case "lower":
+                return Lowered(modifier) is { } lowered ? options with { Lower = lowered } : options;
+            case "expose":
+                return options; // read already, by Exposed
+            case "clear":
+                return Cleared(modifier) is { } cleared ? options with { Clear = Clearance.UpTo(cleared) } : options;
             case "trust":
                 if (WritesAll(modifier))
                     return options with { TrustAll = true };
@@ -405,6 +496,53 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
                 diagnostics.Error($"There's no modifier called @{modifier.Name}." + Suggestions.For(modifier.Name, s_modifiers), modifier.Span);
                 return options;
         }
+    }
+
+    // @sensitivity's level (Q838): one that says something, so not unmarked; or null, having reported why.
+    private Sensitivity? Level(ModifierSyntax modifier)
+    {
+        if (modifier.Value is null)
+        {
+            diagnostics.Error("@sensitivity needs a level, as in @sensitivity=compromising.", modifier.Span);
+            return null;
+        }
+        if (LevelNames.Read(syntax.TextOf(modifier.Value.Span), out var whyNot) is not { } level)
+        {
+            diagnostics.Error(whyNot, modifier.Value.Span);
+            return null;
+        }
+        if (level != Sensitivity.Unmarked)
+            return level;
+        diagnostics.Error("Unmarked means nobody has said how sensitive a message is, so @sensitivity=unmarked says nothing. Leave it out, or give a level.", modifier.Value.Span);
+        return null;
+    }
+
+    // @lower's level (Q842); or null, having reported why.
+    private Sensitivity? Lowered(ModifierSyntax modifier)
+    {
+        if (modifier.Value is null)
+        {
+            diagnostics.Error("@lower needs the level of what the module makes, as in @lower=benign.", modifier.Span);
+            return null;
+        }
+        if (LevelNames.ReadLowered(syntax.TextOf(modifier.Value.Span), out var whyNot) is { } level)
+            return level;
+        diagnostics.Error(whyNot, modifier.Value.Span);
+        return null;
+    }
+
+    // @clear's level (Q849); or null, having reported why.
+    private Sensitivity? Cleared(ModifierSyntax modifier)
+    {
+        if (modifier.Value is null)
+        {
+            diagnostics.Error("@clear needs the level of the most sensitive message that may leave here, as in @clear=compromising.", modifier.Span);
+            return null;
+        }
+        if (LevelNames.ReadCleared(syntax.TextOf(modifier.Value.Span), out var whyNot) is { } level)
+            return level;
+        diagnostics.Error(whyNot, modifier.Value.Span);
+        return null;
     }
 
     // @permission's name, as written (ReadNotes, meep.files.read) or in quotes, needed for a scope
@@ -485,7 +623,7 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
                 diagnostics.Error($"{word} isn't a permission's name. " + TrustNeeds, modifier.Value.Span);
                 return null;
             }
-            if (MeepPermissions.WhyNotKnown(permission.Name) is { } unknown)
+            if (MeepPermissions.WhyNotKnown(permission) is { } unknown)
             {
                 diagnostics.Error(unknown, modifier.Value.Span);
                 return null;

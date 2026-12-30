@@ -1,8 +1,8 @@
 // The graph preview's page: lays out what graphModel says to draw with elkjs, draws it as SVG in the theme's colours,
 // and eases from one layout to the next as the pipeline's text changes.
 import {
-  Advice, Box, Drawing, ElkEdge, ElkNode, GraphAnswer, Line, Measure, Point, Role, Span, Stub,
-  boxSizes, drawingOf, elkGraphOf, pointsOf, roleMeanings, roles, roundedPath, tapColour,
+  Box, Drawing, ElkEdge, ElkNode, GraphAnswer, Line, Measure, Point, Role, Span, Stub,
+  boxSizes, drawingOf, elkGraphOf, isStale, levelMarks, pointsOf, roleMeanings, roles, roundedPath, tapColour,
 } from "../graphModel";
 
 interface VsCodeApi {
@@ -79,13 +79,14 @@ async function show(answer: GraphAnswer): Promise<void> {
   }
   empty.classList.remove("shown");
   svg.classList.remove("hidden");
+  const stale = isStale(answer);
   if (!answer.current && problem) {
-    banner.textContent = `This is the pipeline as it last loaded. It doesn't load now: ${problem.message}${where}`;
+    banner.textContent = `${stale ? "This is the pipeline as it last loaded. It doesn't load now" : "This doesn't load"}: ${problem.message}${where}`;
     banner.classList.add("shown");
   } else {
     banner.classList.remove("shown");
   }
-  svg.classList.toggle("stale", !answer.current);
+  svg.classList.toggle("stale", stale);
 
   const next = drawingOf(answer.graph);
   const run = ++layoutRun;
@@ -95,7 +96,7 @@ async function show(answer: GraphAnswer): Promise<void> {
   drawing = next;
   modules = new Map(next.boxes.map((b) => [b.key, b]));
   draw(next, laid);
-  drawLegend(next.advice);
+  drawLegend(next);
   if (following) fitView(laidOutOnce);
   laidOutOnce = true;
   markCursor();
@@ -152,9 +153,10 @@ function draw(next: Drawing, laid: ElkNode): void {
     const edge = edges.get(`${stub.key}:edge`);
     if (node && edge) seen.add(drawStub(stub, node, edge));
   }
-  // Lines drawn later sit on top: tree lines first, then other links, then Taps' lines over all of them.
+  // Lines drawn later sit on top: tree lines first, then other links, then Taps' lines, and a refused way over all of them.
   const order: Record<Line["kind"], number> = { tree: 0, other: 1, tap: 2 };
-  for (const line of [...next.lines].sort((a, b) => order[a.kind] - order[b.kind])) {
+  const height = (line: Line) => (line.refused ? 3 : order[line.kind]);
+  for (const line of [...next.lines].sort((a, b) => height(a) - height(b))) {
     const edge = edges.get(line.key);
     if (edge) seen.add(drawLine(line, edge));
   }
@@ -201,7 +203,7 @@ function drawBox(box: Box, node: ElkNode): string {
 function drawStub(stub: Stub, node: ElkNode, edge: ElkEdge): string {
   const id = `stub:${stub.key}`;
   const g = take(id, stubLayer, "stub");
-  g.setAttribute("class", `stub ${stub.side}`);
+  g.setAttribute("class", `stub ${stub.side}${stub.refused ? " refused" : ""}`);
   const points = pointsOf(edge);
   const path = child(g, "path", "arrow");
   path.style.setProperty("d", `path("${roundedPath(points)}")`);
@@ -210,14 +212,14 @@ function drawStub(stub: Stub, node: ElkNode, edge: ElkEdge): string {
   attributes(text, { x: 0, y: 11 });
   text.style.transform = `translate(${node.x! + 2}px, ${node.y!}px)`;
   text.textContent = stub.label;
-  hoverWith(g, () => [stub.hover]);
+  hoverWith(g, () => stub.hover);
   return id;
 }
 
 function drawLine(line: Line, edge: ElkEdge): string {
   const id = `line:${line.key}`;
   const g = take(id, lineLayer, "line");
-  g.setAttribute("class", `line ${line.kind}${line.errors ? " errors" : ""}`);
+  g.setAttribute("class", `line ${line.kind}${line.errors ? " errors" : ""}${line.refused ? " refused" : ""}`);
   g.dataset.from = line.from;
   g.dataset.to = line.to;
   if (line.kind === "tap") g.style.setProperty("--tap", tapColour(line.hue!, line.noise!, darkTheme()));
@@ -242,7 +244,7 @@ function drawLine(line: Line, edge: ElkEdge): string {
   } else {
     g.querySelector(".label")?.remove();
   }
-  hoverWith(g, () => [line.hover]);
+  hoverWith(g, () => line.hover);
   return id;
 }
 
@@ -294,7 +296,7 @@ function markCursor(): void {
   }
 }
 
-function drawLegend(advice: Advice[]): void {
+function drawLegend({ advice, levels, refused }: Drawing): void {
   legend.replaceChildren();
   const list = element("div", "roles");
   for (const role of roles as Role[]) {
@@ -303,6 +305,18 @@ function drawLegend(advice: Advice[]): void {
     item.title = role === "tap"
       ? `${roleMeanings[role]} A Tap and its line share a pastel colour, which turns brown as the module it taps gets more than two Taps of its kind (plain, or with @errors).`
       : roleMeanings[role];
+    list.append(item);
+  }
+  for (const level of levels) {
+    const item = element("span", "level");
+    item.textContent = `${levelMarks[level]} ${level}`;
+    item.title = `A line with this mark can carry messages that are ${level}.`;
+    list.append(item);
+  }
+  if (refused) {
+    const item = element("span", "refused");
+    item.textContent = "⊘ refused";
+    item.title = "The way messages too sensitive for where they'd go would take to get there. The pipeline can't load until they can't, or may.";
     list.append(item);
   }
   legend.append(list);
@@ -417,7 +431,7 @@ new MutationObserver(() => {
   for (const box of drawing.boxes) {
     if (box.tap) drawn.get(`box:${box.key}`)?.style.setProperty("--role", tapColour(box.tap.hue, box.tap.noise, darkTheme()));
   }
-  drawLegend(drawing.advice);
+  drawLegend(drawing);
 }).observe(document.body, { attributes: true, attributeFilter: ["class"] });
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = ""): HTMLElementTagNameMap[K] {

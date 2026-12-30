@@ -1,5 +1,7 @@
 using System.Formats.Cbor;
+using Meep2.Codec.State;
 using Meep2.SDK.Machines;
+using Meep2.SDK.Messages;
 
 namespace Meep2.Codec.Machines;
 
@@ -9,7 +11,7 @@ namespace Meep2.Codec.Machines;
 /// </summary>
 /// <remarks>
 /// A command is an array whose first item says what it is: <c>[1, model, name, fromVersion, from, to, {remembered},
-/// hash, transition, at]</c> for a move, <c>[2, model, hash, by]</c> for a model declared, <c>[3, model, name|null]</c>
+/// hash, transition, at]</c> for a move, with how sensitive its message was after that if anyone said, <c>[2, model, hash, by]</c> for a model declared, <c>[3, model, name|null]</c>
 /// for machines forgotten.
 /// </remarks>
 public static class MachineCodec
@@ -24,7 +26,7 @@ public static class MachineCodec
     {
         ArgumentNullException.ThrowIfNull(move);
         var writer = new CborWriter(CborConformanceMode.Lax);
-        writer.WriteStartArray(10);
+        writer.WriteStartArray(move.Sensitivity > Sensitivity.Unmarked ? 11 : 10);
         writer.WriteInt32(MoveKind);
         writer.WriteTextString(move.Key.Model);
         writer.WriteTextString(move.Key.Name);
@@ -35,6 +37,7 @@ public static class MachineCodec
         writer.WriteTextString(move.Hash);
         writer.WriteByteString(move.Transition.ToByteArray());
         writer.WriteInt64(Millis(move.At));
+        WriteLevel(writer, move.Sensitivity);
         writer.WriteEndArray();
         return writer.Encode();
     }
@@ -80,7 +83,7 @@ public static class MachineCodec
             var count = reader.ReadStartArray();
             switch (reader.ReadInt32())
             {
-                case MoveKind when count == 10:
+                case MoveKind when count is 10 or 11:
                     var key = new MachineKey(reader.ReadTextString(), reader.ReadTextString());
                     var fromVersion = reader.ReadInt64();
                     var from = reader.ReadTextString();
@@ -89,7 +92,7 @@ public static class MachineCodec
                     var hash = reader.ReadTextString();
                     var transition = new Guid(reader.ReadByteString());
                     var at = Time(reader.ReadInt64());
-                    return table.Apply(new MachineMove(key, fromVersion, from, to, remembered, hash, transition, at));
+                    return table.Apply(new MachineMove(key, fromVersion, from, to, remembered, hash, transition, at) { Sensitivity = ReadLevel(reader, count > 10) });
                 case DeclareKind when count == 4:
                     table.Declare(reader.ReadTextString(), reader.ReadTextString(), reader.ReadTextString());
                     return null;
@@ -174,7 +177,7 @@ public static class MachineCodec
         writer.WriteStartArray(machines.Count);
         foreach (var (key, record) in machines)
         {
-            writer.WriteStartArray(8);
+            writer.WriteStartArray(record.Sensitivity > Sensitivity.Unmarked ? 9 : 8);
             writer.WriteTextString(key.Model);
             writer.WriteTextString(key.Name);
             writer.WriteTextString(record.Value);
@@ -183,6 +186,7 @@ public static class MachineCodec
             writer.WriteInt64(record.Version);
             writer.WriteInt64(Millis(record.Changed));
             writer.WriteByteString(record.Transition.ToByteArray());
+            WriteLevel(writer, record.Sensitivity);
             writer.WriteEndArray();
         }
         writer.WriteEndArray();
@@ -215,7 +219,7 @@ public static class MachineCodec
             var machines = reader.ReadStartArray() ?? 0;
             for (var i = 0; i < machines; i++)
             {
-                reader.ReadStartArray();
+                var items = reader.ReadStartArray();
                 var key = new MachineKey(reader.ReadTextString(), reader.ReadTextString());
                 var value = reader.ReadTextString();
                 var remembered = ReadRemembered(reader);
@@ -223,8 +227,9 @@ public static class MachineCodec
                 var version = reader.ReadInt64();
                 var changed = Time(reader.ReadInt64());
                 var transition = new Guid(reader.ReadByteString());
+                var level = ReadLevel(reader, items > 8);
                 reader.ReadEndArray();
-                table.Restore(key, new MachineRecord(value, remembered, hash, version, changed, transition));
+                table.Restore(key, new MachineRecord(value, remembered, hash, version, changed, transition) { Sensitivity = level });
             }
             reader.ReadEndArray();
             reader.ReadEndArray();
@@ -407,13 +412,14 @@ public static class MachineCodec
             writer.WriteNull();
             return;
         }
-        writer.WriteStartArray(6);
+        writer.WriteStartArray(record.Sensitivity > Sensitivity.Unmarked ? 7 : 6);
         writer.WriteTextString(record.Value);
         WriteRemembered(writer, record.Remembered);
         writer.WriteTextString(record.Hash);
         writer.WriteInt64(record.Version);
         writer.WriteInt64(Millis(record.Changed));
         writer.WriteByteString(record.Transition.ToByteArray());
+        WriteLevel(writer, record.Sensitivity);
         writer.WriteEndArray();
     }
 
@@ -424,11 +430,21 @@ public static class MachineCodec
             reader.ReadNull();
             return null;
         }
-        reader.ReadStartArray();
+        var items = reader.ReadStartArray();
         var record = new MachineRecord(reader.ReadTextString(), ReadRemembered(reader), reader.ReadTextString(), reader.ReadInt64(), Time(reader.ReadInt64()), new Guid(reader.ReadByteString()));
+        record = record with { Sensitivity = ReadLevel(reader, items > 6) };
         reader.ReadEndArray();
         return record;
     }
+
+    // How sensitive the messages were, only if anyone said, so the rest take no more room.
+    private static void WriteLevel(CborWriter writer, Sensitivity level)
+    {
+        if (level > Sensitivity.Unmarked)
+            writer.WriteInt32((int)level);
+    }
+
+    private static Sensitivity ReadLevel(CborReader reader, bool isThere) => isThere ? StateChunks.LevelOf(reader.ReadInt32()) : Sensitivity.Unmarked;
 
     private static void WriteText(CborWriter writer, string? text)
     {

@@ -20,13 +20,17 @@ public sealed class DebugTap : IDisposable
     private readonly Channel<Message> _messages;
     private readonly Func<Message, bool>? _where;
     private readonly double _sample;
+    private readonly Sensitivity _reveal;
+    private readonly TaskCompletionSource<Sensitivity> _withholding = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private long _dropped;
+    private long _withheld;
 
     internal DebugTap(Node node, DebugTapOptions options)
     {
         _node = node;
         _where = options.Where;
         _sample = options.Sample;
+        _reveal = options.Reveal;
         _messages = Channel.CreateBounded<Message>(
             new BoundedChannelOptions(options.BufferSize) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true },
             _ => Interlocked.Increment(ref _dropped));
@@ -41,6 +45,15 @@ public sealed class DebugTap : IDisposable
     /// <summary>Messages that passed while the reader was behind and the tap's buffer was full, so they were dropped.</summary>
     public long Dropped => Interlocked.Read(ref _dropped);
 
+    /// <summary>
+    /// Messages that passed but weren't tested against the tap's condition, or shown, as they're more sensitive than
+    /// <see cref="DebugTapOptions.Reveal"/>: whether one met the condition would tell something of what's in it.
+    /// </summary>
+    public long Withheld => Interlocked.Read(ref _withheld);
+
+    /// <summary>Completes when the first message is <see cref="Withheld"/>, with how sensitive it is. It may never.</summary>
+    public Task<Sensitivity> Withholding => _withholding.Task;
+
     /// <summary>Stops tapping.</summary>
     public void Dispose()
     {
@@ -54,6 +67,12 @@ public sealed class DebugTap : IDisposable
             return;
         if (_where is not null)
         {
+            if (!SensitivityLevels.IsShown(message.Sensitivity, _reveal))
+            {
+                Interlocked.Increment(ref _withheld);
+                _withholding.TrySetResult(message.Sensitivity);
+                return;
+            }
             try
             {
                 if (!_where(message))
@@ -76,6 +95,12 @@ public sealed record DebugTapOptions
 {
     /// <summary>Shows only the messages this matches, or every message if it's null.</summary>
     public Func<Message, bool>? Where { get; init; }
+
+    /// <summary>
+    /// How sensitive a message the one watching may see the content of (sensitivity.md, Q847), so <see cref="Where"/> is
+    /// asked only of those. Without a condition, the rest come too, and whoever shows them leaves their content out.
+    /// </summary>
+    public Sensitivity Reveal { get; init; }
 
     /// <summary>The share of messages to show, from just above 0 to 1 (all of them), picked at random.</summary>
     public double Sample

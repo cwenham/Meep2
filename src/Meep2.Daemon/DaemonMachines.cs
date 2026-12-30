@@ -7,6 +7,7 @@ using Meep2.Runtime.Machines;
 using Meep2.SDK.Machines;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
+using Meep2.SDK.Security;
 
 namespace Meep2.Daemon;
 
@@ -38,6 +39,9 @@ internal sealed class DaemonMachines : IMachineStore, IMachineLeader, IDisposabl
 
     /// <inheritdoc/>
     public string Describe => raft.InGroupNow ? $"group {raft.GroupId}" : "this daemon";
+
+    /// <inheritdoc/>
+    public Exit KeptIn => raft.InGroupNow ? Exit.OtherDaemons : Exit.State;
 
     /// <summary>The daemon's own machines, opened when first used.</summary>
     /// <exception cref="MachineStoreException">They couldn't be opened; the message says why.</exception>

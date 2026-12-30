@@ -33,6 +33,7 @@ namespace Meep2.Modules;
 [StubbedWhenDry(DryRun.Outlets)]
 [EmitsInput]
 [Emits(typeof(JsonMessage))]
+[Sensitivity(Sensitivity.Benign)]
 public sealed class Run(RunParameters parameters) : AInflection<Message>
 {
     /// <inheritdoc/>

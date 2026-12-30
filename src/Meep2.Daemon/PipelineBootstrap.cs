@@ -18,9 +18,9 @@ namespace Meep2.Daemon;
 /// </summary>
 /// <param name="hosted">The pipeline it loads, which also says where from, with which verbs and plugins.</param>
 /// <param name="log">Writes a line to the daemon's log.</param>
-/// <param name="trust">The daemon's trust store, which the pipeline's Verify modules check against.</param>
-/// <param name="secrets">The daemon's vault, shared by every pipeline it hosts.</param>
-internal sealed class PipelineBootstrap(HostedPipeline hosted, Action<string> log, TrustStoreSource trust, DaemonOptions daemon, Meep2.SDK.Machines.IMachineStore machines, SecretStoreProvider secrets, IStandbyGroup? standby = null, IMergeGroup? merge = null)
+/// <param name="daemon">The daemon's settings.</param>
+/// <param name="services">What every pipeline it hosts shares.</param>
+internal sealed class PipelineBootstrap(HostedPipeline hosted, Action<string> log, DaemonOptions daemon, HostServices services)
 {
     private readonly ConcurrentQueue<string> _problems = new();
     private readonly TaskCompletionSource<bool> _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -48,7 +48,7 @@ internal sealed class PipelineBootstrap(HostedPipeline hosted, Action<string> lo
             builder.Add(() => new Install(hosted.BaseRegistry, new PluginInstaller(hosted.Plugins), catalog)),
             builder.Add(() => new Meep2.Meeplang.Hosting.Build(hosted.BaseRegistry, hostedOptions)),
             builder.Add(() => new Host(
-                starting: VaultBeforeStart.Opening(secrets, attempts: 1),
+                starting: VaultBeforeStart.Opening(services.Secrets, attempts: 1),
                 running: built =>
                 {
                     hosted.Running(built);
@@ -74,21 +74,20 @@ internal sealed class PipelineBootstrap(HostedPipeline hosted, Action<string> lo
         return new PipelineOptions
         {
             HostId = hostId,
-            Trust = trust,
+            Trust = services.Trust,
+            Marks = services.Marks,
             MeepNames = daemon.MeepNames,
             ScriptCeiling = daemon.ScriptCeiling,
             Starter = hosted.Starter,
             MeepFolder = hosted.Plugins.Home,
             State = new StateSettings { Folder = StateFolder.For(hosted.Plugins.Home, name) },
-            Machines = machines,
-            SecretStore = secrets.For,
-            StandbyGroup = standby,
-            MergeGroup = merge,
+            Machines = services.Machines,
+            SecretStore = services.Secrets.For,
+            StandbyGroup = services.Standby,
+            MergeGroup = services.Merge,
             // A file read here earns its credential now; one from elsewhere gets what Build finds on its PipelineText.
             Credential = hosted.Address.IsFile ? PipelineSources.CredentialForFile(hosted.Address.Location) : PipelineCredential.None("it came from somewhere that didn't say who vouches for it"),
-            UnhandledError = e => log(e.AnsweredBy is { } answerer
-                ? $"[{name}] error from {e.EmittedBy?.ToString() ?? "the pipeline"}, answered by {answerer}: {e.Error}"
-                : $"[{name}] error from {e.EmittedBy?.ToString() ?? "the pipeline"}: {e.Error}"),
+            LogError = error => log($"[{name}] {error}"),
             Notice = notice => log($"[{name}] {notice}"),
         };
     }

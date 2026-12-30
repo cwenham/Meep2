@@ -21,14 +21,13 @@ public sealed class LiquidTemplate : Template
 {
     private readonly LiquidLibrary _library;
 
-    internal LiquidTemplate(LiquidLibrary library, ScriptSource source, IFluidTemplate parsed, IReadOnlyList<string> partials, string mediaType, TimeSpan? timeout = null)
+    internal LiquidTemplate(LiquidLibrary library, ScriptSource source, IFluidTemplate parsed, IReadOnlyList<string> partials, string mediaType)
     {
         _library = library;
         Source = source;
         Parsed = parsed;
         Partials = partials;
         MediaType = mediaType;
-        Timeout = timeout ?? ScriptLimits.Default.Timeout;
     }
 
     /// <inheritdoc/>
@@ -44,7 +43,10 @@ public sealed class LiquidTemplate : Template
     public string MediaType { get; }
 
     /// <summary>How long one rendering may take.</summary>
-    public TimeSpan Timeout { get; }
+    public TimeSpan Timeout { get; private init; } = ScriptLimits.Default.Timeout;
+
+    /// <summary>The members of more sensitive ancestors it may read, as the line it's on says with <c>@expose</c>.</summary>
+    public Exposures Exposed { get; private init; } = Exposures.None;
 
     /// <summary>The partials it renders, by the names <see cref="LiquidLibrary"/> holds them by.</summary>
     public IReadOnlyList<string> Partials { get; }
@@ -57,9 +59,11 @@ public sealed class LiquidTemplate : Template
 
     internal IFluidTemplate Parsed { get; }
 
-    /// <summary>The same template, parsed once, with another time limit, for a module whose <c>timeout=</c> says.</summary>
-    public LiquidTemplate WithTimeout(TimeSpan timeout) =>
-        timeout == Timeout ? this : new LiquidTemplate(_library, Source, Parsed, Partials, MediaType, timeout) { Fam = Fam };
+    /// <summary>The same template, parsed once, as one line uses it: with its <c>timeout=</c> and its <c>@expose</c>.</summary>
+    public LiquidTemplate For(TimeSpan timeout, Exposures exposed) =>
+        timeout == Timeout && ReferenceEquals(exposed, Exposed)
+            ? this
+            : new LiquidTemplate(_library, Source, Parsed, Partials, MediaType) { Fam = Fam, Timeout = timeout, Exposed = exposed };
 
     /// <inheritdoc/>
     /// <exception cref="ScriptException">It failed, ran for longer than its time limit, or made more than it may.</exception>
@@ -70,12 +74,12 @@ public sealed class LiquidTemplate : Template
         var mediaType = output.MediaType ?? MediaType;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(Timeout);
-        var values = new LiquidValues(new MemberReader());
+        var values = new LiquidValues(message, Exposed);
         var context = new TemplateContext(_library.Options, StringComparer.Ordinal) { CancellationToken = timeout.Token };
         foreach (var (name, value) in _library.Constants)
             context.SetValue(name, values.From(value));
         context.SetValue("msg", values.From(message));
-        context.SetValue("fam", new LiquidValues.Family(message, values));
+        context.SetValue("fam", new LiquidValues.Family(values));
         var written = new LimitedOutput(output.MaxSize, timeout.Token);
         try
         {

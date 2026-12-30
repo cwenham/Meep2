@@ -34,4 +34,8 @@ internal static class CheckedComputed
         computed.IsFilter && computed.IsUsedFor(messageType) && computed.AppliesTo(messageType)
             ? computed.NarrowedFrom(messageType)
             : [messageType];
+
+    /// <summary>Whether a filter can let through messages of this type at this level (<see cref="ICheckedComputed.CanBeTrueAt"/>).</summary>
+    public static bool LetsThrough(this ICheckedComputed computed, Type messageType, Sensitivity level) =>
+        !computed.IsFilter || !computed.IsUsedFor(messageType) || !computed.AppliesTo(messageType) || computed.CanBeTrueAt(messageType, level);
 }

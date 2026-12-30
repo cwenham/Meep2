@@ -1,4 +1,5 @@
 using Meep2.SDK.Modules;
+using Meep2.SDK.Messages;
 using Meep2.SDK.Security;
 using Meep2.Security;
 
@@ -72,6 +73,9 @@ internal static class PipelineCredentials
             Proof = Proof.Pipeline,
             TrustStoreVersion = store?.Version ?? 0,
             RevocationVersion = store?.RevocationVersion ?? 0,
+
+            // Every message a source makes descends from it, and it says nothing about what they hold.
+            Sensitivity = Sensitivity.Benign,
         };
         verified.EmittedBy = Emitter;
         return verified;
@@ -131,6 +135,7 @@ internal static class Targets
         LazyFile file => FileScope(scope).Matches(file.Real),
         { Kind: PermissionTargetKind.File } => FileScope(scope).Matches(Meep2.Shared.RealPaths.Of(target.Text)),
         { Kind: PermissionTargetKind.Endpoint } when IsKeyword(scope) => false,
+        { Kind: PermissionTargetKind.Level } => LevelScopes.Covers(scope, target.Text),
         { Kind: PermissionTargetKind.Addresses } => ScopeFor(scope, PermissionTargetKind.Endpoint).Matches(target.Text),
         _ => ScopeFor(scope, target.Kind).Matches(target.Text),
     };
@@ -171,20 +176,8 @@ internal static class Targets
         return real;
     }
 
-    private static PermissionScope RealFileScope(PermissionScope scope)
-    {
-        var parts = scope.Pattern.Split('/');
-        var fixedParts = 0;
-        while (fixedParts < parts.Length && parts[fixedParts].AsSpan().IndexOfAny('*', '?') < 0)
-            fixedParts++;
-        var start = string.Join('/', parts[..fixedParts]);
-        if (start.Length == 0 || !(start.StartsWith('/') || start == "~" || start.StartsWith("~/", StringComparison.Ordinal)))
-            return scope; // a scope that doesn't start at a folder can't be read in real form
-        var real = Meep2.Shared.RealPaths.Of(start);
-        var rest = parts[fixedParts..];
-        var pattern = rest.Length == 0 ? real : $"{real.TrimEnd('/')}/{string.Join('/', rest)}";
-        return PermissionScope.TryParse(pattern) ?? scope;
-    }
+    private static PermissionScope RealFileScope(PermissionScope scope) =>
+        PermissionScope.TryParse(Meep2.Shared.RealPaths.OfPattern(scope.Pattern)) ?? scope;
 
     private static PermissionScope EndpointScope(PermissionScope scope)
     {

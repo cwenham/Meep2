@@ -28,6 +28,9 @@ its pipeline beside it, which follows the text as you type.
   `@errors`, counted apart). One Tap of each kind can hold every branch that listens to it, so more is a tangle
   worth tidying. The legend says which modules have too many and how to need fewer.
 - **Errors**: a line that carries only errors is dashed; one to a module with `@errors` under another is red.
+- **Sensitive messages**: a line that can carry them is marked `●` for compromising, `●●` for classified and `●●●` for
+  grave. If the pipeline can't load because they'd be refused somewhere, the drawing shows the way they'd go, as a heavy
+  red line marked `⊘`. Hover over it for the reason and what to do.
 - Hover over anything to see what it is and what it carries; click a box to go to its line. The box the cursor is in
   is outlined. Scroll with two fingers or drag the background to pan, pinch or ⌘-scroll to zoom, and double-click the
   background or press **Fit** to see it all again.

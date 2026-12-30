@@ -5,6 +5,8 @@ using Meep2.Meeplang.Loading;
 using Meep2.Meeplang.Parsing;
 using Meep2.Meeplang.Syntax;
 using Meep2.Modules;
+using Meep2.SDK.Messages;
+using Meep2.SDK.Modules;
 
 namespace Meep2.Benchmarks;
 
@@ -22,7 +24,9 @@ public class ExpressionBenchmarks
     private CompiledComputed<bool> _typedSum = null!;
     private CompiledComputed<bool> _dynamicSum = null!;
     private CompiledComputed<bool> _bigSum = null!;
+    private CompiledComputed<bool> _typedFam = null!;
     private Count _count = null!;
+    private Count _child = null!;
     private JsonMessage _json = null!;
     private JsonMessage _bigJson = null!;
 
@@ -42,6 +46,9 @@ public class ExpressionBenchmarks
         _typedSum = Compile<bool>("msg.Value * 2 + 1 > 20");
         _dynamicSum = Compile<bool>("msg.minutesAway * 2 + 1 > 20");
         _bigSum = Compile<bool>("msg.total * 2 + 1 > 20");
+        _typedFam = Compile<bool>("fam.Clock.Value < 30");
+        var clock = new Count(12) { EmittedBy = new ModuleInfo(1, "Interval", "Clock") };
+        _child = new Count(1) { Parents = new Parents(clock) };
 
         // Compile for each message type before measuring.
         _typedCondition.Evaluate(_count);
@@ -51,6 +58,7 @@ public class ExpressionBenchmarks
         _typedSum.Evaluate(_count);
         _dynamicSum.Evaluate(_json);
         _bigSum.Evaluate(_bigJson);
+        _typedFam.Evaluate(_child);
     }
 
     [Benchmark]
@@ -77,6 +85,10 @@ public class ExpressionBenchmarks
     [Benchmark]
     public bool BigJsonSum() => _bigSum.Evaluate(_bigJson);
 
+    /// <summary>Reading a member of the message's parent, which is refused if the parent is more sensitive.</summary>
+    [Benchmark]
+    public bool TypedFam() => _typedFam.Evaluate(_child);
+
     /// <summary>Parsing and loading a small pipeline file, including compiling its expressions.</summary>
     [Benchmark]
     public object? ParseAndLoad()
@@ -95,7 +107,7 @@ public class ExpressionBenchmarks
     private static CompiledComputed<T> Compile<T>(string text)
     {
         var syntax = MeeplangParser.ParseExpression(text, out _)!;
-        var scope = new CompileScope(new Dictionary<string, ConstantValue>(), _ => null, _ => null, []);
+        var scope = new CompileScope(new Dictionary<string, ConstantValue>(), name => name == "Clock" ? new FamTarget(typeof(Count)) : null, _ => null, []);
         return new CompiledComputed<T>(syntax, scope, text);
     }
 }

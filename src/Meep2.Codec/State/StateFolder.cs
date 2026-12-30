@@ -358,14 +358,14 @@ public sealed class StateFolder : IDisposable
     /// written yet aren't in it. <paramref name="keep"/> leaves out the changes of containers that mustn't leave the daemon.
     /// </summary>
     /// <exception cref="IOException">The files can't be read, or aren't whole.</exception>
-    public StateGeneration ReadNewest(Func<ContainerId, bool>? keep = null)
+    public StateGeneration ReadNewest(Func<StateChunkInfo, bool>? keep = null)
     {
         var snapshot = StateFile.Read(SnapshotPath(Path, Generation), _options.Limits);
         if (snapshot.Damage is not null || snapshot.Read.Count < 2 || snapshot.Read[0].Kind != HeaderBlock)
             throw new IOException($"The snapshot of generation {Generation} can't be read back: {snapshot.Damage ?? "it isn't whole"}.");
         var header = StateHeader.Decode(snapshot.Read[0].Payload);
         var containers = snapshot.Read.Where(b => b.Kind == ContainerBlock).Select(b => b.Payload)
-            .Where(chunk => keep is null || (StateFrames.IsSetAside(chunk, out var local) ? !local : keep(StateFrames.IdOf(chunk)))).ToList();
+            .Where(chunk => keep is null || (StateFrames.InfoOf(chunk) is var info && !(info.IsSetAside && info.IsLocal) && keep(info))).ToList();
         var frames = new List<ReadOnlyMemory<byte>>();
         var log = StateFile.Read(LogPath(Path, Generation), _options.Limits);
         foreach (var block in log.Read.Where(b => b.Kind == FrameBlock))

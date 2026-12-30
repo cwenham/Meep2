@@ -142,11 +142,11 @@ internal sealed class TypeFlow(IReadOnlyList<LoadNode> ordered, Diagnostics diag
 
     // The types a module passes on from messages of this type, once its filter's tests of msg's type have narrowed
     // them (Q479): under Where msg is JsonMessage, a Tick is no longer one of them.
-    private static IEnumerable<Type> Filtered(Candidate candidate, Type type) =>
+    internal static IEnumerable<Type> Filtered(Candidate candidate, Type type) =>
         candidate.Parameters.Computed.Aggregate<ICheckedComputed, IEnumerable<Type>>(
             [type], (types, computed) => types.SelectMany(computed.LetsThrough).Distinct());
 
-    private static IEnumerable<Type> Declared(Candidate candidate)
+    internal static IEnumerable<Type> Declared(Candidate candidate)
     {
         var registration = candidate.Registration;
         if (registration.Emits.Count > 0)
@@ -156,7 +156,7 @@ internal sealed class TypeFlow(IReadOnlyList<LoadNode> ordered, Diagnostics diag
 
     // The inflections that would take messages of this type, closest fit first, or none if the module's options keep
     // them out. Any of them might take a type nobody declared.
-    private static List<Candidate> Taking(LoadNode node, Type type)
+    internal static List<Candidate> Taking(LoadNode node, Type type)
     {
         var wanted = node.Options.Errors switch
         {
@@ -177,7 +177,7 @@ internal sealed class TypeFlow(IReadOnlyList<LoadNode> ordered, Diagnostics diag
 
     // The inflections a message of this type can go to: the closest fits, and if their parameters can refuse it, the
     // ones after them in turn, as the runtime tries them.
-    private static List<Candidate> Routed(List<Candidate> taking, Type type)
+    internal static List<Candidate> Routed(List<Candidate> taking, Type type)
     {
         if (type == s_unknown)
             return taking;
@@ -191,7 +191,7 @@ internal sealed class TypeFlow(IReadOnlyList<LoadNode> ordered, Diagnostics diag
         return routed;
     }
 
-    private static bool IsError(Type type) => typeof(ErrorMessage).IsAssignableFrom(type);
+    internal static bool IsError(Type type) => typeof(ErrorMessage).IsAssignableFrom(type);
 
     private static string Friendly(Type type) => ExpressionBinder.FriendlyName(type);
 

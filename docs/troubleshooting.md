@@ -200,6 +200,56 @@ The same refusal with "doesn't hold ReadNotes" in place of "can't choose" comes 
 
 The message descends from a module with `@trust`, which keeps what's made from its messages from choosing targets with, or passing gates on, what was verified before them, the pipeline's own credential included. That's the point of `@trust`: text from outside can't steer your permissions. If the module below should act on it anyway, either list what it may choose, as in `@trust="meep.files.write:~/inbox/**"`, or verify a credential below the module, as with `Verify from=msg.Headers["Meep-Credential"]`, whose own permissions aren't narrowed. When the reason names a credential rather than the pipeline's, such as "alice's credential holds ReadNotes, but …", the credential was verified above the `@trust`, before the text came in, so it doesn't vouch for it; verify it again below.
 
+### The log says "Its text is hidden, as it may quote the message"
+
+The error is about a message that's `delicate` or above, because of `@sensitivity`, `Mark` or the verb that made it, so its text is kept out of the log and traces ([How sensitive a message is](verbs.md#how-sensitive-a-message-is-sensitivity)). To see it, run the pipeline with `meep run --reveal=compromising`, or whichever level the line names, or handle the error in the pipeline with an `@errors` branch, which gets all of it. In a pipeline the daemon hosts, `reveal = compromising` under `defaults` puts it in the daemon's log. Nothing shows the text of an error about a `grave` message.
+
+### "fam.Chat is compromising and this message is benign, so what's made from it here would be marked too low"
+
+A line above has `@lower`, so this message is less sensitive than the one it was made from, and an expression, template or script here reads that one. Read what you need above the `@lower`, and put it in what that line makes. Or, if a member is fit to use here, name it on this line, as in `@expose="fam.Chat.project"` ([Lowering a level](verbs.md#lowering-a-level)). Nothing exposes a `grave` message.
+
+### "What reaches Send is compromising, from Fetch on line 3, and Send isn't cleared for it"
+
+Something above marked these messages, and this line would let them out of the pipeline ([Leaving the pipeline](verbs.md#leaving-the-pipeline-clear)). You have three ways to go on:
+
+- If the place may have them, say so on the line: `@clear=compromising`.
+- If the private part can be left out, make something without it above the line, such as with a `Render`, and put `@lower=benign` on that.
+- If only the harmless ones should go, put `Where msg.Sensitivity < compromising` above it.
+
+When it says that the place is marked, that mark is the limit, whatever `@clear` says. `meep mark list` shows the marks, and `meep mark database shop classified` raises one, if the place may have such messages. A mark under the pipeline's `defaults` can't raise one made with `meep mark`.
+
+When it says that the connection isn't encrypted, only an encrypted address will do. When it says "nothing lets a grave message out", nothing will: use `classified` if you meant "very private". A `NotCleared` error while the pipeline runs means the same, for a message the loader couldn't be sure of.
+
+### "Insert saves it to database shop, which has no mark, so what's read back from there won't be"
+
+This is only a warning. The line stores `compromising` messages, and a database's rows don't carry a level, so a `Query` that reads them back would make `unmarked` ones. Run the `meep mark` command it gives, and everything any pipeline reads from that database is `compromising` ([Marking databases and files](verbs.md#marking-databases-and-files-meep-mark)). If that's not what you want, `@clear=compromising` on the line ends the warning.
+
+### "Line 4 of ~/.meep/marks isn't a mark: …"
+
+The list that `meep mark` keeps has been damaged or edited by hand. Nothing loads until it's put right, because Meep can't tell what that line was protecting. Pipelines that are running keep the marks they had. Correct the line, such as `database shop compromising`, or delete it and mark the place again.
+
+### "Send #3 can't send a classified message to example.com: …"
+
+The line has `@clear=classified`, but the pipeline doesn't hold `meep.sensitivity.send:classified`. The rest says why: check its `#holds`, and who vouches for it.
+
+### "Expect's state can't be copied to the group's other daemons, as standby = on would"
+
+What reaches this module is `compromising` or above, and it remembers some of it, which standby or merging would copy to the other daemons. If they may have it, write `@clear=compromising` on the line. If not, write `@state=local`, which keeps it on the daemon that runs the pipeline ([Leaving the pipeline](verbs.md#leaving-the-pipeline-clear)).
+
+As a warning, it means that only some of the messages might be. "Expect's state is no longer copied" in the log means that one has come since. The pipeline carries on, but after a failover that module starts afresh.
+
+### `meep tap` shows `"hidden": true` and no content, or nothing at all
+
+The message is marked `delicate` or above. Add `--reveal=compromising`, or whichever level it says. With `--where`, hidden messages aren't shown at all, because the condition can't be tried on them. A client with a credential also needs `meep.sensitivity.reveal:compromising` ([Watching marked messages](verbs.md#watching-marked-messages)).
+
+### The log says "Errors about compromising messages pass WriteLine #4 by"
+
+An `@errors` line would have let out errors that quote sensitive messages, so they went on past it instead. Handle them with something that doesn't leave the pipeline, write only fixed text, as in `WriteLine "The upload failed" @errors`, or put `@clear=compromising` on the line if its output may have them.
+
+### The log says "makes messages that stay compromising, though its line says @lower=benign"
+
+The rest of the message says why. The pipeline may not hold `meep.sensitivity.lower` for that level: check its `#holds`, and who vouches for it. A `grave` message is never lowered, and nor is one that holds others, such as a `Batch`. The messages went on at their own level, so nothing was marked too low.
+
 ### A pipeline won't load: "@trust narrows what the messages a module makes are trusted with, but … only passes on the messages it receives"
 
 `@trust` narrows what the messages a module makes are trusted with, and modules such as `Where`, `Tap`, `WriteLine` and `Save` make none: what they pass on keeps the module that made it. Move `@trust` to the module the text comes in by, such as the `Listen` or `Fetch` above.
@@ -513,6 +563,14 @@ Another process has them: a daemon on the same Meep folder, and `meep run --stat
 
 **Starting a pipeline afresh.** `meep state clear <pipeline>` forgets its state, or one module's with `--module <number or verb>`, or what's kept from modules taken out with `--removed`. `meep state show <pipeline>` lists what's saved first, and `--json` gives every entry's value, with each saved message whole.
 
+
+## Classification trees
+
+**"Couldn't use tree … its words are hashed, with a key in the vault of the Meep that saved it".** A tree's file holds hashes of its words when there's a vault, and only the same vault has the key ([verbs.md](verbs.md#learn)). The message says which it is: this machine has another vault, as when the tree was copied from another machine or `~/.meep/secrets` was made again; there's no vault here now; or it couldn't be opened, and why. Put the old `~/.meep/secrets` back, or use `Forget` with the tree's name to start it afresh. Until then the file is left alone, and the pipeline runs without learning or classifying.
+
+**"Tree … keeps the words it learns as they are, since the vault … couldn't be opened".** Everything works, but the words are in the file. Once the vault opens, the tree's next use hashes them.
+
+**"Couldn't take in tree … a merged tree keeps them as they are".** With `merge = on`, every daemon in the group has to recognise the same words, and each has a key of its own, so a merged tree starts from the files that have words in them, or from nothing. Teach it again, or run the pipeline without `merge = on`.
 
 ## Memory
 

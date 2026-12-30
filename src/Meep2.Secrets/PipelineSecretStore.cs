@@ -62,4 +62,18 @@ public sealed class PipelineSecretStore : ISecretStore
             throw new SecretUnavailableException(null, exception.Message, exception);
         }
     }
+
+    /// <summary>The asking plugin's own key for a purpose, made and kept in the vault the first time (sensitivity.md, Q935).</summary>
+    public async ValueTask<OwnKey> OwnKeyAsync(string purpose, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(purpose);
+        try
+        {
+            return await _provider.OwnKeyAsync(purpose, Asker, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is SecretStoreException or IOException or UnauthorizedAccessException)
+        {
+            throw new SecretUnavailableException(null, exception.Message, exception);
+        }
+    }
 }

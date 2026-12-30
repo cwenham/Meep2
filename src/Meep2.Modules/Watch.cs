@@ -23,10 +23,18 @@ namespace Meep2.Modules;
 /// </para>
 /// </remarks>
 [Verb("Watch")]
+[KeepsState]
 [ChecksPermission(MeepPermissions.FilesRead, "the folder it watches, and each file it reports")]
 [Emits(typeof(FileEvent))]
-public sealed class Watch(WatchParameters parameters) : ASource
+public sealed class Watch(WatchParameters parameters) : ASource, IReadsFiles<WatchParameters>
 {
+    /// <summary>The files it watches: each event about one is as sensitive as that file is marked.</summary>
+    public static FilePlace FilesWith(WatchParameters parameters)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        return WatchPattern.PlaceOf(parameters.Path);
+    }
+
     /// <summary>What's said at the start when what it remembers will go when the pipeline stops (changed.md, Q699).</summary>
     internal const string NotSaved = "remembers nothing between runs without saved state: run it with --state, or under the daemon.";
 
@@ -44,7 +52,7 @@ public sealed class Watch(WatchParameters parameters) : ASource
             return;
         }
         if (parameters.Remembers && !context.State.IsSaved)
-            context.Notice(NotSaved);
+            context.Notice(NotSaved, quotesMessages: false);
         await watch.ListAsync(cancellationToken).ConfigureAwait(false);
         while (await watch.WaitAsync(cancellationToken).ConfigureAwait(false))
             await watch.TurnAsync(cancellationToken).ConfigureAwait(false);

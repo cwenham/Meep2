@@ -30,6 +30,28 @@ public static class RealPaths
         return Of(path, 0);
     }
 
+    /// <summary>
+    /// A pattern of paths, with <c>*</c>, <c>?</c> and <c>**</c> as in a permission's scope, with its fixed start, the
+    /// parts before the first wildcard, in its real form: <c>/tmp/**</c> on a Mac is <c>/private/tmp/**</c>. One that
+    /// doesn't start at a folder, with <c>/</c> or <c>~</c>, stays as it is.
+    /// </summary>
+    public static string OfPattern(string pattern)
+    {
+        ArgumentNullException.ThrowIfNull(pattern);
+        var parts = pattern.Split('/');
+        var fixedParts = 0;
+        while (fixedParts < parts.Length && parts[fixedParts].AsSpan().IndexOfAny('*', '?') < 0)
+            fixedParts++;
+        var start = string.Join('/', parts[..fixedParts]);
+        if (start.Length == 0 && fixedParts > 0)
+            start = "/";
+        if (start.Length == 0 || !(System.IO.Path.IsPathFullyQualified(start) || start == "~" || start.StartsWith("~/", StringComparison.Ordinal)))
+            return pattern;
+        var real = Of(start);
+        var rest = parts[fixedParts..];
+        return rest.Length == 0 ? real : $"{real.TrimEnd('/')}/{string.Join('/', rest)}";
+    }
+
     // Folders' real forms, kept for a second, since a module checks the same few folders for every message and
     // realpath costs tens of microseconds on macOS. Cleared when it gets large.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string Real, long Until)> s_folders = new(StringComparer.Ordinal);

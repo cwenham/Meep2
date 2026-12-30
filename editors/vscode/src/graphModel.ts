@@ -57,6 +57,10 @@ export interface GraphLink {
   port: string;
   types: string[];
   undeclared?: boolean;
+  /** How sensitive what it carries can be, such as "compromising", if anything says (Q858). */
+  level?: string;
+  /** Why the text can't load, if what it carries is on its way to a line that would always refuse it. */
+  refused?: string;
 }
 
 /** A pipeline as a graph. */
@@ -79,8 +83,10 @@ export interface GraphProblem {
 export interface GraphAnswer {
   uri: string;
   version: number;
+  /** Whether the graph is of the text as it is now, and the text loads. */
   current: boolean;
   graph: PipelineGraph | null;
+  /** The version of the text the graph is of: this one, though it isn't current, if it's only refused. */
   builtFrom: number | null;
   problems: GraphProblem[];
   renamed?: Record<string, string>;
@@ -129,7 +135,10 @@ export interface Stub {
   side: "in" | "out";
   /** The message types it carries, such as HttpRequest. */
   label: string;
-  hover: string;
+  /** Lines of hover text. */
+  hover: string[];
+  /** For an outlet that would refuse what reaches it: why. */
+  refused?: string;
 }
 
 /** What a line stands for. */
@@ -144,11 +153,14 @@ export interface Line {
   /** Whether it carries only errors. */
   errors: boolean;
   label?: string;
-  hover: string;
+  /** Lines of hover text. */
+  hover: string[];
   /** For a Tap's line: the hue its tapped module's lines share, in degrees. */
   hue?: number;
   /** For a Tap's line: how far its colour has gone from pastel to brown, from 0 to 1 (noiseOf). */
   noise?: number;
+  /** For a line on the way to one that would refuse what it carries: why. */
+  refused?: string;
 }
 
 /** Advice about the pipeline's shape, shown under the legend. */
@@ -166,6 +178,10 @@ export interface Drawing {
   stubs: Stub[];
   lines: Line[];
   advice: Advice[];
+  /** The levels its lines are marked with, from the least sensitive, for the legend. */
+  levels: string[];
+  /** Whether any line is on the way to one that would refuse what it carries. */
+  refused: boolean;
 }
 
 const errorType = "ErrorMessage";
@@ -199,6 +215,17 @@ export function tapColour(hue: number, noise: number, dark: boolean): string {
 /** The hue of the nth tapped module's lines: the golden angle apart, so neighbours differ. */
 export function hueOf(index: number): number {
   return (160 + index * 137.508) % 360;
+}
+
+/** The levels worth a mark on a line, from the least sensitive, with the mark: more dots, more harm. */
+export const levelMarks: Record<string, string> = { compromising: "●", classified: "●●", grave: "●●●" };
+
+/**
+ * Whether the graph is of an earlier text than the one there is now. One that doesn't load only because of how sensitive
+ * its messages are has a graph of its own, which shows where they'd go.
+ */
+export function isStale(answer: GraphAnswer): boolean {
+  return !answer.current && answer.builtFrom !== answer.version;
 }
 
 /** The name a person sees for a module: the one it was given with "as", or its verb and number. */
@@ -310,20 +337,33 @@ export function drawingOf(graph: PipelineGraph): Drawing {
     const role = roleOf(module);
     if (role === "inlet") {
       const label = typesOf(outOf.get(module.key) ?? []);
-      stubs.push({ key: `${module.key}<`, module: module.key, side: "in", label, hover: `${label} comes in to ${nameOf(module)} from outside the pipeline.` });
+      stubs.push({ key: `${module.key}<`, module: module.key, side: "in", label, hover: [`${label} comes in to ${nameOf(module)} from outside the pipeline.`] });
     } else if (role === "outlet") {
       const label = typesOf(into.get(module.key) ?? []);
-      stubs.push({ key: `${module.key}>`, module: module.key, side: "out", label, hover: `${nameOf(module)} sends ${label} out of the pipeline.` });
+      // A refused way that ends here is refused here. One that goes on, as below a Save that passes messages on, isn't.
+      const refused = (outOf.get(module.key) ?? []).some((l) => l.refused) ? undefined : into.get(module.key)?.find((l) => l.refused)?.refused;
+      const hover = refused ? [`${nameOf(module)} would refuse to let ${label} out of the pipeline.`, refused] : [`${nameOf(module)} sends ${label} out of the pipeline.`];
+      stubs.push({ key: `${module.key}>`, module: module.key, side: "out", label: refused ? `⊘ ${label}` : label, hover, refused });
     }
   }
 
-  const lines = graph.links.map((link): Line => {
+  // What a line says of how sensitive what it carries is: a mark from compromising up, and the whole story on hover.
+  const marked = (link: GraphLink, line: Line): Line => {
+    const mark = link.level === undefined ? undefined : levelMarks[link.level];
+    const parts = [line.label, link.refused ? "⊘" : undefined, mark].filter((part) => part !== undefined);
+    const hover = [...line.hover];
+    if (link.level !== undefined) hover.push(`What it carries can be ${link.level}.`);
+    if (link.refused) hover.push(`It's on its way to a line that would refuse it, so the pipeline can't load. ${link.refused}`);
+    return { ...line, label: parts.length > 0 ? parts.join(" ") : undefined, hover, refused: link.refused };
+  };
+
+  const lineOf = (link: GraphLink): Line => {
     const from = byKey.get(link.from);
     const to = byKey.get(link.to);
     const errors = link.port === "errors";
     const carries = typesOf([link]);
     if (isTree(link)) {
-      return { key: link.key, from: link.from, to: link.to, kind: "tree", errors, hover: `${carries} from ${from ? nameOf(from) : link.from} to ${to ? nameOf(to) : link.to}` };
+      return { key: link.key, from: link.from, to: link.to, kind: "tree", errors, hover: [`${carries} from ${from ? nameOf(from) : link.from} to ${to ? nameOf(to) : link.to}`] };
     }
     if (to?.role === "tap") {
       return {
@@ -333,13 +373,14 @@ export function drawingOf(graph: PipelineGraph): Drawing {
         kind: "tap",
         errors,
         label: errors ? "errors" : undefined,
-        hover: `${nameOf(to)} taps ${from ? nameOf(from) : link.from}${errors ? "'s errors" : ""}: ${carries}`,
+        hover: [`${nameOf(to)} taps ${from ? nameOf(from) : link.from}${errors ? "'s errors" : ""}: ${carries}`],
         hue: hues.get(link.from) ?? hueOf(0),
         noise: noiseOf(ofKind(link)),
       };
     }
-    return { key: link.key, from: link.from, to: link.to, kind: "other", errors, hover: `${carries} from ${from ? nameOf(from) : link.from} to ${to ? nameOf(to) : link.to}` };
-  });
+    return { key: link.key, from: link.from, to: link.to, kind: "other", errors, hover: [`${carries} from ${from ? nameOf(from) : link.from} to ${to ? nameOf(to) : link.to}`] };
+  };
+  const lines = graph.links.map((link) => marked(link, lineOf(link)));
 
   const advice: Advice[] = [];
   for (const [key, links] of tapsOf) {
@@ -358,7 +399,8 @@ export function drawingOf(graph: PipelineGraph): Drawing {
     }
   }
 
-  return { boxes, stubs, lines, advice };
+  const levels = Object.keys(levelMarks).filter((level) => graph.links.some((l) => l.level === level));
+  return { boxes, stubs, lines, advice, levels, refused: lines.some((l) => l.refused !== undefined) };
 }
 
 /** The sizes the layout needs, in pixels, measured by whoever draws. */

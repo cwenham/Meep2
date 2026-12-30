@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Meep2.SDK.Modules;
 using Meep2.SDK.Secrets;
 
 namespace Meep2.Secrets;
@@ -18,6 +19,10 @@ public sealed class SecretStoreProvider(SecretStoreOptions options) : IAsyncDisp
     private readonly ConcurrentDictionary<string, SecretAnswer> _answers = new(StringComparer.Ordinal);
     private SecretStore? _store;
     private bool _disposed;
+
+    // Why the vault couldn't be opened for modules' own keys, when it was tried before a pipeline started, so a passphrase
+    // that wasn't given isn't asked for again in the middle of its output.
+    private SecretStoreException? _unopened;
 
     /// <summary>
     /// Asks the person running the pipeline whether a module may read a secret its allow-list doesn't name: on a
@@ -57,6 +62,37 @@ public sealed class SecretStoreProvider(SecretStoreOptions options) : IAsyncDisp
             {
             }
         }
+    }
+
+    /// <summary>
+    /// Opens the vault as <see cref="OpenNowAsync"/> does, before a pipeline starts whose modules only want keys of their
+    /// own (<see cref="UsesOwnKeyAttribute"/>). One that can't be opened stops nothing: each module that asks is told why.
+    /// </summary>
+    public async ValueTask OpenForOwnKeysAsync(int attempts = 3, CancellationToken cancellationToken = default)
+    {
+        _unopened = null;
+        try
+        {
+            await OpenNowAsync(attempts, cancellationToken).ConfigureAwait(false);
+        }
+        catch (SecretStoreException exception)
+        {
+            _unopened = exception;
+        }
+    }
+
+    /// <summary>
+    /// The key <paramref name="asker"/>'s plugin has for a purpose of its own, or <see cref="OwnKey.None"/> if there's no
+    /// vault. No allow-list is asked: nobody put the key there, and another plugin gets another one.
+    /// </summary>
+    internal async ValueTask<OwnKey> OwnKeyAsync(string purpose, SecretAsker asker, CancellationToken cancellationToken)
+    {
+        if (_store is null && !File.Exists(options.File))
+            return OwnKey.None;
+        if (_store is null && _unopened is { } why)
+            throw new SecretStoreException(why.Message, why);
+        var store = await StoreAsync(cancellationToken).ConfigureAwait(false);
+        return await store.OwnKeyAsync(asker.Plugin ?? "", purpose, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Zeroes the master key if the vault was opened.</summary>

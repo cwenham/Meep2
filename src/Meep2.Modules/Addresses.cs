@@ -12,53 +12,61 @@ namespace Meep2.Modules;
 /// <param name="HostWrittenInFull">Whether the pipeline wrote its host and port in full.</param>
 internal sealed record MessageAddress(string Text, bool HostWrittenInFull)
 {
+    /// <summary>
+    /// How sensitive what's let out by going there is: the message's level, if the address was worked out from it, or
+    /// anything else that's sent was, and otherwise benign, since the other end learns nothing of it (sensitivity.md, Q849).
+    /// </summary>
+    public Sensitivity LetsOut { get; init; } = Sensitivity.Benign;
+
     /// <summary>Works out <paramref name="address"/> for <paramref name="message"/>.</summary>
     /// <exception cref="EvaluationException">It couldn't be worked out for this message.</exception>
     public static MessageAddress For(Computed<string> address, Message message)
     {
         var pieces = address.Pieces(message);
-        return new(pieces.Joined(), pieces.HostWrittenInFull());
+        return new(pieces.Joined(), pieces.HostWrittenInFull()) { LetsOut = address.ReadsMessage ? message.Sensitivity : Sensitivity.Benign };
     }
 
+    /// <summary>The address, for something worked out from <paramref name="message"/> to be sent to it, or the message itself, if <paramref name="sendsIt"/>.</summary>
+    public MessageAddress Sending(Message message, bool sendsIt) => sendsIt ? this with { LetsOut = message.Sensitivity } : this;
+
     /// <summary>
-    /// What a dry run says of a module that would have sent to, or fetched from, a web address (Q445, Q446): the address
-    /// worked out for the message, and whether it would have been refused, and why.
+    /// What a dry run says of a module that would have sent to, or fetched from, this address on the web (Q445, Q446): the
+    /// address, and whether it would have been refused, and why.
     /// </summary>
     /// <param name="label">The verb and inflection, for its refusal of an address that isn't on the web, as in "Send.HTTP".</param>
-    /// <param name="address">The address parameter.</param>
     /// <param name="message">The message.</param>
     /// <param name="context">The module's context.</param>
-    /// <exception cref="EvaluationException">It couldn't be worked out for this message.</exception>
-    public static DryAction DryWeb(string label, Computed<string> address, Message message, ModuleContext context)
-    {
-        var worked = For(address, message);
-        if (!Addresses.IsWeb(worked.Text, out var uri))
-            return new DryAction(worked.Text) { Refused = $"{label} needs an http or https address, not {worked.Text}" };
-        return DryAction.Demanding(worked.Text, () => CheckedAddress.Check(uri!, worked.HostWrittenInFull, message, context));
-    }
+    public DryAction DryWeb(string label, Message message, ModuleContext context) =>
+        Addresses.IsWeb(Text, out var uri)
+            ? DryAction.Demanding(Text, () => CheckedAddress.Check(uri!, this, message, context))
+            : new DryAction(Text) { Refused = $"{label} needs an http or https address, not {Text}" };
 }
 
 /// <summary>
-/// A web address a message may send to, as checking it (<c>meep.network.send</c>) said: which addresses it may be at, and
-/// whether the pipeline wrote its host and port in full. Following a redirect checks where it leads.
+/// A web address a message may send to, as checking it (<c>meep.network.send</c>, and how sensitive what's sent is) said:
+/// which addresses it may be at, and whether the pipeline wrote its host and port in full. Following a redirect checks
+/// where it leads.
 /// </summary>
 /// <param name="Address">The address.</param>
 /// <param name="Reach">The addresses it may be at.</param>
-/// <param name="WrittenInFull">Whether the pipeline wrote its host and port in full, so no message chose them.</param>
-internal sealed record CheckedAddress(Uri Address, NetworkReach Reach, bool WrittenInFull)
+/// <param name="Written">The address as it was worked out: who wrote its host, and how sensitive what's sent there is.</param>
+internal sealed record CheckedAddress(Uri Address, NetworkReach Reach, MessageAddress Written)
 {
-    /// <summary>Checks that <paramref name="message"/> may send to <paramref name="address"/>.</summary>
+    /// <summary>Checks that <paramref name="message"/> may send to <paramref name="address"/>, and that what's sent isn't too sensitive to go there.</summary>
     /// <param name="address">The address.</param>
-    /// <param name="writtenInFull">Whether the pipeline wrote its host and port in full (<see cref="MessageAddress.HostWrittenInFull"/>).</param>
+    /// <param name="written">The address as it was worked out for the message.</param>
     /// <param name="message">The message it's sent for.</param>
     /// <param name="context">The module sending it.</param>
     /// <exception cref="PermissionDeniedException">The message doesn't hold <c>meep.network.send</c> for it.</exception>
-    public static CheckedAddress Check(Uri address, bool writtenInFull, Message message, ModuleContext context)
+    /// <exception cref="NotClearedException">What's sent is too sensitive to go there.</exception>
+    public static CheckedAddress Check(Uri address, MessageAddress written, Message message, ModuleContext context)
     {
         ArgumentNullException.ThrowIfNull(address);
+        ArgumentNullException.ThrowIfNull(written);
         ArgumentNullException.ThrowIfNull(context);
-        var reach = context.DemandEndpoint(MeepPermissions.NetworkSend, message, address.IdnHost, address.Port, writtenInFull: writtenInFull);
-        return new(address, reach, writtenInFull);
+        var reach = context.DemandEndpoint(MeepPermissions.NetworkSend, message, address.IdnHost, address.Port, writtenInFull: written.HostWrittenInFull);
+        context.DemandClear(written.LetsOut, Exit.To(address, written.HostWrittenInFull));
+        return new(address, reach, written);
     }
 
     /// <summary>
@@ -68,12 +76,13 @@ internal sealed record CheckedAddress(Uri Address, NetworkReach Reach, bool Writ
     /// a message's own choice would be (lineage-holds.md, Q372).
     /// </summary>
     /// <exception cref="PermissionDeniedException">The message doesn't hold <c>meep.network.send</c> for where it leads.</exception>
+    /// <exception cref="NotClearedException">What's sent is too sensitive to go where it leads.</exception>
     public CheckedAddress Redirected(Uri next, Message message, ModuleContext context)
     {
         ArgumentNullException.ThrowIfNull(next);
         if (SameHost(Address, next) && next.Port == Address.Port)
             return this with { Address = next };
-        return Check(next, WrittenInFull && Upgrades(Address, next), message, context);
+        return Check(next, Written with { HostWrittenInFull = Written.HostWrittenInFull && Upgrades(Address, next) }, message, context);
     }
 
     /// <summary>

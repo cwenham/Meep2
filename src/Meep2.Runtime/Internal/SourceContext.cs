@@ -29,6 +29,15 @@ internal sealed class SourceContext(SourceNode node) : NodeContext<SourceNode>(n
         Node.PeerCounts.ListeningAt = null;
     }
 
+    public override void Taken(Sensitivity level) => Node.Takes(level);
+
+    // A new message, at least as sensitive as whatever the source has taken so far, such as a marked file.
+    private void Raise(Message message)
+    {
+        Raise(message, Node.TakenElsewhere);
+        Node.Makes(message.Sensitivity);
+    }
+
     /// <summary>Whether the source has emitted a message, other than an error, since this was last asked (Q79).</summary>
     public bool TakeEmitted()
     {
@@ -43,6 +52,7 @@ internal sealed class SourceContext(SourceNode node) : NodeContext<SourceNode>(n
         ThrowIfClosed();
         if (message is not ErrorMessage)
             _emitted = true;
+        Raise(message);
         Node.Pipeline.Emit(Node, Node.Info, message, defaultParent: null);
     }
 
@@ -53,6 +63,7 @@ internal sealed class SourceContext(SourceNode node) : NodeContext<SourceNode>(n
         ThrowIfClosed();
         if (message is not ErrorMessage)
             _emitted = true;
+        Raise(message);
         Node.Pipeline.EmitLeased(Node, Node.Info, message, lease, defaultParent: null);
     }
 
@@ -72,6 +83,7 @@ internal sealed class SourceContext(SourceNode node) : NodeContext<SourceNode>(n
         ThrowIfClosed();
         if (message is not ErrorMessage)
             _emitted = true;
+        Raise(message);
         return Node.Pipeline.EmitTracked(Node, Node.Info, message, defaultParent: null);
     }
 
@@ -81,11 +93,13 @@ internal sealed class SourceContext(SourceNode node) : NodeContext<SourceNode>(n
         var error = new ErrorMessage { Error = exception.Message, Exception = exception };
         if (_closed)
         {
+            error.SetSensitivity(Node.MayQuote);
             error.EmittedBy = Node.Info;
             Node.Pipeline.ReportUnhandled(error);
         }
         else
         {
+            Raise(error);
             Node.Pipeline.Emit(Node, Node.Info, error, defaultParent: null);
         }
     }

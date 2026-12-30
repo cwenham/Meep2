@@ -367,6 +367,7 @@ public class GraphTests
             ["Insert"] = VerbRole.Outlet,
             ["Learn"] = VerbRole.Step,
             ["Listen"] = VerbRole.Inlet,
+            ["Mark"] = VerbRole.Step,
             ["Query"] = VerbRole.Step,
             ["Read"] = VerbRole.Source,
             ["Record"] = VerbRole.Outlet,
@@ -401,6 +402,29 @@ public class GraphTests
         var graph = await GraphOf(file);
 
         await Assert.That(Links(graph)).IsEqualTo("m1>m2 1 no-errors Tick; m1>m3 1 main ErrorMessage,Tick");
+    }
+
+    [Test]
+    public async Task A_link_says_how_sensitive_what_it_carries_can_be_if_anything_does()
+    {
+        // Q858: the mark a drawing puts on a line.
+        using var folder = new TemporaryFolder();
+        var file = folder.Write("private.meep", """
+            Interval 10ms count=1
+                Fetch "patients.txt" @sensitivity=classified as Patients
+                    Render meep'A patient came.' @lower=benign
+                        WriteLine
+                    Save "copy.txt" @clear=classified
+            Tap Patients @errors
+                WriteLine "It couldn't be read."
+            """);
+
+        var graph = await GraphOf(file);
+
+        await Assert.That(graph.Links.Select(l => $"{l.Key} {l.Level ?? "-"} {l.Refused ?? "-"}")).IsEquivalentTo(
+            ["m1>m2 - -", "m2>m3 classified -", "m3>m4 - -", "m2>m5 classified -", "m2>m6 classified -", "m6>m7 classified -"]);
+        // Nothing to say is left out of the JSON, as in every pipeline that marks nothing.
+        await Assert.That(JsonSerializer.Serialize(await GraphOf(Path.Combine(s_examples, "merge.meep")), DaemonJson.Default.PipelineGraph)).DoesNotContain("level").And.DoesNotContain("refused");
     }
 
     [Test]

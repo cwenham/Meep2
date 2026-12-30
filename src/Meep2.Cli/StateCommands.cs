@@ -3,6 +3,7 @@ using System.Text.Json;
 using Meep2.Codec.State;
 using Meep2.Daemon;
 using Meep2.Plugins;
+using Meep2.SDK.Messages;
 
 namespace Meep2.Cli;
 
@@ -15,9 +16,11 @@ internal static class StateCommands
 {
     public const string Usage = """
         Usage:
-          meep state show <pipeline> [--json]   Show each module's saved state: its containers, how many entries
+          meep state show <pipeline> [--json] [--reveal=<level>]
+                                                Show each module's saved state: its containers, how many entries
                                                 and bytes each holds, and when it last changed. --json writes it
-                                                all as JSON, entries included.
+                                                all as JSON, entries included, but for those that may be of marked
+                                                messages: --reveal includes them up to its level.
           meep state clear <pipeline> [--module <number or verb> | --removed]
                                                 Forget a pipeline's saved state, or one module's, or what's kept
                                                 from modules taken out of it. A pipeline the daemon is running is
@@ -27,6 +30,11 @@ internal static class StateCommands
     /// <summary>Runs <c>meep state</c> with what followed it.</summary>
     public static async Task<int> RunAsync(string[] args, PluginOptions plugins, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
+        var given = args.ToList();
+        var asked = given.Exists(word => word.StartsWith("--reveal", StringComparison.Ordinal));
+        if (RevealOption.Take(given, error) is not { } reveal)
+            return 2;
+        args = [.. given];
         var json = args.Contains("--json");
         var at = Array.IndexOf(args, "--module");
         var module = at >= 0 && at + 1 < args.Length ? args[at + 1] : null;
@@ -34,9 +42,12 @@ internal static class StateCommands
         var words = args.Where((word, i) => word is not ("--json" or "--removed") && (at < 0 || (i != at && i != at + 1))).ToArray();
         switch (words)
         {
+            case ["show", _] when asked && !json:
+                await error.WriteLineAsync("--reveal goes with --json, which is what lists what's in each container.").ConfigureAwait(false);
+                return 2;
             case ["show", var name] when at < 0 && !removed:
-                return await ShowAsync(name, json, plugins, output, error, cancellationToken).ConfigureAwait(false);
-            case ["clear", var name] when !json && (at < 0 || module is not null && !removed):
+                return await ShowAsync(name, json, reveal, plugins, output, error, cancellationToken).ConfigureAwait(false);
+            case ["clear", var name] when !json && !asked && (at < 0 || module is not null && !removed):
                 return await ClearAsync(name, module, removed, plugins, output, error, cancellationToken).ConfigureAwait(false);
             default:
                 await error.WriteLineAsync(Usage).ConfigureAwait(false);
@@ -44,13 +55,13 @@ internal static class StateCommands
         }
     }
 
-    private static async Task<int> ShowAsync(string name, bool json, PluginOptions plugins, TextWriter output, TextWriter error, CancellationToken cancellationToken)
+    private static async Task<int> ShowAsync(string name, bool json, Sensitivity reveal, PluginOptions plugins, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
         var detail = await AskAsync(
             plugins,
-            client => client.StateAsync(name, json, cancellationToken),
+            client => client.StateAsync(name, json, reveal, cancellationToken),
             () => Directory.Exists(Folder(plugins, name))
-                ? StateReports.Read(Folder(plugins, name), name, running: false, json)
+                ? StateReports.Read(Folder(plugins, name), name, running: false, json, reveal)
                 : throw new DaemonException(404, $"There's no saved state for a pipeline called {name}."),
             error).ConfigureAwait(false);
         if (detail is null)
@@ -58,6 +69,9 @@ internal static class StateCommands
         if (json)
         {
             await output.WriteLineAsync(JsonSerializer.Serialize(detail, DaemonJson.Default.StateDetail)).ConfigureAwait(false);
+            // Beside the JSON, not in it, so what reads that still can.
+            foreach (var level in detail.Containers.Concat(detail.SetAside.SelectMany(s => s.Containers)).Where(c => c.Hidden == true).Select(c => c.Sensitivity).OfType<string>().Distinct())
+                await error.WriteLineAsync(RevealOption.Hint(level)).ConfigureAwait(false);
             return 0;
         }
         await output.WriteLineAsync(Describe(detail)).ConfigureAwait(false);
@@ -143,6 +157,8 @@ internal static class StateCommands
             {
                 text.Append(CultureInfo.InvariantCulture, $"  {c.Kind}, kept here");
             }
+            if (c.Sensitivity is not null)
+                text.Append(CultureInfo.InvariantCulture, $"  {c.Sensitivity}");
             text.AppendLine();
         }
         foreach (var group in detail.SetAside)

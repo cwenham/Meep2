@@ -22,6 +22,14 @@ public static class DatabaseNames
         return name;
     }
 
+    /// <summary>The file a database in Meep's folder is kept in, by its name.</summary>
+    public static string FileOf(string meepFolder, string name)
+    {
+        ArgumentNullException.ThrowIfNull(meepFolder);
+        ArgumentNullException.ThrowIfNull(name);
+        return System.IO.Path.Combine(meepFolder, "databases", name + ".sqlite");
+    }
+
     /// <summary>A name a database can be called, made from <paramref name="pipeline"/>'s: what a name can't have becomes <c>_</c>.</summary>
     public static string For(string pipeline)
     {

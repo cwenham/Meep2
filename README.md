@@ -96,6 +96,7 @@ Because permission comes from the family and not from a session:
   ```
 
   That's also a defence against prompt injection, since what a model says is text from outside too.
+- **Private text can be marked.** `Fetch "~/chats/today.md" @sensitivity=compromising` marks what it reads and everything made from it, and errors about those messages leave their text out of logs and traces. They don't leave for another machine or the daemon's log unless the line says `@clear=compromising`, and the pipeline won't load if one would. `meep mark database shop compromising` does it for everything any pipeline reads from there. `meep tap` hides what's in them until you ask. See [How sensitive a message is](docs/verbs.md#how-sensitive-a-message-is-sensitivity).
 - **A pipeline can start with less than you have.** `#holds "meep.files.write:~/notes/**"` at the top leaves it able to write there and do nothing else.
 
 Credentials are OpenSSH certificates, issued by your own authority with `meep trust`, and requests are signed with HTTP Message Signatures. Mutual TLS, connection challenges, and granting and revoking from within a pipeline are built in. See [Security in verbs.md](docs/verbs.md#security) and [clients.md](docs/clients.md).
@@ -388,7 +389,7 @@ Listen "http://127.0.0.1:8080/is-it-junk/"
         Send text="{msg.Class} ({msg.Score:P0})\n"
 ```
 
-Drop a file into either folder and it has learned from it. It starts giving answers once it has seen 10 of each class. It trains and runs on your own machine, without a model to download.
+Drop a file into either folder and it has learned from it. It starts giving answers once it has seen 10 of each class. It trains and runs on your own machine, without a model to download. If you have a vault, the tree keeps only a keyed hash of each word, so its file doesn't show what was in your mail.
 
 ## Record, replay and dry runs
 

@@ -72,6 +72,21 @@ An SSHSIG is, in SSH wire form: the six bytes `SSHSIG`, the number 1, the public
 - 401 when the credential or signature doesn't verify, with `details`, one line for each failure: `NoProofOfPossession`, `BadSignature`, `StaleSignature`, `Replayed`, `WrongAudience`, `Expired`, `Revoked`, `UnknownAuthority` and so on, each with a sentence for people.
 - 403 when it verifies but doesn't hold what the route needs: "That needs meep.daemon.inject, and your credential holds meep.daemon.observe."
 
+### What a client sees of marked messages
+
+A message marked [`delicate` or above](verbs.md#how-sensitive-a-message-is-sensitivity) comes without its content unless the client asks for it with `reveal=<level>`, which needs `meep.sensitivity.reveal` for that level unless it's the daemon's own user. Without the permission it's a 403, and `reveal=grave` is a 400, since nothing shows those.
+
+| Request | Without `reveal`, or below the message's level |
+|---|---|
+| `GET /pipelines/{name}/modules/{module}/tap` | The message has its `type`, `id`, `created` and so on, with `"sensitivity": "compromising"` and `"hidden": true`, and no `content`. An error may have `safeText`, which says what went wrong without quoting anything. |
+| `GET /pipelines/{name}/state?entries=true` | The container has its counts, `sensitivity` and `"hidden": true`, and no `entries`. |
+| `GET /machines` | The machine has `sensitivity`, `"hidden": true`, its model, its state and when it last moved, and no name. Hidden ones are last in the list, by when they moved. |
+
+- **`sensitivity` is there whenever a message has a level,** shown or not. Without it, the message is `unmarked`.
+- **`where` isn't tried on a hidden message.** The first time that holds one back, the tap sends a `withheld` event with its `sensitivity` and a `reason`, and each message after it has the `withheld` count so far beside `dropped`.
+- **A tap ends** when the credential that opened it no longer holds what it asked for.
+- `DaemonClient` takes the level as `reveal`, or `TapRequest.Reveal`. Its `TapAsync` gives a `TappedMessage` for each message and a `TapNotice` for each thing the daemon says about the tap.
+
 ## A WebSocket
 
 `GET /ws` with an `Upgrade: websocket` is signed as any other request, with no body. Every request over the socket is then the signer's, without signing each frame: the daemon proved who opened the connection, and TLS, or the local socket, keeps anyone else out of it. When the signer's credential stops counting (it's revoked, it expires, or a grant or definition no longer gives it what it was given) the daemon closes the socket, saying "Its credential was revoked, expired, or no longer holds what it was given."
@@ -182,4 +197,5 @@ meep raft leave [--force]
 - Each note waits for a majority to save it, so it's as fast as the slowest member of the fastest majority. More members give more to lose before the group stops, not more speed: on Raspberry Pis, three members wrote about 970 notes a second and nine about 480 (`Chat/raft.md`, "Group sizes"). Put the leader on the fastest machine, on a wire if it can be.
 - Over the daemon's API, `GET /raft` and `GET /raft/notes` need `meep.daemon.observe`. `POST /raft/init`, `POST /raft/members`, `DELETE /raft/members/{id}`, `POST /raft/leader`, `POST /raft/notes` and `POST /raft/leave` need `meep.daemon.control`.
 - Raft's files are in `~/.meep/raft`. Every change is synced to the disk before it's acknowledged, SD card or not. `meep state clear` doesn't touch them.
-- A group keeps its state machines in its log (verbs.md, "State machines"). `meep machines` lists them on any member, and `meep machines forget` forgets them on all. Over the API, `GET /machines` needs `meep.state.read:machines`, and `DELETE /machines/{model}` and `DELETE /machines/{model}/{name}` need `meep.state.write:machines`.
+- `GET /marks/effects` needs `meep.daemon.observe`. It has the daemon read the marks on databases and files again (`meep mark`, [verbs.md](verbs.md#marking-databases-and-files-meep-mark)), and lists each running pipeline that has `problems` because of them, as `file(line,column): error: …`: lines that would be refused if it were loaded now, and warnings. The pipelines run on, with each message checked as it comes.
+- A group keeps its state machines in its log (verbs.md, "State machines"). `meep machines` lists them on any member, and `meep machines forget` forgets them on all. Over the API, `GET /machines` needs `meep.state.read:machines` (and `reveal=` for [those that marked messages moved](#what-a-client-sees-of-marked-messages)), and `DELETE /machines/{model}` and `DELETE /machines/{model}/{name}` need `meep.state.write:machines`.

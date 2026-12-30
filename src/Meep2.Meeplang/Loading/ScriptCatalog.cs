@@ -2,6 +2,7 @@ using Meep2.Meeplang.Compilation;
 using Meep2.Meeplang.Parsing;
 using Meep2.Meeplang.Syntax;
 using Meep2.Scripting;
+using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
 using Meep2.SDK.Security;
 
@@ -14,14 +15,23 @@ namespace Meep2.Meeplang.Loading;
 /// <param name="Script">The script, ready to run.</param>
 /// <param name="Permissions">The permissions a message needs to reach a module that runs it.</param>
 /// <param name="Proofs">The kinds of proof those permissions' credentials must have, or none for any.</param>
-/// <param name="Fetches">
-/// Whether its <c>holds=</c> lets it fetch (<c>meep.network.send</c>), so what it returns may be made from text from
-/// outside, and is trusted with nothing unless the module's <c>@trust</c> says (Q373).
-/// </param>
-internal sealed record ScriptUse(EmbeddedScript Script, IReadOnlyList<PermissionName> Permissions, IReadOnlyList<Proof> Proofs, bool Fetches)
+/// <param name="Holds">What its <c>holds=</c> lets it use.</param>
+internal sealed record ScriptUse(EmbeddedScript Script, IReadOnlyList<PermissionName> Permissions, IReadOnlyList<Proof> Proofs, Attenuation Holds)
 {
-    /// <summary>Whether a script that may use <paramref name="holds"/> may fetch.</summary>
-    public static bool MayFetch(Attenuation holds) => holds.Holds.Any(held => held.Name == MeepPermissions.NetworkSend);
+    /// <summary>Where it could send what it's given (<see cref="Exit.Allowed"/>).</summary>
+    public Exit Exit { get; } = Exit.Allowed(Holds);
+
+    /// <summary>
+    /// Whether its <c>holds=</c> lets it fetch (<c>meep.network.send</c>), so what it returns may be made from text from
+    /// outside, and is trusted with nothing unless the module's <c>@trust</c> says (Q373).
+    /// </summary>
+    public bool Fetches => Exit.Kind != ExitKind.None;
+
+    /// <summary>
+    /// Whether its <c>holds=</c> lets it read files (<c>meep.files.read</c>), so what it returns may be made from one that
+    /// nobody has said is benign.
+    /// </summary>
+    public bool ReadsFiles => Holds.Holds.Any(held => held.Name == MeepPermissions.FilesRead);
 }
 
 /// <summary>
@@ -71,11 +81,11 @@ internal sealed class ScriptCatalog
 
     /// <summary>
     /// The template a parameter's value means, with the module's <c>timeout=</c>, or the pipeline's limit if it
-    /// doesn't say.
+    /// doesn't say, and its <c>@expose</c>.
     /// </summary>
     /// <exception cref="BindException">The value isn't a template, or names one that can't be used.</exception>
-    public Template ResolveTemplate(ExpressionSyntax value, Func<ExpressionSyntax, Computed<string>> name, string label, ScriptSettings? settings) =>
-        Templates.Resolve(value, name, label, settings?.Limits ?? _limits);
+    public Template ResolveTemplate(ExpressionSyntax value, Func<ExpressionSyntax, Computed<string>> name, string label, ScriptSettings? settings, Exposures exposed) =>
+        Templates.Resolve(value, name, label, settings?.Limits ?? _limits, exposed);
 
     /// <summary>Every name a script can be used by, for suggestions and tools.</summary>
     public IEnumerable<string> Names => _named.Keys;
@@ -136,7 +146,7 @@ internal sealed class ScriptCatalog
             var called = $"{label}'s {parameter}";
             var source = new ScriptSource(called, inline.Body.Text, FileOf(inline.Body), inline.Body.FirstLine);
             var holds = new Attenuation(called, settings?.Holds ?? []);
-            return new ScriptUse(Compile(source, null, inline.Body, holds, limits), [RunPermission(inline.Language)], [], ScriptUse.MayFetch(holds));
+            return new ScriptUse(Compile(source, null, inline.Body, holds, limits), [RunPermission(inline.Language)], [], holds);
         }
         var name = value switch
         {
@@ -157,7 +167,7 @@ internal sealed class ScriptCatalog
         if (settings?.Holds is not null)
             throw new BindException($"{name} has its own holds=, on its own line; a module's holds= is for a script written on the module's line.", value.Span);
         var script = limits == _limits ? entry.Script : Compile(entry.Source, entry.Function, entry.Body, entry.Holds, limits);
-        return new ScriptUse(script, entry.Permissions, entry.Proofs, ScriptUse.MayFetch(entry.Holds));
+        return new ScriptUse(script, entry.Permissions, entry.Proofs, entry.Holds);
     }
 
     // A named script, or a script file's functions, under the names they're used by.
@@ -278,7 +288,7 @@ internal sealed class ScriptCatalog
             {
                 if (!PermissionName.TryParse(word, out var permission))
                     _diagnostics.Error($"{word} isn't a permission's name.", setting.Value.Span);
-                else if (MeepPermissions.WhyNotKnown(permission.Name) is { } unknown)
+                else if (MeepPermissions.WhyNotKnown(permission) is { } unknown)
                     _diagnostics.Error(unknown, setting.Value.Span);
                 else if (!MeepPermissions.IsMeeps(permission.Name))
                     _diagnostics.Error($"{permission.Name} isn't one of Meep's own permissions, and holds= lists only those, as #holds does. Gate the script with @permission={permission.Name} instead.", setting.Value.Span);

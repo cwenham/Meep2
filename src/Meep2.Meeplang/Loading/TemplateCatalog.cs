@@ -93,14 +93,15 @@ internal sealed class TemplateCatalog
     /// <param name="name">Compiles a name with holes, as the module's other text is compiled.</param>
     /// <param name="label">The module's name, for a template written on its line.</param>
     /// <param name="limits">How long one rendering may take, from the module's <c>timeout=</c> or the pipeline's.</param>
+    /// <param name="exposed">What the module's <c>@expose</c> lets a Liquid template read; <paramref name="name"/> compiles the rest with it.</param>
     /// <exception cref="BindException">The value isn't a template, or a template it names can't be used.</exception>
-    public Template Resolve(ExpressionSyntax value, Func<ExpressionSyntax, Computed<string>> name, string label, ScriptLimits limits) => value switch
+    public Template Resolve(ExpressionSyntax value, Func<ExpressionSyntax, Computed<string>> name, string label, ScriptLimits limits, Exposures exposed) => value switch
     {
-        ScriptSyntax { Language: ScriptLanguages.Liquid } inline => Inline(inline, label).WithTimeout(limits.Timeout),
+        ScriptSyntax { Language: ScriptLanguages.Liquid } inline => Inline(inline, label).For(limits.Timeout, exposed),
         ScriptSyntax { Language: ScriptLanguages.Meep } holes => Holes(holes, name, label),
         ScriptSyntax script => throw new BindException(
             $"{script.Language} is a script's language; Render takes a template, in a file or written as liquid'…' or meep'…'. Run runs scripts.", script.Span),
-        LiteralSyntax { Value: string } or TemplateSyntax => FromFiles(value, name, limits),
+        LiteralSyntax { Value: string } or TemplateSyntax => FromFiles(value, name, limits, exposed),
         _ => throw new BindException(
             "Render needs a template: a file's name in quotes, as \"morning.md.liquid\", or one written on its line as liquid'…' or meep'…'.", value.Span),
     };
@@ -147,7 +148,7 @@ internal sealed class TemplateCatalog
     }
 
     // A template file, or the files a name with holes can reach.
-    private FileTemplate FromFiles(ExpressionSyntax value, Func<ExpressionSyntax, Computed<string>> name, ScriptLimits limits)
+    private FileTemplate FromFiles(ExpressionSyntax value, Func<ExpressionSyntax, Computed<string>> name, ScriptLimits limits, Exposures exposed)
     {
         var parts = TemplateNames.PartsOf(value)!;
         var written = TemplateNames.Written(parts);
@@ -168,7 +169,7 @@ internal sealed class TemplateCatalog
 
         var templates = new Dictionary<string, LiquidTemplate>(StringComparer.Ordinal);
         foreach (var file in names)
-            templates[file] = Load(folder, file, value.Span).WithTimeout(limits.Timeout);
+            templates[file] = Load(folder, file, value.Span).For(limits.Timeout, exposed);
         return new FileTemplate(written, name(value), templates);
     }
 

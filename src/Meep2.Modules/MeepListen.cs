@@ -235,7 +235,7 @@ internal sealed class MeepInboxConnection(WebSocket socket, string inbox, string
         {
             why = exception.Message;
             Tally.Count(rejected: 1);
-            context.Notice($"closed a connection from {remote} to inbox {inbox}: {why}");
+            context.Notice($"closed a connection from {remote} to inbox {inbox}: {why}", quotesMessages: false);
             await MeepWire.CloseAsync(socket, WebSocketCloseStatus.InvalidPayloadData, why).ConfigureAwait(false);
             return;
         }
@@ -277,7 +277,7 @@ internal sealed class MeepInboxConnection(WebSocket socket, string inbox, string
         }
         catch (InvalidOperationException exception)
         {
-            context.Notice($"couldn't prove who this daemon is to {sender.Who}: {exception.Message}");
+            context.Notice($"couldn't prove who this daemon is to {sender.Who}: {exception.Message}", quotesMessages: false);
             return await RefuseAsync($"this daemon can't prove who it is: {exception.Message}").ConfigureAwait(false);
         }
         var held = (long)context.Time.GetElapsedTime(answered).TotalMilliseconds;
@@ -289,7 +289,7 @@ internal sealed class MeepInboxConnection(WebSocket socket, string inbox, string
         var clock = context.Time;
         var offset = TimeSpan.FromMilliseconds(hello.Clock - answeredAt);
         if (hello.Clock != 0 && offset.Duration() > TimeSpan.FromSeconds(1))
-            context.Notice($"{sender.Who}'s clock is {Describe(offset)} this one's. Deadlines don't depend on it, but its messages' times will look {(offset > TimeSpan.Zero ? "late" : "early")}.");
+            context.Notice($"{sender.Who}'s clock is {Describe(offset)} this one's. Deadlines don't depend on it, but its messages' times will look {(offset > TimeSpan.Zero ? "late" : "early")}.", quotesMessages: false);
         var welcome = new MeepWelcome(session.Through, parameters.Window, [.. context.FamNames.Order(StringComparer.Ordinal)], MeepWire.Now(clock), context.HostId, held);
         await MeepWire.SendLineAsync(socket, welcome.ToLine(), cancellationToken).ConfigureAwait(false);
 
@@ -364,15 +364,15 @@ internal sealed class MeepInboxConnection(WebSocket socket, string inbox, string
             session.Through = sequence;
         }
         if (expired > 0)
-            context.Notice($"dropped {expired} message{(expired == 1 ? "" : "s")} that arrived at inbox {inbox} with no time left");
+            context.Notice($"dropped {expired} message{(expired == 1 ? "" : "s")} that arrived at inbox {inbox} with no time left", quotesMessages: false);
         if (again > 0)
-            context.Notice($"dropped {again} message{(again == 1 ? "" : "s")} that arrived at inbox {inbox} again, having been taken already");
+            context.Notice($"dropped {again} message{(again == 1 ? "" : "s")} that arrived at inbox {inbox} again, having been taken already", quotesMessages: false);
     }
 
     private async Task<string> RefuseAsync(string why)
     {
         Tally.Count(rejected: 1);
-        context.Notice($"refused a connection from {remote} to inbox {inbox}: {why}");
+        context.Notice($"refused a connection from {remote} to inbox {inbox}: {why}", quotesMessages: false);
         await MeepWire.CloseAsync(socket, WebSocketCloseStatus.PolicyViolation, why).ConfigureAwait(false);
         return why;
     }

@@ -54,6 +54,11 @@ if (args is ["meep-between", ..])
 if (args is ["distribute", ..])
     return await Meep2.Benchmarks.DistributeCost.RunAsync(args);
 
+// What hashing a tree's words costs Learn and Classify (sensitivity.md, Q935):
+// dotnet run -c Release -- trees [--messages 2000] [--words 200] [--rounds 7]
+if (args is ["trees", ..])
+    return Meep2.Benchmarks.TreeCost.Run(args);
+
 // What the state store costs (state-store.md): dotnet run -c Release -- state [--frames 200]
 if (args is ["state", ..])
     return Meep2.Benchmarks.StateCost.Run(args);

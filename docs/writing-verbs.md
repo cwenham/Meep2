@@ -407,6 +407,45 @@ A verb in Meep's own modules that reads, writes, listens or sends must make thes
 
 **Text from outside:** put `[Untrusted]` on an inflection that brings in text written by people the pipeline's author doesn't vouch for: requests, pages, replies from a server, messages from a chat, a model's output. What it makes, its errors included, is then trusted with nothing verified before it unless the line's `@trust` lists what to trust it with, so the text can't choose a target with the pipeline's permissions, or pass a gate, though it can trigger what the pipeline names in full ([verbs.md](verbs.md#meeps-own-permissions), lineage-holds.md Q368 and Q372). A credential verified below it still counts. Put it on each inflection that brings text in, not on the verb: Meep's `Fetch.HTTP` has it and `Fetch.File` doesn't. Messages it passes on as they are keep their own narrowing.
 
+**Text that gives orders:** put `[FollowsInstructions]` on an inflection that does as its text says, as one that asks a language model does. Whoever wrote the text has a say in what it makes then, whatever you or the pipeline's author told the model. It changes nothing when the pipeline runs. It has the loader warn where text from outside and something sensitive both reach the module, and a line below it can send off the machine ([verbs.md](verbs.md#leaving-the-pipeline-clear), sensitivity.md Q856). It's usually `[Untrusted]` as well, for what it answers.
+
+**How sensitive it is:** put `[Sensitivity(Sensitivity.Compromising)]` on an inflection whose messages are sensitive by their nature, such as one that reads a mailbox. Put `[Sensitivity(Sensitivity.Benign)]` on one that brings in nothing of its own, only what its input has, as `Extract` and `Render` do: what it makes is then exactly as sensitive as its input. Leave it off one that brings in something nobody has spoken for, such as a file or a page. What's made from a message is always at least as sensitive as it is, so there's nothing to pass on yourself ([verbs.md](verbs.md#how-sensitive-a-message-is-sensitivity), sensitivity.md Q840).
+
+Only the pipeline's author can say that what you make is less sensitive than its input, with `@lower`. Your code can still read any ancestor with `message.Fam` or `message.Parents`, though expressions, templates and scripts can't read a more sensitive one. If you make something of an ancestor's content, name it in `Parents` too, so the result is as sensitive as it is. A message with another message in a property of its own, as `Zipped` has two, can't be lowered.
+
+**Reading a marked file:** people can say how sensitive a file is with `meep mark` ([verbs.md](verbs.md#marking-databases-and-files-meep-mark)). `context.DemandFile` with `MeepPermissions.FilesRead` looks up the file's mark, and what you make for that message is at least that sensitive. What you make later, such as when you're flushed, is as sensitive as the most sensitive file read so far. There are three things to know:
+
+- **Say which files at load,** so the loader can tell before anything runs. Implement `IReadsFiles<TParameters>`, whose `FilesWith` returns a `FilePlace`: `FilePlace.Of(path)`, or `FilePlace.Unknown` if the parameters don't say.
+- **Pass `carryMark: false`** if nothing in the file reaches your messages, as when it's a key or a certificate. Do the same if each message is about a different file, and give each its own level, as `Watch` does: `Sensitivity = context.SensitivityOf(path)`.
+- **If you read it some other way,** without `DemandFile`, call `context.Taken(level)`.
+
+For what you write, `Exit.Disk(FilePlace.Of(path), path, writtenInFull)` has the mark looked up as the limit.
+
+**What an error can say:** an error's text is left out of the log and traces when the message is `delicate` or above, as it may quote it. If part of it is safe to show, give that as `SafeText`: `context.Emit(new ErrorMessage { Error = $"Can't write {path}: the disk is full.", SafeText = "The disk is full.", Exception = exception })`. It must never quote the message, or anything worked out from it, such as a path. Without it, only the exception's type is shown. `context.Notice` works the same way: pass `quotesMessages: false` if the text can't quote a message, and it's always shown.
+
+**Where messages leave:** a verb that writes, sends or keeps what's in a message says where it goes, so the loader can check it before anything runs, and asks before it lets each message out:
+
+```csharp
+[Verb("Post")]
+[Role(VerbRole.Outlet)]
+[ChecksPermission(MeepPermissions.NetworkSend, "where it sends")]
+public sealed class Post(PostParameters parameters) : AInflection<Message>, IHasExit<PostParameters>
+{
+    public static Exit ExitWith(PostParameters parameters, bool forErrors) => Exit.To(new Uri(parameters.Server));
+
+    protected override async ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
+    {
+        context.DemandClear(message, Exit.To(new Uri(parameters.Server)));
+        // … then send it.
+    }
+}
+```
+
+- `Exit.To(uri)` is an address, `Exit.Disk(path, writtenInFull)` a file, `Exit.Output` the pipeline's output, `Exit.Learned` a model that keeps what it's taught, `Exit.State` a store of what the module did, and `Exit.Somewhere(encrypted)` a place that isn't known until a message comes. `Exit.None` is for when nothing of the message leaves with these parameters. If a parameter is a `Computed<T>`, its `ReadsMessage` says whether it was worked out from a message.
+- `DemandClear` throws `NotClearedException` if the message is too sensitive for there, or for the line's `@clear`. Let it escape: the runtime emits a `NotCleared` error about the message, without counting it as a failure. Call it before anything leaves, and again for a redirect or anywhere else the far end chose. `IsClear` asks without refusing.
+- If you leave `IHasExit` out, the runtime checks each message before your verb gets it, by what the class declares, and takes the worst case. One with `[ChecksPermission]` for `meep.network.send` is held to send unencrypted, so it's never given anything `compromising`; another outlet is held to send anywhere, and one that checks `meep.files.write` or `meep.data.write` to write to the disk ([verbs.md](verbs.md#leaving-the-pipeline-clear), sensitivity.md Q848).
+- Put `[KeepsState]` on an inflection that keeps something in `context.State`, so the loader can warn when a `grave` message means it won't be saved.
+
 **What a connection proved (a Listen of your own):** a verb whose role is `Inlet` (`[Role(VerbRole.Inlet)]`), and only such a source, may mark what its connections prove, through these calls on the context (Q266 C). Make every message from the connection descend from what they return, by giving it `Parents = new Parents(proof)`, and `Verify` without `from=` will check it:
 
 - `context.ProvenByTls(peer)`: the client certificate a TLS handshake received (`HttpContext.Connection.ClientCertificate`), as a `Certificate` marked `ProvenByTls`. Only pass the certificate the handshake proved; anything else would let a pipeline vouch for whoever it liked.
@@ -494,11 +533,13 @@ An inflection whose choice depends on the message itself, not only on its parame
 | `Input` | Which line fed the message, counting from 1, for a module with several inputs (`Zip`). |
 | `Outlet` | Emits at any time from any thread, for a module that handles messages but also receives things of its own accord, such as on a connection it opened. Take it while handling a message. |
 | `Shared` | A dictionary the modules of one pipeline share by name, as `Send` finds a `Listen`'s connections. A plugin should start its keys with its own name. |
+| `Notice(text)` | Tells whoever runs the pipeline something that isn't a message: the daemon logs it. `quotesMessages: false` if it can't quote one, so it's shown however sensitive the messages are. |
 | `Stopping` | Cancelled when the pipeline is asked to stop. Most modules can ignore it. |
 | `PipelineName` | The pipeline's file name without its extension, for modules that keep things per pipeline. |
 | `Module` | The module's `ModuleInfo`: its number, verb, inflection and name. |
 | `Demand(permission, message, target)` / `Holds(…)` | Refuses a message that doesn't hold a permission, or asks whether it does, for a check finer than `@permission`. See [Permissions](#permissions). |
 | `DemandFile(permission, message, path)` / `DemandEndpoint(permission, message, host, port)` | The same for a file or a network endpoint, matching scopes by a path's real form or by `host:port`. A source passes `null` for the pipeline's own credential. `writtenInFull: true` says the pipeline wrote the target in full, so `@trust` doesn't narrow the check. See [Permissions](#permissions). |
+| `DemandClear(message, exit)` / `IsClear(…)` | Refuses a message that's too sensitive to leave the pipeline there, or asks whether it is. See [Permissions](#permissions). |
 | `ProvenByTls(peer)`, `Challenge()`, `ProveConnection(…)`, `UnderPipeline(proof)` | For a Listen: mark a TLS client certificate as proven, and challenge a connection to prove who opened it. See [Permissions](#permissions). |
 | `CountDenied()` | Counts something refused before it became a message, as a Listen counts the requests it answers with 401 for lack of proof, in the module's `denied` count. |
 | `Listening(address)` / `Listening(address, new ListeningService("mcp", token))` | Says where the module is bound, and what it serves there: a protocol and the vault secret a client must present. The daemon reports it, and `meep-mcp pipelines` can discover `Serve.MCP` endpoints without a config list. |
@@ -579,6 +620,16 @@ It checks `meep.secrets.read` first, scoped by the secret's name, as `DemandFile
 A refusal by either is a `PermissionDeniedException`, which the runtime turns into a `PermissionDenied` error, as any other check. A pipeline with no vault, a secret that isn't there, or a vault that's locked or damaged is a `SecretUnavailableException`, whose message says what to run; the runtime emits it as an error in place of the message without restarting the module. Neither needs catching. Declare `[ChecksPermission(MeepPermissions.SecretsRead, "…")]` on the verb so the catalogue says what it reads, and the host opens the vault before the pipeline starts, but not `[RequiresPermission]`, which would refuse every message from outside.
 
 Dispose the lease as soon as the request is made. Never put the value in a message, a parameter, a log or an error: taps and recordings capture messages, and a copied string can't be zeroed.
+
+**A key of your own:** a module that keeps something people wouldn't want read from its file can hash or encrypt it with a key Meep makes for it:
+
+```csharp
+var key = await context.OwnKeyAsync("tree words", cancellationToken);
+if (!key.IsNone)
+    _hash = HMACSHA256.HashData(key.Bytes, bytes);
+```
+
+It's 32 bytes, the same each time for the same purpose, and each plugin gets a different one. It's worked out from a random value in the vault, which `meep secrets list` leaves out, and `meep secrets rotate` keeps. Nobody has to allow it, and it needs no permission. Where there's no vault it's `OwnKey.None`, so the module does without; where there's one that can't be opened, it's a `SecretUnavailableException`, to catch if the module can carry on. Put `[UsesOwnKey]` on the class, so a passphrase is asked for before the pipeline starts. What's hashed or encrypted needs the same vault to be read again, so keep a mark of which key it was with it, and say so when it's another: `Learn` does both.
 
 ## Saved state
 
@@ -761,6 +812,10 @@ Before calling a verb done:
 - [ ] `[Emits]` for every message type it makes, or `[EmitsInput]`.
 - [ ] `[Role]` if the worked-out [role](#roles) isn't right: `Inlet` for a source fed from outside, `Filter` for a filter, `Outlet` for a module that sends messages out, passthrough or not.
 - [ ] `[Untrusted]` if what it makes is text from outside, such as requests or a server's replies.
+- [ ] `[FollowsInstructions]` if it does what its text says, as a language model does.
+- [ ] `IReadsFiles` if it makes messages from files, so marks on them count as the pipeline loads.
+- [ ] `[Sensitivity]` if what it makes is sensitive by its nature, or if it brings in nothing of its own (`Benign`).
+- [ ] `IHasExit` and `DemandClear` if anything in a message leaves the pipeline by it, and `[KeepsState]` if it keeps saved state.
 - [ ] `writtenInFull:` on each file or endpoint check whose target the pipeline wrote in full (`WrittenInFull()`, `HostWrittenInFull()` on the parameter's pieces).
 - [ ] Expected failures emitted as errors; `EvaluationException` caught.
 - [ ] Resources released in `Dispose` or `DisposeAsync`.

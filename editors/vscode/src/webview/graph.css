@@ -82,6 +82,7 @@ svg.graph.easing path.arrow { transition: d var(--ease); }
 .line .label { font-size: 11px; fill: var(--line); paint-order: stroke; stroke: var(--background); stroke-width: 3px; }
 .line.tree { --line: var(--tree); }
 .line.other { --line: var(--tree); }
+.line.tree .label, .line.other .label { fill: var(--muted); }
 .line.other .stroke { stroke-dasharray: 2 3; }
 .line.tap { --line: var(--tap); }
 .line.tap .stroke { stroke-width: 2.25; }
@@ -89,6 +90,11 @@ svg.graph.easing path.arrow { transition: d var(--ease); }
 .line.tap.errors { --line: var(--tap); }
 .line.errors .stroke { stroke-dasharray: 5 3; }
 .line:hover .stroke, .line.at-cursor .stroke { stroke-width: 3; }
+/* The way to a line that would refuse what it carries: heavier than an errors line, whole rather than dashed, and marked. */
+.line.refused { --line: var(--error-line); }
+.line.refused .stroke { stroke-width: 3.5; stroke-dasharray: none; }
+.line.refused:hover .stroke, .line.refused.at-cursor .stroke { stroke-width: 5; }
+.line.refused .label { font-weight: 600; fill: var(--line); }
 
 /* Stubs: a short arrow in from outside or out of the pipeline, labelled with what it carries. */
 .stub .arrow { fill: none; stroke: var(--stub); stroke-width: 1.5; }
@@ -96,6 +102,8 @@ svg.graph.easing path.arrow { transition: d var(--ease); }
 .stub .label { font-size: 11px; fill: var(--stub); font-style: italic; }
 .stub.in { --stub: var(--role-inlet); }
 .stub.out { --stub: var(--role-outlet); }
+.stub.refused { --stub: var(--error-line); }
+.stub.refused .arrow { stroke-dasharray: 2 4; }
 
 /* The legend, along the bottom, and the advice about Taps under it. */
 .legend {
@@ -122,6 +130,8 @@ svg.graph.easing path.arrow { transition: d var(--ease); }
   border: none;
   background: linear-gradient(90deg, oklch(0.84 0.11 160), oklch(0.84 0.11 300), oklch(0.5 0.05 55));
 }
+.legend .level, .legend .refused { color: var(--muted); }
+.legend .refused { color: var(--error-line); font-weight: 600; }
 .legend .advice { display: flex; align-items: baseline; gap: 6px; margin-top: 4px; color: var(--muted); cursor: pointer; }
 .legend .advice:hover { color: var(--foreground); }
 .legend .swatch { flex: none; width: 14px; height: 3px; border-radius: 2px; transform: translateY(-3px); }

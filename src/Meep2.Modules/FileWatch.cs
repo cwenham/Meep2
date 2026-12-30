@@ -344,7 +344,11 @@ internal sealed class FileWatch : IDisposable
 
     private void Report(WatchedPath by, string file, FileEventKind kind, FileState state)
     {
-        var happened = new FileEvent(file, kind, state.Size, state.Modified) { Relative = by.Pattern.Relative(file) ?? Path.GetFileName(file) };
+        var happened = new FileEvent(file, kind, state.Size, state.Modified)
+        {
+            Relative = by.Pattern.Relative(file) ?? Path.GetFileName(file),
+            Sensitivity = _context.SensitivityOf(file), // its name alone may say too much
+        };
         if (by.From is { } from)
             happened = happened with { Parents = [from] };
         var outcome = _emit(happened);
@@ -361,7 +365,7 @@ internal sealed class FileWatch : IDisposable
     private void SayMemoryFull(string file)
     {
         if (!_memoryFull)
-            _context.EmitError($"Watch has no room to remember {file}, or any other new file, so they'll be reported again when it next starts. Set limit= to remember more, or state-memory under defaults.");
+            EmitError(file, $"Watch has no room to remember {file}, or any other new file, so they'll be reported again when it next starts. Set limit= to remember more, or state-memory under defaults.");
         _memoryFull = true;
     }
 
@@ -371,7 +375,7 @@ internal sealed class FileWatch : IDisposable
         if (_snapshot.Count >= _settings.Limit)
         {
             if (!_overLimit)
-                _context.EmitError($"Watch is already watching {_settings.Limit:N0} files, its limit, so it isn't watching {path}, or any others it finds, until some are deleted. Set limit= to watch more.");
+                EmitError(path, $"Watch is already watching {_settings.Limit:N0} files, its limit, so it isn't watching {path}, or any others it finds, until some are deleted. Set limit= to watch more.");
             _overLimit = true;
             return false;
         }
@@ -380,10 +384,13 @@ internal sealed class FileWatch : IDisposable
         return true;
     }
 
+    // Emits an error that names a file, which is as sensitive as the file is marked.
+    private void EmitError(string file, string error) => _context.Emit(new ErrorMessage { Error = error, Sensitivity = _context.SensitivityOf(file) });
+
     // Refuses a path the pipeline, or the message it came from, may not read: the folder watched, or for a path to one
     // file, that file.
     private void Demand(WatchedPath path) =>
-        _context.DemandFile(MeepPermissions.FilesRead, path.From, path.Pattern.Demanded);
+        _context.DemandFile(MeepPermissions.FilesRead, path.From, path.Pattern.Demanded, carryMark: false);
 
     // The first path watched that a file comes under and may be read through. Each file must be one the pipeline, or
     // the message the path came from, may read, judged by its real path, so a link can't lead it elsewhere (Q475).
@@ -394,7 +401,7 @@ internal sealed class FileWatch : IDisposable
     {
         try
         {
-            _context.DemandFile(MeepPermissions.FilesRead, path.From, file);
+            _context.DemandFile(MeepPermissions.FilesRead, path.From, file, carryMark: false);
             return true;
         }
         catch (PermissionDeniedException)

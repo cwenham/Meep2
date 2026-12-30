@@ -20,6 +20,7 @@ namespace Meep2.Client;
 [JsonSerializable(typeof(StateDetail))]
 [JsonSerializable(typeof(StateCleared))]
 [JsonSerializable(typeof(MachineList))]
+[JsonSerializable(typeof(IReadOnlyList<MarkEffects>))]
 [JsonSerializable(typeof(MachinesForgotten))]
 [JsonSerializable(typeof(PipelineGraph))]
 [JsonSerializable(typeof(VerbList))]

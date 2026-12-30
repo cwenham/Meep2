@@ -198,7 +198,7 @@ public sealed class TcpListen(TcpListenParameters parameters) : ASource, IChosen
         }
         context.CountDenied();
         // Logged and counted, not emitted: nothing came from the connection for the pipeline to handle (Q330).
-        context.Notice($"closed the TCP connection from {lease.Remote}: {(why ?? "its answer wasn't good").TrimEnd('.')}.");
+        context.Notice($"closed the TCP connection from {lease.Remote}: {(why ?? "its answer wasn't good").TrimEnd('.')}.", quotesMessages: false);
         return (null, null);
     }
 }

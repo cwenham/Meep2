@@ -12,33 +12,46 @@ namespace Meep2.Modules;
 /// <remarks>
 /// It classifies each message's text, or <c>text</c> when it's given. It finds the tree as Learn does. Until a class
 /// has learned <c>min-training</c> documents, messages come out unclassified: a <see cref="ClassifiedMessage"/> whose
-/// <c>Class</c> is null and <c>Score</c> 0 (Q144). Errors are passed on untouched.
+/// <c>Class</c> is null and <c>Score</c> 0 (Q144). Errors are passed on untouched. A class whose name came from a message,
+/// as in <c>Learn "clients" class=msg.Client</c>, keeps that message's level, and what Classify makes is at least as
+/// sensitive as every class it lists (sensitivity.md, Q934).
 /// </remarks>
 [Verb("Classify")]
 [ChecksPermission(MeepPermissions.FilesRead, "the tree's file, when file= names one")]
+[UsesOwnKey]
 [Emits(typeof(ClassifiedMessage))]
-public sealed class Classify(ClassifyParameters parameters) : AInflection<Message>, IAsyncDisposable
+public sealed class Classify(ClassifyParameters parameters) : AInflection<Message>, IReadsFiles<ClassifyParameters>, IAsyncDisposable
 {
+    /// <summary>The tree's file, if <c>file=</c> names one: what it was taught shows in what Classify says.</summary>
+    public static FilePlace FilesWith(ClassifyParameters parameters)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        return parameters.File is { } file ? FilePlace.Of(file) : FilePlace.Unknown;
+    }
+
     private readonly string[]? _against = parameters.Against?
         .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
 
-    private BayesTree.TreeHold? _tree;
+    private readonly TreeInUse _tree = new(parameters.Tree, parameters.File);
 
     /// <inheritdoc/>
-    protected override ValueTask StartAsync(ModuleContext context, CancellationToken cancellationToken) =>
-        Trees.OpenAtStart(ref _tree, parameters.Tree, parameters.File, context);
+    protected override ValueTask StartAsync(ModuleContext context, CancellationToken cancellationToken)
+    {
+        _tree.Start(context);
+        return ValueTask.CompletedTask;
+    }
 
     /// <summary>Lets go of the tree, so it leaves memory once nothing else holds it (M2).</summary>
-    public ValueTask DisposeAsync() => _tree?.DisposeAsync() ?? ValueTask.CompletedTask;
+    public ValueTask DisposeAsync() => _tree.DisposeAsync();
 
     /// <inheritdoc/>
-    protected override ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
+    protected override async ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
     {
         // Errors aren't text to classify, so they carry on to whatever handles them.
         if (message is ErrorMessage)
         {
             context.Emit(message);
-            return ValueTask.CompletedTask;
+            return;
         }
 
         string text;
@@ -49,12 +62,12 @@ public sealed class Classify(ClassifyParameters parameters) : AInflection<Messag
         catch (EvaluationException exception)
         {
             context.EmitError(exception.Message, exception);
-            return ValueTask.CompletedTask;
+            return;
         }
 
-        Trees.Demand(parameters.Tree, parameters.File, saves: false, message, context);
-        if (Trees.Open(ref _tree, parameters.Tree, parameters.File, saves: false, context) is not { } tree)
-            return ValueTask.CompletedTask;
+        _tree.Demand(message, context);
+        if (await _tree.OpenAsync(context, cancellationToken).ConfigureAwait(false) is not { } tree)
+            return;
 
         var scores = tree.Scores(text, parameters.MinTraining, _against);
         context.Emit(scores.Count == 0
@@ -62,8 +75,8 @@ public sealed class Classify(ClassifyParameters parameters) : AInflection<Messag
             : new ClassifiedMessage(parameters.Tree, scores[0].Key, scores[0].Value, text)
             {
                 Scores = scores.ToDictionary(s => s.Key, s => s.Value, StringComparer.Ordinal),
+                Sensitivity = tree.LevelOf(scores.Select(s => s.Key)),
             });
-        return ValueTask.CompletedTask;
     }
 }
 
@@ -75,7 +88,7 @@ public sealed record ClassifyParameters
     public required string Tree
     {
         get;
-        init => field = Trees.CheckName(value, "Classify");
+        init => field = TreeInUse.CheckName(value, "Classify");
     }
 
     /// <summary>The text to classify, worked out for each message. Without it, the message's own text.</summary>

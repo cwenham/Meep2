@@ -33,10 +33,13 @@ namespace Meep2.Modules;
 [StubbedWhenDry(DryRun.All)]
 [ChecksPermission(MeepPermissions.DataRead, "the database it names, or the pipeline's own")]
 [ChecksPermission(MeepPermissions.FilesRead, "the database file= names")]
-public sealed class Query(QueryParameters parameters) : AInflection<Message>, IDisposable
+public sealed class Query(QueryParameters parameters) : AInflection<Message>, IReadsFiles<QueryParameters>, IDisposable
 {
     private SqlDatabase? _database;
     private ConfinedConnection? _connection;
+
+    /// <summary>The database it reads: its rows are as sensitive as it's marked.</summary>
+    public static FilePlace FilesWith(QueryParameters parameters) => SqlDatabase.PlaceOf(parameters);
 
     /// <inheritdoc/>
     protected override async ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)

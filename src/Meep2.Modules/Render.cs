@@ -31,6 +31,7 @@ namespace Meep2.Modules;
 /// </remarks>
 [Verb("Render")]
 [Emits(typeof(Rendered))]
+[Sensitivity(Sensitivity.Benign)]
 public sealed class Render(RenderParameters parameters) : AInflection<Message>
 {
     private readonly TemplateOutput _output = new()

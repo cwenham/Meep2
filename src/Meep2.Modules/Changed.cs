@@ -31,10 +31,12 @@ namespace Meep2.Modules;
 /// </para>
 /// </remarks>
 [Verb("Changed", Usage = "takes a value and a key, both optional, as in Changed msg.Size by msg.Path")]
+[KeepsState]
 [Role(VerbRole.Filter)]
 [EmitsInput]
 [Emits(typeof(Gone))]
 [StateMerges(false)]
+[Sensitivity(Sensitivity.Benign)]
 public sealed class Changed(ChangedParameters parameters) : AInflection<Message>, IReconfigurable<ChangedParameters>, IEmitsByParameters<ChangedParameters>
 {
     // The key of every message when there's no by.
@@ -173,7 +175,7 @@ public sealed class Changed(ChangedParameters parameters) : AInflection<Message>
         if (!_saidNotFrom)
         {
             _saidNotFrom = true;
-            context.Notice($"was given a message that didn't come from {per.Module}, so it can't tell which round it belongs to, and won't say when its key is gone.");
+            context.Notice($"was given a message that didn't come from {per.Module}, so it can't tell which round it belongs to, and won't say when its key is gone.", quotesMessages: false);
         }
         return null;
     }

@@ -16,6 +16,7 @@ internal sealed class TableWriter(IDatabaseParameters parameters, string verb) :
     private readonly Dictionary<string, TableSchema> _tables = new(StringComparer.OrdinalIgnoreCase);
     private SqlDatabase? _database;
     private ConfinedConnection? _connection;
+    private readonly MessageFiles _files = new(pathsQuoteMessages: false);
 
     /// <summary>The verb, for errors.</summary>
     public string Verb => verb;
@@ -24,9 +25,20 @@ internal sealed class TableWriter(IDatabaseParameters parameters, string verb) :
     /// <exception cref="InvalidOperationException">There's no Meep folder for the pipeline's own.</exception>
     public SqlDatabase Database(ModuleContext context) => _database ??= SqlDatabase.For(parameters, context);
 
-    /// <summary>The module's connection, opened the first time it's needed.</summary>
+    /// <summary>
+    /// The module's connection, opened the first time it's needed. A database made for a <paramref name="message"/> that's
+    /// compromising or above can be read only by the person running Meep, and one that's there already and that others can
+    /// read gets a notice (sensitivity.md, Q848).
+    /// </summary>
     /// <exception cref="SqliteException">SQLite couldn't open or make the database.</exception>
-    public SqliteConnection Connection(ModuleContext context) => _connection ??= Database(context).OpenToWrite();
+    public SqliteConnection Connection(Message message, ModuleContext context)
+    {
+        var database = Database(context);
+        var keptPrivate = database.KeptPrivate(message, context);
+        if (keptPrivate)
+            _files.Check(database.Path, context);
+        return _connection ??= database.OpenToWrite(keptPrivate);
+    }
 
     /// <summary>Why the connection refused SQL that reached past its database, and what to do instead; or null if it hasn't (Q938).</summary>
     public string? Refused => _connection?.Refused;

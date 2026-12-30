@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Globalization;
+using System.Text;
 using Meep2.Meeplang.Syntax;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
@@ -117,6 +119,45 @@ internal sealed class CompiledComputed<T> : Computed<T>, ICheckedComputed, IComp
 
     public IReadOnlyList<Type> NarrowedFrom(Type messageType) =>
         new TypeTests(_scope.MessageType).Narrow(_syntax, messageType, whenTrue: true);
+
+    public bool CanBeTrueAt(Type messageType, Sensitivity level) =>
+        // A member of the message's own may be called Sensitivity too, and comes first in one like JSON.
+        messageType.IsDefined(typeof(DynamicMembersFirstAttribute), inherit: true) || new LevelTests(_scope.Constants).CanBe(_syntax, level, whenTrue: true);
+
+    /// <inheritdoc/>
+    public override bool ReadsMessage => ExpressionCompiler.UsesMessage(_syntax);
+
+    /// <summary>For a template, its text up to the first hole that reads the message; otherwise nothing.</summary>
+    public override string WrittenStart => _writtenStart ??= WorkOutStart();
+
+    private string? _writtenStart;
+
+    private string WorkOutStart()
+    {
+        if (_syntax is not TemplateSyntax template)
+            return "";
+        var start = new StringBuilder();
+        foreach (var part in template.Parts)
+        {
+            if (part is TextPart text)
+            {
+                start.Append(text.Text);
+                continue;
+            }
+            // A constant's value is the pipeline's own text too, as in "{Server}/stops/{msg.StopId}".
+            if (part is not HolePart { Format: null } hole || ExpressionCompiler.UsesMessage(hole.Expression))
+                break;
+            try
+            {
+                start.Append(Convert.ToString(ExpressionCompiler.Evaluate(hole.Expression, _scope).Value, CultureInfo.InvariantCulture));
+            }
+            catch (BindException)
+            {
+                break;
+            }
+        }
+        return start.ToString();
+    }
 
     public override string ToString() => Text;
 

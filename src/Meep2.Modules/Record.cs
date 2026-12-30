@@ -39,8 +39,15 @@ namespace Meep2.Modules;
 [Verb("Record")]
 [ChecksPermission(MeepPermissions.FilesWrite, "each recording it writes, and those keep= and max= delete")]
 [Role(VerbRole.Outlet)]
-public sealed class Record(RecordParameters parameters) : APassthrough<Message>, IDisposable, IDryTarget
+public sealed class Record(RecordParameters parameters) : APassthrough<Message>, IDisposable, IDryTarget, IHasExit<RecordParameters>
 {
+    /// <summary>This machine's disk: the message itself goes there.</summary>
+    public static Exit ExitWith(RecordParameters parameters, bool forErrors)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        return Exit.Disk(FilePlace.Of(parameters.Path, parameters.Root), parameters.Path.ReadsMessage ? "" : parameters.Path.WrittenStart, writtenInFull: true);
+    }
+
     /// <summary>How long a segment stays open before it's written, if it doesn't fill first.</summary>
     public static TimeSpan SegmentAge { get; } = TimeSpan.FromMinutes(1);
 
@@ -78,7 +85,7 @@ public sealed class Record(RecordParameters parameters) : APassthrough<Message>,
             return ValueTask.CompletedTask;
         }
 
-        file.Demand(MeepPermissions.FilesWrite, message, context);
+        file.DemandWrite(message, context);
         var (path, pieces) = file;
         var now = context.Time.GetUtcNow();
         OpenRecording? open = null;
@@ -91,7 +98,7 @@ public sealed class Record(RecordParameters parameters) : APassthrough<Message>,
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            context.EmitError($"Couldn't record to {path}: {exception.Message}", exception);
+            context.EmitError($"Couldn't record to {path}: {exception.Message}", exception, SafeText.Of(exception));
             Close(path);
             return ValueTask.CompletedTask;
         }
@@ -130,7 +137,7 @@ public sealed class Record(RecordParameters parameters) : APassthrough<Message>,
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
-                context.Notice($"couldn't write to {path}: {exception.Message}");
+                context.Notice($"couldn't write to {path}: {exception.Message}", quotesMessages: !parameters.Path.IsConstant);
                 Close(path);
             }
         }
@@ -152,7 +159,7 @@ public sealed class Record(RecordParameters parameters) : APassthrough<Message>,
 
     /// <summary>The recording it would have written to, with <c>root=</c> and <c>~</c> applied, checked as it would be (Q445, Q446).</summary>
     public DryAction Dry(Message message, ModuleContext context) =>
-        MessagePath.Dry(MeepPermissions.FilesWrite, () => FileFor(message), message, context);
+        MessagePath.Dry(() => FileFor(message), file => file.DemandWrite(message, context));
 
     private MessagePath FileFor(Message message) => MessagePath.For(parameters.Path, message, parameters.Root, parameters.AnyPath);
 

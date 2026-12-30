@@ -25,6 +25,8 @@ public sealed class ModuleRegistration
         EmitsInput = moduleType.IsDefined(typeof(EmitsInputAttribute), inherit: false);
         StateMerges = moduleType.GetCustomAttribute<StateMergesAttribute>(inherit: false)?.Merges ?? true;
         Untrusted = moduleType.IsDefined(typeof(UntrustedAttribute), inherit: false);
+        FollowsInstructions = moduleType.IsDefined(typeof(FollowsInstructionsAttribute), inherit: false);
+        Sensitivity = SensitivityAttribute.Of(moduleType);
         BringsFamily = moduleType.IsDefined(typeof(BringsFamilyAttribute), inherit: false);
         Lossless = moduleType.IsDefined(typeof(LosslessAttribute), inherit: false);
         WhyNot = FindWhyNot(moduleType, parametersType);
@@ -32,6 +34,10 @@ public sealed class ModuleRegistration
         MostAtOnce = FindMostAtOnce(moduleType, parametersType);
         _emitted = FindEmitted(moduleType, parametersType);
         _untrustedWith = FindUntrustedWith(moduleType, parametersType);
+        _exitWith = FindExitWith(moduleType, parametersType);
+        _filesWith = FindFilesWith(moduleType, parametersType);
+        _undeclaredExit = Exit.Undeclared(moduleType);
+        KeepsState = moduleType.IsDefined(typeof(KeepsStateAttribute), inherit: false);
         Reconfigure = FindReconfigure(moduleType, parametersType);
         var declared = moduleType.GetCustomAttribute<RoleAttribute>()?.Role;
         Role = declared ?? (IsSource ? VerbRole.Source : IsRouter ? VerbRole.Router : VerbRole.Step);
@@ -132,11 +138,23 @@ public sealed class ModuleRegistration
     /// <summary>Whether its state can merge with other daemons' in a pipeline that says <c>merge = on</c> (<see cref="StateMergesAttribute"/>).</summary>
     public bool StateMerges { get; }
 
+    /// <summary>Whether it keeps something in its state from one message to the next (<see cref="KeepsStateAttribute"/>).</summary>
+    public bool KeepsState { get; }
+
     /// <summary>
     /// Whether it brings in text from outside the pipeline (<see cref="UntrustedAttribute"/>), so what it makes is
     /// trusted with nothing verified before it unless its line's <c>@trust</c> says otherwise (Q368).
     /// </summary>
     public bool Untrusted { get; }
+
+    /// <summary>Whether it follows instructions in the text it's given (<see cref="FollowsInstructionsAttribute"/>, Q856).</summary>
+    public bool FollowsInstructions { get; }
+
+    /// <summary>
+    /// How sensitive what it makes is by its own nature (<see cref="SensitivityAttribute"/>, Q840), or
+    /// <see cref="Sensitivity.Unmarked"/> if it doesn't say. Its line's <c>@sensitivity</c> can raise it.
+    /// </summary>
+    public Sensitivity Sensitivity { get; }
 
     /// <summary>Whether its messages arrive with ancestors from another pipeline, which <c>fam.X</c> may name (<see cref="BringsFamilyAttribute"/>).</summary>
     public bool BringsFamily { get; }
@@ -169,6 +187,23 @@ public sealed class ModuleRegistration
     /// </summary>
     public bool UntrustedWith(object? parameters) =>
         Untrusted || (parameters is not null && _untrustedWith?.Invoke(parameters) is true);
+
+    /// <summary>
+    /// Where, with these parameters, it lets something of a message out of the pipeline, as its class says
+    /// (<see cref="IHasExit{TParameters}"/>), or for one that doesn't, as far as what it declares tells
+    /// (<see cref="Exit.Undeclared"/>).
+    /// </summary>
+    /// <param name="parameters">Its parameters record.</param>
+    /// <param name="forErrors">Whether it's an error it would let out, rather than another message.</param>
+    public Exit ExitWith(object? parameters, bool forErrors) =>
+        parameters is not null && _exitWith is { } exit ? exit(parameters, forErrors) : _undeclaredExit;
+
+    /// <summary>
+    /// The files that, with these parameters, it makes messages from, as its class says
+    /// (<see cref="IReadsFiles{TParameters}"/>), or <see cref="FilePlace.Unknown"/>.
+    /// </summary>
+    public FilePlace FilesWith(object? parameters) =>
+        parameters is not null && _filesWith is { } files ? files(parameters) : FilePlace.Unknown;
 
     /// <summary>Whether its parameters can rule it out (<see cref="IChosenByParameters{TParameters}"/>).</summary>
     public bool IsChosenByParameters => WhyNot is not null;
@@ -215,6 +250,40 @@ public sealed class ModuleRegistration
         var parameters = Expression.Parameter(typeof(object), "parameters");
         var call = Expression.Call(method, Expression.Convert(parameters, argument));
         return Expression.Lambda<Func<object, bool>>(call, parameters).Compile();
+    }
+
+    // The inflection's IHasExit.ExitWith, taking its parameters record, and its exit if it has none.
+    private readonly Func<object, bool, Exit>? _exitWith;
+    private readonly Exit _undeclaredExit;
+
+    private static Func<object, bool, Exit>? FindExitWith(Type moduleType, Type? parametersType)
+    {
+        if (FindContract(moduleType, parametersType, typeof(IHasExit<>)) is not { } contract)
+            return null;
+        var argument = contract.GetGenericArguments()[0];
+        var method = moduleType.GetMethod("ExitWith", BindingFlags.Public | BindingFlags.Static, [argument, typeof(bool)]);
+        if (method is null || method.ReturnType != typeof(Exit))
+            return null;
+        var parameters = Expression.Parameter(typeof(object), "parameters");
+        var forErrors = Expression.Parameter(typeof(bool), "forErrors");
+        var call = Expression.Call(method, Expression.Convert(parameters, argument), forErrors);
+        return Expression.Lambda<Func<object, bool, Exit>>(call, parameters, forErrors).Compile();
+    }
+
+    // The inflection's IReadsFiles.FilesWith, taking its parameters record.
+    private readonly Func<object, FilePlace>? _filesWith;
+
+    private static Func<object, FilePlace>? FindFilesWith(Type moduleType, Type? parametersType)
+    {
+        if (FindContract(moduleType, parametersType, typeof(IReadsFiles<>)) is not { } contract)
+            return null;
+        var argument = contract.GetGenericArguments()[0];
+        var method = moduleType.GetMethod("FilesWith", BindingFlags.Public | BindingFlags.Static, [argument]);
+        if (method is null || method.ReturnType != typeof(FilePlace))
+            return null;
+        var parameters = Expression.Parameter(typeof(object), "parameters");
+        var call = Expression.Call(method, Expression.Convert(parameters, argument));
+        return Expression.Lambda<Func<object, FilePlace>>(call, parameters).Compile();
     }
 
     // The inflection's IEmitsByParameters.Emitted, taking its parameters record.

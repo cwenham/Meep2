@@ -1,3 +1,5 @@
+using System.Runtime.Versioning;
+
 namespace Meep2.Shared;
 
 /// <summary>
@@ -21,10 +23,25 @@ public static class PrivateFolders
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(folder);
         var full = Path.GetFullPath(folder);
+        if (Directory.Exists(full))
+            Narrow(full);
+        else
+            CreateMissing(full);
+        return full;
+    }
+
+    /// <summary>
+    /// Makes a folder, and any above it that aren't there yet, readable by the user alone, and leaves those that are there
+    /// as they are, for a folder that isn't Meep's own.
+    /// </summary>
+    public static void CreateMissing(string folder)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(folder);
+        var full = Path.GetFullPath(folder);
         if (OperatingSystem.IsWindows())
         {
             Directory.CreateDirectory(full);
-            return full;
+            return;
         }
 
         // Each missing folder is made with the mode, since Directory.CreateDirectory gives it only to the last.
@@ -35,14 +52,8 @@ public static class PrivateFolders
             if (Path.GetDirectoryName(at) is null)
                 break;
         }
-        if (missing.Count == 0)
-        {
-            Narrow(full);
-            return full;
-        }
         while (missing.TryPop(out var make))
             Directory.CreateDirectory(make, Folder);
-        return full;
     }
 
     /// <summary>
@@ -66,6 +77,35 @@ public static class PrivateFolders
             return false;
         System.IO.File.SetUnixFileMode(folder, Folder);
         return true;
+    }
+
+    /// <summary>
+    /// Whether anyone but the user, and root, can read a file: its mode lets them, and they can pass through every folder
+    /// above it. A group that's the user's own, with no other members, counts as the user, as in
+    /// <see cref="OthersCanWrite"/>. False on Windows, and for a file that isn't there.
+    /// </summary>
+    public static bool OthersCanRead(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        var full = Path.GetFullPath(path);
+        if (OperatingSystem.IsWindows() || !System.IO.File.Exists(full))
+            return false;
+        if (!OthersMay(full, UnixFileMode.GroupRead, UnixFileMode.OtherRead))
+            return false;
+        for (var folder = Path.GetDirectoryName(full); folder is not null; folder = Path.GetDirectoryName(folder))
+        {
+            if (!OthersMay(folder, UnixFileMode.GroupExecute, UnixFileMode.OtherExecute))
+                return false;
+        }
+        return true;
+    }
+
+    // Whether a file or folder's mode gives its group, if anyone else is in it, or everyone, something.
+    [UnsupportedOSPlatform("windows")]
+    private static bool OthersMay(string path, UnixFileMode group, UnixFileMode other)
+    {
+        var mode = System.IO.File.GetUnixFileMode(path);
+        return (mode & other) != 0 || ((mode & group) != 0 && !UserPrivateGroups.IsOwnersAlone(path));
     }
 
     /// <summary>

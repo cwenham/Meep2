@@ -14,7 +14,7 @@ namespace Meep2.Meeplang.Loading;
 /// Loads a parsed pipeline: works out its constants and settings, copies in templates and Distribute's branches,
 /// resolves each module line's verb and binds its parameters (<see cref="VerbResolver"/>), works out its options
 /// (<see cref="OptionsBuilder"/>), connects the modules (<see cref="Wiring"/>), checks the message types that flow
-/// between them (<see cref="TypeFlow"/>), and defines the pipeline it makes.
+/// between them (<see cref="TypeFlow"/>) and how sensitive they are (<see cref="LevelFlow"/>), and defines the pipeline it makes.
 /// </summary>
 internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagnostics diagnostics)
 {
@@ -37,12 +37,21 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
 
     public Pipeline? Run(PipelineOptions options) => Prepare(options) ? Define(Options)?.Builder.Build() : null;
 
+    /// <summary>
+    /// Whether the only errors are about how sensitive messages are, as when some are too sensitive to go where they would.
+    /// The pipeline mustn't run then, but its modules and links are all known and can be drawn (sensitivity.md, Q858).
+    /// </summary>
+    public bool OnlyRefused { get; private set; }
+
     /// <summary>Resolves, binds, wires and checks every module. Returns false if there were errors.</summary>
     public bool Prepare(PipelineOptions options)
     {
         var choices = _options.Choices();
         var constants = _options.Constants(choices);
         options = _options.WithDefaults(options);
+        // Nobody knows what the list would have marked, so nothing runs until it can be read (Q937).
+        if (options.Marks.WhyNotRead is { Length: > 0 } unread)
+            diagnostics.Error(unread, syntax.Modules.FirstOrDefault()?.VerbSpan ?? default);
         _modules = TemplateExpander.Expand(syntax, diagnostics, name => registry.TryGetVerb(name, out _) || registry.IsPlugin(name));
         _modules = CopyDistributedBranches(_modules, diagnostics);
         if (diagnostics.HasErrors)
@@ -56,8 +65,9 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         scripts.Machines = new MachineCatalog(syntax, diagnostics, scope, scripts);
         foreach (var node in _ordered)
         {
-            _verbs.Bind(node, scope, scripts);
-            node.Options = _options.For(node);
+            var exposed = _options.Exposed(node.Syntax, scope);
+            _verbs.Bind(node, scope.Exposing(exposed), scripts);
+            node.Options = _options.For(node) with { Exposed = exposed };
         }
         if (options.MeepFolder is { } meepFolder)
             MeepsOwnPaths.Check(_ordered, meepFolder, diagnostics);
@@ -83,6 +93,15 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         types.Check();
         if (diagnostics.HasErrors)
             return false;
+        var levels = new LevelFlow(_ordered, new MarkedPlaces(options, Name), diagnostics);
+        levels.Flow();
+        levels.Check();
+        foreach (var node in _ordered)
+        {
+            node.Levels = levels.Of(node);
+            node.Routes = levels.Into(node);
+        }
+        OnlyRefused = diagnostics.HasErrors;
         wiring.CheckBuffers(options.BufferSize);
         Options = options with
         {
@@ -90,8 +109,11 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
             FamNames = _famNames.ToHashSet(StringComparer.Ordinal),
             State = options.State is { } state ? Editing.StateMatching.For(state, syntax) : null,
         };
-        return true;
+        return !OnlyRefused;
     }
+
+    // The pipeline's name, which is its file's.
+    private string Name => Path.GetFileNameWithoutExtension(syntax.Source.Path) is { Length: > 0 } name ? name : "Pipeline";
 
     // A merged pipeline (merging.md): not standby too, and no verb whose state can't merge unless it says where its
     // state stays (Q598).
@@ -129,7 +151,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
     /// </summary>
     internal LoadedModules? Define(PipelineOptions options)
     {
-        var builder = new PipelineBuilder(Path.GetFileNameWithoutExtension(syntax.Source.Path) is { Length: > 0 } name ? name : "Pipeline", options);
+        var builder = new PipelineBuilder(Name, options);
         var infos = new Dictionary<LoadNode, ModuleInfo>();
         var standIns = new Dictionary<LoadNode, StandInSource>();
         for (var index = 0; index < _ordered.Count; index++)
@@ -172,21 +194,30 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
             ReferenceEquals(_modules, syntax.Modules) ? syntax : syntax.WithModules(_modules),
             _ordered.ToDictionary(node => node.Syntax, node => infos[node]),
             _ordered.ToDictionary(node => node.Syntax, node => (IReadOnlyList<Type>)[.. node.Candidates.Select(c => c.Registration.ModuleType)]),
-            [.. _ordered.Select(node => new LoadedModule(
-                node.Syntax,
-                infos[node],
-                [.. node.Candidates.Select(c => c.Registration)],
-                node.Options.Errors,
-                [.. node.Upstream.Distinct().Select(u => u.Syntax)],
-                node.Outputs.ToHashSet(),
-                node.Parent?.Syntax)
-            {
-                Permissions = [.. node.Options.Permissions.Union(node.Candidates.SelectMany(c => c.Registration.RequiredPermissions))],
-                Trust = node.Options.TrustFor(node.Untrusted),
-                Parameters = [.. node.Candidates.Select(c => c.Parameters.Value).OfType<object>().Distinct()],
-            })])
+            [.. _ordered.Select(node => Describe(node, infos[node]))])
         {
             Templates = _scripts?.Templates.Loaded ?? TemplateFiles.None,
+        };
+    }
+
+    // What was worked out about a module, for describing it.
+    private static LoadedModule Describe(LoadNode node, ModuleInfo info)
+    {
+        LoadNode[] upstream = [.. node.Upstream.Distinct()];
+        return new LoadedModule(
+            node.Syntax,
+            info,
+            [.. node.Candidates.Select(c => c.Registration)],
+            node.Options.Errors,
+            [.. upstream.Select(u => u.Syntax)],
+            node.Outputs.ToHashSet(),
+            node.Parent?.Syntax)
+        {
+            Permissions = [.. node.Options.Permissions.Union(node.Candidates.SelectMany(c => c.Registration.RequiredPermissions))],
+            Trust = node.Options.TrustFor(node.Untrusted),
+            Parameters = [.. node.Candidates.Select(c => c.Parameters.Value).OfType<object>().Distinct()],
+            Levels = node.Levels,
+            Routes = [.. upstream.Select(u => node.Routes.GetValueOrDefault(u, RouteLevel.Unmarked))],
         };
     }
 
@@ -293,6 +324,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
                     Parameters = source.Parameters.Value,
                     Reconfigure = source.Registration.Reconfigure,
                     Untrusted = source.Untrusted,
+                    Sensitivity = source.Sensitivity,
                 },
                 node.Syntax.Name,
                 node.Options,
@@ -304,6 +336,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
                 Parameters = c.Parameters.Value,
                 Reconfigure = c.Registration.Reconfigure,
                 Untrusted = c.Untrusted,
+                Sensitivity = c.Sensitivity,
                 StateName = c.Registration.StateName,
             })
             .ToList();
@@ -369,7 +402,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         };
         return builder.AddSource(
             node.Registration.Verb,
-            new SourceSetup(standIn.Create) { Untrusted = !standIn.Vouched || node.Untrusted },
+            new SourceSetup(standIn.Create) { Untrusted = !standIn.Vouched || node.Untrusted, Sensitivity = SensitivityLevels.Highest(node.Sensitivity, Sensitivity.Unmarked) },
             node.Syntax.Name,
             options,
             node.Registration.IsSource ? node.Registration.Inflection : null);

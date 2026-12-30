@@ -1,3 +1,4 @@
+using Meep2.SDK.Messages;
 using Meep2.SDK.Security;
 
 namespace Meep2.Runtime;
@@ -109,6 +110,35 @@ public sealed record NodeOptions
     /// set with <see cref="Trust"/>.
     /// </summary>
     public bool TrustAll { get; init; }
+
+    /// <summary>
+    /// How sensitive the messages this module makes are, its errors included (sensitivity.md, Q838), or
+    /// <see cref="Sensitivity.Unmarked"/> to leave it to the module and its verb. It only raises: a message made from a
+    /// more sensitive one is as sensitive as that. Meeplang's <c>@sensitivity=compromising</c>.
+    /// </summary>
+    public Sensitivity Sensitivity { get; init; }
+
+    /// <summary>
+    /// The most sensitive the messages this module makes are, whatever they're made from, but not its errors, which may
+    /// quote that (sensitivity.md, Q842); or <see cref="Sensitivity.Unmarked"/> to leave them as sensitive as it. The
+    /// pipeline must hold <see cref="MeepPermissions.SensitivityLower"/> for the level it lowers from (Q844), and nothing
+    /// lowers a grave message, or one that holds others (<see cref="HeldMessages"/>): what can't be lowered keeps its
+    /// level, and the pipeline says so once. Meeplang's <c>@lower=benign</c>.
+    /// </summary>
+    public Sensitivity Lower { get; init; }
+
+    /// <summary>
+    /// How sensitive a message this module may let out of the pipeline, by writing or sending it: what's usual for where it
+    /// goes, or exactly what the line says (sensitivity.md, Q848, Q859). Meeplang's <c>@clear=compromising</c>.
+    /// </summary>
+    public Clearance Clear { get; init; } = Clearance.Usual;
+
+    /// <summary>
+    /// The members of more sensitive ancestors that this module's expressions and templates may read (Q843). They're
+    /// given it as they're compiled; the pipeline that has the module says whether it may. Meeplang's
+    /// <c>@expose="fam.Transcript.project"</c>.
+    /// </summary>
+    public Exposures Exposed { get; init; } = Exposures.None;
 
     /// <summary>
     /// What the messages an inflection makes are trusted with of what was verified before them: <see cref="Trust"/> if

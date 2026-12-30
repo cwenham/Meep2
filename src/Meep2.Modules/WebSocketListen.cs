@@ -168,7 +168,7 @@ public sealed class WebSocketListen(WebSocketListenParameters parameters) : ASou
         var connection = http.Connection;
         var remote = connection.RemoteIpAddress is { } address ? new IPEndPoint(address, connection.RemotePort).ToString() : null;
         var link = new WebSocketLink(socket, parameters.MaxQueued, context) { Peer = tally };
-        var lease = new WebSocketConnectionLease(link, url, remote);
+        var lease = new WebSocketConnectionLease(link, url, remote, Served.To(http));
         room.Connections[lease.Number] = lease;
         try
         {
@@ -306,7 +306,7 @@ public sealed class WebSocketListen(WebSocketListenParameters parameters) : ASou
         // A bad answer counts as refused, whether or not one was needed.
         context.CountDenied();
         // Logged and counted, not emitted: nothing came from the connection for the pipeline to handle (Q330).
-        context.Notice($"closed the WebSocket from {lease.Remote}: {(why ?? "its answer wasn't good").TrimEnd('.')}.");
+        context.Notice($"closed the WebSocket from {lease.Remote}: {(why ?? "its answer wasn't good").TrimEnd('.')}.", quotesMessages: false);
         lease.CloseWith(WebSocketCloseStatus.PolicyViolation, "The challenge wasn't answered.");
         _ = lease.CloseAsync().AsTask();
         return true;

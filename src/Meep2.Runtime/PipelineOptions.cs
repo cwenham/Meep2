@@ -44,6 +44,31 @@ public sealed record PipelineOptions
     public Action<ErrorMessage>? UnhandledError { get; init; }
 
     /// <summary>
+    /// Called with a line for a log for each error that <see cref="UnhandledError"/> would be, as in "error from
+    /// Save #2: The disk is full.". The text of an error about a sensitive message is left out (sensitivity.md, Q845), so
+    /// a host that keeps a log uses this rather than the error itself, which has all of it.
+    /// </summary>
+    public Action<string>? LogError { get; init; }
+
+    /// <summary>
+    /// How sensitive a message may be for the text of errors about it to be shown in the log, traces and notices, as
+    /// whoever runs the pipeline asked: <c>meep run --reveal=compromising</c>. Nothing shows a grave message's.
+    /// </summary>
+    public Sensitivity Reveal { get; init; } = Sensitivity.Unmarked;
+
+    /// <summary>
+    /// The same, as the pipeline itself asks: Meeplang's <c>reveal</c> default. Its own credential has to hold
+    /// <see cref="MeepPermissions.SensitivityReveal"/> for the level (Q846), since others may read the log of the host it runs on.
+    /// </summary>
+    public Sensitivity PipelineReveal { get; init; } = Sensitivity.Unmarked;
+
+    /// <summary>
+    /// Where what the pipeline writes to its standard output ends up: a log others may read, unless set, or the terminal of
+    /// whoever runs it (sensitivity.md, Q848).
+    /// </summary>
+    public OutputPlace Output { get; init; }
+
+    /// <summary>
     /// Called with notices about the pipeline itself, such as a branch the error policy stopped or a source it gave
     /// up on. By default they're written to standard error.
     /// </summary>
@@ -86,6 +111,13 @@ public sealed record PipelineOptions
     /// <c>meep run</c>. Null for none, and then nothing verifies, saying why.
     /// </summary>
     public TrustStoreSource? Trust { get; init; }
+
+    /// <summary>
+    /// How sensitive databases and files are marked as (sensitivity.md, Q937): this machine's list, kept current, in the
+    /// daemon, <c>meep run</c>, <c>meep check</c> and the editor, with what the pipeline's <c>sensitive-databases</c> and
+    /// <c>sensitive-files</c> add once it loads. None unless set.
+    /// </summary>
+    public MarksSource Marks { get; init; } = MarksSource.None;
 
     /// <summary>
     /// How a module reaches the vault: given who is asking (the module, its pipeline and who vouches for it, and its

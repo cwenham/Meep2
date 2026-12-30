@@ -55,7 +55,7 @@ internal sealed unsafe class LuaState : IDisposable
     private Message? _message;
     private ModuleContext? _context;
     private Attenuation? _holds;
-    private PermissionDeniedException? _denied;
+    private Exception? _denied;
 
     /// <summary>Makes a state and compiles the script in it.</summary>
     /// <exception cref="ScriptException">The script isn't valid Lua.</exception>
@@ -91,10 +91,12 @@ internal sealed unsafe class LuaState : IDisposable
     /// <summary>Runs the script for a message, or for none, and gives back what it returned.</summary>
     /// <exception cref="ScriptException">It raised an error, ran out of time or memory, or returned something Meep can't use.</exception>
     /// <exception cref="PermissionDeniedException">One of the script's checks refused it, and it didn't catch the refusal.</exception>
+    /// <exception cref="NotClearedException">The message is too sensitive for a script that can send it on, or for where it fetched from.</exception>
     public object? Run(Message? message, ModuleContext? context, Attenuation holds, object? extra = null)
     {
         ObjectDisposedException.ThrowIf(_state == 0, this);
         (_message, _context, _holds, _denied) = (message, context, holds, null);
+        _reader.For = message;
         lua_settop(_state, 0);
         lua_rawgeti(_state, RegistryIndex, _run);
         lua_rawgeti(_state, RegistryIndex, _chunk);
@@ -428,6 +430,8 @@ internal sealed unsafe class LuaState : IDisposable
                     : number;
             case TypeString:
                 return ToText(state, index);
+            case TypeUserData when ViewAt(state, index) is UnreadableMessage unreadable:
+                throw new ScriptException(ScriptFailure.Result, $"{_source.Name} returned a message it can't read. {unreadable.Refused().Message}", _source);
             case TypeUserData when ViewAt(state, index) is { } view:
                 return view;
             case TypeTable:
@@ -521,8 +525,8 @@ internal sealed unsafe class LuaState : IDisposable
         }
         catch (Exception exception)
         {
-            if (exception is PermissionDeniedException denied)
-                self._denied = denied;
+            if (exception is PermissionDeniedException or NotClearedException)
+                self._denied = exception;
             lua_settop(state, 0);
             lua_pushboolean(state, 0);
             PushString(state, exception.Message);
@@ -565,8 +569,10 @@ internal sealed unsafe class LuaState : IDisposable
     private static int Length(nint state) => Callback(state, static (self, L) =>
     {
         var target = self.ViewAt(L, 1);
-        lua_pushinteger(L, target is null ? 0 : self._reader.Length(target));
-        return 1;
+        var length = target is null ? 0 : self._reader.Length(target);
+        lua_pushboolean(L, 1);
+        lua_pushinteger(L, length);
+        return 2;
     });
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -595,13 +601,15 @@ internal sealed unsafe class LuaState : IDisposable
     {
         var text = self.ViewAt(L, 1) switch
         {
+            UnreadableMessage unreadable => throw unreadable.Refused(),
             Message message => message.ToText(),
             JsonElement json => json.GetRawText(),
             null => "",
             var other => other.ToString() ?? "",
         };
+        lua_pushboolean(L, 1);
         PushString(L, text);
-        return 1;
+        return 2;
     });
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -763,6 +771,8 @@ internal sealed unsafe class LuaState : IDisposable
             for (var hops = 0; ; hops++)
             {
                 var reach = context.DemandEndpoint(MeepPermissions.NetworkSend, message, uri.IdnHost, uri.Port, _holds);
+                // Meep can't see what of the message the address was made from, so it's taken to have been all of it.
+                context.DemandClear(message?.Sensitivity ?? Sensitivity.Unmarked, Exit.To(uri));
                 using var response = s_clients[reach].GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, time.Token).GetAwaiter().GetResult();
                 if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is { } location)
                 {

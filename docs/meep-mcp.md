@@ -67,7 +67,9 @@ meep-mcp [--allow=LIST] [--pipeline=NAME] [--root=FOLDER]
 
 A tool that isn't allowed isn't listed at all. The annotations are honest: observing tools are read-only, `meep_stop` is destructive, and `meep_start` is control rather than read-only. The server's `instructions` tell the client that Meep runs pipelines and that changing one needs control.
 
-`meep_tap` takes `pipeline`, `module`, an optional `limit` (10), `seconds` (5), `where` expression and `sample` fraction. It returns an array of `{ dropped, message }` objects. A tap carries request headers and message content, which is why it is opt-in.
+`meep_tap` takes `pipeline`, `module`, an optional `limit` (10), `seconds` (5), `where` expression and `sample` fraction. It returns an array of `{ dropped, withheld, message }` objects. A tap carries request headers and message content, which is why it is opt-in.
+
+`meep_tap` and `meep_state` never ask for what's in messages marked `delicate` or above ([How sensitive a message is](verbs.md#how-sensitive-a-message-is-sensitivity)), whatever `--allow` says, since what a model reads goes to whoever runs it. The model sees such a message's type, ID, times and level, with `"hidden": true`. If `where` would have needed to look inside one, the array has a `{ notice }` that says so.
 
 ## The pipeline gateway
 

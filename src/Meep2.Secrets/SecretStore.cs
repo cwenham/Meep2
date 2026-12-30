@@ -40,6 +40,10 @@ public sealed class SecretStore : IAsyncDisposable
     /// <summary>How the master key is wrapped: <c>keychain</c>, <c>passphrase</c>, or <c>none</c> if there's no vault.</summary>
     public string WrapperKind => _vault.Wrappers.Count > 0 ? _vault.Wrappers[0].Kind : "none";
 
+    // The secret that modules' own keys are derived from (OwnKeyAsync). No secret's name starts with _, so no pipeline or
+    // command can name it. It's kept as the others are, so that rotating the master key leaves what it gives the same.
+    private const string OwnKeyName = "_own-key";
+
     private const string LockedMessage = "The vault is locked. Open it again with meep secrets list.";
 
     private static readonly JsonSerializerOptions s_json = new()
@@ -156,6 +160,7 @@ public sealed class SecretStore : IAsyncDisposable
             return
             [
                 .. _vault.Secrets
+                    .Where(secret => secret.Name != OwnKeyName)
                     .OrderBy(secret => secret.Name, StringComparer.Ordinal)
                     .Select(secret => new SecretInfo(secret.Name, secret.Provider, secret.Created, secret.Updated, [.. secret.Allow])),
             ];
@@ -173,27 +178,99 @@ public sealed class SecretStore : IAsyncDisposable
     /// <exception cref="SecretAccessDeniedException">The pipeline or plugin isn't on its allow-list.</exception>
     /// <exception cref="SecretLockedException">The vault is locked.</exception>
     /// <exception cref="SecretStoreException">The value can't be decrypted: the vault may be damaged.</exception>
-    public ValueTask<SecretLease> GetAsync(SecretName name, SecretUse use, CancellationToken cancellationToken = default) =>
-        ReadAsync(name, use, cancellationToken);
+    public ValueTask<SecretLease> GetAsync(SecretName name, SecretUse use, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        return ReadAsync(name.Value, use, cancellationToken);
+    }
 
     /// <summary>
     /// Reads a secret whatever its allow-list says, because the person running the pipeline allowed it at the terminal
     /// for this run (Q675). Only the host's own provider calls this, after asking.
     /// </summary>
-    internal ValueTask<SecretLease> GetAllowedForThisRunAsync(SecretName name, CancellationToken cancellationToken) =>
-        ReadAsync(name, use: null, cancellationToken);
-
-    // Reads a secret, checking its allow-list against use unless use is null.
-    private async ValueTask<SecretLease> ReadAsync(SecretName name, SecretUse? use, CancellationToken cancellationToken)
+    internal ValueTask<SecretLease> GetAllowedForThisRunAsync(SecretName name, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(name);
+        return ReadAsync(name.Value, use: null, cancellationToken);
+    }
+
+    /// <summary>
+    /// Whether the vault has the key that modules' own keys come from (<see cref="OwnKeyAsync"/>), which the list of secrets
+    /// leaves out, for <c>meep secrets doctor</c> to say.
+    /// </summary>
+    public async ValueTask<bool> HasOwnKeyAsync(CancellationToken cancellationToken = default)
+    {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             EnsureUnlocked();
             await RefreshAsync(force: false, cancellationToken).ConfigureAwait(false);
-            var secret = Find(_vault, name.Value)
-                ?? throw new SecretNotFoundException($"There's no secret called \"{name.Value}\". Run meep secrets set {name.Value} to add it.");
+            return Find(_vault, OwnKeyName) is not null;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// The key a plugin has for a purpose of its own (<see cref="OwnKey"/>), derived from a random one that's put in the
+    /// vault the first time any is asked for. It isn't derived from the master key, which <see cref="RotateAsync"/> changes.
+    /// </summary>
+    /// <param name="plugin">The plugin's name, or empty for a module that comes from none.</param>
+    /// <param name="purpose">What it's for.</param>
+    /// <param name="cancellationToken">Cancels waiting for the vault.</param>
+    /// <exception cref="SecretStoreException">The vault is locked or damaged.</exception>
+    internal async ValueTask<OwnKey> OwnKeyAsync(string plugin, string purpose, CancellationToken cancellationToken)
+    {
+        SecretLease root;
+        try
+        {
+            root = await ReadAsync(OwnKeyName, use: null, cancellationToken).ConfigureAwait(false);
+        }
+        catch (SecretNotFoundException)
+        {
+            // Another process may have made it meanwhile, which is then the one to use.
+            await ChangeAsync((vault, master) =>
+            {
+                if (Find(vault, OwnKeyName) is not null)
+                    return vault;
+                var made = VaultCrypto.RandomBytes(VaultCrypto.KeySize);
+                try
+                {
+                    return Replacing(vault, OwnKeyName, Sealed(vault, master, OwnKeyName, made, new SecretMetadata()));
+                }
+                finally
+                {
+                    VaultCrypto.Zero(made);
+                }
+            }, cancellationToken).ConfigureAwait(false);
+            root = await ReadAsync(OwnKeyName, use: null, cancellationToken).ConfigureAwait(false);
+        }
+        using (root)
+        {
+            var key = VaultCrypto.DeriveKey(root.Bytes.Span, $"meep-own-key:1\n{plugin}\n{purpose}");
+            try
+            {
+                return new OwnKey(key);
+            }
+            finally
+            {
+                VaultCrypto.Zero(key);
+            }
+        }
+    }
+
+    // Reads a secret, checking its allow-list against use unless use is null.
+    private async ValueTask<SecretLease> ReadAsync(string name, SecretUse? use, CancellationToken cancellationToken)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            EnsureUnlocked();
+            await RefreshAsync(force: false, cancellationToken).ConfigureAwait(false);
+            var secret = Find(_vault, name)
+                ?? throw new SecretNotFoundException($"There's no secret called \"{name}\". Run meep secrets set {name} to add it.");
             if (use is { } asking && !Allows(secret, asking))
                 throw new SecretAccessDeniedException(WhyDenied(secret, asking));
 
@@ -233,32 +310,33 @@ public sealed class SecretStore : IAsyncDisposable
         if (value.Length > MaxSecretBytes)
             throw new ArgumentException($"A secret may be at most {MaxSecretBytes} bytes; this one is {value.Length}.", nameof(value));
         ValidateAllow(metadata.Allow);
-        await ChangeAsync((vault, master) =>
+        await ChangeAsync((vault, master) => Replacing(vault, name.Value, Sealed(vault, master, name.Value, value.Span, metadata)), cancellationToken).ConfigureAwait(false);
+    }
+
+    // A secret as the vault keeps it, encrypted under its own key, with the date an earlier one of its name was made.
+    private VaultSecret Sealed(VaultFile vault, byte[] master, string name, ReadOnlySpan<byte> value, SecretMetadata metadata)
+    {
+        var now = _options.Time.GetUtcNow();
+        var key = SecretKey(master, vault.Id, name);
+        try
         {
-            var now = _options.Time.GetUtcNow();
-            var existing = Find(vault, name.Value);
-            var key = SecretKey(master, vault.Id, name.Value);
-            try
+            var sealedBytes = VaultCrypto.Seal(key, value, Aad(name, vault.Id));
+            return new VaultSecret
             {
-                var sealedBytes = VaultCrypto.Seal(key, value.Span, Aad(name.Value, vault.Id));
-                var secret = new VaultSecret
-                {
-                    Name = name.Value,
-                    Provider = metadata.Provider,
-                    Created = existing?.Created ?? now,
-                    Updated = now,
-                    Allow = [.. metadata.Allow],
-                    Nonce = VaultCrypto.Base64(sealedBytes.Nonce),
-                    Ciphertext = VaultCrypto.Base64(sealedBytes.Ciphertext),
-                    Tag = VaultCrypto.Base64(sealedBytes.Tag),
-                };
-                return Replacing(vault, name.Value, secret);
-            }
-            finally
-            {
-                VaultCrypto.Zero(key);
-            }
-        }, cancellationToken).ConfigureAwait(false);
+                Name = name,
+                Provider = metadata.Provider,
+                Created = Find(vault, name)?.Created ?? now,
+                Updated = now,
+                Allow = [.. metadata.Allow],
+                Nonce = VaultCrypto.Base64(sealedBytes.Nonce),
+                Ciphertext = VaultCrypto.Base64(sealedBytes.Ciphertext),
+                Tag = VaultCrypto.Base64(sealedBytes.Tag),
+            };
+        }
+        finally
+        {
+            VaultCrypto.Zero(key);
+        }
     }
 
     /// <summary>Changes a secret's provider and allow-list without reading or replacing its value.</summary>

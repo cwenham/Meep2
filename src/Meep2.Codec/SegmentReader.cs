@@ -35,6 +35,9 @@ internal sealed class SegmentEntry
 {
     public int Flags { get; init; }
 
+    /// <summary>How sensitive the message is: <see cref="Sensitivity.Unmarked"/> in a layout that doesn't say.</summary>
+    public Sensitivity Sensitivity { get; init; }
+
     public int Type { get; init; }
 
     public Guid Id { get; init; }
@@ -76,6 +79,7 @@ internal sealed class SegmentReader
     private readonly List<SegmentType> _types = [];
     private readonly List<SegmentModule> _modules = [];
     private readonly List<SegmentEntry> _entries = [];
+    private int _version = Layout.Version;
 
     private SegmentReader(CodecLimits limits) => _limits = limits;
 
@@ -117,8 +121,9 @@ internal sealed class SegmentReader
             switch (reader.ReadInt32())
             {
                 case Layout.TableVersion:
-                    if (reader.ReadInt32() is var version && version != Layout.Version)
-                        throw new RecordingFormatException($"A segment is in layout {version}, which this Meep doesn't read (it reads {Layout.Version}).");
+                    _version = reader.ReadInt32();
+                    if (_version is < Layout.OldestVersion or > Layout.Version)
+                        throw new RecordingFormatException($"A segment is in layout {_version}, which this Meep doesn't read (it reads {Layout.OldestVersion} to {Layout.Version}).");
                     break;
                 case Layout.TableBase:
                     baseTicks = reader.ReadInt64();
@@ -216,6 +221,9 @@ internal sealed class SegmentReader
         }
         if (slots < Layout.EntrySlots)
             throw Bad("an entry is too short");
+        var sensitivity = _version == Layout.OldestVersion
+            ? Sensitivity.Unmarked
+            : Layout.SensitivityOf(flags) ?? throw Bad("an entry's sensitivity is a level this Meep doesn't know");
         var type = reader.ReadInt32();
         if (type < 0 || type >= _types.Count)
             throw Bad($"an entry's type is {type}, which isn't in its table");
@@ -283,6 +291,7 @@ internal sealed class SegmentReader
         return new SegmentEntry
         {
             Flags = flags,
+            Sensitivity = sensitivity,
             Type = type,
             Id = id,
             Created = created,

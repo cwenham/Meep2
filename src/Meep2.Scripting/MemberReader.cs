@@ -16,7 +16,8 @@ namespace Meep2.Scripting;
 /// </summary>
 /// <remarks>
 /// One reader serves one run of a script. It keeps the lists it had to make from sequences, and where iteration is
-/// up to, until <see cref="Clear"/>.
+/// up to, until <see cref="Clear"/>. A message more sensitive than the one the run is for reads as an
+/// <see cref="UnreadableMessage"/>, however it's reached.
 /// </remarks>
 internal sealed class MemberReader
 {
@@ -29,19 +30,41 @@ internal sealed class MemberReader
     private readonly Dictionary<object, object?[]> _lists = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<object, Keys> _keys = new(ReferenceEqualityComparer.Instance);
 
+    /// <summary>The message the run is for, or null for a run without one, which reads no messages.</summary>
+    public Message? For { get; set; }
+
     /// <summary>Forgets what this run made, ready for the next.</summary>
     public void Clear()
     {
+        For = null;
         _lists.Clear();
         _keys.Clear();
     }
+
+    /// <summary>A value as this run may see it: a message that's too sensitive for it as an <see cref="UnreadableMessage"/>.</summary>
+    public object? Shown(object? value) =>
+        value is Message message && For is { } reading && !AncestorReads.Allows(reading, message) ? new UnreadableMessage(reading, message) : value;
 
     /// <summary>
     /// Reads a member by name, or an item by its position from 1. False if there's none; the value is then nothing,
     /// as Lua has it.
     /// </summary>
+    /// <exception cref="Meep2.SDK.Modules.EvaluationException">It's of a message too sensitive to read here.</exception>
     public bool TryRead(object target, object? key, out object? value)
     {
+        var found = TryFind(target, key, out value);
+        value = Shown(value);
+        return found;
+    }
+
+    /// <summary>
+    /// Reads as <see cref="TryRead"/> does, but gives a message as it is, however sensitive, for a reader that has asked
+    /// whether the line exposes it.
+    /// </summary>
+    public bool TryFind(object target, object? key, out object? value)
+    {
+        if (target is UnreadableMessage unreadable)
+            throw unreadable.Refused();
         value = null;
         switch (target)
         {
@@ -101,6 +124,7 @@ internal sealed class MemberReader
     /// <summary>How many items a list has, or 0 for anything else.</summary>
     public int Length(object target) => target switch
     {
+        UnreadableMessage unreadable => throw unreadable.Refused(),
         JsonElement { ValueKind: JsonValueKind.Array } array => array.GetArrayLength(),
         JsonElement => 0,
         IList list => list.Count,
@@ -148,6 +172,7 @@ internal sealed class MemberReader
 
     private object[] KeysOf(object target) => target switch
     {
+        UnreadableMessage unreadable => throw unreadable.Refused(),
         JsonElement { ValueKind: JsonValueKind.Object } json => [.. json.EnumerateObject().Select(p => (object)p.Name)],
         JsonElement { ValueKind: JsonValueKind.Array } array => Positions(array.GetArrayLength()),
         JsonElement => [],

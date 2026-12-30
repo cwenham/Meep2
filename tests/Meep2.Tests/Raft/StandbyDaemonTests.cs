@@ -26,7 +26,7 @@ public sealed class StandbyDaemonTests
             .Select(line => long.Parse(line, CultureInfo.InvariantCulture))];
 
     // a leads, b is a voter and c a witness; all three load the ticker.
-    private static async Task<Trio> GroupAsync()
+    private static async Task<Trio> GroupAsync(string text = Ticker)
     {
         var group = await Trio.StartAsync();
         var (a, b, c) = (group.Labs[0], group.Labs[1], group.Labs[2]);
@@ -36,7 +36,7 @@ public sealed class StandbyDaemonTests
         await a.Client.RaftAddAsync(new RaftAddRequest($"127.0.0.1:{group.Ports[2]}", Witness: true), group.Token);
         await Until(async () => (await b.Client.RaftStatusAsync(group.Token)).Leader == a.Daemon.Id && (await c.Client.RaftStatusAsync(group.Token)).Leader == a.Daemon.Id, group.Logs);
         foreach (var lab in group.Labs)
-            await lab.Daemon.StartPipelineAsync(lab.Write("ticker.meep", Ticker));
+            await lab.Daemon.StartPipelineAsync(lab.Write("ticker.meep", text));
         return group;
     }
 
@@ -73,6 +73,36 @@ public sealed class StandbyDaemonTests
         await Assert.That(a.Log.ToString()).Contains("has their last frames");
         await Assert.That(Indexes(c)).IsEmpty().Because("a witness never runs it");
         await Assert.That((await b.Client.ListAsync(group.Token)).Single(p => p.Name == "ticker").State).IsEqualTo("running");
+    }
+
+    // Two that remember where they are: Shared is cleared for the other daemons, and what reaches Mine is marked from the
+    // tenth tick on.
+    private const string Marked = """
+        defaults
+            standby = on
+            state-flush = 50ms
+        Interval 30ms
+            Mark compromising where msg.Count >= 10
+                Enumerate "Primes" @clear=compromising as Shared
+                    Where true
+                Enumerate "Countries" as Mine
+                    Where true
+        """;
+
+    [Test]
+    public async Task A_follower_forgets_the_state_of_a_module_whose_messages_its_line_doesnt_clear_for_it()
+    {
+        Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
+        await using var group = await GroupAsync(Marked);
+        var (a, b) = (group.Labs[0], group.Labs[1]);
+        async Task<List<string>> KeptBy(DaemonLab lab) =>
+            [.. (await lab.Client.StateAsync("ticker", cancellationToken: group.Token)).Containers.Where(c => c.Verb == "Enumerate").Select(c => $"{c.Module} {c.Sensitivity}")];
+
+        await Until(() => Task.FromResult(a.Log.ToString().Contains("no longer copied to the group's other daemons", StringComparison.Ordinal)), group.Logs);
+        await Until(async () => (await KeptBy(b)) is ["3 compromising"], group.Logs);
+        await Until(() => FollowsAsync(a, b, group.Token), group.Logs);
+        await Assert.That(await KeptBy(a)).IsEquivalentTo(["3 compromising", "5 compromising"]).Because("the daemon that runs it keeps it all");
+        await Assert.That(await KeptBy(b)).IsEquivalentTo(["3 compromising"]);
     }
 
     [Test]

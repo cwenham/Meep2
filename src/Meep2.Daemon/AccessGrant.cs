@@ -1,3 +1,4 @@
+using Meep2.SDK.Messages;
 using Meep2.SDK.Security;
 
 namespace Meep2.Daemon;
@@ -9,6 +10,7 @@ namespace Meep2.Daemon;
 internal sealed class AccessGrant : IDisposable
 {
     private readonly Action<AccessGrant>? _forget;
+    private readonly Lock _lock = new();
 
     private AccessGrant(Capabilities capabilities, VerifiedMessage? client, string who, CancellationToken revoked, Action<AccessGrant>? forget)
     {
@@ -28,6 +30,19 @@ internal sealed class AccessGrant : IDisposable
 
     /// <summary>What it may do.</summary>
     public Capabilities Capabilities { get; }
+
+    /// <summary>
+    /// The most sensitive messages it has been let see (sensitivity.md, Q847), or unmarked if it hasn't asked to. What it
+    /// has open ends once its credential no longer allows that.
+    /// </summary>
+    public Sensitivity Revealed { get; private set; }
+
+    /// <summary>Notes that it's let see messages as sensitive as <paramref name="level"/>.</summary>
+    public void Reveals(Sensitivity level)
+    {
+        lock (_lock)
+            Revealed = SensitivityLevels.Highest(Revealed, level);
+    }
 
     /// <summary>
     /// The verification of its credential, which a message it injects descends from, or null for the daemon's own user,

@@ -573,33 +573,44 @@ internal static class DaemonCommands
 
     private static async Task<int> TapAsync(CliContext cli, string pipeline, string module, string[] options)
     {
-        string? where = null;
-        var sample = 1.0;
-        for (var i = 0; i < options.Length; i++)
+        var words = options.ToList();
+        if (RevealOption.Take(words, cli.Error) is not { } reveal)
+            return 2;
+        var request = new TapRequest { Reveal = reveal };
+        for (var i = 0; i < words.Count; i++)
         {
-            switch (options[i])
+            switch (words[i])
             {
-                case "--where" when i + 1 < options.Length:
-                    where = options[++i];
+                case "--where" when i + 1 < words.Count:
+                    request = request with { Where = words[++i] };
                     break;
-                case "--sample" when i + 1 < options.Length && double.TryParse(options[i + 1], CultureInfo.InvariantCulture, out sample) && sample is > 0 and <= 1:
+                case "--sample" when i + 1 < words.Count && double.TryParse(words[i + 1], CultureInfo.InvariantCulture, out var sample) && sample is > 0 and <= 1:
+                    request = request with { Sample = sample };
                     i++;
                     break;
                 default:
-                    await cli.Error.WriteLineAsync("meep tap takes --where <condition> and --sample <share of messages, such as 0.1>.").ConfigureAwait(false);
+                    await cli.Error.WriteLineAsync("meep tap takes --where <condition>, --sample <share of messages, such as 0.1> and --reveal=<level, such as compromising>.").ConfigureAwait(false);
                     return 2;
             }
         }
 
+        // What isn't a message goes beside the messages, which something else may be reading.
         long dropped = 0;
-        await foreach (var (message, droppedSoFar) in cli.Client.TapAsync(pipeline, module, where, sample, cli.Cancellation).ConfigureAwait(false))
+        var hidden = new HashSet<string>(StringComparer.Ordinal);
+        await foreach (var tapped in cli.Client.TapAsync(pipeline, module, request, cli.Cancellation).ConfigureAwait(false))
         {
-            if (droppedSoFar > dropped)
+            if (tapped is TapNotice notice)
+                await cli.Error.WriteLineAsync($"({notice.Text})").ConfigureAwait(false);
+            if (tapped is not TappedMessage message)
+                continue;
+            if (message.Dropped > dropped)
             {
-                await cli.Error.WriteLineAsync($"(dropped {droppedSoFar - dropped} messages while catching up)").ConfigureAwait(false);
-                dropped = droppedSoFar;
+                await cli.Error.WriteLineAsync($"(dropped {message.Dropped - dropped} messages while catching up)").ConfigureAwait(false);
+                dropped = message.Dropped;
             }
-            await cli.Output.WriteLineAsync(JsonSerializer.Serialize(message, TapJson.Default.JsonElement)).ConfigureAwait(false);
+            if (message.IsHidden && hidden.Add(message.Sensitivity))
+                await cli.Error.WriteLineAsync($"({RevealOption.Hint(message.Sensitivity)})").ConfigureAwait(false);
+            await cli.Output.WriteLineAsync(JsonSerializer.Serialize(message.Message, TapJson.Default.JsonElement)).ConfigureAwait(false);
         }
         return 0;
     }

@@ -38,6 +38,7 @@ public sealed partial class LiquidLibrary : ITemplateFileProvider, ITemplateCach
             .WithDefaultFileExtension(Extension)
             .WithMaxRecursion(MaxDepth)
             .WithMaxSteps(MaxSteps)
+            .WithJsonSerializerOptions(LiquidJson.Options())
             .Build();
     }
 

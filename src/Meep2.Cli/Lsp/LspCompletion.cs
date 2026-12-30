@@ -8,8 +8,8 @@ namespace Meep2.Cli;
 /// <param name="workspace">The open files and the verbs each can use.</param>
 internal sealed class LspCompletion(LspWorkspace workspace)
 {
-    private static readonly string[] s_modifiers = ["buffer", "bypass", "errors", "no-errors", "expires", "accept-expired", "on-error", "permission", "proof", "trust", "state"];
-    private static readonly string[] s_defaults = ["buffer", "expires", "on-error", "keep-finished"];
+    private static readonly string[] s_modifiers = ["buffer", "bypass", "errors", "no-errors", "expires", "accept-expired", "on-error", "permission", "proof", "trust", "sensitivity", "lower", "expose", "clear", "state"];
+    private static readonly string[] s_defaults = ["buffer", "expires", "on-error", "keep-finished", "reveal", "sensitive-databases", "sensitive-files"];
     private static readonly string[] s_keywords = ["defaults", "const", "choices", "template", "#include", "#plugin", "#permission", "#holds"];
 
     // What fits where the cursor is: a book in a module's quoted value that takes one, a modifier after @, a message

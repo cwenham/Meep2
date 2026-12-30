@@ -1,3 +1,5 @@
+using Meep2.SDK.Messages;
+
 namespace Meep2.SDK.Machines;
 
 /// <summary>
@@ -40,7 +42,10 @@ public sealed class MachineTable
         }
         if ((now?.Version ?? 0) != move.FromVersion)
             return new MachineCommit(MoveOutcome.Moved, now);
-        var next = new MachineRecord(move.To, move.Remembered, move.Hash, move.FromVersion + 1, move.At, move.Transition);
+        var next = new MachineRecord(move.To, move.Remembered, move.Hash, move.FromVersion + 1, move.At, move.Transition)
+        {
+            Sensitivity = SensitivityLevels.Highest(now?.Sensitivity ?? Sensitivity.Unmarked, move.Sensitivity),
+        };
         _machines[move.Key] = next;
         return new MachineCommit(MoveOutcome.Committed, next);
     }

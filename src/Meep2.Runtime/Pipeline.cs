@@ -67,6 +67,9 @@ public sealed class Pipeline : IAsyncDisposable
         Name = name;
         Options = options;
         Gates = new Gatekeeper(() => Options, () => Credential);
+        Discretion = new Discretion(this);
+        Lowering = new Lowering(this);
+        Clearing = new Clearing(this);
         Credential = PipelineCredentials.Verify(options, Gates.Store);
         AbortToken = _abort.Token;
         StoppingToken = _stopSources.Token;
@@ -233,9 +236,10 @@ public sealed class Pipeline : IAsyncDisposable
             Meep2.Codec.State.ContainerId id;
             try
             {
-                if (Meep2.Codec.State.StateFrames.IsSetAside(chunk, out _))
+                var info = Meep2.Codec.State.StateFrames.InfoOf(chunk);
+                if (info.IsSetAside)
                     continue; // of a module neither has now
-                id = Meep2.Codec.State.StateFrames.IdOf(chunk);
+                id = info.Id;
             }
             catch (Meep2.Codec.RecordingFormatException)
             {
@@ -319,6 +323,18 @@ public sealed class Pipeline : IAsyncDisposable
 
     /// <summary>Settings for the whole pipeline. A change to the running pipeline can replace them.</summary>
     public PipelineOptions Options { get; private set; }
+
+    /// <summary>What the pipeline says of its messages in its log, its traces and its notices.</summary>
+    internal Discretion Discretion { get; }
+
+    /// <summary>Whether its lines may say that what they make is less sensitive than what it's made from.</summary>
+    internal Lowering Lowering { get; }
+
+    /// <summary>Whether its messages may leave it where its modules would let them out.</summary>
+    internal Clearing Clearing { get; }
+
+    /// <summary>How sensitive the files and databases its modules name are marked as, now.</summary>
+    internal MarkedPlaces Marks => new(Options, Name);
 
     /// <summary>What the pipeline's gates need, against its trust store and its own <c>#permission</c> directives.</summary>
     internal Gatekeeper Gates { get; }
@@ -714,6 +730,8 @@ public sealed class Pipeline : IAsyncDisposable
         Options = options;
         Gates.OptionsChanged();
         Install(plan.Nodes, specs, options, plan.Updates.Select(u => (u.Old, u.Node)));
+        if (Discretion.WhyNotAll() is { } hidden)
+            Notify(hidden);
 
         // Kept modules take their new specs, between messages.
         var keptState = await Task.WhenAll(plan.Updates.Select(u => u.Node.UpdateAsync(u.Spec, u.Reconfigure))).ConfigureAwait(false);
@@ -955,6 +973,8 @@ public sealed class Pipeline : IAsyncDisposable
                     Notify("Merges with nothing: this daemon has no group to merge it with, so it runs as it would alone.");
                 }
             }
+            if (Discretion.WhyNotAll() is { } hidden)
+                Notify(hidden);
             foreach (var node in _nodes)
                 node.CreateModule();
             s_running.TryAdd(this, 0);
@@ -1292,6 +1312,16 @@ public sealed class Pipeline : IAsyncDisposable
         return true;
     }
 
+    /// <summary>
+    /// Sends an error on past a module that took it from its buffer but may not let it out, so it still finds whatever
+    /// handles errors, as one a gate refuses does (sensitivity.md, Q960). A passthrough has passed it on already.
+    /// </summary>
+    internal void PassBy(InflectionNode module, ErrorMessage error)
+    {
+        if (!module.IsPassthrough)
+            Forward(module, error, depth: 0);
+    }
+
     private void Forward(InflectionNode from, Message message, int depth)
     {
         var links = from.Links;
@@ -1476,14 +1506,18 @@ public sealed class Pipeline : IAsyncDisposable
             return;
         try
         {
-            (Options.UnhandledError ?? WriteToStandardError)(error);
+            Options.UnhandledError?.Invoke(error);
+            if (Options.LogError is { } log)
+                log(Discretion.Line(error));
+            else if (Options.UnhandledError is null)
+                Console.Error.WriteLine((answered ? "" : "unhandled ") + Discretion.Line(error));
         }
         catch (Exception exception)
         {
             Console.Error.WriteLine($"The pipeline's unhandled-error callback failed: {exception}");
         }
         // A refusal is a gate doing its job, not a fault, so a stream of unwelcome requests can't stop the pipeline.
-        if (!answered && error is not PermissionDenied)
+        if (!answered && error is not (PermissionDenied or NotCleared))
             CountTowardsStopping(error);
     }
 
@@ -1549,15 +1583,15 @@ public sealed class Pipeline : IAsyncDisposable
     /// <summary>Reports a problem with a module itself, rather than with a message.</summary>
     internal void ReportFault(ModuleInfo module, string problem, Exception exception)
     {
-        var error = new ErrorMessage { Error = $"{problem}: {exception.Message}", Exception = exception };
+        var error = new ErrorMessage
+        {
+            Error = $"{problem}: {exception.Message}",
+            Exception = exception,
+            Sensitivity = _nodesByModule.TryGetValue(module, out var node) ? node.MayQuote : module.Sensitivity,
+        };
         error.EmittedBy = module;
         ReportUnhandled(error);
     }
-
-    private static void WriteToStandardError(ErrorMessage error) =>
-        Console.Error.WriteLine(error.AnsweredBy is { } answerer
-            ? $"Error from {error.EmittedBy?.ToString() ?? "the pipeline"}, answered by {answerer}: {error.Error}"
-            : $"Unhandled error from {error.EmittedBy?.ToString() ?? "the pipeline"}: {error.Error}");
 
     private static void WriteNoticeToStandardError(string notice) => Console.Error.WriteLine(notice);
 }

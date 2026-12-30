@@ -11,6 +11,7 @@ namespace Meep2.Modules;
 /// </summary>
 [Verb("Extract", Inflection = "JSON", Usage = "takes one of a JSONPath, split=, regex=, xpath= or csv=, so it knows how to read the text, as in Extract \"$.items[*]\" or Extract split=lines. To read it two ways, put one Extract under another")]
 [Emits(typeof(JsonMessage))]
+[Sensitivity(Sensitivity.Benign)]
 public sealed class ExtractJson(ExtractJsonParameters parameters) : AInflection<IHasText>
 {
     /// <inheritdoc/>

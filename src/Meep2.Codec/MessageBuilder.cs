@@ -142,6 +142,7 @@ internal sealed class MessageBuilder
         }
 
         message.Restore(entry.Id, entry.Created);
+        message.SetSensitivity(entry.Sensitivity);
         if (entry.Parents.Length > 0)
             message.SetParents(new Parents(entry.Parents.Select(p => _built[p]!)));
         else if (_options.Root is { } root)

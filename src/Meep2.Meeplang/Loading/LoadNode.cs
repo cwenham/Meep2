@@ -1,5 +1,6 @@
 using Meep2.Meeplang.Syntax;
 using Meep2.Runtime;
+using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
 
 namespace Meep2.Meeplang.Loading;
@@ -43,6 +44,9 @@ internal sealed class LoadNode(ModuleSyntax syntax, IReadOnlyList<ModuleRegistra
     /// </summary>
     public bool Untrusted => Candidates.Count > 0 ? Candidates.Any(c => c.Untrusted) : Registrations.Any(r => r.Untrusted);
 
+    /// <summary>How sensitive what it makes is by its verb's nature: the highest among the inflections its parameters leave.</summary>
+    public Sensitivity Sensitivity => Candidates.Count > 0 ? Candidates.Max(c => c.Sensitivity) : Registrations.Max(r => r.Sensitivity);
+
     /// <summary>The module this one is indented under, whose error policy it inherits.</summary>
     public LoadNode? Parent { get; set; }
 
@@ -54,6 +58,12 @@ internal sealed class LoadNode(ModuleSyntax syntax, IReadOnlyList<ModuleRegistra
     public HashSet<Type> Inputs { get; } = [];
 
     public HashSet<Type> Outputs { get; } = [];
+
+    /// <summary>How sensitive the messages at it can be, once <see cref="LevelFlow"/> has followed them.</summary>
+    public ModuleLevels Levels { get; set; } = ModuleLevels.Unmarked;
+
+    /// <summary>What the link from each module that feeds it can carry, once <see cref="LevelFlow"/> has followed the levels.</summary>
+    public IReadOnlyDictionary<LoadNode, RouteLevel> Routes { get; set; } = new Dictionary<LoadNode, RouteLevel>();
 
     /// <summary>Modules named by its parameters, such as Tap's.</summary>
     public IReadOnlyList<(string Name, SourceSpan Span)> References => Candidates.Count > 0 ? Candidates[0].Parameters.References : [];

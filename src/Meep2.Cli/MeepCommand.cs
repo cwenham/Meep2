@@ -1,5 +1,6 @@
 using Meep2.Modules;
 using Meep2.Plugins;
+using Meep2.SDK.Messages;
 using Meep2.Shared;
 
 namespace Meep2.Cli;
@@ -9,7 +10,7 @@ public static class MeepCommand
 {
     private const string Usage = """
         Usage:
-          meep run [--dev] [--watch] [--state] [--otlp <url>] [--sample <share>] [--meep-host-public] [--meep-hosts <hosts>] [--detach] <pipeline>
+          meep run [--dev] [--watch] [--state] [--otlp <url>] [--sample <share>] [--meep-host-public] [--meep-hosts <hosts>] [--reveal <level>] [--detach] <pipeline>
                                                 Run a pipeline until it halts, or until Ctrl+C. It's a file,
                                                 - for standard input, an https:// URL, or a file in Git, as
                                                 git+https://host/repo.git#file.meep@ref. One from a URL or Git
@@ -25,6 +26,8 @@ public static class MeepCommand
                                                 ask a Listen, not only those on private addresses.
                                                 --meep-hosts gives these hosts, known to be Meep, where messages
                                                 come from, as studio.local,10.0.0.5:8080.
+                                                --reveal=compromising shows the text of errors about messages up to
+                                                that level of sensitivity, which is hidden otherwise.
                                                 --detach runs it in the background, with its output in a log.
           meep run --replay <file.meeprec> [--dry[=all]] <pipeline.meep>
                                                 Run a pipeline on recorded messages, on the recording's clock: the
@@ -32,9 +35,10 @@ public static class MeepCommand
                                                 A * in the recording's file name replays each it matches, in order.
                                                 --dry stubs outlets and Run, which say what they would have done;
                                                 --dry=all stubs Fetch too.
-          meep check <pipeline> ...               Load pipelines without running them, and say what's wrong with
+          meep check [--verbose] <pipeline> ...   Load pipelines without running them, and say what's wrong with
                                                 them, as the editor would, and what their modules' parameters
                                                 mean, such as when an Interval's schedule ticks next.
+                                                --verbose adds how sensitive the messages at each module can be.
           meep daemon [--dev] [--otlp <url>] [--sample <share>] [--meep-host-public] [--meep-hosts <hosts>] [--socket-group <group>] [--config <file>] [<file.meep> ...]
                                                 Run the daemon, which hosts pipelines, until Ctrl+C. It starts
                                                 the files given, and those its settings file lists.
@@ -81,8 +85,10 @@ public static class MeepCommand
                                                 const take set <name>=<value> and unset <name>, and plugin
                                                 takes add <address> and remove <name>.
           meep stats <pipeline> [--watch]       Show each module's counts, once or every second
-          meep tap <pipeline> <module> [--where <condition>] [--sample <share>]
-                                                Show the messages passing a module, until Ctrl+C
+          meep tap <pipeline> <module> [--where <condition>] [--sample <share>] [--reveal=<level>]
+                                                Show the messages passing a module, until Ctrl+C. What's in
+                                                messages marked delicate or above is hidden, unless --reveal
+                                                gives their level.
           meep inject <pipeline> <module> <text> [--json]
                                                 Send a test message into a module
           meep keys trust <name> <type> <key>   Trust plugins signed with someone's SSH key,
@@ -129,16 +135,30 @@ public static class MeepCommand
                                                 using ssh-keygen
           meep pin <file.meep> ...              Pin the files a pipeline includes on their #include lines, and
                                                 show its own SHA-256, for #sha256= on its URL
-          meep state show <pipeline> [--json]   Show each module's saved state: its containers, how many entries
+          meep state show <pipeline> [--json] [--reveal=<level>]
+                                                Show each module's saved state: its containers, how many entries
                                                 and bytes each holds, and when it last changed. --json writes it
-                                                all as JSON, entries included.
+                                                all as JSON, entries included, but for what marked messages left
+                                                there, which needs --reveal.
           meep state clear <pipeline> [--module <number or verb> | --removed]
                                                 Forget a pipeline's saved state, or one module's, or what's kept
                                                 from modules taken out of it. A pipeline the daemon is running is
                                                 stopped, cleared and started again.
-          meep machines [--model <name>] [--json]
+          meep machines [--model <name>] [--json] [--reveal=<level>]
                                                 List the daemon's state machines, and where each is
           meep machines forget <model> [<name>] Forget one machine, or every machine of a model
+          meep mark database <name or path> <level> [--lower]
+                                                Say how sensitive a database is, for every pipeline: delicate,
+                                                compromising, classified or grave. What's read from it is at least
+                                                that sensitive, and nothing above that is written to it. A name is
+                                                one of Meep's databases; a path has a / in it. Lowering a mark
+                                                needs --lower. Benign is for a place that's public, where
+                                                nothing else may be written.
+          meep mark files <pattern> <level> [--lower]
+                                                The same, for the files a path or a quoted pattern names
+          meep mark list                        Show what's marked, and as what
+          meep mark remove database <name or path>
+          meep mark remove files <pattern>      Take a mark away
           meep raft init [--address <meep://host:port>] [--heartbeat <200ms>] [--election <2s>]
                                                 Make a Raft group of one: this daemon
           meep raft add <host> [--witness]      Add the daemon on <host> as a learner, then a voter or witness
@@ -195,8 +215,8 @@ public static class MeepCommand
             ["--help"] or ["-h"] or ["help"] => await WriteAsync(output, Usage, 0).ConfigureAwait(false),
             ["--version"] or ["version"] => await WriteAsync(output, $"meep {Build.Version} on .NET {Environment.Version}", 0).ConfigureAwait(false),
             ["run", .. var rest] => await RunAsync(context, rest).ConfigureAwait(false),
-            ["check", .. var files] when files.Length > 0 => await CheckCommand.RunAsync(files, context.Options(), output, cancellationToken).ConfigureAwait(false),
-            ["check"] => await WriteAsync(error, CheckCommand.Usage, 2).ConfigureAwait(false),
+            ["check", .. var files] when files.Any(f => f != "--verbose") => await CheckCommand.RunAsync(files, context.Options(), output, cancellationToken).ConfigureAwait(false),
+            ["check", ..] => await WriteAsync(error, CheckCommand.Usage, 2).ConfigureAwait(false),
             ["daemon", "install", .. var rest] => ServiceTarget.Parse(rest, error) is { } target && HostSettings.Parse(target.Rest, error) is { Detach: false } install
                 ? await DaemonCommands.InstallAsync(target, install, context.Options(), output, error, cancellationToken).ConfigureAwait(false)
                 : 2,
@@ -238,6 +258,7 @@ public static class MeepCommand
             ["pin", .. var rest] when rest.Length > 0 => await Pinning.PinAsync(rest, output, error).ConfigureAwait(false),
             ["state", .. var rest] => await StateCommands.RunAsync(rest, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
             ["machines", .. var rest] => await MachinesCommands.RunAsync(rest, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
+            ["mark", .. var rest] => await new MarkCommand(context).RunAsync(rest).ConfigureAwait(false),
             ["raft", .. var rest] => await RaftCommands.RunAsync(rest, context.Options(), output, error, cancellationToken).ConfigureAwait(false),
             ["replay", .. var rest] => await ReplayCommands.RunAsync(rest, context.Options().Home, output, error).ConfigureAwait(false),
             ["secrets", .. var rest] => await SecretsCommands.RunAsync(rest, context.Options().Home, output, error, cancellationToken).ConfigureAwait(false),
@@ -264,7 +285,7 @@ public static class MeepCommand
     private static async Task<int> RunAsync(CommandContext context, string[] rest)
     {
         if (HostSettings.Parse(rest, context.Error) is not { Files: [_], Config: null } run)
-            return await WriteAsync(context.Error, "meep run takes one pipeline file, with --dev, --watch, --state, --otlp <url>, --sample <share>, --meep-host-public, --meep-hosts <hosts>, --detach, --replay <recording> or --dry.", 2).ConfigureAwait(false);
+            return await WriteAsync(context.Error, "meep run takes one pipeline file, with --dev, --watch, --state, --otlp <url>, --sample <share>, --meep-host-public, --meep-hosts <hosts>, --detach, --reveal <level>, --replay <recording> or --dry.", 2).ConfigureAwait(false);
         if ((run.Replay is not null || run.Dry != Meep2.SDK.Modules.DryRun.Off) && (run.Detach || run.Watch))
             return await WriteAsync(context.Error, "meep run --replay and --dry run in the foreground and don't follow their file, so they can't have --detach or --watch.", 2).ConfigureAwait(false);
         if ((run.Replay is not null || run.Dry != Meep2.SDK.Modules.DryRun.Off) && run.State)
@@ -278,13 +299,13 @@ public static class MeepCommand
         if (run.MeepHostPublic)
             MeepHosts.AnswerAnyone = true;
         MeepHosts.Configure(run.MeepHosts);
-        return await new FileRun(context with { Plugins = context.Options(run.DeveloperMode) }, run.Files[0], run.Watch, instance) { Replay = run.Replay, Dry = run.Dry, SaveState = run.State }.RunAsync().ConfigureAwait(false);
+        return await new FileRun(context with { Plugins = context.Options(run.DeveloperMode) }, run.Files[0], run.Watch, instance) { Replay = run.Replay, Dry = run.Dry, Reveal = run.Reveal, SaveState = run.State }.RunAsync().ConfigureAwait(false);
     }
 
     // meep daemon: runs the daemon in the foreground.
     private static async Task<int> DaemonAsync(CommandContext context, string[] rest)
     {
-        if (HostSettings.Parse(rest, context.Error) is not { Detach: false } daemon)
+        if (HostSettings.Parse(rest, context.Error) is not { Detach: false, Reveal: Sensitivity.Unmarked } daemon)
             return await WriteAsync(context.Error, "meep daemon takes pipeline files to start, with --dev, --otlp <url>, --sample <share>, --meep-host-public, --meep-hosts <hosts>, --socket-group <group> or --config <file>. To run it in the background, use meep daemon install.", 2).ConfigureAwait(false);
         // meep daemon status, say: a command there isn't, rather than a pipeline to start a daemon for.
         if (daemon.Files.FirstOrDefault(IsWordNotFile) is { } word)

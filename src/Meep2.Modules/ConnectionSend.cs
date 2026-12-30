@@ -33,8 +33,8 @@ public abstract class ConnectionSend<TParameters> : APassthrough<Message>, IAsyn
     {
         if (parameters.Credential is not { } credential || parameters.Identity is not { } identity)
             return "";
-        context.DemandFile(MeepPermissions.FilesRead, message, Meep2.Shared.HomeFolder.Expand(credential), writtenInFull: true);
-        context.DemandFile(MeepPermissions.FilesRead, message, Meep2.Shared.HomeFolder.Expand(identity), writtenInFull: true);
+        context.DemandFile(MeepPermissions.FilesRead, message, Meep2.Shared.HomeFolder.Expand(credential), writtenInFull: true, carryMark: false);
+        context.DemandFile(MeepPermissions.FilesRead, message, Meep2.Shared.HomeFolder.Expand(identity), writtenInFull: true, carryMark: false);
         return $" proving with {credential}";
     }
 
@@ -53,7 +53,7 @@ public abstract class ConnectionSend<TParameters> : APassthrough<Message>, IAsyn
         string? text;
         try
         {
-            address = MessageAddress.For(Parameters.Url, message);
+            address = AddressFor(message);
             text = Parameters.Text?.Evaluate(message);
         }
         catch (EvaluationException exception)
@@ -74,7 +74,7 @@ public abstract class ConnectionSend<TParameters> : APassthrough<Message>, IAsyn
     /// <summary>The address it would have sent to, checked as it would be, with its credential's files (Q445, Q446).</summary>
     public DryAction Dry(Message message, ModuleContext context)
     {
-        var address = MessageAddress.For(Parameters.Url, message);
+        var address = AddressFor(message);
         if (WhyNot(address) is { } why)
             return new DryAction(address.Text) { Refused = why };
         return DryAction.Demanding(address.Text, () =>
@@ -84,12 +84,25 @@ public abstract class ConnectionSend<TParameters> : APassthrough<Message>, IAsyn
         });
     }
 
+    // What's sent is the message itself, unless text= says something the pipeline wrote in full.
+    private MessageAddress AddressFor(Message message) => MessageAddress.For(Parameters.Url, message).Sending(message, SendsMessage(Parameters));
+
+    private static bool SendsMessage(TParameters parameters) => parameters.Text is null or { ReadsMessage: true };
+
+    /// <summary>The server at the address <paramref name="parameters"/> give, if the address or what's sent is worked out from the message.</summary>
+    private protected static Exit ExitOf(TParameters parameters, bool forErrors)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        return !forErrors && (SendsMessage(parameters) || parameters.Url.ReadsMessage) ? Exit.To(parameters.Url) : Exit.None;
+    }
+
     /// <summary>Why this inflection doesn't take the address, as an error says it, or null if it does.</summary>
     private protected abstract string? WhyNot(MessageAddress address);
 
     /// <summary>
     /// Checks that <paramref name="message"/> may send to an address this inflection takes (<c>meep.network.send</c>),
-    /// throwing <see cref="SDK.Security.PermissionDeniedException"/> if not, and says which addresses it may reach.
+    /// throwing <see cref="SDK.Security.PermissionDeniedException"/> if not, and that what's sent isn't too sensitive to go
+    /// there, throwing <see cref="SDK.Security.NotClearedException"/> if it is, and says which addresses it may reach.
     /// </summary>
     private protected abstract NetworkReach DemandReach(MessageAddress address, Message message, ModuleContext context);
 

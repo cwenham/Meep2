@@ -36,6 +36,8 @@ public static class Graphs
             [.. link.Types.Where(t => t != typeof(Message)).Select(LinkShape.NameOf).Distinct().Order(StringComparer.Ordinal)])
         {
             Undeclared = link.Types.Contains(typeof(Message)),
+            Level = link.Route.Level > Sensitivity.Unmarked ? SensitivityLevels.NameOf(link.Route.Level) : null,
+            Refused = link.Route.Refused.Length == 0 ? null : link.Route.Refused,
         }).ToList();
         return new PipelineGraph(name, path, version, modules, links);
     }

@@ -27,7 +27,7 @@ internal sealed class LspPermissions(string? home)
         var warnings = new List<Diagnostic>();
         void Check(PermissionName name, Func<SourceSpan> span)
         {
-            var why = MeepPermissions.WhyNotKnown(name.Name)
+            var why = MeepPermissions.WhyNotKnown(name)
                 ?? (store is not null && store.Permissions.Find(name.Name) is null
                     ? $"{name.Name} isn't defined in this machine's trust store (permissions.meep), so any trusted authority confers it and it requires nothing. Check the spelling, or define it."
                     : null);

@@ -155,7 +155,7 @@ internal sealed class Gatekeeper(Func<PipelineOptions> options, Func<VerifiedMes
             return Defined(name, proofs, meeps, directives, PermissionDefinitions.None);
         if (store is null)
             return new Requirement(name, Trust.NoStore);
-        if (MeepPermissions.WhyNotKnown(name.Name) is { } unknown)
+        if (MeepPermissions.WhyNotKnown(name) is { } unknown)
             return new Requirement(name, unknown);
         if (store.Permissions.Find(name.Name) is not { } definition)
         {

@@ -95,16 +95,40 @@ public static class MeepPermissions
     /// <summary>Clearing a pipeline's saved state through the daemon, scoped by its name: <c>meep state clear</c>.</summary>
     public const string StateWrite = "meep.state.write";
 
+    /// <summary>
+    /// Showing what's said of a sensitive message where it leaves the pipeline by itself, such as an error's text in the
+    /// log: <c>reveal</c> under <c>defaults</c> (sensitivity.md, Q846). It's scoped by the highest level it may show, as in
+    /// <c>meep.sensitivity.reveal:compromising</c>, which covers the levels below it too. Without a scope that's classified:
+    /// nothing shows a grave message.
+    /// </summary>
+    public const string SensitivityReveal = "meep.sensitivity.reveal";
+
+    /// <summary>
+    /// Saying that something is less sensitive than what it was made from: <c>@lower</c>, and <c>@expose</c> for what's
+    /// read of a more sensitive ancestor (sensitivity.md, Q844). It's scoped by the highest level it may lower from, as in
+    /// <c>meep.sensitivity.lower:compromising</c>, which covers the levels below it too. Without a scope that's classified:
+    /// nothing lowers a grave message.
+    /// </summary>
+    public const string SensitivityLower = "meep.sensitivity.lower";
+
+    /// <summary>
+    /// Sending a classified message to another machine, which a line's <c>@clear=classified</c> asks for and whoever vouches
+    /// for the pipeline has to agree to (sensitivity.md, Q850). It's asked of the pipeline's own credential. Its only scope
+    /// is <c>classified</c>, as in <c>meep.sensitivity.send:classified</c>: less sensitive messages need only <c>@clear</c>,
+    /// and nothing lets a grave one out.
+    /// </summary>
+    public const string SensitivitySend = "meep.sensitivity.send";
+
     /// <summary>Every permission Meep defines, in the order above.</summary>
     public static IReadOnlyList<string> All { get; } =
-        [FilesRead, FilesWrite, NetworkListen, NetworkSend, DataRead, DataWrite, ScriptsRun, SecretsRead, SecretsWrite, DaemonObserve, DaemonInject, DaemonControl, PeerSend, PeerReceive, PeerVouch, StateRead, StateWrite];
+        [FilesRead, FilesWrite, NetworkListen, NetworkSend, DataRead, DataWrite, ScriptsRun, SecretsRead, SecretsWrite, DaemonObserve, DaemonInject, DaemonControl, PeerSend, PeerReceive, PeerVouch, StateRead, StateWrite, SensitivityReveal, SensitivityLower, SensitivitySend];
 
     /// <summary>
     /// What a pipeline's own credential holds when it holds anything (Q252): every permission for what a pipeline does on
     /// the machine. Not the daemon's, which are for the daemon's clients rather than its pipelines.
     /// </summary>
     public static IReadOnlyList<PermissionName> ForPipelines { get; } =
-        [new(FilesRead), new(FilesWrite), new(NetworkListen), new(NetworkSend), new(DataRead), new(DataWrite), new(ScriptsRun), new(SecretsRead)];
+        [new(FilesRead), new(FilesWrite), new(NetworkListen), new(NetworkSend), new(DataRead), new(DataWrite), new(ScriptsRun), new(SecretsRead), new(SensitivityReveal), new(SensitivityLower), new(SensitivitySend)];
 
     private static readonly Dictionary<string, Permission> s_definitions =
         All.ToDictionary(name => name, name => new Permission(new PermissionName(name)), StringComparer.Ordinal);
@@ -140,5 +164,15 @@ public static class MeepPermissions
         if (!IsReserved(name) || IsMeeps(name))
             return null;
         return $"Meep has no permission called {name}: names starting {Prefix} are Meep's own, and Meep has {string.Join(", ", All)}.";
+    }
+
+    /// <summary>
+    /// Why <paramref name="permission"/> can't be used: its name isn't one Meep knows (<see cref="WhyNotKnown(string)"/>),
+    /// or its scope can't be one of that permission's, as a level's has to name a level; or null if it's fine.
+    /// </summary>
+    public static string? WhyNotKnown(PermissionName permission)
+    {
+        ArgumentNullException.ThrowIfNull(permission);
+        return WhyNotKnown(permission.Name) ?? (LevelScopes.Uses(permission.Name) ? LevelScopes.WhyNot(permission.Name, permission.Scope) : null);
     }
 }

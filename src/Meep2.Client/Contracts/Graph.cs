@@ -140,6 +140,20 @@ public sealed record GraphLink(string Key, string From, string To, int Input, st
 {
     /// <summary>Whether it can also carry types the loader can't name, because a module before it doesn't declare what it emits.</summary>
     public bool Undeclared { get; init; }
+
+    /// <summary>
+    /// How sensitive the messages it carries can be, as far as the loader can tell, by the level's name, such as
+    /// <c>compromising</c>, from <c>delicate</c> up; or null if nothing says they're sensitive (sensitivity.md, Q858). A
+    /// drawing puts a small mark on the line from compromising up.
+    /// </summary>
+    public string? Level { get; init; }
+
+    /// <summary>
+    /// Why the text can't load, if what the link carries is on its way to a line that would always refuse it, as too
+    /// sensitive to leave the pipeline there; or null. Only <c>meep lsp</c>'s graph has one, since such a pipeline never
+    /// runs. A drawing makes the line red.
+    /// </summary>
+    public string? Refused { get; init; }
 }
 
 /// <summary>

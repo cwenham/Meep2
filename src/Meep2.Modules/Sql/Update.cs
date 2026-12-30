@@ -34,8 +34,15 @@ namespace Meep2.Modules;
 [Role(VerbRole.Outlet)]
 [ChecksPermission(MeepPermissions.DataWrite, "the database it names, or the pipeline's own")]
 [ChecksPermission(MeepPermissions.FilesWrite, "the database file= names")]
-public sealed class Update(UpdateParameters parameters) : APassthrough<Message>, IDryTarget, IDisposable
+public sealed class Update(UpdateParameters parameters) : APassthrough<Message>, IDryTarget, IHasExit<UpdateParameters>, IDisposable
 {
+    /// <summary>The database, if anything stored is worked out from the message; which rows it picks isn't stored.</summary>
+    public static Exit ExitWith(UpdateParameters parameters, bool forErrors)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        return !forErrors && SqlWrites.Stores(parameters.Columns) ? SqlDatabase.ExitOf(parameters) : Exit.None;
+    }
+
     private readonly TableWriter _writer = new(parameters, "Update");
 
     /// <inheritdoc/>
@@ -46,14 +53,14 @@ public sealed class Update(UpdateParameters parameters) : APassthrough<Message>,
             context.LeftAlone(error);
             return ValueTask.CompletedTask;
         }
-        if (SqlWrites.Demand(_writer, message, parameters.Where?.WrittenInFull ?? true, context))
+        if (SqlWrites.Demand(_writer, message, parameters.Where?.WrittenInFull ?? true, SqlWrites.Stored(parameters.Columns, message), context))
             SqlWrites.Run(_writer, message, context, (connection, item, transaction) => Change(connection, item, transaction, context));
         return ValueTask.CompletedTask;
     }
 
     /// <summary>The table it would have changed, in the database it names, checked as it would be (Q445, Q446).</summary>
     public DryAction Dry(Message message, ModuleContext context) =>
-        SqlWrites.Dry(_writer, parameters.Table?.Name ?? MessageValues.TableOf(SqlWrites.First(message)), message, parameters.Where?.WrittenInFull ?? true, context);
+        SqlWrites.Dry(_writer, parameters.Table?.Name ?? MessageValues.TableOf(SqlWrites.First(message)), message, parameters.Where?.WrittenInFull ?? true, SqlWrites.Stored(parameters.Columns, message), context);
 
     private void Change(SqliteConnection connection, Message message, SqliteTransaction? transaction, ModuleContext context)
     {

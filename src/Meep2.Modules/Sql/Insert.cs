@@ -36,8 +36,15 @@ namespace Meep2.Modules;
 [Role(VerbRole.Outlet)]
 [ChecksPermission(MeepPermissions.DataWrite, "the database it names, or the pipeline's own")]
 [ChecksPermission(MeepPermissions.FilesWrite, "the database file= names")]
-public sealed class Insert(InsertParameters parameters) : APassthrough<Message>, IDryTarget, IDisposable
+public sealed class Insert(InsertParameters parameters) : APassthrough<Message>, IDryTarget, IHasExit<InsertParameters>, IDisposable
 {
+    /// <summary>The database, if anything stored is worked out from the message.</summary>
+    public static Exit ExitWith(InsertParameters parameters, bool forErrors)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        return SqlWrites.Stores(parameters.Columns) ? SqlDatabase.ExitOf(parameters) : Exit.None;
+    }
+
     private readonly TableWriter _writer = new(parameters, "Insert");
 
     /// <inheritdoc/>
@@ -49,14 +56,14 @@ public sealed class Insert(InsertParameters parameters) : APassthrough<Message>,
             context.LeftAlone(error);
             return ValueTask.CompletedTask;
         }
-        if (SqlWrites.Demand(_writer, message, writtenInFull: true, context))
+        if (SqlWrites.Demand(_writer, message, writtenInFull: true, SqlWrites.Stored(parameters.Columns, message), context))
             SqlWrites.Run(_writer, message, context, Store);
         return ValueTask.CompletedTask;
     }
 
     /// <summary>The table it would have stored in, in the database it names, checked as it would be (Q445, Q446).</summary>
     public DryAction Dry(Message message, ModuleContext context) =>
-        SqlWrites.Dry(_writer, parameters.Into?.Name ?? MessageValues.TableOf(SqlWrites.First(message)), message, writtenInFull: true, context);
+        SqlWrites.Dry(_writer, parameters.Into?.Name ?? MessageValues.TableOf(SqlWrites.First(message)), message, writtenInFull: true, SqlWrites.Stored(parameters.Columns, message), context);
 
     private void Store(SqliteConnection connection, Message message, SqliteTransaction? transaction)
     {

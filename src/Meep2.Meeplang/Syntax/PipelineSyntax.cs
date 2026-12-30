@@ -131,10 +131,13 @@ public sealed class PipelineSyntax
         module.Arguments.Select(a => a.Value).Append(module.Positional).OfType<ScriptSyntax>()
             .Concat(module.Children.SelectMany(InlineScriptsOf));
 
-    /// <summary>The source text a span covers.</summary>
+    /// <summary>The source text a span covers, in this file or, for a span that says so, in one it includes.</summary>
     public string TextOf(SourceSpan span)
     {
-        var lines = Source.Text.Split('\n');
+        var source = span.File is { } file && file != Source.Path ? Included.FirstOrDefault(i => i.Source.Path == file)?.Source : Source;
+        if (source is null)
+            return "";
+        var lines = source.Text.Split('\n');
         if (span.Line < 1 || span.Line > lines.Length)
             return "";
         var line = lines[span.Line - 1].TrimEnd('\r');
