@@ -1,3 +1,5 @@
+using Meep2.SDK.Messages;
+
 namespace Meep2.SDK.State;
 
 /// <summary>
@@ -39,6 +41,25 @@ public abstract class StateContainer
 
     /// <summary>Whether it was filled from saved state when it was opened.</summary>
     public bool IsRestored { get; internal set; }
+
+    /// <summary>
+    /// How sensitive what it holds may be, unmarked or above: as much as anything its module had taken when it was last
+    /// written, kept through restarts, since an entry may be worked out from any of it (sensitivity.md, Q854, Q951).
+    /// </summary>
+    public Sensitivity Sensitivity { get; internal set; }
+
+    /// <summary>
+    /// Says that something this sensitive goes into it: for state that a pipeline's modules share
+    /// (<see cref="ModuleState.Pipeline"/>), as the store can't tell which module an entry is from. For a module's own
+    /// state the store knows.
+    /// </summary>
+    public void Holds(Sensitivity level)
+    {
+        if (level <= Sensitivity)
+            return;
+        lock (Owner.Sync)
+            Sensitivity = SensitivityLevels.Highest(Sensitivity, level);
+    }
 
     /// <summary>The module's state it belongs to.</summary>
     internal ModuleState Owner { get; }

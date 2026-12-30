@@ -247,7 +247,7 @@ internal sealed class MergeHost : IMergeGroup, IAsyncDisposable
 
             // The whole state first, as its files hold it: the snapshot, then the frames after it (Q590).
             var snapshot = reader.Snapshot;
-            var parts = StandbyWire.Parts([.. (snapshot?.Containers ?? []).Where(chunk => !StateFrames.IsSetAside(chunk, out _))]).ToList();
+            var parts = StandbyWire.Parts([.. (snapshot?.Containers ?? []).Where(chunk => !StateFrames.InfoOf(chunk).IsSetAside)]).ToList();
             for (var i = 0; i < parts.Count; i++)
                 await link.SendAsync([Of(StandbyFrameKind.Snapshot, StandbyWire.SnapshotPartOf(i, i == parts.Count - 1, i == 0 ? snapshot?.Header.Encode() ?? [] : null, parts[i]))], ending.Token).ConfigureAwait(false);
             foreach (var frame in reader.CatchUp)

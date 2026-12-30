@@ -88,6 +88,8 @@ public sealed class Change(ChangeParameters parameters) : AInflection<Message>, 
                 if (attempt >= AskLeaderAfter && store is IMachineLeader leader)
                     outcome = await leader.AskLeaderAsync(model, key, message, cancellationToken).ConfigureAwait(false);
                 outcome ??= await MachineMover.TryAsync(store, model, key, message, context, context.Time.GetUtcNow().UtcDateTime, cancellationToken).ConfigureAwait(false);
+                // Where the machine is came of every message that moved it, so what's said of it is as sensitive as they were.
+                context.Taken(outcome.Sensitivity);
                 foreach (var emitted in MachineMover.Messages(model, key, outcome, message))
                     context.Emit(emitted);
                 if (outcome.Kind != MachineOutcomeKind.Stale)

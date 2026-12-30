@@ -501,6 +501,7 @@ A longer one goes under the module, and a named one is written by name. See `Run
 - It can't use the pipeline's constants, or the sets of choices it declares.
 - `fam.Name` is looked up when each message arrives, not checked against the pipeline's modules.
 - A message type the condition doesn't fit, and a message it fails on, just aren't shown.
+- It isn't tried on a message [marked `delicate` or above](verbs.md#watching-marked-messages) unless you add `--reveal=<level>`.
 
 ```bash
 meep tap departures Board --where "msg is Transit.Departure and msg.minutesAway < 10"

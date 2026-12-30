@@ -411,6 +411,11 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
                 diagnostics.Error($"{setting.Name} starts each with its level, as in {example}. {whyNot}", setting.Value.Span);
                 continue;
             }
+            if (level == Sensitivity.Benign)
+            {
+                diagnostics.Error($"{setting.Name} is for what's sensitive, and benign says that it isn't. To keep anything else out of a place that's public, mark it for every pipeline with meep mark, or write @clear=benign on the line that writes there.", setting.Value.Span);
+                continue;
+            }
             try
             {
                 var from = Directory.GetCurrentDirectory();

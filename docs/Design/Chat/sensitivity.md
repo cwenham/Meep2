@@ -1,6 +1,6 @@
 # Sensitivity: how bad it would be if a message leaked
 
-Written 24 December 2026, on the branch `sensitivity` from `main` at 2497ba4. Questions are numbered from Q835. Every question up to Q937 was answered by 29 December. Steps 1 to 4 of the [order of work](#order-of-work) are built. What I decided while building them is in [Q944 to Q951](#as-built-steps-1-to-3) and [Q952 to Q958](#as-built-step-4), all answered.
+Written 24 December 2026, on the branch `sensitivity` from `main` at 2497ba4. Questions are numbered from Q835. Every question up to Q937 was answered by 29 December. Steps 1 to 7 of the [order of work](#order-of-work) are built. What I decided while building them is in [Q944 to Q951](#as-built-steps-1-to-3), [Q952 to Q958](#as-built-step-4), [Q959 to Q967](#as-built-step-5), [Q968 to Q973](#as-built-step-6) and [Q974 to Q981](#as-built-step-7), all answered.
 
 ## The problem
 
@@ -617,6 +617,44 @@ By the same rule, nothing above `benign` could be written there, by any pipeline
 **Answer:** As recommended and built.
 
 **The cost.** `ChainBenchmarks` and the expression benchmarks, run twice each, turn and turn about with step 5 on the same Mac, showed no difference beyond the noise. They run with nothing marked, and read no files.
+
+## As built: step 7
+
+Built 30 December 2026: what taps, saved state and lists of machines show, and what standby and merging copy (Q847, Q854, Q951). I built Q971 first, so `meep mark files … benign` works. How to use it all is in verbs.md, under [Watching from outside the pipeline](../../verbs.md#watching-marked-messages), [State that goes to other daemons](../../verbs.md#leaving-the-pipeline-clear) and [A public place](../../verbs.md#a-public-place), and what clients have to do is in [clients.md](../../clients.md#what-a-client-sees-of-marked-messages).
+
+**Q974. If a file has both a `benign` mark and a sensitive one, which counts?** The highest mark counts otherwise. But a file in a public folder is public, whatever else has been said of it. If `classified` won, classified text could be written there. So `benign` wins for writing. What's read from there is still as sensitive as the other mark says. *Recommendation: as built.*
+
+**Answer:** As recommended and built.
+
+**Q975. Should you have to ask for content even as the daemon's own user?** Q847 says that you'd ask with `--reveal`, so nothing shows by surprise. That's built for every client. So `meep tap` on a marked message now shows less than it did, and says once which option to add. *Recommendation: as built.*
+
+**Answer:** As recommended and built.
+
+**Q976. What happens to `--where` on messages you can't see?** If a tap tested its condition on a hidden message, then whether the message appeared would say if the guess was right, and enough guesses would spell out a password. So the condition isn't tried on them, they aren't shown, and the tap says once that some were held back. *Recommendation: as built.*
+
+**Answer:** As recommended and built.
+
+**Q977. Should `meep-mcp` be able to reveal anything?** What it returns goes to whoever runs the model, which is another machine unless the model is local. So `meep_tap` and `meep_state` never ask, and there's no option for it. A person can still use `meep tap --reveal`. *Recommendation: as built, unless you find that you need it.*
+
+**Answer:** As recommended.
+
+**Q978. How long does a module's saved state stay sensitive?** The level is saved with the state, as you agreed in Q951, and it only rises, because Meep can't tell which part came from which message. It goes back to `unmarked` when the pipeline starts again with nothing left in that module, or when you run `meep state clear`. A state machine keeps the highest level of any message that has moved it, until it's forgotten. *Recommendation: as built.*
+
+**Answer:** As recommended and built.
+
+**Q979. What should happen when state becomes too sensitive for the other daemons?** Q854 says it needs `@clear` or `@state=local`. If everything reaching the module is that sensitive, it's an error as the pipeline loads. If only some might be, stopping the pipeline when one came would be worse than losing its standby. So copying that module's state stops, the followers drop what they had of it, and the log says so once. After a failover that module starts afresh, and the rest carry on. In a merged pipeline, counts that others had already merged stay with them. *Recommendation: as built.*
+
+**Answer:** As recommended and built.
+
+**Q980. Should copying `delicate` state give a warning?** Sending a `delicate` message to another machine does (Q848). I left it out here, because the other daemons are in a group you set up yourself, each proves who it is, and the connection is always encrypted. *Recommendation: as built.*
+
+**Answer:** As recommended and built.
+
+**Q981. What do lists say of a state machine that marked messages have moved?** Its name often comes from a message, such as a patient's or a customer's. So the list has its model, its state, its level and when it last moved, but no name. Hidden ones come last, in order of time, since their place in an alphabetical list would hint at the name. The daemon's log leaves the name out too when you forget one. In a Raft group, `Change` keeps its machines in the group's log, which every member has, so it needs `@clear` from `compromising` up. *Recommendation: as built.*
+
+**Answer:** As recommended and built.
+
+**The cost.** `ChainBenchmarks`, and `Enumerate` and `Expect` with and without saved state, run twice each, turn and turn about with step 6 on the same Mac, showed no difference beyond the noise, which was large that day. They use unmarked messages, and don't measure copying to another daemon.
 
 ## What it won't do
 

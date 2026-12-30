@@ -114,6 +114,35 @@ internal sealed class DaemonAccess : IDisposable
             throw new DaemonException(403, $"That needs {CapabilityNames.PermissionOf(need)}, and your credential holds {(have == Capabilities.None ? "none of meep.daemon.*" : string.Join(", ", CapabilityNames.Of(have)))}.");
     }
 
+    /// <summary>
+    /// Lets a client see messages as sensitive as <paramref name="level"/>, for as long as its credential allows it: the
+    /// daemon's own user may, and anyone else needs <c>meep.sensitivity.reveal</c> for the level (sensitivity.md, Q847).
+    /// </summary>
+    /// <exception cref="DaemonException">Its credential doesn't hold that.</exception>
+    public void Reveal(AccessGrant grant, Sensitivity level)
+    {
+        ArgumentNullException.ThrowIfNull(grant);
+        if (grant.Client is not { } client || level <= Sensitivity.Unmarked)
+            return;
+        // Asked again once it's noted, in case the trust store changed in between, which only looks at what's noted.
+        var why = WhyNotReveal(client, level);
+        if (why is null)
+        {
+            grant.Reveals(level);
+            why = WhyNotReveal(client, level);
+        }
+        if (why is not null)
+            throw new DaemonException(403, $"Seeing what's in {SensitivityLevels.NameOf(level)} messages needs {MeepPermissions.SensitivityReveal}:{SensitivityLevels.NameOf(level)}. {why}");
+    }
+
+    private string? WhyNotReveal(VerifiedMessage client, Sensitivity level) =>
+        level <= Sensitivity.Unmarked ? null : _gate.WhyNot(client, $"{MeepPermissions.SensitivityReveal}:{SensitivityLevels.NameOf(level)}");
+
+    // Whether a client's credential still holds all it was given.
+    private bool StillHolds(AccessGrant grant) =>
+        grant.Client is not { } client
+        || ((CapabilitiesOf(client) & grant.Capabilities) == grant.Capabilities && WhyNotReveal(client, grant.Revealed) is null);
+
     // A client with a credential: verified, and given what its meep.daemon.* permissions allow.
     private AccessGrant Verified(IHttpRequest request) => Granted(_gate.Verify(request));
 
@@ -170,7 +199,7 @@ internal sealed class DaemonAccess : IDisposable
         var ended = new List<string>();
         foreach (var (grant, ending) in open)
         {
-            if (grant.Client is not { } client || (CapabilitiesOf(client) & grant.Capabilities) == grant.Capabilities)
+            if (StillHolds(grant))
                 continue;
             try
             {

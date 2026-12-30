@@ -169,12 +169,12 @@ internal sealed record HostSettings
                     settings.Dry = Meep2.SDK.Modules.DryRun.All;
                     break;
                 case ['-', '-', 'r', 'e', 'v', 'e', 'a', 'l', '=', .. var level]:
-                    if (Revealed(level, error) is not { } written)
+                    if (RevealOption.Read(level, error) is not { } written)
                         return null;
                     settings.Reveal = written;
                     break;
                 case "--reveal":
-                    if (Revealed(next, error) is not { } revealed)
+                    if (RevealOption.Read(next, error) is not { } revealed)
                         return null;
                     settings.Reveal = revealed;
                     i++;
@@ -202,15 +202,6 @@ internal sealed record HostSettings
             : null;
 
     // delicate, compromising or classified; or null, having said why not.
-    private static Sensitivity? Revealed(string? name, TextWriter error)
-    {
-        var whyNot = "--reveal needs a level, as in --reveal=compromising.";
-        if (name is not null && LevelNames.ReadRevealed(name, out whyNot) is { } level)
-            return level;
-        error.WriteLine(whyNot);
-        return null;
-    }
-
     // 0.1, or 10%.
     private static double? Share(string? text)
     {

@@ -23,8 +23,8 @@ public static class LevelNames
     }
 
     /// <summary>
-    /// The level <paramref name="written"/> names, as one whose errors can be shown (Q846): a level whose errors are hidden
-    /// unless asked for, but not grave, whose never are. Or null, with why not.
+    /// The level <paramref name="written"/> names, as one whose messages, and errors about them, can be shown (Q846, Q847):
+    /// a level at which they're hidden unless asked for, but not grave, whose never are. Or null, with why not.
     /// </summary>
     public static Sensitivity? ReadRevealed(string written, out string whyNot)
     {
@@ -32,8 +32,8 @@ public static class LevelNames
             return null;
         whyNot = level switch
         {
-            Sensitivity.Grave => "Nothing shows the text of errors about a grave message. The most that can be revealed is classified.",
-            Sensitivity.Benign or Sensitivity.Unmarked => $"The text of errors about {SensitivityLevels.NameOf(level)} messages is always shown. Reveal delicate, compromising or classified.",
+            Sensitivity.Grave => "Nothing shows a grave message, or the text of errors about one. The most that can be revealed is classified.",
+            Sensitivity.Benign or Sensitivity.Unmarked => $"What's {SensitivityLevels.NameOf(level)} is always shown. Reveal delicate, compromising or classified.",
             _ => "",
         };
         return whyNot.Length == 0 ? level : null;
@@ -71,8 +71,8 @@ public static class LevelNames
     }
 
     /// <summary>
-    /// The level <paramref name="written"/> names, as one a database or files can be marked (Q937): one that says they're
-    /// sensitive. Or null, with why not.
+    /// The level <paramref name="written"/> names, as one a database or files can be marked (Q937): any that says
+    /// something of them. Or null, with why not.
     /// </summary>
     public static Sensitivity? ReadMarked(string written, out string whyNot)
     {

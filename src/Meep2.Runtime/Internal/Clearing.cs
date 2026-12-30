@@ -20,15 +20,19 @@ internal sealed class Clearing(Pipeline pipeline)
     public NotClearedException? WhyNot(Node node, ModuleInfo module, Sensitivity level, Exit exit)
     {
         var clearance = node.Options.Clear;
-        if (level <= Sensitivity.Unmarked && clearance.IsUsual)
+        // Only a place marked benign refuses an unmarked message without the line saying so.
+        if (level <= Sensitivity.Unmarked && clearance.IsUsual && (level == Sensitivity.Benign || exit.File.Kind == FilePlaceKind.Unknown || !pipeline.Marks.AnyPublic))
             return null;
         exit = exit with { Mark = pipeline.Marks.LimitOf(exit.File) };
+        // State machines may be kept where other daemons have them too.
+        if (exit.Kind == ExitKind.State && pipeline.Options.Machines is { } machines)
+            exit = machines.KeptIn;
         var barrier = clearance.To(level, exit, pipeline.Options.Output);
         if (barrier == ExitBarrier.None)
         {
             // What's learned in a pipeline that says merge = on goes to its other daemons too (Q933).
             return exit.Kind == ExitKind.Learned && pipeline.Options.Merge && node.Options.State != StateKeeping.Local
-                ? WhyNot(node, module, level, Exit.To("the pipeline's other daemons", encrypted: true, writtenInFull: true))
+                ? WhyNot(node, module, level, Exit.OtherDaemons)
                 : null;
         }
         string? notHeld = null;
@@ -45,6 +49,8 @@ internal sealed class Clearing(Pipeline pipeline)
                 $"{module} was given a {Name(level)} message to send, but doesn't say that its connection is encrypted, as it must be from compromising up.",
             ExitBarrier.NotEncrypted => $"{module} can't send a {Name(level)} message to {Or(place, "where it would go")}, since the connection isn't encrypted, as it must be from compromising up.",
             ExitBarrier.NeedsPermission => $"{module} can't send a {Name(level)} message to {Or(place, "another machine")}: {notHeld}",
+            _ when exit.Mark == Sensitivity.Benign =>
+                $"{module} can't {Act(exit.Kind, $"{(level == Sensitivity.Unmarked ? "an" : "a")} {Name(level)} message", place)}: {Or(place, "the file")} is marked benign, so only what's been called benign goes there. If nothing in it is private, say so where it's made, with @sensitivity=benign, or @lower=benign once the details are out.",
             _ when exit.Mark != Sensitivity.Unmarked && exit.Mark < level && (clearance.IsUsual || exit.Mark <= clearance.Most) =>
                 $"{module} can't {Act(exit.Kind, $"a {Name(level)} message", place)}: {Or(place, "the file")} is marked {Name(exit.Mark)}, so nothing above that goes there. If it may, raise its mark with meep mark. If not, take the details out above it, and say so with @lower.",
             _ when !clearance.IsUsual => $"{module} lets out nothing above {Name(clearance.Most)}, as its line says @clear={Name(clearance.Most)}, and this message is {Name(level)}.",

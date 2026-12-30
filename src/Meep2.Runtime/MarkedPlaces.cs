@@ -23,6 +23,9 @@ public readonly record struct MarkedPlaces(PipelineOptions Options, string Pipel
     /// </summary>
     public MarkedRange Among(FilePlace files) => Pattern(files) is { Length: > 0 } pattern ? Options.Marks.Current.Among(pattern) : MarkedRange.Unmarked;
 
+    /// <summary>Whether any place is marked <c>benign</c>, where even an unmarked message may not be written.</summary>
+    public bool AnyPublic => Options.Marks.Current.AnyPublic;
+
     /// <summary>
     /// The most sensitive thing that may be written to the one file a module is writing, as it's marked
     /// (<see cref="MarksSource.LimitOf"/>); or unmarked if it has no mark, or isn't known.

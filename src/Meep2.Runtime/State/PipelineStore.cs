@@ -34,6 +34,7 @@ internal sealed class PipelineStore : IAsyncDisposable
         _pipeline = pipeline;
         _settings = settings;
         _folder = folder;
+        _copies = new StateCopies(pipeline);
         FlushEvery = settings.FlushFor(folder.Path);
         foreach (var notice in folder.Saved.Notices)
             pipeline.Notify($"State: {notice}.");
@@ -189,9 +190,8 @@ internal sealed class PipelineStore : IAsyncDisposable
         }
     }
 
-    // Whether a container's changes may go to another daemon: not those of a module that says @state=local (Q580).
-    private bool Shared(ContainerId id) =>
-        !_pipeline.Nodes.Any(n => n.Info.Number == id.Number && n.Spec.Options.State == StateKeeping.Local);
+    // Which containers' changes may go to another daemon.
+    private readonly StateCopies _copies;
 
     /// <summary>
     /// Joins a follower at the frame <paramref name="sequence"/> of <paramref name="epoch"/> (standby.md, Q571), with the
@@ -212,8 +212,13 @@ internal sealed class PipelineStore : IAsyncDisposable
         {
             if (_closing.IsCancellationRequested)
                 throw new InvalidOperationException($"{_pipeline.Name} isn't running here now.");
-            var newest = _folder.ReadNewest(Shared);
-            return newest.After(epoch, sequence) is { } after ? feed.Add(null, after) : feed.Add(newest, newest.Frames);
+            var newest = _folder.ReadNewest(_copies.Allow);
+            if (_copies.Withdrawn is null)
+                return newest.After(epoch, sequence) is { } after ? feed.Add(null, after) : feed.Add(newest, newest.Frames);
+            // Some of a module's state was in it before the change that made it too sensitive: read without any of it, it
+            // goes whole, since the follower may have some already.
+            newest = _folder.ReadNewest(_copies.Allow);
+            return feed.Add(newest, newest.Frames);
         }
         finally
         {
@@ -371,43 +376,14 @@ internal sealed class PipelineStore : IAsyncDisposable
             }
             var chunks = await CollectAsync(nodes, snapshot, final).ConfigureAwait(false);
             if (snapshot)
-            {
-                // What's saved and not yet taken is carried over, since a module may open it later, as a source does
-                // once it starts. At the end, a module that opened other state but not this has no use for it.
-                lock (_unclaimed)
-                {
-                    foreach (var (id, saved) in _folder.Saved.Containers.ToList())
-                    {
-                        if (final && nodes.Any(n => n.Info.Number == id.Number && n.Touched(id.Inflection)))
-                        {
-                            _folder.Saved.Containers.Remove(id);
-                            _pipeline.Notify($"State: {id}'s saved state was dropped, as its module didn't open it.");
-                        }
-                        else
-                        {
-                            chunks.Add(StateChunks.Rewrite(id, saved));
-                        }
-                    }
-                }
-                StateHeader about;
-                lock (_unclaimed)
-                {
-                    chunks.AddRange(_folder.Saved.Aside.Chunks());
-                    about = About(_pipeline, _settings) with { Aside = _folder.Saved.Aside.Origins };
-                }
-                _folder.Snapshot(about, chunks, _renumbered);
-                if (_renumbered)
-                {
-                    // Followers have it by the old text's numbers: they start again from this snapshot.
-                    _renumbered = false;
-                    _feed?.Restart("the pipeline's text changed");
-                }
-                _needSnapshot = false;
-            }
+                TakeSnapshot(nodes, chunks, final);
             else if (chunks.Count > 0 || _folder.Pending > 0)
-            {
                 Publish(_folder.Append(chunks));
-            }
+
+            // A module's state has become too sensitive to copy, and the followers have some of it: they start again from a
+            // snapshot, which is sent without it.
+            if (_copies.Withdrawn is not null && _feed is not null)
+                TakeSnapshot(nodes, await CollectAsync(nodes, all: true, final).ConfigureAwait(false), final);
             if (_failing)
             {
                 _failing = false;
@@ -427,6 +403,44 @@ internal sealed class PipelineStore : IAsyncDisposable
         {
             _cycle.Release();
         }
+    }
+
+    // Writes a snapshot of everything: what the modules hold, in chunks, and what none of them has taken.
+    private void TakeSnapshot(IReadOnlyList<Node> nodes, List<byte[]> chunks, bool final)
+    {
+        // What's saved and not yet taken is carried over, since a module may open it later, as a source does
+        // once it starts. At the end, a module that opened other state but not this has no use for it.
+        lock (_unclaimed)
+        {
+            foreach (var (id, saved) in _folder.Saved.Containers.ToList())
+            {
+                if (final && nodes.Any(n => n.Info.Number == id.Number && n.Touched(id.Inflection)))
+                {
+                    _folder.Saved.Containers.Remove(id);
+                    _pipeline.Notify($"State: {id}'s saved state was dropped, as its module didn't open it.");
+                }
+                else
+                {
+                    chunks.Add(StateChunks.Rewrite(id, saved));
+                }
+            }
+        }
+        StateHeader about;
+        lock (_unclaimed)
+        {
+            chunks.AddRange(_folder.Saved.Aside.Chunks());
+            about = About(_pipeline, _settings) with { Aside = _folder.Saved.Aside.Origins };
+        }
+        // Followers that have it by the old text's numbers, or have state they mustn't, start again from this snapshot.
+        var why = _renumbered ? "the pipeline's text changed" : _copies.Withdrawn;
+        _folder.Snapshot(about, chunks, why is not null);
+        if (why is not null)
+        {
+            _renumbered = false;
+            _copies.Restarted();
+            _feed?.Restart(why);
+        }
+        _needSnapshot = false;
     }
 
     // Each module's changes, or everything, as chunks: on the module's own turn, unless it has stopped.
@@ -468,7 +482,7 @@ internal sealed class PipelineStore : IAsyncDisposable
     {
         if (_feed is not { } feed || written.Count == 0)
             return;
-        feed.Publish([.. written.Select(frame => StateFrames.Keeping(frame, Shared))]);
+        feed.Publish([.. written.Select(frame => StateFrames.Keeping(frame, _copies.Allow))]);
     }
 
     /// <summary>Stops the flush. The pipeline writes a last snapshot first, at a clean stop.</summary>
@@ -571,6 +585,13 @@ internal sealed class SavedModuleState(PipelineStore store, Node? node, string? 
         var chunks = new List<byte[]>();
         foreach (var container in Containers)
         {
+            // An entry may be worked out from anything the module has taken, so it's all as sensitive as that (Q951).
+            // Nothing is left to be, once it's empty.
+            if (all && container.Count == 0 && container.Tombstones == 0)
+                container.Sensitivity = Sensitivity.Unmarked;
+            else if (node is not null)
+                container.Holds(node.MayQuote);
+
             // Written even if it isn't kept, so its changes don't pile up.
             if (StateChunks.Write(Id(container.Name), container, all, now, options) is { } chunk && !kept)
                 chunks.Add(chunk);
@@ -609,6 +630,7 @@ internal sealed class SavedModuleState(PipelineStore store, Node? node, string? 
                 {
                     saved.RestoreInto(container);
                     Restored = true;
+                    node?.Takes(saved.Sensitivity);
                 }
                 catch (RecordingFormatException exception)
                 {
@@ -644,6 +666,7 @@ internal sealed class SavedModuleState(PipelineStore store, Node? node, string? 
             var saved = SavedContainer.Read(chunk, store.BuildOptions with { VerifyAgain = null });
             if (!string.Equals(saved.Shape, container.Shape, StringComparison.Ordinal))
                 return 0; // another shape there: its parameters differ, which a different text would show (Q599)
+            node?.Takes(saved.Sensitivity);
             return saved.MergeInto(container, whole);
         }
         catch (RecordingFormatException exception)

@@ -12,7 +12,7 @@ namespace Meep2.Daemon;
 
 /// <summary>
 /// Writes any message as JSON for people to look at, as a debug tap shows it: its type, identity, leases, nearest
-/// ancestors and content. It's for display only; sending messages to another process is the pipeline author's job
+/// ancestors and content, unless it's too sensitive for whoever's looking. It's for display only; sending messages to another process is the pipeline author's job
 /// (Q38), and this can't be read back.
 /// </summary>
 /// <remarks>
@@ -37,16 +37,25 @@ public static class MessageJson
     private static readonly ConditionalWeakTable<Type, PropertyInfo[]> s_properties = new();
 
     /// <summary>The message as JSON text.</summary>
-    public static string ToJson(Message message, bool indented = false)
+    /// <param name="message">The message.</param>
+    /// <param name="indented">Whether to lay it out over several lines.</param>
+    /// <param name="reveal">How sensitive it may be and still have its content written.</param>
+    public static string ToJson(Message message, bool indented = false, Sensitivity reveal = Sensitivity.Unmarked)
     {
         var buffer = new ArrayBufferWriter<byte>();
         using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Indented = indented }))
-            Write(writer, message);
+            Write(writer, message, reveal);
         return Encoding.UTF8.GetString(buffer.WrittenSpan);
     }
 
-    /// <summary>Writes the message as a JSON object.</summary>
-    public static void Write(Utf8JsonWriter writer, Message message)
+    /// <summary>Writes the message as a JSON object, without its content if anyone has marked it.</summary>
+    public static void Write(Utf8JsonWriter writer, Message message) => Write(writer, message, Sensitivity.Unmarked);
+
+    /// <summary>
+    /// Writes the message as a JSON object. One more sensitive than <paramref name="reveal"/> has its type, identity and
+    /// level, and <c>"hidden": true</c> in place of its content and leases (sensitivity.md, Q847).
+    /// </summary>
+    public static void Write(Utf8JsonWriter writer, Message message, Sensitivity reveal)
     {
         ArgumentNullException.ThrowIfNull(writer);
         ArgumentNullException.ThrowIfNull(message);
@@ -54,7 +63,36 @@ public static class MessageJson
         WriteIdentity(writer, message);
         if (message.Expires is { } expires)
             writer.WriteString("expires", expires.ToString());
+        if (SensitivityLevels.IsShown(message.Sensitivity, reveal))
+            WriteContent(writer, message);
+        else
+            WriteHidden(writer, message);
 
+        var ancestors = Ancestors(message);
+        if (ancestors.Count > 0)
+        {
+            writer.WriteStartArray("fam");
+            foreach (var ancestor in ancestors)
+            {
+                writer.WriteStartObject();
+                WriteIdentity(writer, ancestor);
+                writer.WriteEndObject();
+            }
+            writer.WriteEndArray();
+        }
+        writer.WriteEndObject();
+    }
+
+    // That there's more to it, and for an error, what its module says can be told of it whatever it's about.
+    private static void WriteHidden(Utf8JsonWriter writer, Message message)
+    {
+        writer.WriteBoolean("hidden", true);
+        if (message is ErrorMessage { SafeText.Length: > 0 } error)
+            writer.WriteString("safeText", error.SafeText);
+    }
+
+    private static void WriteContent(Utf8JsonWriter writer, Message message)
+    {
         var leases = message.Leases.ToList();
         if (leases.Count > 0)
         {
@@ -81,20 +119,6 @@ public static class MessageJson
             WriteValue(writer, value, depth: 1);
         }
         writer.WriteEndObject();
-
-        var ancestors = Ancestors(message);
-        if (ancestors.Count > 0)
-        {
-            writer.WriteStartArray("fam");
-            foreach (var ancestor in ancestors)
-            {
-                writer.WriteStartObject();
-                WriteIdentity(writer, ancestor);
-                writer.WriteEndObject();
-            }
-            writer.WriteEndArray();
-        }
-        writer.WriteEndObject();
     }
 
     private static void WriteIdentity(Utf8JsonWriter writer, Message message)
@@ -102,6 +126,8 @@ public static class MessageJson
         writer.WriteString("type", message.GetType().Name);
         writer.WriteString("id", message.Id);
         writer.WriteString("created", message.Created.ToString("O", CultureInfo.InvariantCulture));
+        if (message.Sensitivity != Sensitivity.Unmarked)
+            writer.WriteString("sensitivity", SensitivityLevels.NameOf(message.Sensitivity));
         if (message.EmittedBy is { } emitter)
         {
             writer.WriteString("emittedBy", emitter.ToString());

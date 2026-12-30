@@ -1,3 +1,5 @@
+using Meep2.SDK.Messages;
+
 namespace Meep2.SDK.Machines;
 
 /// <summary>
@@ -15,6 +17,12 @@ namespace Meep2.SDK.Machines;
 /// <param name="Transition">The ID of its last move, which that move's actions carry.</param>
 public sealed record MachineRecord(string Value, IReadOnlyDictionary<string, string> Remembered, string Hash, long Version, DateTime Changed, Guid Transition)
 {
+    /// <summary>
+    /// How sensitive the messages that moved it were, at the most: its name is worked out from them, and where it is says
+    /// something of them (sensitivity.md, Q854).
+    /// </summary>
+    public Sensitivity Sensitivity { get; init; }
+
     /// <summary>Nothing remembered.</summary>
     public static IReadOnlyDictionary<string, string> NoneRemembered { get; } = new Dictionary<string, string>(StringComparer.Ordinal);
 }
@@ -39,7 +47,11 @@ public readonly record struct MachineKey(string Model, string Name)
 /// <param name="Hash">The hash of the model the move was worked out under, which must be the one the store last heard the model has (Q540).</param>
 /// <param name="Transition">The move's ID, which its actions carry.</param>
 /// <param name="At">When it was worked out, in UTC.</param>
-public sealed record MachineMove(MachineKey Key, long FromVersion, string From, string To, IReadOnlyDictionary<string, string> Remembered, string Hash, Guid Transition, DateTime At);
+public sealed record MachineMove(MachineKey Key, long FromVersion, string From, string To, IReadOnlyDictionary<string, string> Remembered, string Hash, Guid Transition, DateTime At)
+{
+    /// <summary>How sensitive the message that makes it move is.</summary>
+    public Sensitivity Sensitivity { get; init; }
+}
 
 /// <summary>What became of a move.</summary>
 public enum MoveOutcome

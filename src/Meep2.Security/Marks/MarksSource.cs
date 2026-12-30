@@ -24,10 +24,10 @@ public abstract class MarksSource
     /// It's what the file is marked as, but where this machine's list marks it, marks added with <see cref="And"/> don't
     /// raise that: the other pipelines that read the file go by the list alone.
     /// </summary>
-    public virtual Sensitivity LimitOf(string path) => Current.Of(path);
+    public virtual Sensitivity LimitOf(string path) => Current.LimitOf(path);
 
     /// <summary>The same for the files a pattern matches: the lowest limit that any has, and the highest.</summary>
-    public virtual MarkedRange LimitAmong(string pattern) => Current.Among(pattern);
+    public virtual MarkedRange LimitAmong(string pattern) => Current.LimitAmong(pattern);
 
     /// <summary>
     /// Why the list can't be read as it is now, or empty if it can. While it can't, no pipeline loads, since nobody knows
@@ -94,14 +94,14 @@ public abstract class MarksSource
             }
         }
 
-        public override Sensitivity LimitOf(string path) => source.LimitOf(path) is var listed && listed != Sensitivity.Unmarked ? listed : more.Of(path);
+        public override Sensitivity LimitOf(string path) => source.LimitOf(path) is var listed && listed != Sensitivity.Unmarked ? listed : more.LimitOf(path);
 
         public override MarkedRange LimitAmong(string pattern)
         {
             var listed = source.LimitAmong(pattern);
             if (listed.Least != Sensitivity.Unmarked)
                 return listed;
-            var own = more.Among(pattern);
+            var own = more.LimitAmong(pattern);
             // Some of the files may be in the list, and the rest go by the pipeline's own marks.
             return listed.Most == Sensitivity.Unmarked ? own : new(Sensitivity.Unmarked, SensitivityLevels.Highest(listed.Most, own.Most));
         }

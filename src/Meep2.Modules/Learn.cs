@@ -82,6 +82,7 @@ public sealed class Learn(LearnParameters parameters) : AInflection<Message>, IA
         context.DemandClear(message, ExitWith(parameters, forErrors: false));
         if (Trees.Open(ref _tree, parameters.Tree, parameters.File, saves: parameters.SaveEvery > 0, context) is not { } tree)
             return;
+        tree.Holds(message.Sensitivity);
         tree.Learn(@class.Trim(), text ?? "", parameters.Class.ReadsMessage ? message.Sensitivity : Sensitivity.Unmarked);
 
         if (parameters.SaveEvery > 0 && tree.Unsaved >= parameters.SaveEvery)

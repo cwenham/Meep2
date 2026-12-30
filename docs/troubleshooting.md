@@ -232,6 +232,16 @@ The list that `meep mark` keeps has been damaged or edited by hand. Nothing load
 
 The line has `@clear=classified`, but the pipeline doesn't hold `meep.sensitivity.send:classified`. The rest says why: check its `#holds`, and who vouches for it.
 
+### "Expect's state can't be copied to the group's other daemons, as standby = on would"
+
+What reaches this module is `compromising` or above, and it remembers some of it, which standby or merging would copy to the other daemons. If they may have it, write `@clear=compromising` on the line. If not, write `@state=local`, which keeps it on the daemon that runs the pipeline ([Leaving the pipeline](verbs.md#leaving-the-pipeline-clear)).
+
+As a warning, it means that only some of the messages might be. "Expect's state is no longer copied" in the log means that one has come since. The pipeline carries on, but after a failover that module starts afresh.
+
+### `meep tap` shows `"hidden": true` and no content, or nothing at all
+
+The message is marked `delicate` or above. Add `--reveal=compromising`, or whichever level it says. With `--where`, hidden messages aren't shown at all, because the condition can't be tried on them. A client with a credential also needs `meep.sensitivity.reveal:compromising` ([Watching marked messages](verbs.md#watching-marked-messages)).
+
 ### The log says "Errors about compromising messages pass WriteLine #4 by"
 
 An `@errors` line would have let out errors that quote sensitive messages, so they went on past it instead. Handle them with something that doesn't leave the pipeline, write only fixed text, as in `WriteLine "The upload failed" @errors`, or put `@clear=compromising` on the line if its output may have them.

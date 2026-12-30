@@ -61,6 +61,16 @@ public sealed record StateContainerDetail(int Module, string Verb, string? Infle
     /// <summary>For one that merges, in a merged pipeline: how many of its keys this daemon owns (Q592).</summary>
     public int? OwnedHere { get; init; }
 
+    /// <summary>
+    /// How sensitive what it holds may be, by name, if any of what its module has taken was marked (sensitivity.md, Q951).
+    /// </summary>
+    public string? Sensitivity { get; init; }
+
+    /// <summary>
+    /// True if its entries were asked for and left out, as they're more sensitive than was asked to be revealed.
+    /// </summary>
+    public bool? Hidden { get; init; }
+
     /// <summary>Its entries, when asked for (<c>--json</c>).</summary>
     public IReadOnlyList<StateEntryDetail>? Entries { get; init; }
 }

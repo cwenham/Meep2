@@ -53,6 +53,13 @@ public static class SensitivityLevels
     /// <summary>The lower of two levels, as of two limits that both hold.</summary>
     public static Sensitivity Lowest(Sensitivity one, Sensitivity other) => one < other ? one : other;
 
+    /// <summary>
+    /// Whether something this sensitive may be shown to someone who asked to see messages up to <paramref name="reveal"/>:
+    /// what nobody marked always is, and what's grave never is (sensitivity.md, Q846, Q847).
+    /// </summary>
+    public static bool IsShown(Sensitivity level, Sensitivity reveal) =>
+        level <= Sensitivity.Unmarked || (level < Sensitivity.Grave && level <= reveal);
+
     /// <summary>The level's name as a pipeline writes it: <c>compromising</c>.</summary>
     public static string NameOf(Sensitivity level) => level.ToString().ToLowerInvariant();
 

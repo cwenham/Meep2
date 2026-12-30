@@ -252,6 +252,12 @@ public sealed class BayesTree
             Interlocked.Exchange(ref _released, 1) == 0 ? TreeStore.LetGoAsync(Tree) : ValueTask.CompletedTask;
     }
 
+    /// <summary>
+    /// Says that something this sensitive is about to be learned, so that where it's kept in a pipeline's state, that's
+    /// known to be as sensitive (sensitivity.md, Q951). A tree's own file is marked by the person, with <c>meep mark</c>.
+    /// </summary>
+    public void Holds(Sensitivity level) => _counts?.Holds(level);
+
     /// <summary>Learns that <paramref name="text"/> belongs to <paramref name="class"/>.</summary>
     /// <param name="class">The class.</param>
     /// <param name="text">The text.</param>

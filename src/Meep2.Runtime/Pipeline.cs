@@ -236,9 +236,10 @@ public sealed class Pipeline : IAsyncDisposable
             Meep2.Codec.State.ContainerId id;
             try
             {
-                if (Meep2.Codec.State.StateFrames.IsSetAside(chunk, out _))
+                var info = Meep2.Codec.State.StateFrames.InfoOf(chunk);
+                if (info.IsSetAside)
                     continue; // of a module neither has now
-                id = Meep2.Codec.State.StateFrames.IdOf(chunk);
+                id = info.Id;
             }
             catch (Meep2.Codec.RecordingFormatException)
             {

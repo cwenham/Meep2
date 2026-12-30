@@ -18,8 +18,9 @@ internal sealed class MarkCommand(CommandContext context)
                                                 Say how sensitive a database is: one of Meep's by its name, or any
                                                 other by its path, with a / in it. What pipelines read from it is
                                                 at least that sensitive, and nothing above that is written to it.
-                                                The level is delicate, compromising, classified or grave. Lowering
-                                                a mark needs --lower.
+                                                The level is delicate, compromising, classified or grave, or
+                                                benign for a place that's public, where nothing else may be
+                                                written. Lowering a mark needs --lower.
           meep mark files <pattern> <level> [--lower]
                                                 The same, for the files a path or a pattern names, in quotes, as
                                                 "~/Medical/**"
@@ -81,20 +82,33 @@ internal sealed class MarkCommand(CommandContext context)
         var effects = new Effects(context);
         await effects.BeforeAsync().ConfigureAwait(false);
         PlaceMark? was = null;
-        var refused = false;
+        var refused = "";
         _list.Change(marks =>
         {
             was = marks.All.FirstOrDefault(m => m.IsOnSameAs(mark));
-            refused = was?.Level > level && !lower;
-            return refused || was?.Level == level ? marks : new Marks([.. marks.All.Where(m => !m.IsOnSameAs(mark)), mark]);
+            refused = WhyKept(was, mark, lower);
+            return refused.Length > 0 || was?.Level == level ? marks : new Marks([.. marks.All.Where(m => !m.IsOnSameAs(mark)), mark]);
         });
-        if (refused)
-            return await SayAsync($"The mark on {What(mark)} is {SensitivityLevels.NameOf(was!.Level)}, which is above {SensitivityLevels.NameOf(level)}. If it should be lowered, add --lower.", 1).ConfigureAwait(false);
+        if (refused.Length > 0)
+            return await SayAsync(refused, 1).ConfigureAwait(false);
         await context.Output.WriteLineAsync(was is null ? $"Marked {What(mark)} {SensitivityLevels.NameOf(level)}."
             : was.Level == level ? $"The mark on {What(mark)} is {SensitivityLevels.NameOf(level)} already."
             : $"Marked {What(mark)} {SensitivityLevels.NameOf(level)}. It was {SensitivityLevels.NameOf(was.Level)}.").ConfigureAwait(false);
+        if (level == Sensitivity.Benign)
+            await context.Output.WriteLineAsync("Pipelines can write nothing there but what's been called benign. What they read from there is unmarked, as before.").ConfigureAwait(false);
         await SayIfNotThereAsync(mark, named).ConfigureAwait(false);
         return await effects.SayAsync().ConfigureAwait(false);
+    }
+
+    // Why a mark that's there already stays as it is, or empty if it may be changed: a slip shouldn't take protection away.
+    private static string WhyKept(PlaceMark? was, PlaceMark mark, bool lower)
+    {
+        if (was is null || was.Level == mark.Level)
+            return "";
+        var (before, after) = (SensitivityLevels.NameOf(was.Level), SensitivityLevels.NameOf(mark.Level));
+        if (was.Level == Sensitivity.Benign)
+            return $"The mark on {What(mark)} is benign, for a place that's public, so nothing sensitive can be written there. If it isn't public, take that mark off first, with meep mark remove, and then mark it {after}.";
+        return was.Level > mark.Level && !lower ? $"The mark on {What(mark)} is {before}, which is above {after}. If it should be lowered, add --lower." : "";
     }
 
     private async Task<int> RemoveAsync(MarkKind kind, string named)

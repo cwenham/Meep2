@@ -71,10 +71,17 @@ public readonly record struct Exit
     public static Exit LearnedIn(FilePlace file) => Learned with { File = file };
 
     /// <summary>
-    /// What Meep saves of a module's work, so a restart carries on from it, and may give its other daemons, as the store of
-    /// a pipeline's state machines is. Everything but a grave message may be in it (Q854).
+    /// What Meep saves of a module's work on this machine, so a restart carries on from it, as the store of a daemon's
+    /// state machines is when it's in no group. Everything but a grave message may be in it (Q854).
     /// </summary>
     public static Exit State { get; } = new(ExitKind.State);
+
+    /// <summary>
+    /// The other daemons of this one's group, which a pipeline's state is copied to when it says <c>standby = on</c> or
+    /// <c>merge = on</c>, and which keep its state machines (sensitivity.md, Q854). Daemons only connect to each other
+    /// encrypted.
+    /// </summary>
+    public static Exit OtherDaemons { get; } = To("the group's other daemons", encrypted: true, writtenInFull: true);
 
     /// <summary>A file, a database or anything else kept on this machine's disk.</summary>
     /// <param name="place">Its path or its name.</param>

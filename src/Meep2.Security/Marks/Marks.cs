@@ -18,13 +18,14 @@ public sealed class Marks
 {
     // A file's level is asked for with each message, and its path rarely changes, so it's worked out once a second at most.
     private const int MostKept = 4096;
-    private readonly ConcurrentDictionary<string, (Sensitivity Level, long Until)> _known = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, (Sensitivity Level, bool IsPublic, long Until)> _known = new(StringComparer.Ordinal);
 
     /// <summary>These marks.</summary>
     public Marks(IEnumerable<PlaceMark> all)
     {
         ArgumentNullException.ThrowIfNull(all);
         All = [.. all];
+        AnyPublic = All.Any(mark => mark.Level == Sensitivity.Benign);
     }
 
     /// <summary>No marks at all.</summary>
@@ -40,26 +41,43 @@ public sealed class Marks
         return more.All.Count == 0 ? this : All.Count == 0 ? more : new([.. All, .. more.All]);
     }
 
-    /// <summary>How sensitive the file at <paramref name="path"/> is marked as, or unmarked.</summary>
-    public Sensitivity Of(string path)
+    /// <summary>Whether any of them is <c>benign</c>, for a place that's public.</summary>
+    public bool AnyPublic { get; }
+
+    /// <summary>
+    /// How sensitive what's read from the file at <paramref name="path"/> is, as it's marked, or unmarked. A <c>benign</c>
+    /// mark says nothing of that, since other programs write there too (Q971).
+    /// </summary>
+    public Sensitivity Of(string path) => Find(path).Level;
+
+    /// <summary>
+    /// The most sensitive thing that may be written to the file at <paramref name="path"/>, as it's marked, or unmarked if it
+    /// has no mark. A <c>benign</c> mark counts over any other: what's in a public place is public (Q974).
+    /// </summary>
+    public Sensitivity LimitOf(string path) => Find(path) is var (level, isPublic) && isPublic ? Sensitivity.Benign : level;
+
+    private (Sensitivity Level, bool IsPublic) Find(string path)
     {
         ArgumentNullException.ThrowIfNull(path);
         if (All.Count == 0)
-            return Sensitivity.Unmarked;
+            return (Sensitivity.Unmarked, false);
         var now = Stopwatch.GetTimestamp();
         if (_known.TryGetValue(path, out var known) && now < known.Until)
-            return known.Level;
+            return (known.Level, known.IsPublic);
         var real = Comparable(RealPaths.Of(path));
-        var level = Sensitivity.Unmarked;
+        var (level, isPublic) = (Sensitivity.Unmarked, false);
         foreach (var mark in All)
         {
-            if (mark.Level > level && mark.Scopes().Any(scope => scope.Matches(real)))
-                level = mark.Level;
+            if ((mark.Level > level || mark.Level == Sensitivity.Benign) && mark.Scopes().Any(scope => scope.Matches(real)))
+            {
+                isPublic |= mark.Level == Sensitivity.Benign;
+                level = SensitivityLevels.Highest(level, mark.Level);
+            }
         }
         if (_known.Count >= MostKept)
             _known.Clear();
-        _known[path] = (level, now + Stopwatch.Frequency);
-        return level;
+        _known[path] = (level, isPublic, now + Stopwatch.Frequency);
+        return (level, isPublic);
     }
 
     /// <summary>
@@ -81,6 +99,19 @@ public sealed class Marks
                 range = range with { Most = SensitivityLevels.Highest(range.Most, mark.Level) };
         }
         return range with { Most = SensitivityLevels.Highest(range.Least, range.Most) };
+    }
+
+    /// <summary>
+    /// What may be written to the files that <paramref name="pattern"/> matches, as <see cref="LimitOf"/> has it: the lowest
+    /// limit any has, and the highest. If only some of them may be in a public place, that isn't counted.
+    /// </summary>
+    public MarkedRange LimitAmong(string pattern)
+    {
+        ArgumentNullException.ThrowIfNull(pattern);
+        return AnyPublic && PermissionScope.TryParse(Comparable(RealPaths.OfPattern(pattern))) is { } files
+            && All.Any(mark => mark.Level == Sensitivity.Benign && mark.Scopes().Any(scope => scope.Contains(files)))
+            ? new(Sensitivity.Benign, Sensitivity.Benign)
+            : Among(pattern);
     }
 
     // A path as it's compared with others: the same for every way of writing it that this system takes for the same file.

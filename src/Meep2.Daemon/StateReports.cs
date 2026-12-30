@@ -1,5 +1,6 @@
 using System.Globalization;
 using Meep2.Codec.State;
+using Meep2.SDK.Messages;
 
 namespace Meep2.Daemon;
 
@@ -14,7 +15,11 @@ public static class StateReports
     /// <param name="pipeline">The pipeline's name.</param>
     /// <param name="running">Whether it's running now.</param>
     /// <param name="entries">Whether to list each container's entries too.</param>
-    public static StateDetail Read(string folder, string pipeline, bool running, bool entries)
+    /// <param name="reveal">
+    /// How sensitive a container may be and still have its entries listed (sensitivity.md, Q847). Both an entry's key and
+    /// its value may be worked out from a message.
+    /// </param>
+    public static StateDetail Read(string folder, string pipeline, bool running, bool entries, Sensitivity reveal = Sensitivity.Unmarked)
     {
         var saved = StateFolder.Read(folder);
         List<StateContainerDetail> Describe(IReadOnlyDictionary<ContainerId, SavedContainer> containers) => containers
@@ -22,7 +27,9 @@ public static class StateReports
             .Select(c => new StateContainerDetail(c.Key.Number, c.Key.Verb, c.Key.Inflection, c.Key.Name, c.Value.Count, c.Value.Bytes, c.Value.Version, c.Value.Changed)
             {
                 Shape = c.Value.Shape,
-                Entries = entries ? [.. c.Value.DescribeJson(MessageJson.Write).Select(e => new StateEntryDetail(Convert.ToString(e.Key, CultureInfo.InvariantCulture) ?? "", e.Value, e.Written))] : null,
+                Sensitivity = c.Value.Sensitivity > Sensitivity.Unmarked ? SensitivityLevels.NameOf(c.Value.Sensitivity) : null,
+                Hidden = entries && !SensitivityLevels.IsShown(c.Value.Sensitivity, reveal) ? true : null,
+                Entries = entries && SensitivityLevels.IsShown(c.Value.Sensitivity, reveal) ? [.. c.Value.DescribeJson((writer, message) => MessageJson.Write(writer, message, reveal)).Select(e => new StateEntryDetail(Convert.ToString(e.Key, CultureInfo.InvariantCulture) ?? "", e.Value, e.Written))] : null,
             })
             .ToList();
         return new StateDetail(pipeline, folder, running, Describe(saved.Containers))

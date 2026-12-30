@@ -1,4 +1,5 @@
 using System.Formats.Cbor;
+using Meep2.SDK.Messages;
 
 namespace Meep2.Codec.State;
 
@@ -8,6 +9,13 @@ namespace Meep2.Codec.State;
 /// <param name="WrittenTicks">When it was written, in UTC ticks, on the writer's clock.</param>
 /// <param name="Changes">Its changes, one chunk for each container, as <see cref="StateChunks"/> writes them.</param>
 public sealed record StateFrame(long Epoch, long Sequence, long WrittenTicks, IReadOnlyList<ReadOnlyMemory<byte>> Changes);
+
+/// <summary>What a container's chunk says of itself, without reading what the container holds.</summary>
+/// <param name="Id">Which container it is.</param>
+/// <param name="Sensitivity">How sensitive what the container holds may be, unmarked or above (sensitivity.md, Q951).</param>
+/// <param name="IsSetAside">Whether it was set aside from a module that's gone, rather than being a running one's (Q796).</param>
+/// <param name="IsLocal">For one set aside: whether it must stay on this daemon.</param>
+public readonly record struct StateChunkInfo(ContainerId Id, Sensitivity Sensitivity, bool IsSetAside, bool IsLocal);
 
 /// <summary>
 /// Frames as a state log holds them, <c>[epoch, sequence, time, [changes…]]</c> (state-store.md, "The files"), written
@@ -75,39 +83,47 @@ public static class StateFrames
         }
     }
 
-    /// <summary>
-    /// Whether a snapshot's chunk is state set aside from a module that's gone, rather than a running one's (Q796), and
-    /// if so, whether it must stay on this daemon.
-    /// </summary>
+    /// <summary>What a chunk says of itself: which container it's of, how sensitive that is, and whether it was set aside.</summary>
     /// <exception cref="RecordingFormatException">It isn't a container's chunk.</exception>
-    public static bool IsSetAside(ReadOnlyMemory<byte> chunk, out bool local)
+    public static StateChunkInfo InfoOf(ReadOnlyMemory<byte> chunk)
     {
+        var id = IdOf(chunk);
         try
         {
             var reader = new CborReader(chunk, CborConformanceMode.Lax);
-            local = false;
-            if (reader.ReadStartArray() is not (>= 9))
-                return false;
-            for (var i = 0; i < 8; i++)
+            var items = reader.ReadStartArray() ?? 0;
+            if (items <= 7)
+                return new StateChunkInfo(id, Sensitivity.Unmarked, false, false);
+            for (var i = 0; i < 7; i++)
                 reader.SkipValue();
-            local = reader.ReadBoolean();
-            return true;
+            var (aside, local, level) = ReadRest(reader, items);
+            return new StateChunkInfo(id, level, aside is not null, local);
         }
-        catch (Exception exception) when (exception is CborContentException or InvalidOperationException)
+        catch (Exception exception) when (exception is CborContentException or InvalidOperationException or OverflowException)
         {
             throw new RecordingFormatException($"A container in the state can't be read: {exception.Message}", exception);
         }
     }
 
+    // What a chunk with this many items has after its entries: for one set aside, the place of the text it came from in the
+    // header and whether it stays on this daemon; then its level, if it has one.
+    internal static (int? Aside, bool Local, Sensitivity Level) ReadRest(CborReader reader, int items)
+    {
+        int? aside = items >= 9 ? reader.ReadInt32() : null;
+        var local = aside is not null && reader.ReadBoolean();
+        return (aside, local, items is 8 or >= 10 ? StateChunks.LevelOf(reader.ReadInt32()) : Sensitivity.Unmarked);
+    }
+
     /// <summary>
     /// A frame's payload with only the changes <paramref name="keep"/> keeps, or the payload as it is if it keeps them
-    /// all: for modules that say <c>@state=local</c>, whose changes never leave the daemon (standby.md, Q580).
+    /// all: for modules that say <c>@state=local</c>, whose changes never leave the daemon (standby.md, Q580), and those
+    /// whose state is too sensitive to (sensitivity.md, Q854).
     /// </summary>
-    public static ReadOnlyMemory<byte> Keeping(ReadOnlyMemory<byte> payload, Func<ContainerId, bool> keep)
+    public static ReadOnlyMemory<byte> Keeping(ReadOnlyMemory<byte> payload, Func<StateChunkInfo, bool> keep)
     {
         ArgumentNullException.ThrowIfNull(keep);
         var frame = Decode(payload);
-        var kept = frame.Changes.Where(chunk => keep(IdOf(chunk))).ToList();
+        var kept = frame.Changes.Where(chunk => keep(InfoOf(chunk))).ToList();
         return kept.Count == frame.Changes.Count ? payload : Encode(frame.Epoch, frame.Sequence, frame.WrittenTicks, kept);
     }
 

@@ -62,9 +62,8 @@ public sealed class MarksTests
     }
 
     [Test]
-    public async Task Only_something_sensitive_can_be_marked()
+    public async Task A_mark_has_to_say_something()
     {
-        await Assert.That(() => PlaceMark.Database("shop", Benign, "/m", "/")).Throws<FormatException>().WithMessageContaining("benign says that it isn't");
         await Assert.That(() => PlaceMark.Database("shop", Unmarked, "/m", "/")).Throws<FormatException>().WithMessageContaining("meep mark remove");
         await Assert.That(() => PlaceMark.Database("sh*p", Classified, "/m", "/")).Throws<FormatException>().WithMessageContaining("Give a path, with a / in it");
         await Assert.That(() => PlaceMark.Files(" ", Classified, "/")).Throws<FormatException>();
@@ -90,7 +89,7 @@ public sealed class MarksTests
     [Arguments("database shop", "Line 3 of")]
     [Arguments("database shop secret", "secret isn't a level")]
     [Arguments("table shop classified", "it starts with table")]
-    [Arguments("database shop benign", "benign says that it isn't")]
+    [Arguments("database shop unmarked", "meep mark remove")]
     public async Task A_line_that_isnt_a_mark_is_named(string line, string says)
     {
         using var folder = new TemporaryFolder();
@@ -337,6 +336,53 @@ public sealed class MarksTests
             await Assert.That(File.GetUnixFileMode(made)).IsEqualTo(UnixFileMode.UserRead | UnixFileMode.UserWrite);
     }
 
+    [Test]
+    [Arguments("benign", "", true)]
+    [Arguments("unmarked", "", false)]
+    [Arguments("delicate", "", false)]
+    [Arguments("unmarked", "@clear=classified", false)]
+    public async Task Only_whats_benign_goes_in_a_public_place(string level, string clear, bool written)
+    {
+        using var folder = new TemporaryFolder();
+        using var elsewhere = new TemporaryFolder();
+        // A public place is public whatever else is said of it.
+        var marks = Marked(elsewhere, $"files {folder.Path}/docs benign", $"files {folder.Path}/docs/drafts classified");
+        string Text(string path) => $"""
+            Prose "docs"{(level == "unmarked" ? "" : $" @sensitivity={level}")}
+                Save "{path}" {clear}
+                    Sink as Errors @errors
+            """;
+
+        // Named by the message, so nobody knows until it comes.
+        var chosen = await TestRun.Start(Text(folder.Path + "/{msg.Text}/drafts/a.txt"), marks: marks);
+        await Assert.That(chosen.Result.Pipeline).IsNotNull().Because(chosen.Diagnostics);
+        await Assert.That(File.Exists(Path.Combine(folder.Path, "docs/drafts/a.txt"))).IsEqualTo(written);
+        await Assert.That(chosen.At("Errors").OfType<NotCleared>().Any(e => e.Error.Contains("is marked benign", StringComparison.Ordinal))).IsEqualTo(!written);
+
+        var named = await TestRun.Start(Text($"{folder.Path}/docs/b.txt"), run: false, marks: marks);
+        if (written)
+            await Assert.That(named.Diagnostics).IsEmpty();
+        else
+            await Assert.That(named.Diagnostics).Contains($"error: What reaches Save is {level}, from Prose on line 1, and ").And.Contains("is marked benign, so only what's been called benign goes there.");
+
+        // The rest of the disk is as it was.
+        await Assert.That((await TestRun.Start(Text($"{folder.Path}/other/b.txt"), run: false, marks: marks)).Diagnostics).IsEmpty();
+    }
+
+    [Test]
+    public async Task What_comes_from_a_public_place_isnt_benign_for_that()
+    {
+        using var folder = new TemporaryFolder();
+        var file = folder.Write("a.txt", "a");
+        var run = await TestRun.Start($"""
+            Interval 1ms count=1
+                Fetch "{file}"
+                    Sink
+            """, marks: Marked(folder, $"files {folder.Path} benign"));
+
+        await Assert.That(run.At("Sink").Single().Sensitivity).IsEqualTo(Unmarked);
+    }
+
     // ---- Changes, and a list that can't be read ----
 
     [Test]
@@ -507,10 +553,17 @@ public sealed class MarksTests
         await Assert.That((await Meep(meep.Path, "mark", "remove", "database", "shp")).Code).IsEqualTo(0);
         await Assert.That((await Meep(meep.Path, "mark", "remove", "database", "shp")).Code).IsEqualTo(1);
         await Assert.That(new MarkList(meep.Path).Load().All.Single().ToString()).IsEqualTo("database shop delicate");
+
+        // Neither way between public and sensitive is a slip away.
+        await Assert.That((await Meep(meep.Path, "mark", "database", "shop", "benign")).Said).Contains("add --lower");
+        await Assert.That((await Meep(meep.Path, "mark", "database", "shop", "benign", "--lower")).Said).Contains("nothing there but what's been called benign");
+        var closed = await Meep(meep.Path, "mark", "database", "shop", "classified");
+        await Assert.That(closed.Code).IsEqualTo(1);
+        await Assert.That(closed.Said).Contains("take that mark off first");
     }
 
     [Test]
-    [Arguments(2, "benign says that it isn't", "database", "shop", "benign")]
+    [Arguments(2, "nobody has said how sensitive", "database", "shop", "unmarked")]
     [Arguments(2, "secret isn't a level", "database", "shop", "secret")]
     [Arguments(2, "Put the pattern in quotes", "files", "a.txt", "b.txt", "classified")]
     [Arguments(2, "Usage:", "database", "shop")]

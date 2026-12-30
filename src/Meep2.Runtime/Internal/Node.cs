@@ -88,6 +88,17 @@ internal abstract class Node(Pipeline pipeline, NodeSpec spec)
     /// <summary>Whether to say that the module's state is no longer saved, as it has taken a grave message: true once, until its line changes.</summary>
     public bool FirstNotSaved() => First(1 << 9);
 
+    private const int StaysHere = 1 << 10;
+
+    /// <summary>
+    /// Whether the module's state is no longer copied to the group's other daemons, as it became too sensitive for its
+    /// line (<see cref="State.StateCopies"/>): once it is, that lasts until its line changes, so a follower isn't sent parts of it.
+    /// </summary>
+    public bool StateStaysHere => (Volatile.Read(ref _said) & StaysHere) != 0;
+
+    /// <summary>Stops copying the module's state: true the first time, until its line changes.</summary>
+    public bool KeepStateHere() => First(StaysHere);
+
     // Whether something the module says once hasn't been said since its line last changed; each has a bit of its own.
     private bool First(int bit) => (Volatile.Read(ref _said) & bit) == 0 && (Interlocked.Or(ref _said, bit) & bit) == 0;
 

@@ -235,8 +235,8 @@ public sealed class RemovedStateTests : IDisposable
         using var folder = StateFolder.Open(Folder, new StateFolderOptions { Sync = false, Follower = true });
         await Assert.That(folder.Saved.Aside.Groups.Single().Containers.Values.Count(c => c.Local)).IsEqualTo(1);
         var sent = folder.ReadNewest(_ => true);
-        await Assert.That(sent.Containers.Count(c => StateFrames.IsSetAside(c, out var local) && !local)).IsEqualTo(1);
-        await Assert.That(sent.Containers.Any(c => StateFrames.IsSetAside(c, out var local) && local)).IsFalse();
+        await Assert.That(sent.Containers.Count(c => StateFrames.InfoOf(c) is { IsSetAside: true, IsLocal: false })).IsEqualTo(1);
+        await Assert.That(sent.Containers.Any(c => StateFrames.InfoOf(c) is { IsSetAside: true, IsLocal: true })).IsFalse();
 
         // What a follower installs, it has after opening it again.
         var copy = Path.Combine(_temp.Path, "follower");

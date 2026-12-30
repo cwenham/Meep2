@@ -85,8 +85,10 @@ public static class MeepCommand
                                                 const take set <name>=<value> and unset <name>, and plugin
                                                 takes add <address> and remove <name>.
           meep stats <pipeline> [--watch]       Show each module's counts, once or every second
-          meep tap <pipeline> <module> [--where <condition>] [--sample <share>]
-                                                Show the messages passing a module, until Ctrl+C
+          meep tap <pipeline> <module> [--where <condition>] [--sample <share>] [--reveal=<level>]
+                                                Show the messages passing a module, until Ctrl+C. What's in
+                                                messages marked delicate or above is hidden, unless --reveal
+                                                gives their level.
           meep inject <pipeline> <module> <text> [--json]
                                                 Send a test message into a module
           meep keys trust <name> <type> <key>   Trust plugins signed with someone's SSH key,
@@ -133,14 +135,16 @@ public static class MeepCommand
                                                 using ssh-keygen
           meep pin <file.meep> ...              Pin the files a pipeline includes on their #include lines, and
                                                 show its own SHA-256, for #sha256= on its URL
-          meep state show <pipeline> [--json]   Show each module's saved state: its containers, how many entries
+          meep state show <pipeline> [--json] [--reveal=<level>]
+                                                Show each module's saved state: its containers, how many entries
                                                 and bytes each holds, and when it last changed. --json writes it
-                                                all as JSON, entries included.
+                                                all as JSON, entries included, but for what marked messages left
+                                                there, which needs --reveal.
           meep state clear <pipeline> [--module <number or verb> | --removed]
                                                 Forget a pipeline's saved state, or one module's, or what's kept
                                                 from modules taken out of it. A pipeline the daemon is running is
                                                 stopped, cleared and started again.
-          meep machines [--model <name>] [--json]
+          meep machines [--model <name>] [--json] [--reveal=<level>]
                                                 List the daemon's state machines, and where each is
           meep machines forget <model> [<name>] Forget one machine, or every machine of a model
           meep mark database <name or path> <level> [--lower]
@@ -148,7 +152,8 @@ public static class MeepCommand
                                                 compromising, classified or grave. What's read from it is at least
                                                 that sensitive, and nothing above that is written to it. A name is
                                                 one of Meep's databases; a path has a / in it. Lowering a mark
-                                                needs --lower.
+                                                needs --lower. Benign is for a place that's public, where
+                                                nothing else may be written.
           meep mark files <pattern> <level> [--lower]
                                                 The same, for the files a path or a quoted pattern names
           meep mark list                        Show what's marked, and as what

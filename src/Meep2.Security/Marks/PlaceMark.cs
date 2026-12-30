@@ -39,7 +39,7 @@ public sealed class PlaceMark
     /// <summary>What it's on: the name of a database in Meep's folder, or a path, in full.</summary>
     public string Named { get; }
 
-    /// <summary>How sensitive that is: delicate or above.</summary>
+    /// <summary>How sensitive that is: delicate or above, or benign for a place that's public, where nothing else may be written (Q971).</summary>
     public Sensitivity Level { get; }
 
     /// <summary>As <c>meep mark</c> takes it: <c>database shop compromising</c>.</summary>
@@ -94,7 +94,6 @@ public sealed class PlaceMark
     /// <summary>Why nothing can be marked at a level, or empty if it can.</summary>
     public static string WhyNot(Sensitivity level) => level switch
     {
-        Sensitivity.Benign => "A mark says that something is sensitive, and benign says that it isn't. What has no mark can go anywhere already. To say that what a line reads is benign, write @sensitivity=benign on the line.",
         Sensitivity.Unmarked => "Unmarked means that nobody has said how sensitive something is. To take a mark away, use meep mark remove.",
         _ => "",
     };

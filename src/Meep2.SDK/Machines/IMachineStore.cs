@@ -1,3 +1,5 @@
+using Meep2.SDK.Security;
+
 namespace Meep2.SDK.Machines;
 
 /// <summary>
@@ -9,6 +11,12 @@ public interface IMachineStore
 {
     /// <summary>What the store is, in words, for errors and <c>meep machines</c>: "memory", "this daemon", "group g1".</summary>
     string Describe { get; }
+
+    /// <summary>
+    /// Where what's put in it goes, which decides how sensitive a message may move a machine (sensitivity.md, Q854): what
+    /// Meep keeps for itself, unless it's copied to other daemons.
+    /// </summary>
+    Exit KeptIn => Exit.State;
 
     /// <summary>Where a machine is, as this store's copy has it, or null for one no move has reached.</summary>
     MachineRecord? Read(MachineKey key);

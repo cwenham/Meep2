@@ -135,7 +135,7 @@ public class StandbyStateTests
         shared["a"] = 1;
         local["b"] = 2;
         var payload = StateFrames.Encode(3, 4, Now.Ticks, [Chunk(Keys, shared), Chunk(Local, local)]);
-        var kept = StateFrames.Decode(StateFrames.Keeping(payload, id => id != Local));
+        var kept = StateFrames.Decode(StateFrames.Keeping(payload, chunk => chunk.Id != Local));
         await Assert.That(kept.Changes.Select(c => StateFrames.IdOf(c))).IsEquivalentTo([Keys]);
         await Assert.That((kept.Epoch, kept.Sequence)).IsEqualTo((3L, 4L));
         await Assert.That(StateFrames.Keeping(payload, _ => true).ToArray()).IsEquivalentTo(payload);

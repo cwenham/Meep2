@@ -5,6 +5,7 @@ using Meep2.Daemon;
 using Meep2.Plugins;
 using Meep2.Runtime.Machines;
 using Meep2.SDK.Machines;
+using Meep2.SDK.Messages;
 
 namespace Meep2.Cli;
 
@@ -18,9 +19,10 @@ internal static class MachinesCommands
 {
     public const string Usage = """
         Usage:
-          meep machines [--model <name>] [--json]
+          meep machines [--model <name>] [--json] [--reveal=<level>]
                                                 List the daemon's state machines, and where each is: in its Raft
-                                                group's log while it's in one, otherwise its own
+                                                group's log while it's in one, otherwise its own. --reveal names
+                                                those that messages marked up to that level have moved
           meep machines forget <model> [<name>] Forget one machine, or every machine of a model, so its next
                                                 Change starts it from its model's start
         """;
@@ -28,6 +30,11 @@ internal static class MachinesCommands
     /// <summary>Runs <c>meep machines</c> with what followed it.</summary>
     public static async Task<int> RunAsync(string[] args, PluginOptions plugins, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
+        var given = args.ToList();
+        var asked = given.Exists(word => word.StartsWith("--reveal", StringComparison.Ordinal));
+        if (RevealOption.Take(given, error) is not { } reveal)
+            return 2;
+        args = [.. given];
         var json = args.Contains("--json");
         var at = Array.IndexOf(args, "--model");
         var model = at >= 0 && at + 1 < args.Length ? args[at + 1] : null;
@@ -35,10 +42,10 @@ internal static class MachinesCommands
         switch (words)
         {
             case [] when at < 0 || model is not null:
-                return await ListAsync(model, json, plugins, output, error, cancellationToken).ConfigureAwait(false);
-            case ["forget", var forget] when at < 0 && !json:
+                return await ListAsync(model, json, reveal, plugins, output, error, cancellationToken).ConfigureAwait(false);
+            case ["forget", var forget] when at < 0 && !json && !asked:
                 return await ForgetAsync(forget, null, plugins, output, error, cancellationToken).ConfigureAwait(false);
-            case ["forget", var forget, var name] when at < 0 && !json:
+            case ["forget", var forget, var name] when at < 0 && !json && !asked:
                 return await ForgetAsync(forget, name, plugins, output, error, cancellationToken).ConfigureAwait(false);
             default:
                 await error.WriteLineAsync(Usage).ConfigureAwait(false);
@@ -46,9 +53,9 @@ internal static class MachinesCommands
         }
     }
 
-    private static async Task<int> ListAsync(string? model, bool json, PluginOptions plugins, TextWriter output, TextWriter error, CancellationToken cancellationToken)
+    private static async Task<int> ListAsync(string? model, bool json, Sensitivity reveal, PluginOptions plugins, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
-        var list = await AskAsync(plugins, client => client.MachinesAsync(model, cancellationToken), local => List(local, model), error).ConfigureAwait(false);
+        var list = await AskAsync(plugins, client => client.MachinesAsync(model, reveal, cancellationToken), local => List(local, model, reveal), error).ConfigureAwait(false);
         if (list is null)
             return 1;
         await output.WriteLineAsync(json ? JsonSerializer.Serialize(list, DaemonJson.Default.MachineList) : Describe(list)).ConfigureAwait(false);
@@ -106,10 +113,10 @@ internal static class MachinesCommands
         }
     }
 
-    private static MachineList List(LocalMachines local, string? model) => new(
+    private static MachineList List(LocalMachines local, string? model, Sensitivity reveal) => new(
         local.Describe,
         [.. local.Models().Where(m => model is null || m.Key == model).Select(m => new MachineModelDetail(m.Key, m.Value.Hash, m.Value.By))],
-        [.. local.All().Where(m => model is null || m.Key.Model == model).Select(m => new MachineDetail(m.Key.Model, m.Key.Name, m.Value.Value, m.Value.Version, m.Value.Changed, m.Value.Transition))]);
+        MachineReports.Of(local.All(), model, reveal));
 
     // A line for where they're kept, then a line for each machine, under its model.
     internal static string Describe(MachineList list)
@@ -122,10 +129,14 @@ internal static class MachinesCommands
             var declared = list.Models.FirstOrDefault(m => m.Name == name);
             var machines = list.Machines.Where(m => m.Model == name).ToList();
             text.AppendLine(CultureInfo.InvariantCulture, $"  {name}: {machines.Count:N0} {(machines.Count == 1 ? "machine" : "machines")}{(declared is null ? "" : $", loaded by {declared.By}")}");
-            var width = machines.Count == 0 ? 0 : Math.Min(32, machines.Max(m => m.Name.Length));
+            var width = machines.Count == 0 ? 0 : Math.Min(32, machines.Max(m => NameOf(m).Length));
             foreach (var m in machines)
-                text.AppendLine(CultureInfo.InvariantCulture, $"    {m.Name.PadRight(width)}  {m.Value,-24} {m.Moves,8:N0} {(m.Moves == 1 ? "move " : "moves")}  since {m.Since:yyyy-MM-dd HH:mm:ss}Z");
+                text.AppendLine(CultureInfo.InvariantCulture, $"    {NameOf(m).PadRight(width)}  {m.Value,-24} {m.Moves,8:N0} {(m.Moves == 1 ? "move " : "moves")}  since {m.Since:yyyy-MM-dd HH:mm:ss}Z");
         }
+        foreach (var level in list.Machines.Where(m => m.Hidden == true).Select(m => m.Sensitivity).OfType<string>().Distinct())
+            text.AppendLine(CultureInfo.InvariantCulture, $"The names of machines that {level} messages moved are hidden. To see them, add --reveal={level}.");
         return text.ToString().TrimEnd();
     }
+
+    private static string NameOf(MachineDetail machine) => machine.Hidden == true ? $"({machine.Sensitivity}, hidden)" : machine.Name;
 }

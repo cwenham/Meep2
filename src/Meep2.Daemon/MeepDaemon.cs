@@ -43,7 +43,7 @@ namespace Meep2.Daemon;
 /// <c>GET /pipelines/{name}/graph</c>: its modules, where each is written, its verb's role, and the links between
 /// them with the message types they carry (observe). See <see cref="PipelineGraph"/>.
 /// </item>
-/// <item><c>GET /pipelines/{name}/modules/{module}/tap?where=…&amp;sample=…</c>: the messages passing a module, as a live stream (observe).</item>
+/// <item><c>GET /pipelines/{name}/modules/{module}/tap?where=…&amp;sample=…&amp;reveal=…</c>: the messages passing a module, as a live stream (observe).</item>
 /// <item><c>POST /pipelines/{name}/modules/{module}/inject</c>: sends text, or JSON, into a module (inject).</item>
 /// <item><c>POST /pipelines</c>, <c>DELETE /pipelines/{name}</c>, <c>POST /stop</c>: start and stop pipelines, and the daemon (control).</item>
 /// <item><c>GET /ws</c>: a WebSocket that carries all of the above, both ways, over one connection (Q108). See <see cref="SocketSession"/>.</item>

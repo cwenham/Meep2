@@ -382,8 +382,8 @@ public class SensitivityTests
     }
 
     [Test]
-    [Arguments("reveal = grave", "Nothing shows the text of errors about a grave message.")]
-    [Arguments("reveal = unmarked", "The text of errors about unmarked messages is always shown.")]
+    [Arguments("reveal = grave", "Nothing shows a grave message, or the text of errors about one.")]
+    [Arguments("reveal = unmarked", "What's unmarked is always shown.")]
     [Arguments("reveal = everything", "everything isn't a level.")]
     public async Task Reveal_takes_a_level_whose_errors_are_hidden_but_not_grave(string setting, string expected)
     {
@@ -548,7 +548,7 @@ public class SensitivityTests
         await Assert.That(await Run("--reveal=delicate")).DoesNotContain(Secret);
         await Assert.That(await Run("--reveal=compromising")).Contains(Secret);
         await Assert.That(await Run("--reveal", "classified")).Contains(Secret);
-        await Assert.That(await Run("--reveal=grave")).Contains("Nothing shows the text of errors about a grave message.");
+        await Assert.That(await Run("--reveal=grave")).Contains("Nothing shows a grave message, or the text of errors about one.");
         await Assert.That(await Run("--reveal=")).Contains("Empty text isn't a level.");
     }
 

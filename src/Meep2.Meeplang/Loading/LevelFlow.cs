@@ -37,7 +37,7 @@ internal sealed class LevelFlow(IReadOnlyList<LoadNode> ordered, MarkedPlaces pl
     public void Flow()
     {
         // Most pipelines say nothing of sensitivity, and there's nothing to follow in them.
-        if (!ordered.Any(Says))
+        if (!places.AnyPublic && !ordered.Any(Says))
             return;
         for (var changed = true; changed;)
         {
@@ -56,6 +56,7 @@ internal sealed class LevelFlow(IReadOnlyList<LoadNode> ordered, MarkedPlaces pl
             if (!node.Registration.IsSource && Worst(node) is { } finding)
                 Report(node, finding);
             WarnOfLostState(node);
+            CheckCopiedState(node);
         }
     }
 
@@ -88,7 +89,7 @@ internal sealed class LevelFlow(IReadOnlyList<LoadNode> ordered, MarkedPlaces pl
         var marks = MarksOn(source);
         var said = SensitivityLevels.Said(SensitivityLevels.Said(source.Sensitivity, node.Options.Sensitivity), marks.Least);
         Make(node, source, said, maybe: false, node);
-        if (marks.Most > said)
+        if (marks.Most > said && marks.Most != Sensitivity.Unmarked)
             Make(node, source, marks.Most, maybe: true, node);
         return _leaving[node].Count != before;
     }
@@ -115,7 +116,7 @@ internal sealed class LevelFlow(IReadOnlyList<LoadNode> ordered, MarkedPlaces pl
                     Make(node, candidate, said, maybe: false, node);
                 else
                     Make(node, candidate, level, maybe, origin);
-                if (marks.Most > said && marks.Most > level)
+                if (marks.Most > said && marks.Most > level && marks.Most != Sensitivity.Unmarked)
                     Make(node, candidate, marks.Most, maybe: true, node);
                 PassOn(node, candidate, carried, origin);
             }
@@ -223,7 +224,8 @@ internal sealed class LevelFlow(IReadOnlyList<LoadNode> ordered, MarkedPlaces pl
 
     private Finding? Judge(LoadNode node, Carried carried, LoadNode origin, Exit exit)
     {
-        if (exit.Kind == ExitKind.None || exit.MayBeNone)
+        // What a pipeline's own daemons have of it needs no saying for a delicate message, as what's sent elsewhere does.
+        if (exit.Kind == ExitKind.None || exit.MayBeNone || (exit == Exit.OtherDaemons && carried.Level == Sensitivity.Delicate && node.Options.Clear.IsUsual))
             return null;
         var clearance = node.Options.Clear;
         // A file that only might be one that's marked is taken as one that isn't, as a mark may say more or less than that.
@@ -255,9 +257,9 @@ internal sealed class LevelFlow(IReadOnlyList<LoadNode> ordered, MarkedPlaces pl
     private IEnumerable<Exit> ExitsOf(LoadNode node, Candidate candidate, bool forErrors)
     {
         var exit = candidate.Registration.ExitWith(candidate.Parameters.Value, forErrors);
-        yield return exit;
+        yield return exit.Kind == ExitKind.State && _options.Machines is { } machines ? machines.KeptIn : exit;
         if (exit.Kind == ExitKind.Learned && _options.Merge && node.Options.State != StateKeeping.Local)
-            yield return Exit.To("the pipeline's other daemons", encrypted: true, writtenInFull: true);
+            yield return Exit.OtherDaemons;
         foreach (var script in candidate.Parameters.Scripts)
             yield return script.Exit;
     }
@@ -267,25 +269,56 @@ internal sealed class LevelFlow(IReadOnlyList<LoadNode> ordered, MarkedPlaces pl
     {
         if (node.Options.Clear.IsUsual || node.Syntax.Modifiers.LastOrDefault(m => m.Name == "clear") is not { } clear)
             return;
-        if (!node.Registration.IsSource && node.Candidates.Any(c => ExitsOf(node, c, forErrors: false).Concat(ExitsOf(node, c, forErrors: true)).Any(exit => exit.Kind != ExitKind.None)))
+        if (CopiesState(node) || !node.Registration.IsSource && node.Candidates.Any(c => ExitsOf(node, c, forErrors: false).Concat(ExitsOf(node, c, forErrors: true)).Any(exit => exit.Kind != ExitKind.None)))
             return;
         diagnostics.Error(
             $"@clear says how sensitive a message may be to leave the pipeline here, but nothing of one leaves by this {node.Syntax.Verb}. Put it on the line that writes or sends the message.",
             clear.Span);
     }
 
+    // Whether a module remembers something that its pipeline saves.
+    private bool SavesState(LoadNode node) =>
+        _options is not { State: null, Output: not OutputPlace.Undecided } && node.Options.State != StateKeeping.None && node.Registrations.Any(r => r.KeepsState);
+
+    // Whether what it saves is copied to the group's other daemons too (Q854).
+    private bool CopiesState(LoadNode node) => (_options.Standby || _options.Merge) && node.Options.State != StateKeeping.Local && SavesState(node);
+
+    // What a module's state may be worked out from: what it takes, or what a source makes.
+    private IEnumerable<KeyValuePair<Carried, LoadNode>> Remembered(LoadNode node) =>
+        (node.Registration.IsSource ? _leaving[node] : Arriving(node)).Where(a => Wanted(node, a.Key.Type));
+
+    // "since what reaches it is grave, from Fetch on line 2".
+    private string Since(LoadNode node, Carried carried, LoadNode origin) =>
+        $"since {(node.Registration.IsSource ? "what it makes" : "what reaches it")} {Is(carried)} {SensitivityLevels.NameOf(carried.Level)}{(node.Registration.IsSource ? "" : $", from {Written(origin)}")}";
+
     // A module that has taken a grave message keeps its state only in memory (Q854).
     private void WarnOfLostState(LoadNode node)
     {
-        if (_options is { State: null, Output: not OutputPlace.Undecided } || node.Options.State == StateKeeping.None || !node.Registrations.Any(r => r.KeepsState))
+        if (!SavesState(node) || Remembered(node).FirstOrDefault(a => a.Key.Level == Sensitivity.Grave) is not { Value: { } origin } grave)
             return;
-        var grave = (node.Registration.IsSource ? _leaving[node] : Arriving(node)).FirstOrDefault(a => a.Key.Level == Sensitivity.Grave && !TypeFlow.IsError(a.Key.Type));
-        if (grave.Value is null)
-            return;
-        var verb = node.Syntax.Verb;
         diagnostics.Warning(
-            $"{verb} keeps its state only in memory, since {(node.Registration.IsSource ? "what it makes" : "what reaches it")} {Is(grave.Key)} grave{(node.Registration.IsSource ? "" : $", from {Written(grave.Value)}")}: stopping the pipeline loses it. Write @state=none on its line if that's all right.",
+            $"{node.Syntax.Verb} keeps its state only in memory, {Since(node, grave.Key, origin)}: stopping the pipeline loses it. Write @state=none on its line if that's all right.",
             node.Syntax.VerbSpan);
+    }
+
+    // In a standby or merged pipeline, a module's state is copied to other daemons, which takes the line's say-so from
+    // compromising up, or @state=local to keep it here (Q854).
+    private void CheckCopiedState(LoadNode node)
+    {
+        if (!CopiesState(node))
+            return;
+        var worst = Remembered(node)
+            .Where(a => a.Key.Level < Sensitivity.Grave && Stops(node.Options.Clear.To(a.Key.Level, Exit.OtherDaemons, _options.Output)) != ExitBarrier.None)
+            .OrderBy(a => a.Key.Maybe).ThenByDescending(a => a.Key.Level)
+            .FirstOrDefault();
+        if (worst.Value is not { } origin)
+            return;
+        var level = SensitivityLevels.NameOf(worst.Key.Level);
+        var why = $"{node.Syntax.Verb}'s state can't be copied to the group's other daemons, as {(_options.Standby ? "standby" : "merge")} = on would, {Since(node, worst.Key, origin)}. If they may have it, write @clear={level} on its line. If not, write @state=local, which keeps it on this daemon.";
+        if (worst.Key.Maybe)
+            diagnostics.Warning($"{why} As it is, copying stops once one comes.", node.Syntax.VerbSpan);
+        else
+            diagnostics.Error(why, node.Syntax.VerbSpan);
     }
 
     private void Report(LoadNode node, Finding finding)
@@ -325,6 +358,8 @@ internal sealed class LevelFlow(IReadOnlyList<LoadNode> ordered, MarkedPlaces pl
             ExitBarrier.None => $"{reaches}{(exit.MayDiffer ? "may leave" : "leaves")} this machine for {place}. If that's all right, say so with @clear={level}.",
             ExitBarrier.Grave => $"{reaches}nothing lets a grave message out of the pipeline. Keep it from reaching {verb}.{then}",
             ExitBarrier.NotEncrypted => $"{reaches}{(exit.Place.Length > 0 ? $"the connection to {place} isn't encrypted" : $"{verb} may send it over a connection that isn't encrypted")}, as it must be from compromising up, whatever @clear says. Use an encrypted address, such as an https:// or wss:// one.{then}",
+            _ when exit.Mark == Sensitivity.Benign =>
+                $"{reaches}{place} is marked benign, so only what's been called benign goes there. {(carried.Level == Sensitivity.Unmarked ? $"If nothing in it is private, write @sensitivity=benign where it's made, or @lower=benign once the details are out." : $"Take the details out above {verb} and say so there with @lower=benign.")}{then}",
             _ when exit.Mark != Sensitivity.Unmarked && exit.Mark < carried.Level && (node.Options.Clear.IsUsual || exit.Mark <= node.Options.Clear.Most) =>
                 $"{reaches}{place} is marked {SensitivityLevels.NameOf(exit.Mark)}, so nothing above that goes there. Take the details out above {verb} and say so there with @lower, or raise the mark{(mark.Length > 0 ? $" with {mark}" : "")} if {place} may have them.{then}",
             _ when !node.Options.Clear.IsUsual =>

@@ -232,7 +232,7 @@ public sealed class RaftDaemonTests
         await Assert.That(listed.Models.Single().By).EndsWith(" on 127.0.0.1");
         var forgotten = await b.Client.ForgetMachinesAsync("Light", "hall", group.Token);
         await Assert.That(forgotten.Forgotten).IsEqualTo(1);
-        await Until(async () => (await a.Client.MachinesAsync("Light", group.Token)).Machines.Count == 0, group.Logs);
+        await Until(async () => (await a.Client.MachinesAsync("Light", cancellationToken: group.Token)).Machines.Count == 0, group.Logs);
     }
 
     private static int Flips(DaemonLab lab) => lab.Output.ToString().Split('\n').Count(line => line.StartsWith("flipped ", StringComparison.Ordinal));

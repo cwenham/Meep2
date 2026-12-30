@@ -1,3 +1,4 @@
+using Meep2.SDK.Messages;
 using Meep2.Shared;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -117,9 +118,12 @@ public sealed class DaemonClient : IDisposable
     public Task<SourceText> SourceAsync(string name, CancellationToken cancellationToken = default) =>
         SendAsync(HttpMethod.Get, $"pipelines/{Uri.EscapeDataString(name)}/source", null, DaemonJson.Default.SourceText, cancellationToken);
 
-    /// <summary>A pipeline's saved state, running or not, with each container's entries if <paramref name="entries"/> is set.</summary>
-    public Task<StateDetail> StateAsync(string name, bool entries = false, CancellationToken cancellationToken = default) =>
-        SendAsync(HttpMethod.Get, $"pipelines/{Uri.EscapeDataString(name)}/state{(entries ? "?entries=true" : "")}", null, DaemonJson.Default.StateDetail, cancellationToken);
+    /// <summary>
+    /// A pipeline's saved state, running or not, with each container's entries if <paramref name="entries"/> is set: those
+    /// no more sensitive than <paramref name="reveal"/>, which the credential must hold <c>meep.sensitivity.reveal</c> for.
+    /// </summary>
+    public Task<StateDetail> StateAsync(string name, bool entries = false, Sensitivity reveal = Sensitivity.Unmarked, CancellationToken cancellationToken = default) =>
+        SendAsync(HttpMethod.Get, $"pipelines/{Uri.EscapeDataString(name)}/state{(entries ? $"?entries=true{Revealing(reveal)}" : "")}", null, DaemonJson.Default.StateDetail, cancellationToken);
 
     /// <summary>
     /// Forgets a pipeline's saved state; or one module's, by its number or verb; or, with <paramref name="removed"/>, only
@@ -199,9 +203,12 @@ public sealed class DaemonClient : IDisposable
     public Task<IReadOnlyList<MarkEffects>> MarkEffectsAsync(CancellationToken cancellationToken = default) =>
         SendAsync(HttpMethod.Get, "marks/effects", null, DaemonJson.Default.IReadOnlyListMarkEffects, cancellationToken);
 
-    /// <summary>The daemon's state machines, or one model's (<c>meep machines</c>, Q561).</summary>
-    public Task<MachineList> MachinesAsync(string? model = null, CancellationToken cancellationToken = default) =>
-        SendAsync(HttpMethod.Get, $"machines{(model is null ? "" : $"?model={Uri.EscapeDataString(model)}")}", null, DaemonJson.Default.MachineList, cancellationToken);
+    /// <summary>
+    /// The daemon's state machines, or one model's (<c>meep machines</c>, Q561), with the names of those no more sensitive
+    /// than <paramref name="reveal"/>, which the credential must hold <c>meep.sensitivity.reveal</c> for.
+    /// </summary>
+    public Task<MachineList> MachinesAsync(string? model = null, Sensitivity reveal = Sensitivity.Unmarked, CancellationToken cancellationToken = default) =>
+        SendAsync(HttpMethod.Get, $"machines?{(model is null ? "" : $"model={Uri.EscapeDataString(model)}")}{Revealing(reveal)}", null, DaemonJson.Default.MachineList, cancellationToken);
 
     /// <summary>Forgets a machine, or with no name, every machine of a model (<c>meep machines forget</c>).</summary>
     public Task<MachinesForgotten> ForgetMachinesAsync(string model, string? name = null, CancellationToken cancellationToken = default) =>
@@ -240,25 +247,32 @@ public sealed class DaemonClient : IDisposable
     }
 
     /// <summary>
-    /// The messages passing a module, as the daemon writes them in JSON, until the pipeline finishes or the token is
-    /// cancelled. Each comes with how many the tap has dropped so far because the reader fell behind.
+    /// The messages passing a module, until the pipeline finishes or the token is cancelled, with a word if any are held
+    /// back.
     /// </summary>
-    public async IAsyncEnumerable<(JsonElement Message, long Dropped)> TapAsync(
-        string pipeline, string module, string? where = null, double sample = 1, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    public async IAsyncEnumerable<TapEvent> TapAsync(
+        string pipeline, string module, TapRequest? request = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        request ??= new TapRequest();
         var query = new StringBuilder($"pipelines/{Uri.EscapeDataString(pipeline)}/modules/{Uri.EscapeDataString(module)}/tap?");
-        if (where is not null)
-            query.Append("where=").Append(Uri.EscapeDataString(where)).Append('&');
-        if (sample < 1)
-            query.Append("sample=").Append(sample.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        if (request.Where is { } where)
+            query.Append("where=").Append(Uri.EscapeDataString(where));
+        if (request.Sample < 1)
+            query.Append("&sample=").Append(request.Sample.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        query.Append(Revealing(request.Reveal));
         await foreach (var (kind, data) in EventsAsync(query.ToString(), cancellationToken).ConfigureAwait(false))
         {
-            if (kind != "message")
-                continue;
             using var document = JsonDocument.Parse(data);
-            yield return (document.RootElement.GetProperty("message").Clone(), document.RootElement.GetProperty("dropped").GetInt64());
+            var root = document.RootElement;
+            if (kind == "message")
+                yield return new TappedMessage(root.GetProperty("message").Clone(), root.GetProperty("dropped").GetInt64(), root.GetProperty("withheld").GetInt64());
+            else if (kind == "withheld")
+                yield return new TapNotice(root.GetProperty("reason").GetString() ?? "");
         }
     }
+
+    // What asks a request to reveal messages up to a level, after whatever else its address asks.
+    private static string Revealing(Sensitivity reveal) => reveal > Sensitivity.Unmarked ? $"&reveal={SensitivityLevels.NameOf(reveal)}" : "";
 
     /// <summary>
     /// Opens a WebSocket that carries the whole API, both ways (Q108). Requests and replies are JSON frames, as
