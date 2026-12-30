@@ -300,6 +300,6 @@ internal sealed class SourceNode : Node
         }
         _context.Close();
         _ended.TrySetResult();
-        Pipeline.ReleaseHold();
+        Pipeline.ReleaseSource();
     }
 }
