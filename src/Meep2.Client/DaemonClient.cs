@@ -35,7 +35,9 @@ public sealed class DaemonClient : IDisposable
         ArgumentNullException.ThrowIfNull(connection);
         Connection = connection;
         SocketPath = connection.Address;
-        _handler = new SocketsHttpHandler();
+        // A redirect isn't followed: it would take the credential, and a 307 the request's body too, to wherever it leads,
+        // where the signature, made for this address, proves nothing (Q998).
+        _handler = new SocketsHttpHandler { AllowAutoRedirect = false };
         Uri baseAddress;
         if (connection.IsRemote)
         {
@@ -281,17 +283,21 @@ public sealed class DaemonClient : IDisposable
     public async Task<DaemonSocket> OpenSocketAsync(CancellationToken cancellationToken = default)
     {
         var socket = new ClientWebSocket();
-        socket.Options.CollectHttpResponseDetails = true;
         var answering = Connection.AnswerChallenge && Connection.Signing() is not null;
         try
         {
             // Through the signing handler, so the upgrade presents the credential and is signed, unless the socket is to
             // answer a challenge instead (Q326).
             using var invoker = new HttpMessageInvoker(answering ? _handler : _sending, disposeHandler: false);
-            await socket.ConnectAsync(_socketUri, invoker, cancellationToken).ConfigureAwait(false);
+            await Meep2.Shared.WebSocketHandshake.ConnectAsync(socket, _socketUri, invoker, cancellationToken).ConfigureAwait(false);
             if (answering)
                 await AnswerAsync(socket, cancellationToken).ConfigureAwait(false);
             return new DaemonSocket(socket);
+        }
+        catch (Meep2.Shared.RedirectedException exception)
+        {
+            socket.Dispose();
+            throw Redirected(exception.Status, exception.To, exception);
         }
         catch (WebSocketException exception)
         {
@@ -302,6 +308,9 @@ public sealed class DaemonClient : IDisposable
                 : new DaemonException(status, $"The daemon refused the WebSocket with {status}. {(status is 401 or 403 ? "Your credential, or your user, may not use it." : "")}".TrimEnd(), innerException: exception);
         }
     }
+
+    private DaemonException Redirected(int status, string to, Exception? cause = null) =>
+        new(status, $"{SocketPath} redirected this to {to}, which isn't followed: what you ask, and your credential, go only to the address you gave.", innerException: cause);
 
     // Answers the daemon's challenge, the socket's first message, with the credential.
     private async Task AnswerAsync(ClientWebSocket socket, CancellationToken cancellationToken)
@@ -405,6 +414,8 @@ public sealed class DaemonClient : IDisposable
             return response;
         using (response)
         {
+            if (Meep2.Shared.Redirects.WhereTo(response.StatusCode, request.RequestUri!, response.Headers.Location?.OriginalString) is { } to)
+                throw Redirected((int)response.StatusCode, to);
             Problem? problem = null;
             try
             {

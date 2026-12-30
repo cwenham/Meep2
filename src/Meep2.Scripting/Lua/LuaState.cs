@@ -753,12 +753,8 @@ internal sealed unsafe class LuaState : IDisposable
         [NetworkReach.Private] = Client(NetworkReach.Private),
     };
 
-    private static HttpClient Client(NetworkReach reach)
-    {
-        var handler = Reaching.Handler(reach);
-        handler.AllowAutoRedirect = false; // each redirect is checked against the permissions before it's followed
-        return new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
-    }
+    // Redirects are followed in Get, which checks each against the permissions first.
+    private static HttpClient Client(NetworkReach reach) => new(Reaching.Handler(reach)) { Timeout = Timeout.InfiniteTimeSpan };
 
     private (byte[] Body, int Status) Get(Uri uri)
     {

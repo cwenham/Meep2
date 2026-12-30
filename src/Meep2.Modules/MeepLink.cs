@@ -65,7 +65,7 @@ public sealed class MeepLink : IAsyncDisposable
     /// <param name="clock">The clock the handshake's stamps are read on.</param>
     /// <param name="maxBytes">The longest message to take.</param>
     /// <param name="cancellationToken">Gives up.</param>
-    /// <exception cref="IOException">It couldn't connect, or the other end hung up.</exception>
+    /// <exception cref="IOException">It couldn't connect, or was redirected, or the other end hung up.</exception>
     /// <exception cref="WebSocketException">It couldn't connect.</exception>
     /// <exception cref="InvalidOperationException">The other daemon isn't trusted, or this one can't prove who it is.</exception>
     public static async Task<MeepLink> ConnectAsync(MeepAddress address, PeerTrust trust, string? daemonId, TimeProvider clock, int maxBytes, CancellationToken cancellationToken)
@@ -92,7 +92,7 @@ public sealed class MeepLink : IAsyncDisposable
             using (var opening = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
             {
                 opening.CancelAfter(MeepWire.HandshakeWithin);
-                await socket.ConnectAsync(address.WebSocket, invoker, opening.Token).ConfigureAwait(false);
+                await WebSocketHandshake.ConnectAsync(socket, address.WebSocket, invoker, opening.Token).ConfigureAwait(false);
             }
             using (server)
             {

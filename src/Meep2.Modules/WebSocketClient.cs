@@ -42,7 +42,6 @@ internal sealed class WebSocketClient(Uri uri, SendWebSocketParameters parameter
         var marked = MeepHosts.Marked.Nothing;
         if (hostId is not null)
         {
-            socket.Options.CollectHttpResponseDetails = true;
             if (origin is not null)
             {
                 socket.Options.SetRequestHeader("baggage", MeepHosts.BaggageOf(origin));
@@ -62,19 +61,16 @@ internal sealed class WebSocketClient(Uri uri, SendWebSocketParameters parameter
             server = certificate is null ? null : new System.Security.Cryptography.X509Certificates.X509Certificate2(certificate);
             return errors == System.Net.Security.SslPolicyErrors.None;
         }
+        IReadOnlyDictionary<string, IEnumerable<string>> headers;
         try
         {
-            if (!proving)
-            {
-                await socket.ConnectAsync(uri, Reaching.Invoker(reach), cancellationToken).ConfigureAwait(false);
-            }
-            else
+            if (proving)
             {
                 var handler = Reaching.Handler(reach);
                 handler.SslOptions.RemoteCertificateValidationCallback = Seen;
                 _invoker = new HttpMessageInvoker(handler);
-                await socket.ConnectAsync(uri, _invoker, cancellationToken).ConfigureAwait(false);
             }
+            headers = await WebSocketHandshake.ConnectAsync(socket, uri, _invoker ?? Reaching.Invoker(reach), cancellationToken).ConfigureAwait(false);
             if (proving)
                 await AnswerAsync(socket, server, cancellationToken).ConfigureAwait(false);
         }
@@ -90,12 +86,8 @@ internal sealed class WebSocketClient(Uri uri, SendWebSocketParameters parameter
         }
         if (marked != MeepHosts.Marked.Nothing)
         {
-            var answer = socket.HttpResponseHeaders is { } headers
-                && headers.FirstOrDefault(h => h.Key.Equals(Peers.HostHeader, StringComparison.OrdinalIgnoreCase)).Value is { } values
-                ? values.FirstOrDefault()
-                : null;
+            var answer = headers.FirstOrDefault(h => h.Key.Equals(Peers.HostHeader, StringComparison.OrdinalIgnoreCase)).Value?.FirstOrDefault();
             MeepId = MeepHosts.Answered(Endpoint, answer, marked);
-            socket.HttpResponseHeaders = null;
         }
         _link = new WebSocketLink(socket, parameters.MaxQueued);
     }
