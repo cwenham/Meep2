@@ -1,6 +1,6 @@
 # Flow evidence and the boundary
 
-Written 20 November 2026. The seventh of Synesthesia's asks (prompt 7 in `~/Projects/Synesthesia/docs/Design/meep2-prompts.md`, for Synesthesia's step 8, the boundary and flows between hosts): origins on what Meep sends to Meep, a Listen's arrivals counted by origin, a Fetch's or Send's destinations counted by endpoint, the addresses Fetches and Sends declare, and traces that join up across hosts. This covers what was built, what a client has to do, what it cost, what's possible for TCP and for sampled traces, the decisions I made, and questions numbered from 212, now answered (20 November), with what each answer changed. Nothing is committed; the work is on the branch `flows`, made from `main` at 0c83a49.
+Written 20 November 2026. The seventh of Synesthesia's asks (prompt 7 in `~/Projects/Synesthesia/docs/Design/meep2-prompts.md`, for Synesthesia's step 8, the boundary and flows between hosts): origins on what Meep sends to Meep, a Listen's arrivals counted by origin, a Fetch's or Send's destinations counted by endpoint, the addresses Fetches and Sends declare, and traces that join up across hosts. This covers what was built, what a client has to do, what it cost, what's possible for TCP and for sampled traces, the decisions I made, and questions numbered from 212, now answered (20 November), with what each answer changed. It was built on the branch `flows`, from `main` at 0c83a49, and is merged. Two later sections have questions of their own, answered 30 December: [Q813 and Q814](#over-meep-24-december-2026), about `meep://`, and [Q996 to Q998](#a-websockets-handshake-30-december-2026), about redirects of a WebSocket's handshake.
 
 ## What's built
 
@@ -43,6 +43,7 @@ Fetch and Send follow redirects themselves (Q217), rather than leaving it to `Ht
 - **As `HttpClient` did:** up to 50 redirects; to http or https only, and never from https to http; after 300, 301 or 302 a POST becomes a GET, and after 303 anything but a HEAD does, without its body; after 307 or 308 the method and body are kept, and the body sent again, unless it was streamed, when the redirect is the answer.
 - **A redirect to another host or port** is asked whether it's Meep, with `Meep-Host: ?`, and never given the origin, whether or not it's known to be Meep. A redirect within the same host and port is treated as the first request was. Each answer is taken for the host that gave it, so a redirect can teach this process about both.
 - **Counted where it led,** as before: the destination is the host and port the last request reached. A body sent again for a 307 or 308 counts in the module's bytes each time, and in the destination's once.
+- **A WebSocket's handshake doesn't follow one** since 30 December 2026: see [below](#a-websockets-handshake-30-december-2026).
 
 ### Arrivals by origin
 
@@ -319,9 +320,38 @@ Answered 20 November 2026, with one more change asked for at the same time: Fetc
 
 **As built:** only where HTTP would tell it (Q224, S11): hosts `meep-hosts` names, this machine, and private addresses. Anywhere else, such as over Tailscale, the Listen counts the client's address until `meep-hosts` on the sending daemon names the host. The alternative is to send it in a message of its own once both ends have proved who they are, which would need no setting, but means a new step in the handshake that a daemon without it would refuse.
 
+**Answer:** As built.
+
 **Q814.** What counts as failed and rejected?
 
 **As built:** each try that ends before the welcome is one `failed` at the Send, or one `rejected` if the other daemon refused it (as when it doesn't trust the credential), which the Listen counts as `rejected` too, by the client's address. A frame the Listen can't read, or too long for its `max-size`, is `rejected` at both ends. A connection that opened and then dropped is neither, since what it hadn't delivered goes again on the next.
+
+**Answer:** As built.
+
+## A WebSocket's handshake (30 December 2026)
+
+On the branch `websocket-redirects`. Turning off `HttpClient`'s own following for Fetch and Send (Q217) left it on for everything else that uses the same handler, `Reaching.Handler`. So a server that answered the handshake of `Send "ws://…"` with a redirect took the connection wherever it said. Neither `meep.network.send` nor how sensitive the message is (Q848) was asked about there. A pipeline that could send only to one port of `127.0.0.1` sent a `compromising` message to another, and it could as well have gone to another machine, unencrypted.
+
+| What | What a redirect got |
+|---|---|
+| `Send "ws://…"` and `"wss://…"` | the message |
+| The same with `credential=` | its answer to whatever challenge came from there, then the message |
+| `Send "meep://…"`, and the daemon's own links for Raft, standby and merging | the handshake. The other end still had to prove it was the host written, so no message, but it was sent this daemon's credential, and the pipeline's name if the first host could be told it (Q813) |
+| `meep` and other clients of a daemon at an `https://` address | the credential and signature, and with a 307 or 308 the request's body too |
+
+Now `Reaching.Handler` follows no redirects, so nothing that uses it can by accident. `WebSocketHandshake.ConnectAsync` opens every WebSocket Meep makes, and says where a redirect led. `DaemonClient` has a handler of its own, which follows none either.
+
+**Q996. Should a WebSocket follow a redirect that's harmless, such as one to `wss://` on the same host, or to another path?** As built, it follows none, as browsers don't. Send.HTTP follows them, checking each for the message it's sending. That doesn't carry over to a WebSocket, because its connection stays open and is shared by every Send to that address (Q156). Each later message, more sensitive perhaps, or from somebody else, would need checking against where the connection really went, not the address its Send names. A redirect is tried again as often as `tries=` says, like any other refusal, since it may be temporary. *Recommendation: as built. The error says what to change.*
+
+**Answer:** As recommended.
+
+**Q997. How much of where it leads should the error say?** As built, the scheme, host and port, as in `wss://example.com:8443`, or "another path there" for the same server. The path, query and user name are left out, since a server may put a token in them, and errors reach logs and `@errors` lines. The part of the error that's safe to show about any message (Q950) doesn't say where at all. The cost is that a missing `/` at the end isn't spelled out; [troubleshooting.md](../../troubleshooting.md) says how to find it. *Recommendation: as built.*
+
+**Answer:** As recommended.
+
+**Q998. Should `meep` follow a redirect from a remote daemon's address?** As built, it follows none, for any request, not only the WebSocket. The daemon never sends one, so it would come from something in front of it. With a credential, following one couldn't have worked anyway: the signature covers the host and path, so it fails anywhere else. Without one, a proxy that redirects to the daemon's real address could have worked, and now `meep` stops and says which address to give it. *Recommendation: as built.*
+
+**Answer:** As recommended.
 
 ## The test run
 

@@ -385,7 +385,7 @@ internal sealed class MeepSender(MeepAddress address, NetworkReach reach, MeepSe
         using (var opening = CancellationTokenSource.CreateLinkedTokenSource(stopping))
         {
             opening.CancelAfter(MeepWire.HandshakeWithin);
-            await socket.ConnectAsync(address.WebSocket, invoker, opening.Token).ConfigureAwait(false);
+            await WebSocketHandshake.ConnectAsync(socket, address.WebSocket, invoker, opening.Token).ConfigureAwait(false);
         }
         using (server)
         {

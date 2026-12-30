@@ -34,9 +34,16 @@ public static class Reaching
     /// reused for a request that has one. Either way it races a name's addresses (<see cref="Racing"/>, Q331).
     /// </summary>
     /// <remarks>
+    /// <para>
     /// With no limit, it uses the usual proxy for everywhere but this machine (<see cref="ProxyToOthers"/>, Q992). With
     /// one, it uses none (Q994): the address checked as it connects would be the proxy's, and only the proxy would know
     /// where the request went from there.
+    /// </para>
+    /// <para>
+    /// It doesn't follow redirects: where one leads must be checked as the first address was, by what the message holds
+    /// and how sensitive it is, which only the caller can do. Fetch, Send and scripts do, and follow them; a WebSocket's
+    /// handshake fails (<see cref="WebSocketHandshake"/>, Q996).
+    /// </para>
     /// </remarks>
     public static SocketsHttpHandler Handler(NetworkReach reach)
     {
@@ -46,6 +53,7 @@ public static class Reaching
                 new NetworkStream(await Racing.ConnectAsync(context.DnsEndPoint.Host, context.DnsEndPoint.Port, cancellationToken).ConfigureAwait(false), ownsSocket: true)
             : async (context, cancellationToken) =>
                 new NetworkStream(await ConnectAsync(context.DnsEndPoint.Host, context.DnsEndPoint.Port, reach, cancellationToken).ConfigureAwait(false), ownsSocket: true);
+        handler.AllowAutoRedirect = false;
         return handler;
     }
 

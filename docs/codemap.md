@@ -181,6 +181,7 @@ Run with `dotnet test` from the root (the SDK is in `~/.dotnet`; see [global.jso
 | State lost after editing a running pipeline | `Meeplang/Editing/ModuleMatcher.cs`, `Runtime/PipelineChange.cs`, `IReconfigurable` in the SDK. |
 | Saved state, recordings, file formats | `src/Meep2.Codec` (`State/`, `Recording*.cs`), `src/Meep2.SDK/State`. |
 | A refused message or permission error | `Runtime/Verifying/Gates.cs`, `PipelineCredentials.cs`; `SDK/Security/MeepPermissions.cs` for Meep's own permission names. |
+| A connection that went somewhere it shouldn't, or a redirect | `Shared/Reaching.cs` (the handler that Fetch, Send, scripts and WebSockets share, which follows no redirects) and `Shared/WebSocketHandshake.cs` (a WebSocket's, which fails); `Modules/Fetch.cs` (`SendAsync`) and `Modules/Addresses.cs` (`CheckedAddress.Redirected`), where Fetch and Send.HTTP check one and follow it. |
 | A daemon API route, or a `meep` command talking to it | `Daemon/DaemonApi.cs`, `Client/DaemonClient.cs`, `Client/Contracts/`, the matching `Cli/*Commands.cs`. |
 | What Synesthesia or another client sees | `Daemon/Subscriptions/`, `Daemon/Graphs.cs`; `docs/Design/synesthesia-handover.md`; how drawings of a pipeline agree, `docs/drawing-pipelines.md`. |
 | Raft, standby or merging between daemons | `src/Meep2.Raft`, `Daemon/Raft/`, `Daemon/Standby/`, `Daemon/Merge/`; design in `docs/Design/Chat/state-management/`. |
