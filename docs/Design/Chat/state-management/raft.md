@@ -496,3 +496,11 @@ Standby's simulation, at 1,000 seeds, found members that never rejoined their gr
 The first. It closes the hole without letting a removed member's elections back in, which is what the filter was for. The second leans on PreVote and CheckQuorum being on, which they are by default but needn't be. The third adds a request the protocol doesn't need.
 
 **Answer:** The first, as built.
+
+## Who leads while a save is under way (found by an intermittent test)
+
+Saves are done off the loop, and the host told itself who leads only once the save that came with the news was done. So a daemon just elected led, and `meep raft status` said so, while `meep raft lead` naming it was refused with "Leadership can't be handed to …: it leads already."
+
+- **The fix:** what asks who leads asks the node: `meep raft lead`, the leader its refusal names, and a follower asking the leader to move a machine (Q558), which could ask the old leader or none. The host keeps the leader it last logged only to log each change once.
+- **A handover still waits for `Leadership`, not the node.** `meep raft lead` lets standby go when it returns. With three voters the others can elect the new leader while the old one is still saving its vote, so the old one's node knows a save before its `Leadership` does. Returning in between would let standby start its pipelines again on the old leader.
+- **Tests:** `RaftHost.Saving` lets a test hold a save up, as a slow disk does. `RaftDaemonTests` holds up the new leader's first save and asks it to lead, and holds up the old leader's vote during a handover; the first failed without the fix, and the second fails if the handover asks the node.

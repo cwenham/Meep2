@@ -105,7 +105,8 @@ internal sealed class RaftHost : IAsyncDisposable
     private long _saves;
     private long _saveTicks;
     private long _ticks;
-    private string? _leader;
+    // The leader the log last named. It's behind the node by a save, so ask _node.Leader who leads.
+    private string? _loggedLeader;
     private IAsyncDisposable? _inbox;
     private Task _loop = Task.CompletedTask;
     private Task _ticker = Task.CompletedTask;
@@ -156,6 +157,9 @@ internal sealed class RaftHost : IAsyncDisposable
 
     /// <summary>Run once leadership has been handed on, or handing it on failed.</summary>
     public Action? AfterHandOver { get; set; }
+
+    /// <summary>Run off the loop just before a <see cref="Ready"/> is saved, for tests: one can hold a save up, as a slow disk does.</summary>
+    internal Action<Ready>? Saving { get; set; }
 
     /// <summary>
     /// Opens Raft's folder if it holds a group, starts the loop, and takes Raft frames at <paramref name="inboxes"/>, if
@@ -290,6 +294,7 @@ internal sealed class RaftHost : IAsyncDisposable
         var started = Stopwatch.GetTimestamp();
         try
         {
+            Saving?.Invoke(ready);
             disk.Save(ready);
         }
 #pragma warning disable CA1031 // any failure to save stops Raft here, as one on the loop would
@@ -427,9 +432,9 @@ internal sealed class RaftHost : IAsyncDisposable
 
     private void SoftChanged(SoftState soft)
     {
-        if (soft.Leader != _leader)
+        if (soft.Leader != _loggedLeader)
         {
-            _leader = soft.Leader;
+            _loggedLeader = soft.Leader;
             _options.Log(soft.Leader is null
                 ? $"[raft] has no leader in term {soft.Term}"
                 : soft.Leader == _options.DaemonId ? $"[raft] this daemon leads, in term {soft.Term}" : $"[raft] {soft.Leader} leads, in term {soft.Term}");
@@ -588,7 +593,7 @@ internal sealed class RaftHost : IAsyncDisposable
         _applied = disk.Start.Snapshot.Meta.Configuration;
         _node = new RaftNode(new RaftOptions { Id = _options.DaemonId, Random = new Random(), TickMs = _options.TickMs }, disk.Start);
         _peers.Update(_node.Configuration);
-        _leader = null;
+        _loggedLeader = null;
         _options.Log($"[raft] is in group {_group}, as {Describe(_node.Configuration.Find(_options.DaemonId)?.Role)}, from entry {_node.LastIndex} of term {_node.Term}");
         UpdateLeadership();
     }
@@ -604,7 +609,7 @@ internal sealed class RaftHost : IAsyncDisposable
         _notes = null;
         _machines = null;
         _group = null;
-        _leader = null;
+        _loggedLeader = null;
         _applied = Configuration.Empty;
         _clocks.Clear();
         _offsets.Clear();
@@ -748,7 +753,7 @@ internal sealed class RaftHost : IAsyncDisposable
         var (target, handing) = await OnLoopAsync(() =>
         {
             var id = MemberNamed(member);
-            return (id, _leader != id && _node is { Role: RaftRole.Leader });
+            return (id, id != _options.DaemonId && _node is { Role: RaftRole.Leader });
         }).ConfigureAwait(false);
         if (!handing || BeforeHandOver is not { } before)
             return await HandOverAsync(member, steps, cancellationToken).ConfigureAwait(false);
@@ -766,34 +771,34 @@ internal sealed class RaftHost : IAsyncDisposable
 
     private async Task<RaftChange> HandOverAsync(string member, List<string> steps, CancellationToken cancellationToken)
     {
-        var (id, within) = await OnLoopAsync(() =>
+        var (id, already, within) = await OnLoopAsync(() =>
         {
             var id = MemberNamed(member);
-            if (_leader == id)
-                return (id, TimeSpan.Zero);
-            var result = _node!.TransferTo(id);
+            var within = TimeSpan.FromMilliseconds(2 * _node!.Configuration.Timing.ElectionMs);
+            if (_node.Leader == id)
+                return (id, true, within);
+            var result = _node.TransferTo(id);
             return result.Outcome switch
             {
-                ProposeOutcome.NoLeader => throw new DaemonException(409, _leader is { } leader
+                ProposeOutcome.NoLeader => throw new DaemonException(409, result.Leader is { } leader
                     ? $"Only the leader can hand leadership on. Run this on the daemon that leads: {leader}."
                     : "The group has no leader to hand leadership on."),
                 ProposeOutcome.Refused => throw new DaemonException(409, $"Leadership can't be handed to {id}: {result.Why}."),
-                _ => (id, TimeSpan.FromMilliseconds(2 * _node.Configuration.Timing.ElectionMs)),
+                _ => (id, false, within),
             };
         }).ConfigureAwait(false);
-        if (within == TimeSpan.Zero)
-        {
-            steps.Add($"{id} leads already.");
-            return new RaftChange(steps, await StatusAsync().ConfigureAwait(false));
-        }
         var started = _options.Clock.GetTimestamp();
-        while (await OnLoopAsync(() => _leader).ConfigureAwait(false) != id)
+        // Until Leadership names the member, not only the node, which knows a save sooner: once this returns, standby is
+        // let go (AfterHandOver), and while Leadership still named this daemon it would start its pipelines here again.
+        while (id != _options.DaemonId && await OnLoopAsync(() => _leadership.Leader).ConfigureAwait(false) != id)
         {
             if (_options.Clock.GetElapsedTime(started) > within)
                 throw new DaemonException(504, $"{id} didn't take over within {within.TotalSeconds:0} seconds, so this daemon leads on. Is it reachable? See: meep raft status");
             await Task.Delay(TimeSpan.FromMilliseconds(20), _options.Clock, cancellationToken).ConfigureAwait(false);
         }
-        steps.Add(string.Create(CultureInfo.InvariantCulture, $"{id} leads, after {_options.Clock.GetElapsedTime(started).TotalMilliseconds:0} ms."));
+        steps.Add(already
+            ? $"{id} leads already."
+            : string.Create(CultureInfo.InvariantCulture, $"{id} leads, after {_options.Clock.GetElapsedTime(started).TotalMilliseconds:0} ms."));
         return new RaftChange(steps, await StatusAsync().ConfigureAwait(false));
     }
 
@@ -967,7 +972,7 @@ internal sealed class RaftHost : IAsyncDisposable
     public async Task<MachineAnswer?> AskLeaderAsync(MachineAsk ask, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(ask);
-        var (leader, group) = await OnLoopAsync(() => (_node is null || _problem is not null ? null : _leader, _group)).ConfigureAwait(false);
+        var (leader, group) = await OnLoopAsync(() => (_problem is null ? _node?.Leader : null, _group)).ConfigureAwait(false);
         if (leader is null || group is null)
             return null;
         if (leader == _options.DaemonId)
