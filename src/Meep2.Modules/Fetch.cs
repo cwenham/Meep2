@@ -354,8 +354,6 @@ public sealed class HttpFetch(FetchParameters parameters) : AInflection<Message>
         var handler = Reaching.Handler(reach);
         handler.PooledConnectionLifetime = TimeSpan.FromMinutes(5);
         handler.AutomaticDecompression = DecompressionMethods.All;
-        // Followed in SendAsync instead, so origins don't go on to wherever a redirect leads (Q217).
-        handler.AllowAutoRedirect = false;
         // Fetch and Send add traceparent themselves, naming their own span (MeepHosts.Mark). .NET's own would name
         // a span of its own that no collector receives, so the other host's spans would hang from nothing.
         handler.ActivityHeadersPropagator = System.Diagnostics.DistributedContextPropagator.CreateNoOutputPropagator();

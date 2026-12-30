@@ -1,5 +1,6 @@
 using System.Net.Http;
 using System.Net.Sockets;
+using Meep2.Shared;
 using Microsoft.Data.Sqlite;
 
 namespace Meep2.Modules;
@@ -26,6 +27,7 @@ internal static class SafeText
         SocketException socket => Of(socket),
         SqliteException sqlite => Of(sqlite),
         IOException { InnerException: SocketException socket } => Of(socket),
+        RedirectedException or IOException { InnerException: RedirectedException } => RedirectedException.SafeReason,
         IOException io when Array.IndexOf(s_full, io.HResult) >= 0 => "The disk is full.",
         IOException { HResult: 17 or 20 } when !OperatingSystem.IsWindows() => "There's a file where the folder should be.",
         _ => "",
