@@ -12,6 +12,19 @@ public abstract class Computed<T>
     /// <summary>Whether the value is the same for every message.</summary>
     public virtual bool IsConstant => false;
 
+    /// <summary>
+    /// Whether anything of the message goes into the value, or of what it was made from, so letting the value out of the
+    /// pipeline lets some of the message out (sensitivity.md, Q849). True for a C# function, which may read anything.
+    /// </summary>
+    public virtual bool ReadsMessage => !IsConstant;
+
+    /// <summary>
+    /// For text, what the pipeline wrote before the first part that a message gives: all of it if it's the same for every
+    /// message, <c>https://example.com/?who=</c> for <c>https://example.com/?who={msg.Name}</c>, and empty if a message
+    /// may give it all.
+    /// </summary>
+    public virtual string WrittenStart => "";
+
     /// <summary>Works out the value for one message.</summary>
     /// <exception cref="EvaluationException">
     /// The value couldn't be worked out for this message, for example because a member it reads isn't there.
@@ -38,6 +51,8 @@ public abstract class Computed<T>
     private sealed class ConstantValue(T value) : Computed<T>
     {
         public override bool IsConstant => true;
+
+        public override string WrittenStart => value?.ToString() ?? "";
 
         public override T Evaluate(Message message) => value;
 

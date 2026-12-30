@@ -2,6 +2,7 @@ using Meep2.Runtime.Verifying;
 using Meep2.Codec;
 using Meep2.Codec.State;
 using Meep2.Runtime.Internal;
+using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
 using Meep2.SDK.State;
 
@@ -298,6 +299,9 @@ internal sealed class PipelineStore : IAsyncDisposable
 
     private int _flushing;
 
+    /// <summary>A module's state is no longer saved: the next flush writes a snapshot, which leaves out what was.</summary>
+    public void Dropped() => _needSnapshot = true;
+
     /// <summary>A live change: the next flush writes a snapshot, since numbers may have changed (state-store.md).</summary>
     public void Changed() => _needSnapshot = _renumbered = true;
 
@@ -549,14 +553,26 @@ internal sealed class SavedModuleState(PipelineStore store, Node? node, string? 
     public override DateTime? QuietUntil => store.QuietUntil;
 
     /// <summary>Its containers' changes, or all of them, as chunks for a frame or a snapshot.</summary>
+    /// <remarks>
+    /// A module that has taken a grave message, or makes them, keeps its state only in memory, since nothing lets a grave
+    /// message out, to the disk or to another daemon (sensitivity.md, Q854). What was saved before that goes with the next
+    /// snapshot, so a restart finds none rather than some from long ago.
+    /// </remarks>
     public IEnumerable<byte[]> Collect(bool all, DateTime now, WriteOptions options)
     {
         Writing?.Invoke();
         Written();
+        var kept = node?.MayQuote == Sensitivity.Grave;
+        if (kept && node!.FirstNotSaved())
+        {
+            store.Dropped();
+            Notice("has a grave message in its state, so it's no longer saved: it's kept only in memory, and stopping the pipeline loses it");
+        }
         var chunks = new List<byte[]>();
         foreach (var container in Containers)
         {
-            if (StateChunks.Write(Id(container.Name), container, all, now, options) is { } chunk)
+            // Written even if it isn't kept, so its changes don't pile up.
+            if (StateChunks.Write(Id(container.Name), container, all, now, options) is { } chunk && !kept)
                 chunks.Add(chunk);
         }
         return chunks;

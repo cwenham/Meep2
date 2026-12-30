@@ -1,10 +1,11 @@
 using System.Net.WebSockets;
 using Meep2.SDK.Messages;
+using Meep2.SDK.Security;
 
 namespace Meep2.Modules;
 
 /// <summary>A client's connection to <see cref="WebSocketListen"/>.</summary>
-internal sealed class WebSocketConnectionLease(WebSocketLink link, string url, string? remote) : Lease, IConnectionLease
+internal sealed class WebSocketConnectionLease(WebSocketLink link, string url, string? remote, Exit exit) : Lease, IConnectionLease
 {
     private volatile CloseReason _closeWith = new(WebSocketCloseStatus.NormalClosure, "Goodbye.");
 
@@ -13,6 +14,8 @@ internal sealed class WebSocketConnectionLease(WebSocketLink link, string url, s
     public string Url => url;
 
     public string? Remote => remote;
+
+    public Exit Exit => exit;
 
     /// <summary>The code and reason to close with, when it closes.</summary>
     public void CloseWith(WebSocketCloseStatus status, string reason) => _closeWith = new CloseReason(status, reason);

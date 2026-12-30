@@ -47,7 +47,7 @@ public sealed class Mark(MarkParameters parameters) : AInflection<Message>
 }
 
 /// <summary>Parameters for <see cref="Mark"/>.</summary>
-public sealed record MarkParameters : ICheckedParameters
+public sealed record MarkParameters : ICheckedParameters, IMarkingParameters
 {
     /// <summary>The level messages are raised to: <c>delicate</c>, <c>compromising</c>, <c>classified</c> or <c>grave</c>.</summary>
     [Positional]
@@ -58,6 +58,9 @@ public sealed record MarkParameters : ICheckedParameters
     /// doesn't fit go past.
     /// </summary>
     public Computed<bool>? Where { get; init; }
+
+    /// <inheritdoc/>
+    public bool MarksAll => Where is null;
 
     /// <inheritdoc/>
     public string? WhyNot() => Level switch

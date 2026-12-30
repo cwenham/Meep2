@@ -69,6 +69,7 @@ public sealed class Pipeline : IAsyncDisposable
         Gates = new Gatekeeper(() => Options, () => Credential);
         Discretion = new Discretion(this);
         Lowering = new Lowering(this);
+        Clearing = new Clearing(this);
         Credential = PipelineCredentials.Verify(options, Gates.Store);
         AbortToken = _abort.Token;
         StoppingToken = _stopSources.Token;
@@ -327,6 +328,9 @@ public sealed class Pipeline : IAsyncDisposable
 
     /// <summary>Whether its lines may say that what they make is less sensitive than what it's made from.</summary>
     internal Lowering Lowering { get; }
+
+    /// <summary>Whether its messages may leave it where its modules would let them out.</summary>
+    internal Clearing Clearing { get; }
 
     /// <summary>What the pipeline's gates need, against its trust store and its own <c>#permission</c> directives.</summary>
     internal Gatekeeper Gates { get; }
@@ -1295,6 +1299,16 @@ public sealed class Pipeline : IAsyncDisposable
         return true;
     }
 
+    /// <summary>
+    /// Sends an error on past a module that took it from its buffer but may not let it out, so it still finds whatever
+    /// handles errors, as one a gate refuses does (sensitivity.md, Q960). A passthrough has passed it on already.
+    /// </summary>
+    internal void PassBy(InflectionNode module, ErrorMessage error)
+    {
+        if (!module.IsPassthrough)
+            Forward(module, error, depth: 0);
+    }
+
     private void Forward(InflectionNode from, Message message, int depth)
     {
         var links = from.Links;
@@ -1467,7 +1481,7 @@ public sealed class Pipeline : IAsyncDisposable
             Console.Error.WriteLine($"The pipeline's unhandled-error callback failed: {exception}");
         }
         // A refusal is a gate doing its job, not a fault, so a stream of unwelcome requests can't stop the pipeline.
-        if (!answered && error is not PermissionDenied)
+        if (!answered && error is not (PermissionDenied or NotCleared))
             CountTowardsStopping(error);
     }
 

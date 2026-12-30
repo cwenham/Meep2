@@ -33,6 +33,9 @@ public sealed class ModuleRegistration
         MostAtOnce = FindMostAtOnce(moduleType, parametersType);
         _emitted = FindEmitted(moduleType, parametersType);
         _untrustedWith = FindUntrustedWith(moduleType, parametersType);
+        _exitWith = FindExitWith(moduleType, parametersType);
+        _undeclaredExit = Exit.Undeclared(moduleType);
+        KeepsState = moduleType.IsDefined(typeof(KeepsStateAttribute), inherit: false);
         Reconfigure = FindReconfigure(moduleType, parametersType);
         var declared = moduleType.GetCustomAttribute<RoleAttribute>()?.Role;
         Role = declared ?? (IsSource ? VerbRole.Source : IsRouter ? VerbRole.Router : VerbRole.Step);
@@ -133,6 +136,9 @@ public sealed class ModuleRegistration
     /// <summary>Whether its state can merge with other daemons' in a pipeline that says <c>merge = on</c> (<see cref="StateMergesAttribute"/>).</summary>
     public bool StateMerges { get; }
 
+    /// <summary>Whether it keeps something in its state from one message to the next (<see cref="KeepsStateAttribute"/>).</summary>
+    public bool KeepsState { get; }
+
     /// <summary>
     /// Whether it brings in text from outside the pipeline (<see cref="UntrustedAttribute"/>), so what it makes is
     /// trusted with nothing verified before it unless its line's <c>@trust</c> says otherwise (Q368).
@@ -176,6 +182,16 @@ public sealed class ModuleRegistration
     /// </summary>
     public bool UntrustedWith(object? parameters) =>
         Untrusted || (parameters is not null && _untrustedWith?.Invoke(parameters) is true);
+
+    /// <summary>
+    /// Where, with these parameters, it lets something of a message out of the pipeline, as its class says
+    /// (<see cref="IHasExit{TParameters}"/>), or for one that doesn't, as far as what it declares tells
+    /// (<see cref="Exit.Undeclared"/>).
+    /// </summary>
+    /// <param name="parameters">Its parameters record.</param>
+    /// <param name="forErrors">Whether it's an error it would let out, rather than another message.</param>
+    public Exit ExitWith(object? parameters, bool forErrors) =>
+        parameters is not null && _exitWith is { } exit ? exit(parameters, forErrors) : _undeclaredExit;
 
     /// <summary>Whether its parameters can rule it out (<see cref="IChosenByParameters{TParameters}"/>).</summary>
     public bool IsChosenByParameters => WhyNot is not null;
@@ -222,6 +238,24 @@ public sealed class ModuleRegistration
         var parameters = Expression.Parameter(typeof(object), "parameters");
         var call = Expression.Call(method, Expression.Convert(parameters, argument));
         return Expression.Lambda<Func<object, bool>>(call, parameters).Compile();
+    }
+
+    // The inflection's IHasExit.ExitWith, taking its parameters record, and its exit if it has none.
+    private readonly Func<object, bool, Exit>? _exitWith;
+    private readonly Exit _undeclaredExit;
+
+    private static Func<object, bool, Exit>? FindExitWith(Type moduleType, Type? parametersType)
+    {
+        if (FindContract(moduleType, parametersType, typeof(IHasExit<>)) is not { } contract)
+            return null;
+        var argument = contract.GetGenericArguments()[0];
+        var method = moduleType.GetMethod("ExitWith", BindingFlags.Public | BindingFlags.Static, [argument, typeof(bool)]);
+        if (method is null || method.ReturnType != typeof(Exit))
+            return null;
+        var parameters = Expression.Parameter(typeof(object), "parameters");
+        var forErrors = Expression.Parameter(typeof(bool), "forErrors");
+        var call = Expression.Call(method, Expression.Convert(parameters, argument), forErrors);
+        return Expression.Lambda<Func<object, bool, Exit>>(call, parameters, forErrors).Compile();
     }
 
     // The inflection's IEmitsByParameters.Emitted, taking its parameters record.

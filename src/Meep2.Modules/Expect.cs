@@ -25,6 +25,7 @@ namespace Meep2.Modules;
 /// </para>
 /// </remarks>
 [Verb("Expect")]
+[KeepsState]
 [Emits(typeof(Missing))]
 [Emits(typeof(Late))]
 [Sensitivity(Sensitivity.Benign)]

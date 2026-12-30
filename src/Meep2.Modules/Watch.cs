@@ -23,6 +23,7 @@ namespace Meep2.Modules;
 /// </para>
 /// </remarks>
 [Verb("Watch")]
+[KeepsState]
 [ChecksPermission(MeepPermissions.FilesRead, "the folder it watches, and each file it reports")]
 [Emits(typeof(FileEvent))]
 public sealed class Watch(WatchParameters parameters) : ASource

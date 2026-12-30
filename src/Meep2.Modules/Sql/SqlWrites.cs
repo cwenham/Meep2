@@ -93,7 +93,7 @@ internal static class SqlWrites
         var at = 0;
         try
         {
-            var connection = writer.Connection(context);
+            var connection = writer.Connection(message, context);
             using var transaction = items.Count > 1 ? connection.BeginTransaction() : null;
             for (; at < items.Count; at++)
                 write(connection, items[at], transaction);
@@ -111,7 +111,7 @@ internal static class SqlWrites
             var prefix = items.Count > 1 && at < items.Count
                 ? $"{writer.Verb} wrote none of the batch's {items.Count} messages, as message {at + 1} ({TableWriter.Describe(items[at])}) failed: "
                 : $"{writer.Verb} failed for {TableWriter.Describe(items[Math.Min(at, items.Count - 1)])}: ";
-            context.EmitError(prefix + reason, exception);
+            context.EmitError(prefix + reason, exception, SafeText.Of(exception));
         }
     }
 
@@ -119,7 +119,7 @@ internal static class SqlWrites
     public static Message First(Message message) => message is Batched { Count: > 0 } batch ? batch.Items[0] : message;
 
     /// <summary>What a dry run says of a write: the table, in the database, and whether the message may write it (Q445, Q446).</summary>
-    public static DryAction Dry(TableWriter writer, string table, Message message, bool writtenInFull, ModuleContext context)
+    public static DryAction Dry(TableWriter writer, string table, Message message, bool writtenInFull, Sensitivity stored, ModuleContext context)
     {
         SqlDatabase database;
         try
@@ -130,7 +130,7 @@ internal static class SqlWrites
         {
             return new DryAction(table) { Refused = exception.Message };
         }
-        return DryAction.Demanding($"{table} in {database.Describe()}", () => database.DemandWrite(message, writtenInFull, context));
+        return DryAction.Demanding($"{table} in {database.Describe()}", () => database.DemandWrite(message, writtenInFull, stored, context));
     }
 
     /// <summary>Names in a sentence: <c>a</c>, <c>a and b</c>, or <c>a, b and c</c>.</summary>
@@ -176,10 +176,20 @@ internal static class SqlWrites
         writer.Schema(connection, table, transaction)
         ?? throw new RowException($"there's no table called {table} in {writer.Database(context).Describe()}.");
 
-    /// <summary>Refuses a message that may not write the database, from the module's database.</summary>
+    /// <summary>
+    /// How sensitive what <paramref name="columns"/> stores of a message is: the message's level, unless the pipeline wrote
+    /// every value, so the row says nothing of it but its <c>Id</c> (sensitivity.md, Q849).
+    /// </summary>
+    public static Sensitivity Stored(NamedValues columns, Message message) => Stores(columns) ? message.Sensitivity : Sensitivity.Benign;
+
+    /// <summary>Whether <paramref name="columns"/>, or a message's own values if there are none, store something worked out from the message.</summary>
+    public static bool Stores(NamedValues columns) => columns.Count == 0 || columns.Any(column => column.Value.ReadsMessage);
+
+    /// <summary>Refuses a message that may not write the module's database, or that's too sensitive for what's stored of it to be kept.</summary>
     /// <exception cref="PermissionDeniedException">It may not.</exception>
+    /// <exception cref="NotClearedException">It's too sensitive.</exception>
     /// <returns>False, having emitted why, if there's no database to write.</returns>
-    public static bool Demand(TableWriter writer, Message message, bool writtenInFull, ModuleContext context)
+    public static bool Demand(TableWriter writer, Message message, bool writtenInFull, Sensitivity stored, ModuleContext context)
     {
         SqlDatabase database;
         try
@@ -191,7 +201,7 @@ internal static class SqlWrites
             context.EmitError(exception.Message, exception);
             return false;
         }
-        database.DemandWrite(message, writtenInFull, context);
+        database.DemandWrite(message, writtenInFull, stored, context);
         return true;
     }
 }

@@ -548,6 +548,7 @@ internal sealed class InflectionNode : Node
         slot.InputType = input;
         slot.Requires = [.. RequiresPermissionAttribute.Of(module.ModuleType)];
         slot.DefaultProofs = [.. DefaultProofAttribute.Of(module.ModuleType)];
+        slot.Exit = Exit.Undeclared(module.ModuleType);
         return module;
     }
 
@@ -700,6 +701,9 @@ internal sealed class InflectionNode : Node
                 _context.Begin(message, slot.Spec.Info, arrival.Input);
                 try
                 {
+                    // A module that doesn't say where it lets messages out doesn't ask whether they may go, so this does.
+                    if (slot.Exit.Kind != ExitKind.None && message is not WouldHave)
+                        _context.DemandClear(message, slot.Exit);
                     await slot.Module!.Handle(message, _context, cancellationToken).ConfigureAwait(false);
                     Counters.Handled();
                     if (message is ErrorMessage error && TookCareOf() && !ReferenceEquals(error.AnsweredBy, slot.Spec.Info) && !ReferenceEquals(error.LeftAloneBy, slot.Spec.Info))
@@ -729,6 +733,14 @@ internal sealed class InflectionNode : Node
                     if (Tracing.IsOn)
                         Tracing.Denied(this, slot.Spec.Info, message, refusal, denial);
                     Pipeline.Emit(this, slot.Spec.Info, denial, defaultParent: message);
+                }
+                catch (NotClearedException notCleared)
+                {
+                    // The message is too sensitive to leave the pipeline here (ModuleContext.DemandClear): a guard doing
+                    // its job, as a refusal is, so the module isn't restarted, and nothing was written or sent.
+                    Counters.Denied();
+                    refused = notCleared.Message;
+                    Pipeline.Clearing.Refused(this, slot.Spec.Info, message, notCleared);
                 }
                 catch (SecretUnavailableException unavailable)
                 {
@@ -886,6 +898,9 @@ internal sealed class InflectionNode : Node
 
         // The kinds of proof its verb needs unless the line's @proof says otherwise ([DefaultProof]); none for any.
         public Proof[] DefaultProofs { get; set; } = [];
+
+        /// <summary>Where it may let a message out, if its class doesn't say so itself (<see cref="Exit.Undeclared"/>).</summary>
+        public Exit Exit { get; set; }
 
         public bool Broken { get; set; }
 

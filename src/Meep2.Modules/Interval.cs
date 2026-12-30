@@ -26,6 +26,7 @@ namespace Meep2.Modules;
 /// (Q737). One that reached its <c>count</c> stays finished (Q508).
 /// </remarks>
 [Verb("Interval")]
+[KeepsState]
 [StateMerges(false)]
 [Emits(typeof(Tick))]
 [Sensitivity(Sensitivity.Benign)]

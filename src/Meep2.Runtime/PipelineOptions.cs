@@ -63,6 +63,12 @@ public sealed record PipelineOptions
     public Sensitivity PipelineReveal { get; init; } = Sensitivity.Unmarked;
 
     /// <summary>
+    /// Where what the pipeline writes to its standard output ends up: a log others may read, unless set, or the terminal of
+    /// whoever runs it (sensitivity.md, Q848).
+    /// </summary>
+    public OutputPlace Output { get; init; }
+
+    /// <summary>
     /// Called with notices about the pipeline itself, such as a branch the error policy stopped or a source it gave
     /// up on. By default they're written to standard error.
     /// </summary>

@@ -58,6 +58,9 @@ internal sealed record LoadedModule(
 
     /// <summary>Its parameters as bound, one for each kind of parameters its inflections take, for describing them (Q745).</summary>
     public IReadOnlyList<object> Parameters { get; init; } = [];
+
+    /// <summary>How sensitive the messages at it can be, as far as the loader can tell (Q858).</summary>
+    public ModuleLevels Levels { get; init; } = ModuleLevels.Unmarked;
 }
 
 /// <summary>

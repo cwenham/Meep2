@@ -23,6 +23,7 @@ namespace Meep2.Modules;
 /// </para>
 /// </remarks>
 [Verb("Watch", Inflection = "Fed")]
+[KeepsState]
 [KeepsStateAs("Watch")]
 [ChecksPermission(MeepPermissions.FilesRead, "the folder it watches, each file it reports, and each path a message names")]
 [Emits(typeof(FileEvent))]

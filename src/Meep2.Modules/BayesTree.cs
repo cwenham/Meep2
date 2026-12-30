@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using Meep2.SDK.Messages;
 using Meep2.SDK.State;
 
 namespace Meep2.Modules;
@@ -52,7 +53,8 @@ public sealed class BayesTree
 
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<StateCounters<string>, BayesTree> s_backed = [];
 
-    // Between a class and a word in a counter's key; a class's documents are counted under the class and this alone.
+    // Between a class and a word in a counter's key; a class's documents are counted under the class and this alone, and
+    // how many of them its name came from at each level, under the class, two of these and the level's name (Q934).
     private const char Between = '\u001F';
 
     /// <summary>Whether it's kept as merged counters in a pipeline's state, rather than in its file.</summary>
@@ -89,15 +91,17 @@ public sealed class BayesTree
         if (_counts is not { } counts)
             throw new InvalidOperationException("Only a merged tree takes in a file's counts.");
         long documents = 0;
-        List<(string Class, long Documents, List<KeyValuePair<string, long>> Words)> classes;
+        List<KeyValuePair<string, SavedClass>> classes;
         lock (saved._lock)
-            classes = [.. saved._classes.Select(c => (c.Key, c.Value.Documents, c.Value.Words.ToList()))];
-        foreach (var (name, docs, words) in classes)
+            classes = [.. saved.Snapshot().Classes];
+        foreach (var (name, learned) in classes)
         {
-            Count(counts, name, "", docs);
-            foreach (var (word, count) in words)
+            Count(counts, name, "", learned.Documents);
+            foreach (var (word, count) in learned.Words)
                 Count(counts, name, word, count);
-            documents += docs;
+            if (learned.NameFrom is { } level)
+                Count(counts, name, Between + level, 1);
+            documents += learned.Documents;
         }
         return documents;
     }
@@ -128,6 +132,11 @@ public sealed class BayesTree
             if (word.Length == 0)
             {
                 counts.Documents += delta;
+            }
+            else if (word[0] == Between)
+            {
+                var level = Level(word[1..]);
+                counts.NamedFrom[level] = counts.NamedFrom.GetValueOrDefault(level) + delta;
             }
             else
             {
@@ -244,8 +253,14 @@ public sealed class BayesTree
     }
 
     /// <summary>Learns that <paramref name="text"/> belongs to <paramref name="class"/>.</summary>
+    /// <param name="class">The class.</param>
+    /// <param name="text">The text.</param>
+    /// <param name="nameFrom">
+    /// How sensitive the message the class's name came from was, which the tree remembers, since classifying a message
+    /// gives the name back (sensitivity.md, Q934); unmarked for a class the pipeline wrote.
+    /// </param>
     /// <returns>False if the text has no words, so there was nothing to learn.</returns>
-    public bool Learn(string @class, string text)
+    public bool Learn(string @class, string text, Sensitivity nameFrom = Sensitivity.Unmarked)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(@class);
         ArgumentNullException.ThrowIfNull(text);
@@ -258,6 +273,8 @@ public sealed class BayesTree
             Count(merged, @class, "", 1);
             foreach (var (word, count) in words)
                 Count(merged, @class, word, count);
+            if (nameFrom > Sensitivity.Unmarked && LevelOf([@class]) < nameFrom)
+                Count(merged, @class, Between + SensitivityLevels.NameOf(nameFrom), 1);
             return true;
         }
 
@@ -266,11 +283,24 @@ public sealed class BayesTree
             if (!_classes.TryGetValue(@class, out var counts))
                 _classes.Add(@class, counts = new ClassCounts());
             counts.Documents++;
+            if (nameFrom > Sensitivity.Unmarked)
+                counts.NamedFrom[nameFrom] = counts.NamedFrom.GetValueOrDefault(nameFrom) + 1;
             foreach (var (word, count) in words)
                 Add(counts, word, count);
             _unsaved++;
         }
         return true;
+    }
+
+    /// <summary>
+    /// How sensitive it is to name these classes: the highest level of the messages their names came from, or unmarked for
+    /// ones a pipeline wrote (sensitivity.md, Q934).
+    /// </summary>
+    public Sensitivity LevelOf(IEnumerable<string> classes)
+    {
+        ArgumentNullException.ThrowIfNull(classes);
+        lock (_lock)
+            return classes.Aggregate(Sensitivity.Unmarked, (highest, name) => _classes.TryGetValue(name, out var counts) ? SensitivityLevels.Highest(highest, counts.NameLevel) : highest);
     }
 
     /// <summary>Forgets one class, or everything when <paramref name="class"/> is null.</summary>
@@ -284,7 +314,10 @@ public sealed class BayesTree
             lock (_lock)
             {
                 var classes = @class is null ? [.. _classes.Keys] : _classes.ContainsKey(@class) ? [@class] : new List<string>();
-                keys = [.. classes.SelectMany(c => _classes[c].Words.Keys.Select(w => c + Between + w).Prepend(c + Between))];
+                keys = [.. classes.SelectMany(c => _classes[c].Words.Keys
+                    .Concat(_classes[c].NamedFrom.Keys.Select(level => Between + SensitivityLevels.NameOf(level)))
+                    .Select(w => c + Between + w)
+                    .Prepend(c + Between))];
             }
             if (keys.Count == 0)
                 return false;
@@ -397,10 +430,7 @@ public sealed class BayesTree
             lock (_lock)
             {
                 unsaved = _unsaved;
-                snapshot = new SavedTree(_classes.ToDictionary(
-                    c => c.Key,
-                    c => new SavedClass(c.Value.Documents, new Dictionary<string, long>(c.Value.Words, StringComparer.Ordinal)),
-                    StringComparer.Ordinal));
+                snapshot = Snapshot();
             }
 
             if (snapshot.Classes.Count == 0)
@@ -471,6 +501,19 @@ public sealed class BayesTree
         return list.Select(l => new KeyValuePair<string, double>(l.Key, Math.Exp(l.Value - highest) / total));
     }
 
+    // A level by name. One this Meep doesn't know, from a newer one, is taken as the highest.
+    private static Sensitivity Level(string name) =>
+        Enum.TryParse<Sensitivity>(name, ignoreCase: true, out var level) && Enum.IsDefined(level) ? level : Sensitivity.Grave;
+
+    // The tree as it's saved, in the lock.
+    private SavedTree Snapshot() => new(_classes.ToDictionary(
+        c => c.Key,
+        c => new SavedClass(c.Value.Documents, new Dictionary<string, long>(c.Value.Words, StringComparer.Ordinal))
+        {
+            NameFrom = c.Value.NameLevel > Sensitivity.Unmarked ? SensitivityLevels.NameOf(c.Value.NameLevel) : null,
+        },
+        StringComparer.Ordinal));
+
     private void Load(string json)
     {
         var saved = JsonSerializer.Deserialize(json, TreeJson.Default.SavedTree)
@@ -480,6 +523,8 @@ public sealed class BayesTree
             var counts = new ClassCounts { Documents = savedClass.Documents };
             foreach (var (word, count) in savedClass.Words)
                 Add(counts, word, count);
+            if (savedClass.NameFrom is { } level)
+                counts.NamedFrom[Level(level)] = 1;
             _classes.Add(name, counts);
         }
     }
@@ -514,5 +559,11 @@ public sealed class BayesTree
         public long Documents;
         public long TotalWords;
         public readonly Dictionary<string, long> Words = new(StringComparer.Ordinal);
+
+        // How many of its documents gave it its name at each level above unmarked.
+        public readonly Dictionary<Sensitivity, long> NamedFrom = [];
+
+        public Sensitivity NameLevel =>
+            NamedFrom.Where(l => l.Value > 0).Aggregate(Sensitivity.Unmarked, (highest, l) => SensitivityLevels.Highest(highest, l.Key));
     }
 }

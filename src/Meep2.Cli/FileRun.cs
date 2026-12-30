@@ -47,6 +47,12 @@ internal sealed class FileRun(CommandContext context, string file, bool watch, s
     /// </summary>
     public Sensitivity Reveal { get; init; } = Sensitivity.Unmarked;
 
+    /// <summary>
+    /// Where <c>WriteLine</c> writes, which decides how sensitive a line may be (sensitivity.md, Q848): your own terminal,
+    /// or, when the output goes to a file or another program, as a background run's does, the same as a log.
+    /// </summary>
+    public OutputPlace Output { get; init; } = Console.IsOutputRedirected ? OutputPlace.Log : OutputPlace.Terminal;
+
     /// <summary>Runs the pipeline until it ends or Ctrl+C. Returns 0, or 1 if it didn't load, 2 for a bad address, 3 if it stopped on an error.</summary>
     public async Task<int> RunAsync()
     {
@@ -161,6 +167,7 @@ internal sealed class FileRun(CommandContext context, string file, bool watch, s
         SecretStore = (_secrets ??= new SecretStoreProvider(VaultOptions()) { Ask = CanAsk ? AskAsync : null }).For,
         LogError = Log,
         Reveal = Reveal,
+        Output = Output,
         Notice = Log,
     };
 

@@ -15,8 +15,11 @@ namespace Meep2.Modules;
 [Verb("Forget")]
 [ChecksPermission(MeepPermissions.FilesWrite, "the tree's file, when file= names one")]
 [EmitsInput]
-public sealed class Forget(ForgetParameters parameters) : AInflection<Message>, IAsyncDisposable
+public sealed class Forget(ForgetParameters parameters) : AInflection<Message>, IAsyncDisposable, IHasExit<ForgetParameters>
 {
+    /// <summary>Nowhere: it takes away what the tree learned, and keeps nothing of the message.</summary>
+    public static Exit ExitWith(ForgetParameters parameters, bool forErrors) => Exit.None;
+
     private BayesTree.TreeHold? _tree;
 
     /// <inheritdoc/>

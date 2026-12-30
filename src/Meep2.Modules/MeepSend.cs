@@ -45,8 +45,15 @@ namespace Meep2.Modules;
 [Role(VerbRole.Outlet)]
 [Emits(typeof(MeepConnected), When = nameof(MeepSendParameters.Connections))]
 [Emits(typeof(MeepDisconnected), When = nameof(MeepSendParameters.Connections))]
-public sealed class MeepSend(MeepSendParameters parameters) : APassthrough<Message>, IAsyncDisposable, ISendsTo, IChosenByParameters<MeepSendParameters>, IDryTarget
+public sealed class MeepSend(MeepSendParameters parameters) : APassthrough<Message>, IAsyncDisposable, ISendsTo, IChosenByParameters<MeepSendParameters>, IHasExit<MeepSendParameters>, IDryTarget
 {
+    /// <summary>The daemon at its address, always encrypted: the message itself goes there.</summary>
+    public static Exit ExitWith(MeepSendParameters parameters, bool forErrors)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        return forErrors ? Exit.None : Exit.To(parameters.Url);
+    }
+
     private readonly ConcurrentDictionary<string, MeepSender> _senders = new(StringComparer.Ordinal);
 
     // MeepConnected and MeepDisconnected, which its connections report as they open and close.
@@ -123,11 +130,12 @@ public sealed class MeepSend(MeepSendParameters parameters) : APassthrough<Messa
         return false;
     }
 
-    // Checks the message may send there, and read the credential and identity it proves who it is with, if it's given
-    // them; and says which addresses it may reach.
+    // Checks the message may send there, that it isn't too sensitive to go there, and that it may read the credential and
+    // identity it proves who it is with, if it's given them; and says which addresses it may reach.
     private NetworkReach Demand(MeepAddress address, MessageAddress written, Message message, ModuleContext context)
     {
         var reach = context.DemandEndpoint(MeepPermissions.NetworkSend, message, address.Host!, address.PortOrDefault, writtenInFull: written.HostWrittenInFull);
+        context.DemandClear(message, Exit.To(address.Host!, encrypted: true, written.HostWrittenInFull));
         if (parameters.Credential is { } credential && parameters.Identity is { } identity)
         {
             context.DemandFile(MeepPermissions.FilesRead, message, HomeFolder.Expand(credential), writtenInFull: true);

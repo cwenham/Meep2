@@ -18,6 +18,7 @@ namespace Meep2.Modules;
 /// them has to make them again (Q669).
 /// </remarks>
 [Verb("Batch", Inflection = "Origin")]
+[KeepsState]
 [Emits(typeof(Batched))]
 [Sensitivity(Sensitivity.Benign)]
 public sealed class BatchByOrigin(BatchByOriginParameters parameters) : AInflection<Message>

@@ -2,6 +2,7 @@ using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
 using Meep2.SDK.Security;
 using Meep2.SDK.Tables;
+using Meep2.Shared;
 using Microsoft.Data.Sqlite;
 
 namespace Meep2.Modules;
@@ -93,14 +94,30 @@ internal sealed class SqlDatabase
             context.DemandFile(MeepPermissions.FilesRead, message, Path, writtenInFull: writtenInFull);
     }
 
-    /// <summary>Refuses <paramref name="message"/> unless it may write the database, as <see cref="DemandRead"/> does for reading.</summary>
+    /// <summary>
+    /// Refuses <paramref name="message"/> unless it may write the database, as <see cref="DemandRead"/> does for reading,
+    /// and what's <paramref name="stored"/> isn't too sensitive to be kept there (sensitivity.md, Q848).
+    /// </summary>
+    /// <param name="message">The message.</param>
+    /// <param name="writtenInFull">Whether the pipeline wrote what decides what's changed, SQL and all.</param>
+    /// <param name="stored">How sensitive what's stored is: the message's level, or benign if the pipeline wrote every value.</param>
+    /// <param name="context">The module's context.</param>
     /// <exception cref="PermissionDeniedException">It may not.</exception>
-    public void DemandWrite(Message message, bool writtenInFull, ModuleContext context)
+    /// <exception cref="NotClearedException">It's too sensitive.</exception>
+    public void DemandWrite(Message message, bool writtenInFull, Sensitivity stored, ModuleContext context)
     {
         if (InMeepFolder)
             context.Demand(MeepPermissions.DataWrite, message, Name, writtenInFull: writtenInFull);
         else
             context.DemandFile(MeepPermissions.FilesWrite, message, Path, writtenInFull: writtenInFull);
+        context.DemandClear(stored, Exit.Disk(Describe(), writtenInFull: true));
+    }
+
+    /// <summary>Where a line's parameters say it writes, before any message comes.</summary>
+    public static Exit ExitOf(IDatabaseParameters parameters)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        return Exit.Disk((parameters.File ?? parameters.Database) is { } name ? $"database {name}" : "", writtenInFull: true);
     }
 
     /// <summary>
@@ -108,13 +125,23 @@ internal sealed class SqlDatabase
     /// is put in write-ahead mode, so readers and a writer don't wait for each other, with commits that wait for the
     /// disk only at checkpoints: the fastest safe mode on a Pi's SD card. A file Meep didn't make keeps the mode it has.
     /// </summary>
+    /// <param name="keptPrivate">
+    /// Whether a file or folder it makes is for the person running Meep alone, as for a message that's compromising or
+    /// above (sensitivity.md, Q848). SQLite gives the files it keeps beside a database the database's own permissions.
+    /// </param>
     /// <exception cref="SqliteException">SQLite couldn't open or make it.</exception>
     /// <exception cref="IOException">Its folder couldn't be made.</exception>
-    public ConfinedConnection OpenToWrite()
+    public ConfinedConnection OpenToWrite(bool keptPrivate = false)
     {
         var existed = System.IO.File.Exists(Path);
-        if (System.IO.Path.GetDirectoryName(Path) is { Length: > 0 } folder)
-            Directory.CreateDirectory(folder);
+        MessageFiles.MakeFolder(Path, keptPrivate);
+        if (keptPrivate && !existed)
+        {
+            // SQLite would make it readable by others; it takes an empty file for a new database.
+            using (new FileStream(Path, PrivateFolders.NewFile(FileMode.OpenOrCreate)))
+            {
+            }
+        }
         var connection = new ConfinedConnection(new SqliteConnectionStringBuilder
         {
             DataSource = Path,

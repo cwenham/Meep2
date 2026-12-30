@@ -1,3 +1,5 @@
+using Meep2.SDK.Security;
+
 namespace Meep2.SDK.Messages;
 
 /// <summary>
@@ -24,6 +26,13 @@ namespace Meep2.SDK.Messages;
 /// </remarks>
 public interface IAckLease
 {
+    /// <summary>
+    /// Where a rejection's reason goes, which decides how sensitive one may be (sensitivity.md, Q848). Unless the lease
+    /// says, it's another machine, over a connection that may not be encrypted, so a reason worked out from a message that's
+    /// compromising or above can't be given.
+    /// </summary>
+    Exit Exit => Exit.Somewhere(encrypted: false);
+
     /// <summary>Whether the message has been acknowledged or rejected already.</summary>
     bool IsSettled { get; }
 

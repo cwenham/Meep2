@@ -208,6 +208,24 @@ The error is about a message that's `delicate` or above, because of `@sensitivit
 
 A line above has `@lower`, so this message is less sensitive than the one it was made from, and an expression, template or script here reads that one. Read what you need above the `@lower`, and put it in what that line makes. Or, if a member is fit to use here, name it on this line, as in `@expose="fam.Chat.project"` ([Lowering a level](verbs.md#lowering-a-level)). Nothing exposes a `grave` message.
 
+### "What reaches Send is compromising, from Fetch on line 3, and Send isn't cleared for it"
+
+Something above marked these messages, and this line would let them out of the pipeline ([Leaving the pipeline](verbs.md#leaving-the-pipeline-clear)). You have three ways to go on:
+
+- If the place may have them, say so on the line: `@clear=compromising`.
+- If the private part can be left out, make something without it above the line, such as with a `Render`, and put `@lower=benign` on that.
+- If only the harmless ones should go, put `Where msg.Sensitivity < compromising` above it.
+
+When it says that the connection isn't encrypted, only an encrypted address will do. When it says "nothing lets a grave message out", nothing will: use `classified` if you meant "very private". A `NotCleared` error while the pipeline runs means the same, for a message the loader couldn't be sure of.
+
+### "Send #3 can't send a classified message to example.com: …"
+
+The line has `@clear=classified`, but the pipeline doesn't hold `meep.sensitivity.send:classified`. The rest says why: check its `#holds`, and who vouches for it.
+
+### The log says "Errors about compromising messages pass WriteLine #4 by"
+
+An `@errors` line would have let out errors that quote sensitive messages, so they went on past it instead. Handle them with something that doesn't leave the pipeline, write only fixed text, as in `WriteLine "The upload failed" @errors`, or put `@clear=compromising` on the line if its output may have them.
+
 ### The log says "makes messages that stay compromising, though its line says @lower=benign"
 
 The rest of the message says why. The pipeline may not hold `meep.sensitivity.lower` for that level: check its `#holds`, and who vouches for it. A `grave` message is never lowered, and nor is one that holds others, such as a `Batch`. The messages went on at their own level, so nothing was marked too low.

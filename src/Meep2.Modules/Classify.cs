@@ -12,7 +12,9 @@ namespace Meep2.Modules;
 /// <remarks>
 /// It classifies each message's text, or <c>text</c> when it's given. It finds the tree as Learn does. Until a class
 /// has learned <c>min-training</c> documents, messages come out unclassified: a <see cref="ClassifiedMessage"/> whose
-/// <c>Class</c> is null and <c>Score</c> 0 (Q144). Errors are passed on untouched.
+/// <c>Class</c> is null and <c>Score</c> 0 (Q144). Errors are passed on untouched. A class whose name came from a message,
+/// as in <c>Learn "clients" class=msg.Client</c>, keeps that message's level, and what Classify makes is at least as
+/// sensitive as every class it lists (sensitivity.md, Q934).
 /// </remarks>
 [Verb("Classify")]
 [ChecksPermission(MeepPermissions.FilesRead, "the tree's file, when file= names one")]
@@ -62,6 +64,7 @@ public sealed class Classify(ClassifyParameters parameters) : AInflection<Messag
             : new ClassifiedMessage(parameters.Tree, scores[0].Key, scores[0].Value, text)
             {
                 Scores = scores.ToDictionary(s => s.Key, s => s.Value, StringComparer.Ordinal),
+                Sensitivity = tree.LevelOf(scores.Select(s => s.Key)),
             });
         return ValueTask.CompletedTask;
     }

@@ -20,13 +20,28 @@ namespace Meep2.Modules;
 /// <c>save-every</c> documents and when the pipeline finishes. <c>file</c> saves it somewhere else. The tree is a
 /// naive Bayes classifier (<see cref="BayesTree"/>).
 /// </para>
+/// <para>
+/// A tree keeps every word it learns, so a message that's compromising or above is refused unless the line says
+/// <c>@clear</c>, even with <c>save-every=0</c>, which only keeps the words in memory; <c>text=</c> can give it something
+/// with the details taken out. A grave message is never learned (sensitivity.md, Q933).
+/// </para>
 /// </remarks>
 [Verb("Learn")]
 [ChecksPermission(MeepPermissions.FilesRead, "the tree's file, when file= names one")]
 [ChecksPermission(MeepPermissions.FilesWrite, "the tree's file, when file= names one and it saves")]
 [EmitsInput]
-public sealed class Learn(LearnParameters parameters) : AInflection<Message>, IAsyncDisposable
+public sealed class Learn(LearnParameters parameters) : AInflection<Message>, IAsyncDisposable, IHasExit<LearnParameters>
 {
+    /// <summary>
+    /// The tree, if what it's taught is worked out from the message: its words are kept for good, and Classify gives the
+    /// class's name back, neither of which this line shows (sensitivity.md, Q933).
+    /// </summary>
+    public static Exit ExitWith(LearnParameters parameters, bool forErrors)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        return !forErrors && (parameters.Text is null or { ReadsMessage: true } || parameters.Class.ReadsMessage) ? Exit.Learned : Exit.None;
+    }
+
     private BayesTree.TreeHold? _tree;
 
     /// <inheritdoc/>
@@ -62,9 +77,10 @@ public sealed class Learn(LearnParameters parameters) : AInflection<Message>, IA
         }
 
         Trees.Demand(parameters.Tree, parameters.File, saves: parameters.SaveEvery > 0, message, context);
+        context.DemandClear(message, ExitWith(parameters, forErrors: false));
         if (Trees.Open(ref _tree, parameters.Tree, parameters.File, saves: parameters.SaveEvery > 0, context) is not { } tree)
             return;
-        tree.Learn(@class.Trim(), text ?? "");
+        tree.Learn(@class.Trim(), text ?? "", parameters.Class.ReadsMessage ? message.Sensitivity : Sensitivity.Unmarked);
 
         if (parameters.SaveEvery > 0 && tree.Unsaved >= parameters.SaveEvery)
         {
@@ -74,7 +90,7 @@ public sealed class Learn(LearnParameters parameters) : AInflection<Message>, IA
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
-                context.EmitError($"Learn learned this, but couldn't save tree \"{parameters.Tree}\" to {tree.Path}: {exception.Message}", exception);
+                context.EmitError($"Learn learned this, but couldn't save tree \"{parameters.Tree}\" to {tree.Path}: {exception.Message}", exception, SafeText.Of(exception));
                 return;
             }
         }

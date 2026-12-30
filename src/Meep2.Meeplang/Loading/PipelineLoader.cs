@@ -40,6 +40,8 @@ public sealed class PipelineLoader(ModuleRegistry registry)
     /// Loads a parsed file as far as a builder, knowing which module of it each module line became, so a running
     /// pipeline can be changed into it (goal 4). Null, with the problems, if it doesn't load.
     /// </summary>
+    /// <param name="syntax">The file.</param>
+    /// <param name="options">The pipeline's options; or null when it's only looked at, so it isn't known what will run it.</param>
     internal WithDiagnostics<LoadedModules> Define(PipelineSyntax syntax, PipelineOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(syntax);
@@ -50,11 +52,13 @@ public sealed class PipelineLoader(ModuleRegistry registry)
         if (!diagnostics.HasErrors)
         {
             var load = new Load(registry, syntax, diagnostics);
-            if (load.Prepare(options ?? PipelineOptions.Default) && !diagnostics.HasErrors)
+            if (load.Prepare(options ?? s_unhosted) && !diagnostics.HasErrors)
                 modules = load.Define(load.Options);
         }
         return new(diagnostics.HasErrors ? null : modules, InOrder(diagnostics));
     }
+
+    private static readonly PipelineOptions s_unhosted = PipelineOptions.Default with { Output = OutputPlace.Undecided };
 
     // The problems in the order of the lines they're on, each once: every copy Distribute makes of a line has the same.
     private static List<Diagnostic> InOrder(Diagnostics diagnostics) =>

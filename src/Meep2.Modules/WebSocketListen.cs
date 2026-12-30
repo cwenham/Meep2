@@ -168,7 +168,7 @@ public sealed class WebSocketListen(WebSocketListenParameters parameters) : ASou
         var connection = http.Connection;
         var remote = connection.RemoteIpAddress is { } address ? new IPEndPoint(address, connection.RemotePort).ToString() : null;
         var link = new WebSocketLink(socket, parameters.MaxQueued, context) { Peer = tally };
-        var lease = new WebSocketConnectionLease(link, url, remote);
+        var lease = new WebSocketConnectionLease(link, url, remote, Served.To(http));
         room.Connections[lease.Number] = lease;
         try
         {

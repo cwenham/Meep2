@@ -190,8 +190,14 @@ public abstract class ModuleContext
     /// Emits an error in place of the message being handled. Modules use this for failures they expect, such as a
     /// server that doesn't answer, so the runtime doesn't have to replace them.
     /// </summary>
-    public void EmitError(string error, Exception? exception = null) =>
-        Emit(new ErrorMessage { Error = error, Exception = exception });
+    /// <param name="error">What went wrong, in words, which may quote the message.</param>
+    /// <param name="exception">The exception behind it, if there was one.</param>
+    /// <param name="safeText">
+    /// What can be said of it however sensitive the message is, as in "The disk is full.", quoting nothing of the message
+    /// (<see cref="ErrorMessage.SafeText"/>); empty if there's nothing to say.
+    /// </param>
+    public void EmitError(string error, Exception? exception = null, string safeText = "") =>
+        Emit(new ErrorMessage { Error = error, Exception = exception, SafeText = safeText });
 
     /// <summary>Whether this is a dry run, and which modules it stubs (<c>meep run --dry</c>, Q437).</summary>
     public virtual DryRun Dry => DryRun.Off;
@@ -468,6 +474,48 @@ public abstract class ModuleContext
                 reach |= each;
         }
         return reach;
+    }
+
+    /// <summary>
+    /// Refuses <paramref name="message"/> if it's too sensitive to leave the pipeline by <paramref name="exit"/>, going by
+    /// what's usual for such a place, or by the line's <c>@clear</c> (sensitivity.md, Q848). Call it before anything of the
+    /// message is written or sent, and only if something of it would be: <c>Fetch "https://example.com/feed"</c> tells the
+    /// other end nothing about the message that triggered it. If it refuses, it throws <see cref="NotClearedException"/>,
+    /// which the runtime turns into a <see cref="NotCleared"/> error about the message, without counting it as the
+    /// module failing. Say where the module lets messages out with <see cref="IHasExit{TParameters}"/> too.
+    /// </summary>
+    /// <exception cref="NotClearedException">It may not go there.</exception>
+    public void DemandClear(Message message, Exit exit)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        DemandClear(message.Sensitivity, exit);
+    }
+
+    /// <summary>
+    /// Refuses something as sensitive as <paramref name="level"/> if that's too sensitive to leave the pipeline by
+    /// <paramref name="exit"/>, as <see cref="DemandClear(Message, Exit)"/> does for a whole message.
+    /// </summary>
+    /// <exception cref="NotClearedException">It may not go there.</exception>
+    public void DemandClear(Sensitivity level, Exit exit)
+    {
+        if (exit.Kind != ExitKind.None && WhyNotCleared(level, exit) is { } refusal)
+            throw refusal;
+    }
+
+    /// <summary>Whether something as sensitive as <paramref name="level"/> may leave the pipeline by <paramref name="exit"/>, as <see cref="DemandClear(Sensitivity, Exit)"/> checks.</summary>
+    public bool IsClear(Sensitivity level, Exit exit) => exit.Kind == ExitKind.None || WhyNotCleared(level, exit) is null;
+
+    /// <summary>
+    /// The refusal for something as sensitive as <paramref name="level"/> that may not leave the pipeline by
+    /// <paramref name="exit"/>, or null if it may. The runtime provides it; on its own, a context lets out only what nobody
+    /// has said is sensitive.
+    /// </summary>
+    internal virtual NotClearedException? WhyNotCleared(Sensitivity level, Exit exit)
+    {
+        if (level <= Sensitivity.Unmarked)
+            return null;
+        var why = $"This context isn't part of a pipeline, so nothing says that a {SensitivityLevels.NameOf(level)} message may leave it.";
+        return new NotClearedException(why, why);
     }
 
     /// <summary>

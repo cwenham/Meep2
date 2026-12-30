@@ -1,5 +1,6 @@
 using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
+using Meep2.SDK.Security;
 
 namespace Meep2.Modules;
 
@@ -25,8 +26,20 @@ namespace Meep2.Modules;
 /// </remarks>
 [Verb("Reject")]
 [EmitsInput]
-public sealed class Reject(RejectParameters parameters) : AInflection<Message>
+public sealed class Reject(RejectParameters parameters) : AInflection<Message>, IHasExit<RejectParameters>
 {
+    /// <summary>
+    /// The queue, if <c>reason=</c> tells it something worked out from the message; without one it's told of an error as
+    /// Ack does.
+    /// </summary>
+    public static Exit ExitWith(RejectParameters parameters, bool forErrors)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        return parameters.Reason is { } reason
+            ? reason.ReadsMessage ? Exit.Somewhere(encrypted: true) : Exit.None
+            : forErrors ? Exit.Somewhere(encrypted: true) with { MayBeNone = true } : Exit.None;
+    }
+
     // The messages being held for delay=, with when each is due. Guarded by locking it.
     private readonly List<Held> _held = [];
 
@@ -42,7 +55,13 @@ public sealed class Reject(RejectParameters parameters) : AInflection<Message>
         Verdict verdict;
         try
         {
-            verdict = new Verdict(true, parameters.Requeue?.Evaluate(message) ?? false, parameters.Reason?.Evaluate(message) ?? Verdict.ErrorIn(message));
+            var reason = parameters.Reason?.Evaluate(message);
+            if (reason is not null && ExitWith(parameters, message is ErrorMessage).Kind != ExitKind.None)
+            {
+                foreach (var lease in leases)
+                    context.DemandClear(message, lease.Exit);
+            }
+            verdict = new Verdict(true, parameters.Requeue?.Evaluate(message) ?? false, reason ?? Verdict.ErrorIn(message, leases, context));
         }
         catch (EvaluationException exception)
         {

@@ -22,6 +22,12 @@ internal interface ICheckedComputed
     IReadOnlyList<Type> NarrowedFrom(Type messageType);
 
     /// <summary>
+    /// Whether the expression can come out true for a message of this type at this level, from its tests of
+    /// <c>msg.Sensitivity</c>: false if it never can, as below <c>Where msg.Sensitivity &lt; compromising</c> (Q852).
+    /// </summary>
+    bool CanBeTrueAt(Type messageType, SDK.Messages.Sensitivity level);
+
+    /// <summary>
     /// Which messages the parameter is worked out for: null for all, true for errors only, false for the rest
     /// (<see cref="ForErrorsAttribute"/>).
     /// </summary>

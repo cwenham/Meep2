@@ -511,6 +511,68 @@ Built 29 December 2026: `@lower`, `meep.sensitivity.lower`, what `fam` may read,
 
 **The cost.** Reading a member with `fam.X` takes 19 to 21 ns, where it took 18 to 19 ns, with nothing more allocated. `ChainBenchmarks` and the other expression benchmarks, run twice each, turn and turn about with steps 1 to 3 on the same Mac, showed no difference beyond the noise.
 
+## As built: step 5
+
+Built 30 December 2026: `@clear`, the limits in Q848, `meep.sensitivity.send:classified`, `Learn` and `Classify`, level 4, the checks at load, levels in the hover and `meep check --verbose`, and `SafeText` for `Save`, `Fetch` and `Send` (Q950), and for the database verbs. What level 4 is for, and what it locks down, is in [verbs.md](../../verbs.md#grave-is-for-extreme-cases).
+
+**Q959. Is another program on this machine as close as a file?** The table in Q848 has no row for `http://localhost`. I gave it the file's row: `compromising` may go there without `@clear` and unencrypted, and `classified` needs `@clear`. Only the loopback addresses and names ending in `localhost` count. Any other name is another machine, even one that leads back here, since what a name leads to can change. *Recommendation: as built.*
+
+**Answer:** As recommended and built.
+
+**Q960. What should happen to an error that's too sensitive for an `@errors` line?** An error about a compromising message is compromising, so `WriteLine @errors` in the daemon may not write it. Refusing it with another error would make errors about errors. So the error goes past that line to the next one, as if the line weren't there, and the log says so once. If nothing else handles it, it's counted and logged without its text, as in step 1. *Recommendation: as built.*
+
+**Answer:** As recommended and built.
+
+**Q961. Is `meep run` still your own terminal when its output goes somewhere else?** With `meep run chats.meep > out.txt`, `| tee`, or `--detach`, `WriteLine` writes to a file or another program. I treat that as the daemon's log, so `compromising` needs `@clear`. The cost is that a pipeline can run in a terminal and then not load with `> out.txt`; the error says why. *Recommendation: as built.*
+
+**Answer:** As recommended and built.
+
+**Q962. What should happen with a plugin that doesn't say where messages go?** Nothing makes a plugin's author say. So Meep takes the worst case from what the class does declare, and checks before the plugin gets the message:
+
+- **It checks `meep.network.send`:** it's held to send unencrypted, so nothing from `compromising` up reaches it, even with `@clear`.
+- **It's any other outlet:** it's held to send anywhere, so `compromising` needs `@clear`.
+- **It checks `meep.files.write` or `meep.data.write`:** it has the file's row.
+- **It declares none of these:** nothing is checked. A plugin is trusted code, so this helps an honest author and doesn't stop a hostile one.
+
+An author who implements `IHasExit` gets the exact rules, as Meep's own verbs do. *Recommendation: as built.*
+
+**Answer:** As recommended and built.
+
+**Q963. How much of a grave message may Meep remember?** Q854 says that state with one in it is kept only in memory. I did that here rather than in step 7, since the rest of level 4 was being built. Once a module has taken a grave message, none of its state is saved until the pipeline next starts, because Meep can't tell which part came from which message. The pipeline warns of it as it loads. `Change` is different: its state machines are in a store that other pipelines and daemons read, so it refuses a grave message instead. *Recommendation: as built.*
+
+**Answer:** As recommended and built.
+
+**Q964. What counts as letting a message out?** By Q849, only what was worked out from the message. These are the cases that weren't obvious:
+
+- **`Insert` and `Update`** count by the values they store. A key or a `where` that reads the message isn't stored, so it doesn't count. `Delete` stores nothing.
+- **`Ack` and `Reject`** tell a queue why. If the reason comes from an error that's too sensitive, the queue gets the error's `SafeText`, or only that it failed. Refusing would leave the queue waiting.
+- **That something happened** doesn't count, so `WriteLine "one came"` works even below a grave message. It does say when one came.
+
+*Recommendation: as built.*
+
+**Answer:** As recommended and built.
+
+**Q965. What should "new files readable only by you" cover?** I included the folders made for the file, and a database that's made for a compromising message. If the file was there already and others can read it, the log says so once and suggests `chmod go-r`. It says nothing if a folder above keeps them out. *Recommendation: as built.*
+
+**Answer:** As recommended and built.
+
+**Q966. When should the loader refuse, and when only warn?** It's an error if every message would be refused, whatever happens. It's a warning if some might go through:
+
+- only some are marked, as below `Mark … where`;
+- the address is worked out from a message, so it might be this machine;
+- the line handles errors;
+- `meep check` or the editor can't know whether `meep run` or the daemon will run it.
+
+`Where msg.Sensitivity < compromising` counts as keeping the rest out, with `and`, `or` and `not`. Whether the pipeline holds `meep.sensitivity.send` is only checked as it runs. *Recommendation: as built.*
+
+**Answer:** As recommended and built.
+
+**Q967. Where does a reply go when there's a proxy in front of `Listen`?** With nginx or Caddy on the same machine, every request comes from `127.0.0.1`, so replies would look local. If the request has an `X-Forwarded-For` or `Forwarded` header, I treat the client as another machine, and the connection as encrypted only if the proxy says `https`. A proxy that adds neither header can't be told from a local client. *Recommendation: as built, with a note for people who set up proxies.*
+
+**Answer:** As recommended and built.
+
+**The cost.** `ChainBenchmarks` and the expression benchmarks, run three times each, turn and turn about with step 4 on the same Mac, showed no difference beyond the noise, which was large that day. They use unmarked messages, and none of them writes or sends, so they don't measure the check itself.
+
 ## What it won't do
 
 - **Notice what's sensitive.** Nothing is marked unless a line, a verb, a setting or `meep mark` marks it.

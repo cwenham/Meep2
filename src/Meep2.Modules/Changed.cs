@@ -31,6 +31,7 @@ namespace Meep2.Modules;
 /// </para>
 /// </remarks>
 [Verb("Changed", Usage = "takes a value and a key, both optional, as in Changed msg.Size by msg.Path")]
+[KeepsState]
 [Role(VerbRole.Filter)]
 [EmitsInput]
 [Emits(typeof(Gone))]

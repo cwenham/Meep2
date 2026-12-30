@@ -96,7 +96,7 @@ Because permission comes from the family and not from a session:
   ```
 
   That's also a defence against prompt injection, since what a model says is text from outside too.
-- **Private text can be marked.** `Fetch "~/chats/today.md" @sensitivity=compromising` marks what it reads and everything made from it, and errors about those messages leave their text out of logs and traces. See [How sensitive a message is](docs/verbs.md#how-sensitive-a-message-is-sensitivity).
+- **Private text can be marked.** `Fetch "~/chats/today.md" @sensitivity=compromising` marks what it reads and everything made from it, and errors about those messages leave their text out of logs and traces. They don't leave for another machine or the daemon's log unless the line says `@clear=compromising`, and the pipeline won't load if one would. See [How sensitive a message is](docs/verbs.md#how-sensitive-a-message-is-sensitivity).
 - **A pipeline can start with less than you have.** `#holds "meep.files.write:~/notes/**"` at the top leaves it able to write there and do nothing else.
 
 Credentials are OpenSSH certificates, issued by your own authority with `meep trust`, and requests are signed with HTTP Message Signatures. Mutual TLS, connection challenges, and granting and revoking from within a pipeline are built in. See [Security in verbs.md](docs/verbs.md#security) and [clients.md](docs/clients.md).

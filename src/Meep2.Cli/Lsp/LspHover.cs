@@ -32,6 +32,8 @@ internal sealed class LspHover(LspWorkspace workspace)
             return Markdown(ModuleLower);
         if (word is "expose" && at > 0 && document.Text.Split('\n')[lineNumber][at - 1] == '@')
             return Markdown(ModuleExpose);
+        if (word is "clear" && at > 0 && document.Text.Split('\n')[lineNumber][at - 1] == '@')
+            return Markdown(ModuleClear);
         var notes = NotesAt(document, lineNumber);
         if (word is null || !workspace.RegistryFor(parameters).TryGetVerb(word, out var inflections))
             return notes.Count > 0 ? Markdown(string.Join("\n\n", notes)) : null;
@@ -57,7 +59,8 @@ internal sealed class LspHover(LspWorkspace workspace)
         return Markdown(markdown.ToString());
     }
 
-    // What the parameters of the module written on this line say they mean, as Interval's next times (Q745).
+    // What the parameters of the module written on this line say they mean, as Interval's next times (Q745), and how
+    // sensitive the messages at it can be, if anything says they're more than usual (Q858).
     private static IReadOnlyList<string> NotesAt(LspDocument document, int lineNumber)
     {
         if (document.Shape is not { } shape)
@@ -65,7 +68,10 @@ internal sealed class LspHover(LspWorkspace workspace)
         var line = lineNumber + 1;
         var module = shape.Modules.FirstOrDefault(m =>
             m.Syntax.Written.Extent is var extent && extent.File is null && extent.StartLine <= line && line <= extent.EndLine && m.CopyOf is null);
-        return module?.Notes(shape.Describing(TimeProvider.System)) ?? [];
+        if (module is null)
+            return [];
+        var notes = module.Notes(shape.Describing(TimeProvider.System));
+        return module.Levels.AreMarked ? [.. notes, module.Levels.ToString()] : notes;
     }
 
     // On a template's name with holes, as Render "mail/{msg.Kind}.html.liquid", the templates it can reach (Q405).
@@ -110,6 +116,16 @@ internal sealed class LspHover(LspWorkspace workspace)
         "**@expose** (modifier): the members of more sensitive ancestors that are fit to use on this line, below an " +
         "`@lower`, as in `@expose=\"fam.Transcript.project fam.Transcript.file\"`. Each exposes everything inside it. " +
         "It needs `meep.sensitivity.lower`, for the ancestor's level, and nothing exposes a grave one.";
+
+    private const string ModuleClear =
+        "**@clear** (modifier): the most sensitive message that may leave the pipeline here, as in " +
+        "`Send \"https://example.com/in\" @clear=compromising`. It's exact: `@clear=benign` lets nothing out but what's marked " +
+        "benign. The message isn't changed. One that's more sensitive isn't let out, and gives a `NotCleared` error.\n\n" +
+        "Without it, `delicate` messages may go anywhere, and `compromising` ones only to files and databases, and to " +
+        "programs, on this machine. A daemon's `WriteLine` goes to a log, so it's as anywhere; under `meep run`, your own terminal " +
+        "may have up to `classified`.\n\n" +
+        "Whatever it says, nothing from `compromising` up goes to another machine unencrypted; sending a " +
+        "`classified` one needs `meep.sensitivity.send:classified` too; and nothing lets a `grave` message out.";
 
     private const string Proof =
         "**@proof** (modifier): how a gate's credentials must have been proven, not only presented. `signed` accepts a " +

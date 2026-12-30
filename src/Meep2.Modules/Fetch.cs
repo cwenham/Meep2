@@ -22,13 +22,25 @@ namespace Meep2.Modules;
 [Untrusted]
 [ChecksPermission(MeepPermissions.NetworkSend, "the host and port it fetches from, and each redirect's")]
 [Emits(typeof(HttpResponse))]
-public sealed class HttpFetch(FetchParameters parameters) : AInflection<Message>, IChosenByParameters<FetchParameters>, ISendsTo, IDryTarget
+public sealed class HttpFetch(FetchParameters parameters) : AInflection<Message>, IChosenByParameters<FetchParameters>, IHasExit<FetchParameters>, ISendsTo, IDryTarget
 {
     /// <inheritdoc/>
     public Computed<string> Address => parameters.Url;
 
     /// <summary>The address it would have fetched, checked as it would be (Q445, Q446).</summary>
-    public DryAction Dry(Message message, ModuleContext context) => MessageAddress.DryWeb("Fetch.HTTP", parameters.Url, message, context);
+    public DryAction Dry(Message message, ModuleContext context) => MessageAddress.For(parameters.Url, message).DryWeb("Fetch.HTTP", message, context);
+
+    /// <summary>
+    /// Wherever it fetches from, if the address was worked out from the message: that tells the other end something of it.
+    /// One that may turn out to be a file's may let nothing out.
+    /// </summary>
+    public static Exit ExitWith(FetchParameters parameters, bool forErrors)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        return parameters.Url.ReadsMessage
+            ? Exit.To(parameters.Url) with { MayBeNone = !parameters.Url.WrittenStart.Contains("://", StringComparison.Ordinal) }
+            : Exit.None;
+    }
 
     /// <summary>Takes http and https addresses.</summary>
     public static string? WhyNot(FetchParameters parameters, Message message)
@@ -61,7 +73,7 @@ public sealed class HttpFetch(FetchParameters parameters) : AInflection<Message>
         if (AddressFor(message, context, out var uri) is not { } address)
             return;
         var url = address.Text;
-        var checkedAddress = CheckedAddress.Check(uri!, address.HostWrittenInFull, message, context);
+        var checkedAddress = CheckedAddress.Check(uri!, address, message, context);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(parameters.Timeout);
@@ -92,7 +104,7 @@ public sealed class HttpFetch(FetchParameters parameters) : AInflection<Message>
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             Failed(answer, tally);
-            context.EmitError($"{url} didn't answer within {Describe(parameters.Timeout)}");
+            context.EmitError($"{url} didn't answer within {Describe(parameters.Timeout)}", safeText: SafeText.TimedOut(parameters.Timeout));
         }
         catch (HttpRequestException exception) when (Reaching.Refusal(exception) is { } denied)
         {
@@ -102,12 +114,12 @@ public sealed class HttpFetch(FetchParameters parameters) : AInflection<Message>
         catch (HttpRequestException exception)
         {
             Failed(answer, tally);
-            context.EmitError($"Couldn't fetch {url}: {exception.Message}", exception);
+            context.EmitError($"Couldn't fetch {url}: {exception.Message}", exception, SafeText.Of(exception));
         }
         catch (TooLargeException exception)
         {
             Failed(answer, tally);
-            context.EmitError(exception.Message, exception);
+            context.EmitError(exception.Message, exception, TooLargeException.SafeReason);
         }
         finally
         {
@@ -292,6 +304,7 @@ public sealed class HttpFetch(FetchParameters parameters) : AInflection<Message>
             return new HttpErrorMessage
             {
                 Error = $"{url} answered {status} {response.ReasonPhrase}".TrimEnd(),
+                SafeText = SafeText.Answered(status),
                 Url = url,
                 StatusCode = status,
                 Text = text,
@@ -354,7 +367,11 @@ public sealed class HttpFetch(FetchParameters parameters) : AInflection<Message>
         return client;
     }
 
-    internal sealed class TooLargeException(string message) : Exception(message);
+    internal sealed class TooLargeException(string message) : Exception(message)
+    {
+        /// <summary>What can be said of it without the address.</summary>
+        public const string SafeReason = "The answer was over the size limit.";
+    }
 }
 
 /// <summary>
@@ -379,7 +396,7 @@ public sealed class FileFetch(FetchParameters parameters) : AInflection<Message>
         var address = parameters.Url.Evaluate(message);
         if (Addresses.FilePath(address) is null)
             return new DryAction(address) { Refused = $"Fetch.File needs a file path or a file:// address, not {address}" };
-        return MessagePath.Dry(MeepPermissions.FilesRead, () => MessagePath.For(parameters.Url, message, parameters.Root, parameters.AnyPath), message, context);
+        return MessagePath.Dry(() => MessagePath.For(parameters.Url, message, parameters.Root, parameters.AnyPath), file => file.Demand(MeepPermissions.FilesRead, message, context));
     }
 
     /// <summary>Takes file paths and file:// addresses, and doesn't stream.</summary>
@@ -435,7 +452,7 @@ public sealed class FileFetch(FetchParameters parameters) : AInflection<Message>
             // the path was changed in between.
             if (File.Exists(path) && !FileKinds.IsRegular(path))
             {
-                context.EmitError($"{path} isn't a regular file, such as a device or a named pipe, so it isn't read");
+                context.EmitError($"{path} isn't a regular file, such as a device or a named pipe, so it isn't read", safeText: "It isn't a regular file.");
                 return;
             }
             var stream = new FileStream(path, new FileStreamOptions { Mode = FileMode.Open, Access = FileAccess.Read, Options = FileOptions.Asynchronous });
@@ -443,12 +460,12 @@ public sealed class FileFetch(FetchParameters parameters) : AInflection<Message>
             {
                 if (!FileKinds.IsRegular(stream.SafeFileHandle))
                 {
-                    context.EmitError($"{path} isn't a regular file, such as a device or a named pipe, so it isn't read");
+                    context.EmitError($"{path} isn't a regular file, such as a device or a named pipe, so it isn't read", safeText: "It isn't a regular file.");
                     return;
                 }
                 if (stream.Length > maxSize)
                 {
-                    context.EmitError($"{path} is {stream.Length} bytes, over the limit of {maxSize}");
+                    context.EmitError($"{path} is {stream.Length} bytes, over the limit of {maxSize}", safeText: "The file is over the size limit.");
                     return;
                 }
                 // Read to its end, within the limit, rather than trusting the length: a file can grow while it's read.
@@ -458,11 +475,11 @@ public sealed class FileFetch(FetchParameters parameters) : AInflection<Message>
         }
         catch (BodyTooLargeException)
         {
-            context.EmitError($"{path} grew past the limit of {maxSize} bytes while it was read");
+            context.EmitError($"{path} grew past the limit of {maxSize} bytes while it was read", safeText: "The file grew past the size limit while it was read.");
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            context.EmitError($"Couldn't read {path}: {exception.Message}", exception);
+            context.EmitError($"Couldn't read {path}: {exception.Message}", exception, SafeText.Of(exception));
         }
     }
 }
@@ -486,7 +503,7 @@ public sealed class EventFetch(EventFetchParameters parameters) : AInflection<Fi
 {
     /// <summary>The event's file, checked as it would be (Q445, Q446).</summary>
     public DryAction Dry(Message message, ModuleContext context) =>
-        MessagePath.Dry(MeepPermissions.FilesRead, () => FileOf((FileEvent)message), message, context);
+        MessagePath.Dry(() => FileOf((FileEvent)message), file => file.Demand(MeepPermissions.FilesRead, message, context));
 
     /// <inheritdoc/>
     protected override async ValueTask HandleAsync(FileEvent message, ModuleContext context, CancellationToken cancellationToken)

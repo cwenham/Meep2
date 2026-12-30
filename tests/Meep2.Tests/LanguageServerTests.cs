@@ -123,6 +123,24 @@ public class LanguageServerTests
     }
 
     [Test]
+    public async Task It_says_how_sensitive_messages_are_and_describes_clearing_them()
+    {
+        const string Uri = "file:///tmp/cleared.meep", Unfinished = "file:///tmp/unfinished.meep";
+        var replies = await Converse(
+            Open(Uri, "Interval 1s @sensitivity=compromising\n    WriteLine @clear=compromising"),
+            Open(Unfinished, "Interval 1s\n    WriteLine @c"),
+            At(1, "textDocument/completion", Unfinished, 1, 16),
+            At(2, "textDocument/hover", Uri, 1, 16),
+            At(3, "textDocument/hover", Uri, 1, 6));
+
+        string Hover(int id) => replies.Single(r => r["id"]?.GetValue<int>() == id)["result"]!["contents"]!["value"]!.GetValue<string>();
+        var labels = replies.Single(r => r["id"]?.GetValue<int>() == 1)["result"]!["items"]!.AsArray().Select(i => i!["label"]!.GetValue<string>());
+        await Assert.That(labels).Contains("@clear");
+        await Assert.That(Hover(2)).StartsWith("**@clear** (modifier): the most sensitive message that may leave the pipeline here");
+        await Assert.That(Hover(3)).Contains("Sensitivity: up to compromising, from Interval on line 1.");
+    }
+
+    [Test]
     public async Task It_completes_and_describes_permission_gates()
     {
         const string Uri = "file:///tmp/gated.meep";

@@ -31,6 +31,8 @@ internal sealed class WebSocketClient(Uri uri, SendWebSocketParameters parameter
 
     public override string Endpoint { get; } = Peers.EndpointOf(uri) ?? uri.Authority;
 
+    public override Exit Exit { get; } = Exit.To(uri);
+
     protected override async Task OpenAsync(CancellationToken cancellationToken)
     {
         var socket = new ClientWebSocket();

@@ -8,15 +8,23 @@ namespace Meep2.Cli;
 /// <summary>
 /// <c>meep check</c>: loads pipeline files without running them, says what's wrong with each as the editor would, and
 /// what its modules' parameters mean where they say, such as the next times an Interval's schedule ticks
-/// (interval-calendar.md, Q745).
+/// (interval-calendar.md, Q745). With <c>--verbose</c>, how sensitive the messages at each module can be (sensitivity.md,
+/// Q858).
 /// </summary>
 internal static class CheckCommand
 {
-    public const string Usage = "meep check takes one or more pipeline files.";
+    public const string Usage = "meep check takes one or more pipeline files, and --verbose for how sensitive the messages at each module can be.";
 
     /// <summary>Checks each file; 1 if any has errors, 2 if a file can't be read, else 0.</summary>
-    public static async Task<int> RunAsync(IReadOnlyList<string> files, PluginOptions plugins, TextWriter output, CancellationToken cancellationToken)
+    public static async Task<int> RunAsync(IReadOnlyList<string> arguments, PluginOptions plugins, TextWriter output, CancellationToken cancellationToken)
     {
+        var verbose = arguments.Contains("--verbose");
+        var files = arguments.Where(a => a != "--verbose").ToList();
+        if (files.Count == 0)
+        {
+            await output.WriteLineAsync(Usage).ConfigureAwait(false);
+            return 2;
+        }
         using var workspace = new LspWorkspace(plugins with { Offline = true });
         var code = 0;
         foreach (var file in files)
@@ -40,7 +48,10 @@ internal static class CheckCommand
             foreach (var module in shape?.Modules.Where(m => m.CopyOf is null) ?? [])
             {
                 var extent = module.Syntax.Written.Extent;
-                foreach (var note in module.Notes(shape!.Describing(TimeProvider.System)))
+                IEnumerable<string> notes = module.Notes(shape!.Describing(TimeProvider.System));
+                if (verbose)
+                    notes = notes.Append(module.Levels.ToString());
+                foreach (var note in notes)
                 {
                     await output.WriteLineAsync($"{extent.File ?? path}({extent.StartLine}): {module.Info}: {note}").ConfigureAwait(false);
                     said = true;

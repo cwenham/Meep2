@@ -14,7 +14,7 @@ namespace Meep2.Meeplang.Loading;
 /// Loads a parsed pipeline: works out its constants and settings, copies in templates and Distribute's branches,
 /// resolves each module line's verb and binds its parameters (<see cref="VerbResolver"/>), works out its options
 /// (<see cref="OptionsBuilder"/>), connects the modules (<see cref="Wiring"/>), checks the message types that flow
-/// between them (<see cref="TypeFlow"/>), and defines the pipeline it makes.
+/// between them (<see cref="TypeFlow"/>) and how sensitive they are (<see cref="LevelFlow"/>), and defines the pipeline it makes.
 /// </summary>
 internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagnostics diagnostics)
 {
@@ -84,6 +84,13 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         types.Check();
         if (diagnostics.HasErrors)
             return false;
+        var levels = new LevelFlow(_ordered, options, diagnostics);
+        levels.Flow();
+        levels.Check();
+        if (diagnostics.HasErrors)
+            return false;
+        foreach (var node in _ordered)
+            node.Levels = levels.Of(node);
         wiring.CheckBuffers(options.BufferSize);
         Options = options with
         {
@@ -185,6 +192,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
                 Permissions = [.. node.Options.Permissions.Union(node.Candidates.SelectMany(c => c.Registration.RequiredPermissions))],
                 Trust = node.Options.TrustFor(node.Untrusted),
                 Parameters = [.. node.Candidates.Select(c => c.Parameters.Value).OfType<object>().Distinct()],
+                Levels = node.Levels,
             })])
         {
             Templates = _scripts?.Templates.Loaded ?? TemplateFiles.None,

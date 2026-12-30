@@ -59,6 +59,9 @@ internal sealed class LoadNode(ModuleSyntax syntax, IReadOnlyList<ModuleRegistra
 
     public HashSet<Type> Outputs { get; } = [];
 
+    /// <summary>How sensitive the messages at it can be, once <see cref="LevelFlow"/> has followed them.</summary>
+    public ModuleLevels Levels { get; set; } = ModuleLevels.Unmarked;
+
     /// <summary>Modules named by its parameters, such as Tap's.</summary>
     public IReadOnlyList<(string Name, SourceSpan Span)> References => Candidates.Count > 0 ? Candidates[0].Parameters.References : [];
 

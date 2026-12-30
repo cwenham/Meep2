@@ -91,6 +91,10 @@ public sealed class LuaScript : EmbeddedScript, IDisposable
     public override object? Run(Message? message, ModuleContext? context, object? state)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        // Meep can't see what a script does with what it reads, so one that can send a message on is given only messages
+        // that may leave (sensitivity.md, Q849).
+        if (message is not null)
+            context?.DemandClear(message, Exit.Allowed(Holds));
         var lua = _idle.TryTake(out var idle) ? idle : new LuaState(Source, Limits, Function);
         try
         {
@@ -98,7 +102,7 @@ public sealed class LuaScript : EmbeddedScript, IDisposable
             Return(lua);
             return result;
         }
-        catch (Exception exception) when (exception is ScriptException or PermissionDeniedException)
+        catch (Exception exception) when (exception is ScriptException or PermissionDeniedException or NotClearedException)
         {
             Return(lua); // the state is sound; only the run failed
             throw;

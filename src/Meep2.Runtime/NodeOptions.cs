@@ -128,6 +128,12 @@ public sealed record NodeOptions
     public Sensitivity Lower { get; init; }
 
     /// <summary>
+    /// How sensitive a message this module may let out of the pipeline, by writing or sending it: what's usual for where it
+    /// goes, or exactly what the line says (sensitivity.md, Q848, Q859). Meeplang's <c>@clear=compromising</c>.
+    /// </summary>
+    public Clearance Clear { get; init; } = Clearance.Usual;
+
+    /// <summary>
     /// The members of more sensitive ancestors that this module's expressions and templates may read (Q843). They're
     /// given it as they're compiled; the pipeline that has the module says whether it may. Meeplang's
     /// <c>@expose="fam.Transcript.project"</c>.

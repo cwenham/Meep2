@@ -1,10 +1,13 @@
 using Meep2.SDK.Messages;
+using Meep2.SDK.Security;
 
 namespace Meep2.Modules;
 
 /// <summary>A lease on a connection Send opened, carried by what the server sends.</summary>
 internal sealed class ClientLease(Subscription subscription) : Lease, IConnectionLease
 {
+    public Exit Exit => subscription.Client.Exit;
+
     public async Task ReplyAsync(Message message, string? text, string? end, bool final, CancellationToken cancellationToken)
     {
         if (IsClosed)

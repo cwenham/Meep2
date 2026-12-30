@@ -55,5 +55,19 @@ public static class LevelNames
         return whyNot.Length == 0 ? level : null;
     }
 
+    /// <summary>
+    /// The level <paramref name="written"/> names, as the most sensitive message a module may let out of the pipeline (Q849):
+    /// any but grave, which nothing lets out (Q851). Or null, with why not.
+    /// </summary>
+    public static Sensitivity? ReadCleared(string written, out string whyNot)
+    {
+        if (Read(written, out whyNot) is not { } level)
+            return null;
+        if (level != Sensitivity.Grave)
+            return level;
+        whyNot = "Nothing lets a grave message out of the pipeline. The most that @clear can let out is classified.";
+        return null;
+    }
+
     private static string All => string.Join(", ", Choices.Names(typeof(Sensitivity)));
 }

@@ -40,7 +40,7 @@ namespace Meep2.Modules;
 /// </remarks>
 [Verb("Send", Inflection = "Reply")]
 [Role(VerbRole.Outlet)]
-public sealed class SendReply(SendReplyParameters parameters) : APassthrough<Message>
+public sealed class SendReply(SendReplyParameters parameters) : APassthrough<Message>, IHasExit<SendReplyParameters>
 {
     /// <inheritdoc/>
     protected override async ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
@@ -79,10 +79,13 @@ public sealed class SendReply(SendReplyParameters parameters) : APassthrough<Mes
             return;
         }
 
+        NotClearedException? notCleared = null;
+        var letsOut = ExitWith(parameters, message is ErrorMessage).Kind == ExitKind.None ? Sensitivity.Benign : message.Sensitivity;
         foreach (var lease in leases)
         {
             try
             {
+                context.DemandClear(letsOut, ExitOf(lease));
                 switch (lease)
                 {
                     case HttpRequestLease http:
@@ -102,16 +105,43 @@ public sealed class SendReply(SendReplyParameters parameters) : APassthrough<Mes
                 if (message is ErrorMessage answered)
                     context.Answered(answered);
             }
+            catch (NotClearedException exception)
+            {
+                notCleared ??= exception; // whoever else it came from may be able to have it
+            }
             catch (QueueFullException exception)
             {
                 Dropped(context, exception.Message);
             }
             catch (Exception exception) when (exception is IOException or ObjectDisposedException or InvalidOperationException or System.Net.Sockets.SocketException or System.Net.WebSockets.WebSocketException)
             {
-                context.EmitError($"Couldn't reply to {lease}: {exception.Message}", exception);
+                context.EmitError($"Couldn't reply to {lease}: {exception.Message}", exception, SafeText.Of(exception));
             }
         }
+        if (notCleared is not null)
+            throw notCleared;
     }
+
+    /// <summary>
+    /// Wherever the message came from, if the reply is worked out from it; not for an error answered in words the pipeline
+    /// wrote in full, such as "Something went wrong.".
+    /// </summary>
+    public static Exit ExitWith(SendReplyParameters parameters, bool forErrors)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        var reads = forErrors
+            ? parameters.Details || parameters.ErrorReply.ReadsMessage || parameters.ErrorStatus is { ReadsMessage: true }
+            : parameters.Text is null or { ReadsMessage: true } || parameters.Status is { ReadsMessage: true } || parameters.ContentType is { ReadsMessage: true };
+        return reads ? Exit.Somewhere(encrypted: true) : Exit.None;
+    }
+
+    private static Exit ExitOf(Lease lease) => lease switch
+    {
+        HttpRequestLease http => http.Exit,
+        IReplyLease reply => reply.Exit,
+        IConnectionLease connection => connection.Exit,
+        _ => Exit.Anywhere,
+    };
 
     /// <summary>
     /// Logs a message dropped for a client too slow to keep up (Q153). It's logged, but doesn't count towards stopping
@@ -196,8 +226,15 @@ public sealed record SendReplyParameters
 /// </remarks>
 [Verb("Send", Inflection = "Broadcast")]
 [Role(VerbRole.Outlet)]
-public sealed class SendBroadcast(SendBroadcastParameters parameters) : APassthrough<Message>, IChosenByParameters<SendBroadcastParameters>
+public sealed class SendBroadcast(SendBroadcastParameters parameters) : APassthrough<Message>, IChosenByParameters<SendBroadcastParameters>, IHasExit<SendBroadcastParameters>
 {
+    /// <summary>Every client of the Listen, wherever each one is, if what's sent is worked out from the message.</summary>
+    public static Exit ExitWith(SendBroadcastParameters parameters, bool forErrors)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        return !forErrors && parameters.Text is null or { ReadsMessage: true } ? Exit.Somewhere(encrypted: true) : Exit.None;
+    }
+
     /// <summary>Takes the name of a Listen: a word, rather than an address.</summary>
     public static string? WhyNot(SendBroadcastParameters parameters, Message message)
     {
@@ -232,11 +269,18 @@ public sealed class SendBroadcast(SendBroadcastParameters parameters) : APassthr
             context.EmitError(exception.Message, exception);
             return;
         }
+        var letsOut = ExitWith(parameters, forErrors: false).Kind == ExitKind.None ? Sensitivity.Benign : message.Sensitivity;
+        NotClearedException? notCleared = null;
         foreach (var connection in room.Connections.Values)
         {
             try
             {
+                context.DemandClear(letsOut, connection.Exit);
                 connection.Queue(frame);
+            }
+            catch (NotClearedException exception)
+            {
+                notCleared ??= exception; // the others may be nearer, or on an encrypted connection
             }
             catch (QueueFullException exception)
             {
@@ -247,6 +291,8 @@ public sealed class SendBroadcast(SendBroadcastParameters parameters) : APassthr
                 // It closed in the meantime.
             }
         }
+        if (notCleared is not null)
+            throw notCleared;
     }
 }
 
@@ -289,8 +335,11 @@ public sealed record SendBroadcastParameters
 [Emits(typeof(WebSocketBinary))]
 [Emits(typeof(WebSocketConnected), When = nameof(SendWebSocketParameters.Connections))]
 [Emits(typeof(WebSocketDisconnected), When = nameof(SendWebSocketParameters.Connections))]
-public sealed class SendWebSocket(SendWebSocketParameters parameters) : ConnectionSend<SendWebSocketParameters>(parameters), IChosenByParameters<SendWebSocketParameters>
+public sealed class SendWebSocket(SendWebSocketParameters parameters) : ConnectionSend<SendWebSocketParameters>(parameters), IChosenByParameters<SendWebSocketParameters>, IHasExit<SendWebSocketParameters>
 {
+    /// <summary>The server at its address, if the address or what's sent is worked out from the message.</summary>
+    public static Exit ExitWith(SendWebSocketParameters parameters, bool forErrors) => ExitOf(parameters, forErrors);
+
     /// <summary>Takes ws:// and wss:// addresses.</summary>
     public static string? WhyNot(SendWebSocketParameters parameters, Message message)
     {
@@ -308,7 +357,9 @@ public sealed class SendWebSocket(SendWebSocketParameters parameters) : Connecti
     private protected override NetworkReach DemandReach(MessageAddress address, Message message, ModuleContext context)
     {
         var uri = new Uri(address.Text);
-        return context.DemandEndpoint(MeepPermissions.NetworkSend, message, uri.IdnHost, uri.Port, writtenInFull: address.HostWrittenInFull);
+        var reach = context.DemandEndpoint(MeepPermissions.NetworkSend, message, uri.IdnHost, uri.Port, writtenInFull: address.HostWrittenInFull);
+        context.DemandClear(address.LetsOut, Exit.To(uri, address.HostWrittenInFull));
+        return reach;
     }
 
     private protected override SharedClient Join(MessageAddress address, NetworkReach reach, Message message, ModuleContext context)
@@ -368,8 +419,15 @@ public sealed record SendWebSocketParameters : SendConnectionParameters
 [Emits(typeof(TcpMessage))]
 [Emits(typeof(TcpConnected), When = nameof(SendTcpParameters.Connections))]
 [Emits(typeof(TcpDisconnected), When = nameof(SendTcpParameters.Connections))]
-public sealed class SendTcp(SendTcpParameters parameters) : ConnectionSend<SendTcpParameters>(parameters), IChosenByParameters<SendTcpParameters>
+public sealed class SendTcp(SendTcpParameters parameters) : ConnectionSend<SendTcpParameters>(parameters), IChosenByParameters<SendTcpParameters>, IHasExit<SendTcpParameters>
 {
+    /// <summary>The server at its address, never encrypted, if the address or what's sent is worked out from the message.</summary>
+    public static Exit ExitWith(SendTcpParameters parameters, bool forErrors)
+    {
+        var exit = ExitOf(parameters, forErrors);
+        return exit.Kind == ExitKind.None ? exit : exit with { Encrypted = false };
+    }
+
     /// <summary>Takes tcp:// addresses with a port, and one way of telling where the server's messages end.</summary>
     public static string? WhyNot(SendTcpParameters parameters, Message message)
     {
@@ -390,7 +448,9 @@ public sealed class SendTcp(SendTcpParameters parameters) : ConnectionSend<SendT
     private protected override NetworkReach DemandReach(MessageAddress address, Message message, ModuleContext context)
     {
         Endpoints.TryTcp(address.Text, out var host, out var port);
-        return context.DemandEndpoint(MeepPermissions.NetworkSend, message, host, port, writtenInFull: address.HostWrittenInFull);
+        var reach = context.DemandEndpoint(MeepPermissions.NetworkSend, message, host, port, writtenInFull: address.HostWrittenInFull);
+        context.DemandClear(address.LetsOut, Exit.To(host, encrypted: false, address.HostWrittenInFull));
+        return reach;
     }
 
     private protected override SharedClient Join(MessageAddress address, NetworkReach reach, Message message, ModuleContext context)
@@ -442,13 +502,25 @@ public sealed record SendTcpParameters : SendConnectionParameters
 [ChecksPermission(MeepPermissions.NetworkSend, "the host and port it sends to, and each redirect's")]
 [Role(VerbRole.Outlet)]
 [Emits(typeof(HttpResponse))]
-public sealed class SendHttp(SendHttpParameters parameters) : APassthrough<Message>, IChosenByParameters<SendHttpParameters>, ISendsTo, IDryTarget
+public sealed class SendHttp(SendHttpParameters parameters) : APassthrough<Message>, IChosenByParameters<SendHttpParameters>, IHasExit<SendHttpParameters>, ISendsTo, IDryTarget
 {
     /// <inheritdoc/>
     public Computed<string> Address => parameters.Url;
 
     /// <summary>The address it would have sent to, checked as it would be (Q445, Q446).</summary>
-    public DryAction Dry(Message message, ModuleContext context) => MessageAddress.DryWeb("Send.HTTP", parameters.Url, message, context);
+    public DryAction Dry(Message message, ModuleContext context) => AddressFor(message).DryWeb("Send.HTTP", message, context);
+
+    /// <summary>The server at its address, if the address or anything sent there is worked out from the message.</summary>
+    public static Exit ExitWith(SendHttpParameters parameters, bool forErrors)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        return !forErrors && (SendsMessage(parameters) || parameters.Url.ReadsMessage) ? Exit.To(parameters.Url) : Exit.None;
+    }
+
+    // Whether what's sent is the message itself, or worked out from it.
+    private static bool SendsMessage(SendHttpParameters parameters) => parameters.Text is null or { ReadsMessage: true } || parameters.ContentType is { ReadsMessage: true };
+
+    private MessageAddress AddressFor(Message message) => MessageAddress.For(parameters.Url, message).Sending(message, SendsMessage(parameters));
 
     /// <summary>Takes http and https addresses.</summary>
     public static string? WhyNot(SendHttpParameters parameters, Message message)
@@ -468,8 +540,9 @@ public sealed class SendHttp(SendHttpParameters parameters) : APassthrough<Messa
         }
         if (Outgoing(message, context) is not { } request)
             return;
-        var (url, uri, text, contentType, hostWrittenInFull) = request;
-        var checkedAddress = CheckedAddress.Check(uri, hostWrittenInFull, message, context);
+        var (address, uri, text, contentType) = request;
+        var url = address.Text;
+        var checkedAddress = CheckedAddress.Check(uri, address, message, context);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(parameters.Timeout);
@@ -493,7 +566,7 @@ public sealed class SendHttp(SendHttpParameters parameters) : APassthrough<Messa
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             HttpFetch.Failed(answer, tally);
-            context.EmitError($"{url} didn't answer within {HttpFetch.Describe(parameters.Timeout)}");
+            context.EmitError($"{url} didn't answer within {HttpFetch.Describe(parameters.Timeout)}", safeText: SafeText.TimedOut(parameters.Timeout));
         }
         catch (HttpRequestException exception) when (Reaching.Refusal(exception) is { } denied)
         {
@@ -503,12 +576,12 @@ public sealed class SendHttp(SendHttpParameters parameters) : APassthrough<Messa
         catch (HttpRequestException exception)
         {
             HttpFetch.Failed(answer, tally);
-            context.EmitError($"Couldn't send to {url}: {exception.Message}", exception);
+            context.EmitError($"Couldn't send to {url}: {exception.Message}", exception, SafeText.Of(exception));
         }
         catch (HttpFetch.TooLargeException exception)
         {
             HttpFetch.Failed(answer, tally);
-            context.EmitError(exception.Message, exception);
+            context.EmitError(exception.Message, exception, HttpFetch.TooLargeException.SafeReason);
         }
     }
 
@@ -521,7 +594,7 @@ public sealed class SendHttp(SendHttpParameters parameters) : APassthrough<Messa
         string? contentType;
         try
         {
-            address = MessageAddress.For(parameters.Url, message);
+            address = AddressFor(message);
             text = parameters.Text?.Evaluate(message);
             contentType = parameters.ContentType?.Evaluate(message);
         }
@@ -531,14 +604,13 @@ public sealed class SendHttp(SendHttpParameters parameters) : APassthrough<Messa
             return null;
         }
         if (Addresses.IsWeb(address.Text, out var uri))
-            return new Request(address.Text, uri!, text, contentType, address.HostWrittenInFull);
+            return new Request(address, uri!, text, contentType);
         context.EmitError($"Send.HTTP needs an http or https address, not {address.Text}");
         return null;
     }
 
-    // What one message sends: where to, the text and its type, if they're given, and whether the pipeline wrote the
-    // host and port in full (Q372).
-    private sealed record Request(string Url, Uri Uri, string? Text, string? ContentType, bool HostWrittenInFull);
+    // What one message sends: where to, and the text and its type, if they're given.
+    private sealed record Request(MessageAddress Address, Uri Uri, string? Text, string? ContentType);
 
     private static async Task<HttpContent> ContentAsync(Message message, string? text, string? contentType, ModuleContext context, Tally tally, CancellationToken cancellationToken)
     {
@@ -651,12 +723,12 @@ internal sealed class Connections : IAsyncDisposable
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             tally.Count(sent: 1, failed: 1);
-            context.EmitError($"Couldn't send to {client.Address} within {HttpFetch.Describe(timeout)}.");
+            context.EmitError($"Couldn't send to {client.Address} within {HttpFetch.Describe(timeout)}.", safeText: SafeText.TimedOut(timeout));
         }
         catch (Exception exception) when (exception is IOException or System.Net.Sockets.SocketException or System.Net.WebSockets.WebSocketException or ObjectDisposedException)
         {
             tally.Count(sent: 1, failed: 1);
-            context.EmitError($"Couldn't send to {client.Address}: {exception.Message}", exception);
+            context.EmitError($"Couldn't send to {client.Address}: {exception.Message}", exception, SafeText.Of(exception));
         }
     }
 

@@ -722,6 +722,7 @@ What Meep does on the machine is gated by permissions Meep defines itself, under
 | `meep.scripts.run` | Run, and any verb that takes a script, scoped by the script's language | the language, as in `meep.scripts.run:lua` |
 | `meep.sensitivity.reveal` | [`reveal`](#how-sensitive-a-message-is-sensitivity) under `defaults` | the level: one held for `compromising` covers `delicate` too. `grave` can't be held |
 | `meep.sensitivity.lower` | [`@lower` and `@expose`](#lowering-a-level) | the level lowered from: one held for `compromising` covers those below it too. `grave` can't be held |
+| `meep.sensitivity.send` | sending a `classified` message to another machine, with [`@clear=classified`](#leaving-the-pipeline-clear) | the level, `classified`. `grave` can't be held |
 | `meep.daemon.observe`, `.inject`, `.control` | the daemon's clients: see [the daemon's clients](#the-daemons-clients) | — |
 
 **A pipeline's own credential.** Every message a source emits descends from a verification the runtime makes when the pipeline starts, of the pipeline's own credential. So the messages hold what the pipeline does, and a gate, or a check in a verb, finds it on every line. Which credential a pipeline gets depends on where it came from:
@@ -799,7 +800,7 @@ Every message has a level, `msg.Sensitivity`, saying how bad it would be if it g
 | `delicate` | Low-threat details | Names, email addresses |
 | `compromising` | High-threat details | API keys, passwords, phone numbers, personal photos, chat logs |
 | `classified` | For your eyes only, and catastrophic if leaked | Medical histories, unpublished vulnerabilities, trade secrets |
-| `grave` | Could endanger a life. For extreme cases, not to be used casually | The whereabouts of dissidents |
+| `grave` | Could endanger a life. For [extreme cases](#grave-is-for-extreme-cases), not to be used casually: it locks everything down | The whereabouts of dissidents |
 
 They're in that order, so `Where msg.Sensitivity < compromising` works.
 
@@ -818,7 +819,7 @@ Interval 1h
 - **It's an error on a module that only passes on what it receives,** such as `Where` or `Save`. Use `Mark`.
 - **Recordings, saved state and `meep://`** carry each message's level. Files, tables and other programs don't, so what's read back from them is `unmarked`.
 
-**What it does.** From `delicate` up, the text of an error is left out of the log, `meep run`'s output and traces, since it may quote the message:
+**What it does.** It decides [where a message may go](#leaving-the-pipeline-clear). And from `delicate` up, the text of an error is left out of the log, `meep run`'s output and traces, since it may quote the message:
 
 ```
 error from Save #2, on a compromising message (01a2a974-…): IOException. Its text is hidden, as it may quote the message.
@@ -857,6 +858,62 @@ It's your word for it: Meep can't tell whether anything private is left.
 **`@expose`** names the members that are fit to use on its line, in quotes, separated by spaces. Each exposes everything inside it, so `fam.Chat.project` covers `fam.Chat.project.name`. It works on any line, in Meeplang's expressions and Liquid templates but not in Lua, and needs the same permission as `@lower`, for the ancestor's level. It never exposes a `grave` one.
 
 **What leaves the pipeline** leaves such ancestors behind too: `Record` and `Send "meep://…"` write them as stubs, without content, even with `family=full`. The pipeline's own saved state keeps them.
+
+### Leaving the pipeline: `@clear`
+
+A message that's too sensitive for where a module would put it doesn't go: nothing of it is written or sent, and the module emits a `NotCleared` error about it. The message itself still goes on to the lines below, as it does past any `Save` or `WriteLine`, and each of those that would let it out asks again. Without anything on the line, this is what may leave:
+
+| Level | `WriteLine` | `Save`, `Record`, `Insert`, `Update`, or another program on this machine | Another machine | `Learn` |
+|---|---|---|---|---|
+| `benign`, `unmarked` | yes | yes | yes | yes |
+| `delicate` | yes | yes | yes, with a warning as it loads | yes |
+| `compromising` | only to your terminal | yes | no | no |
+| `classified` | only to your terminal | no | no | no |
+| `grave` | never | never | never | never |
+
+`@clear` says what may leave by one line, where it writes or sends:
+
+```
+Interval 1h
+    Fetch "~/chats/today.md" @sensitivity=compromising
+        Send "https://example.com/in" @clear=compromising
+        Render liquid'{{ msg.text | size }} characters' @lower=benign
+            WriteLine @clear=benign
+```
+
+- **It's exact, below what's usual as well as above it.** With `@clear=benign`, even an unmarked message is refused, so a line that should only ever publish what somebody has called harmless can say so.
+- **It doesn't change the message.** To say that what's left is less sensitive, use [`@lower`](#lowering-a-level).
+- **Only what would leave counts.** `WriteLine "one came"` and `Fetch "https://example.com/feed"` say nothing of the message that set them off, so they need no `@clear`. `Fetch "https://example.com/?who={msg.Name}"` does. An `Insert` counts by the values it stores.
+- **Nothing from `compromising` up goes to another machine unencrypted,** whatever `@clear` says. Use `https://`, `wss://` or `meep://`. Another machine is any address but `localhost` and the loopback ones.
+- **To send a `classified` message to another machine** the pipeline needs `meep.sensitivity.send:classified` as well, which your own have.
+- **`WriteLine` in the daemon writes to its log,** which others may read. Under `meep run` it's your own terminal, unless you send the output to a file or another program, or use `--detach`.
+- **Files, folders and databases made for `compromising` messages and above** can be read only by your account. A file that's there already keeps its permissions, and the log says so if others can read it.
+- **A `Run` whose `holds=` lists `meep.network.send`** counts as sending to another machine, since its script could, unless that's scoped to this machine's addresses.
+- **A reply to a `Listen`'s request** goes wherever the request came from, over its connection. Behind a proxy on the same machine, such as nginx or Caddy, that's another machine if the proxy adds `X-Forwarded-For` or `Forwarded`, and encrypted only if it says `https`. Have yours add them, or its clients look like programs on this machine.
+- **An error that's too sensitive for an `@errors` line** goes past it to the next, rather than becoming another error, and the log says so once.
+- **A verb from a plugin that doesn't say where messages go** is taken at its worst: one that sends is held to send unencrypted, and an outlet to send anywhere.
+
+**A tree remembers.** What `Learn` is taught stays in the tree, which may be shared, so it needs `@clear` from `compromising` up. If a class's name came from a message, as in `class=msg.Sender`, the tree remembers that message's level, and any verdict that lists the class is as sensitive. The words don't count, or a spam filter taught on private mail could never give a harmless answer. So somebody who can send many messages and see the scores could test whether a word they've guessed is in the tree.
+
+**Before it runs.** Meep works out how sensitive what reaches each module can be as the pipeline loads. If a message would always be refused, it's an error:
+
+```
+chats.meep(3,9): error: What reaches Send is compromising, from Fetch on line 2, and Send isn't cleared for it. Take the details out above it and say so there with @lower, or write @clear=compromising if example.com may have them.
+```
+
+If only some might be, as below a `Mark … where`, or only in the daemon, it's a warning. `Where msg.Sensitivity < compromising` above the line answers both. Each message is checked as it comes either way. `meep check --verbose` gives the most sensitive message at each module, and so does hovering over a verb in the editor.
+
+### `grave` is for extreme cases
+
+`grave` is there for a message whose contents have to be handled like plutonium. Most pipelines will never need it, and it isn't for things that are merely very private: that's `classified`. Marking a message `grave` makes Meep lock everything down and post a guard at every exit, and none of them can be talked round:
+
+- It can be filtered, counted, transformed and dropped, and that's all.
+- It can't be written, saved, recorded, sent, learned or shown. `@clear`, `@lower`, `@expose`, `reveal` and the permissions behind them all stop at `classified`.
+- What's made from it is `grave` too, even a count of its words.
+- It doesn't move a [state machine](#change), whose store would remember it.
+- A module that has taken one keeps its state only in memory, so a restart loses it. The pipeline warns of that as it loads; `@state=none` says it's all right.
+
+What does get out is that it was there: counts, times and IDs, and the fixed text of a `WriteLine "one came"`.
 
 ## Databases
 

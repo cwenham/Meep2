@@ -2,6 +2,7 @@ using System.Net.Sockets;
 using System.Net.WebSockets;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
+using Meep2.SDK.Security;
 
 namespace Meep2.Modules;
 
@@ -31,6 +32,9 @@ internal abstract class SharedClient(string key, string address, int tries, Time
 
     /// <summary>The host and port it connects to, as destinations are counted (<see cref="Peers.EndpointOf(Uri)"/>).</summary>
     public abstract string Endpoint { get; }
+
+    /// <summary>Where what's sent through it goes, which decides how sensitive that may be (sensitivity.md, Q848).</summary>
+    public abstract Exit Exit { get; }
 
     /// <summary>The host ID of the Meep at the other end, once the connection has learned it is one.</summary>
     public string? MeepId { get; protected set; }

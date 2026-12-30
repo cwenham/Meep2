@@ -10,7 +10,7 @@ internal abstract class Node(Pipeline pipeline, NodeSpec spec)
     private NodeSpec _spec = Joining(pipeline, spec);
 
     // The levels, as bits, that the module has said it can't lower a message from (Lowering).
-    private int _saidNotLowered;
+    private int _said;
 
     public Pipeline Pipeline { get; } = pipeline;
 
@@ -40,7 +40,7 @@ internal abstract class Node(Pipeline pipeline, NodeSpec spec)
         {
             _spec = Joining(Pipeline, value);
             Label = value.Info.ToString();
-            Volatile.Write(ref _saidNotLowered, 0);
+            Volatile.Write(ref _said, 0);
         }
     }
 
@@ -53,11 +53,16 @@ internal abstract class Node(Pipeline pipeline, NodeSpec spec)
     }
 
     /// <summary>Whether to say that the module can't lower messages of <paramref name="level"/>: true once, until its line changes.</summary>
-    public bool FirstNotLowered(Sensitivity level)
-    {
-        var bit = 1 << ((int)level + 1);
-        return (Volatile.Read(ref _saidNotLowered) & bit) == 0 && (Interlocked.Or(ref _saidNotLowered, bit) & bit) == 0;
-    }
+    public bool FirstNotLowered(Sensitivity level) => First(1 << ((int)level + 1));
+
+    /// <summary>Whether to say that errors too sensitive for the module to let out pass it by: true once, until its line changes.</summary>
+    public bool FirstErrorNotCleared() => First(1 << 8);
+
+    /// <summary>Whether to say that the module's state is no longer saved, as it has taken a grave message: true once, until its line changes.</summary>
+    public bool FirstNotSaved() => First(1 << 9);
+
+    // Whether something the module says once hasn't been said since its line last changed; each has a bit of its own.
+    private bool First(int bit) => (Volatile.Read(ref _said) & bit) == 0 && (Interlocked.Or(ref _said, bit) & bit) == 0;
 
     public ModuleInfo Info => Spec.Info;
 

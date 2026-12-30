@@ -51,6 +51,7 @@ namespace Meep2.Modules;
 /// </para>
 /// </remarks>
 [Verb("Enumerate")]
+[KeepsState]
 [StateMerges(false)]
 [Emits(typeof(BookItem))]
 [Sensitivity(Sensitivity.Benign)]

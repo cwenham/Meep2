@@ -1,0 +1,314 @@
+using Meep2.Meeplang.Compilation;
+using Meep2.Meeplang.Parsing;
+using Meep2.Meeplang.Syntax;
+using Meep2.Runtime;
+using Meep2.SDK.Messages;
+using Meep2.SDK.Modules;
+using Meep2.SDK.Security;
+
+namespace Meep2.Meeplang.Loading;
+
+/// <summary>
+/// Works out how sensitive the messages that reach each module can be, once <see cref="TypeFlow"/> has found their types,
+/// and reports modules that would let them out of the pipeline without being cleared to (sensitivity.md, Q852): an error
+/// when they'd always be refused, and a warning when only some might be.
+/// </summary>
+/// <param name="ordered">The pipeline's nodes, wired, in the order it numbers them.</param>
+/// <param name="options">The pipeline's settings.</param>
+/// <param name="diagnostics">Where mistakes are reported.</param>
+internal sealed class LevelFlow(IReadOnlyList<LoadNode> ordered, PipelineOptions options, Diagnostics diagnostics)
+{
+    // For asking whether what might go to another machine could go to this one, if that's where it turns out to lead.
+    private static readonly Exit s_nearest = Exit.To("localhost", encrypted: false, writtenInFull: true);
+
+    // What can leave each module, with the module that made it that sensitive.
+    private readonly Dictionary<LoadNode, Dictionary<Carried, LoadNode>> _leaving = ordered.ToDictionary(node => node, _ => new Dictionary<Carried, LoadNode>());
+
+    /// <summary>
+    /// Messages of a type at a level; <paramref name="Maybe"/> if only some of them may be, as below a <c>Mark</c> with a
+    /// condition.
+    /// </summary>
+    private readonly record struct Carried(Type Type, Sensitivity Level, bool Maybe);
+
+    /// <summary>Follows levels from the sources down, going round until nothing more can reach anything.</summary>
+    public void Flow()
+    {
+        // Most pipelines say nothing of sensitivity, and there's nothing to follow in them.
+        if (!ordered.Any(Says))
+            return;
+        for (var changed = true; changed;)
+        {
+            changed = false;
+            foreach (var node in ordered)
+                changed |= node.Registration.IsSource ? FlowFrom(node) : FlowThrough(node);
+        }
+    }
+
+    /// <summary>Reports what couldn't leave the pipeline where it would.</summary>
+    public void Check()
+    {
+        foreach (var node in ordered)
+        {
+            CheckClearance(node);
+            if (!node.Registration.IsSource && Worst(node) is { } finding)
+                Report(node, finding);
+            WarnOfLostState(node);
+        }
+    }
+
+    /// <summary>The highest levels at a module, for describing it.</summary>
+    public ModuleLevels Of(LoadNode node)
+    {
+        var arriving = Arriving(node).Where(a => Wanted(node, a.Key.Type)).ToList();
+        var leaving = _leaving[node].Keys.Where(c => !TypeFlow.IsError(c.Type)).ToList();
+        if (arriving.Count == 0 && leaving.Count == 0)
+            return ModuleLevels.Unmarked;
+        var highest = arriving.Count == 0 ? default : arriving.MaxBy(a => a.Key.Level);
+        return new ModuleLevels(
+            arriving.Count == 0 ? Sensitivity.Benign : highest.Key.Level,
+            arriving.Count == 0 ? "" : Written(highest.Value),
+            leaving.Count == 0 ? (arriving.Count == 0 ? Sensitivity.Unmarked : highest.Key.Level) : leaving.Max(c => c.Level));
+    }
+
+    // Whether a module says anything of how sensitive messages are, or may be where it lets them out.
+    private static bool Says(LoadNode node) =>
+        node.Options.Sensitivity != Sensitivity.Unmarked
+        || node.Sensitivity != Sensitivity.Unmarked
+        || !node.Options.Clear.IsUsual
+        || node.Candidates.Any(c => c.Parameters.Value is IMarkingParameters);
+
+    private bool FlowFrom(LoadNode node)
+    {
+        var before = _leaving[node].Count;
+        var source = node.Candidates[0];
+        var said = SensitivityLevels.Said(source.Sensitivity, node.Options.Sensitivity);
+        Make(node, source, said, maybe: false, node);
+        return _leaving[node].Count != before;
+    }
+
+    // What leaves a module, given what reaches it, as the runtime would have it (Stamper).
+    private bool FlowThrough(LoadNode node)
+    {
+        var before = _leaving[node].Count;
+        foreach (var (carried, origin) in Arriving(node))
+        {
+            var (type, level, maybe) = carried;
+            var candidates = Handling(node, type);
+            if (candidates.Count == 0)
+            {
+                if (GoesPast(node, type))
+                    Leave(node, carried, origin);
+                continue;
+            }
+            foreach (var candidate in candidates)
+            {
+                var said = SensitivityLevels.Said(candidate.Sensitivity, node.Options.Sensitivity);
+                if (said > level)
+                    Make(node, candidate, said, maybe: false, node);
+                else
+                    Make(node, candidate, level, maybe, origin);
+                PassOn(node, candidate, carried, origin);
+            }
+        }
+        return _leaving[node].Count != before;
+    }
+
+    // What an inflection makes at a level, and the errors it may emit about it.
+    private void Make(LoadNode node, Candidate candidate, Sensitivity level, bool maybe, LoadNode origin)
+    {
+        Leave(node, new Carried(typeof(ErrorMessage), level, maybe), origin);
+        foreach (var type in TypeFlow.Declared(candidate))
+        {
+            var lower = node.Options.Lower;
+            var lowered = lower != Sensitivity.Unmarked && level > lower && level != Sensitivity.Grave && !TypeFlow.IsError(type) && !HeldMessages.In(type);
+            Leave(node, new Carried(type, lowered ? lower : level, maybe), lowered ? node : origin);
+        }
+    }
+
+    // What an inflection passes on of what it receives, which keeps its level unless it's a Mark, which raises it.
+    private void PassOn(LoadNode node, Candidate candidate, Carried carried, LoadNode origin)
+    {
+        if (candidate.Registration.IsPassthrough)
+        {
+            Leave(node, carried, origin);
+            return;
+        }
+        if (!candidate.Registration.EmitsInput || !candidate.Parameters.Computed.All(computed => computed.LetsThrough(carried.Type, carried.Level)))
+            return;
+        if (candidate.Parameters.Value is IMarkingParameters mark && mark.Level > carried.Level && !TypeFlow.IsError(carried.Type))
+        {
+            Leave(node, carried with { Level = mark.Level, Maybe = !mark.MarksAll }, node);
+            if (mark.MarksAll)
+                return;
+        }
+        foreach (var type in TypeFlow.Filtered(candidate, carried.Type))
+            Leave(node, carried with { Type = type }, origin);
+    }
+
+    // The first module found to make messages that sensitive is the one that's named.
+    private void Leave(LoadNode node, Carried carried, LoadNode origin) => _leaving[node].TryAdd(carried, origin);
+
+    private Dictionary<Carried, LoadNode> Arriving(LoadNode node)
+    {
+        var arriving = new Dictionary<Carried, LoadNode>();
+        foreach (var upstream in node.Upstream)
+        {
+            foreach (var (carried, origin) in _leaving[upstream])
+                arriving.TryAdd(carried, origin);
+        }
+        return arriving;
+    }
+
+    // The inflections that handle messages of a type, or none if it goes past the module, or stops there.
+    private static List<Candidate> Handling(LoadNode node, Type type)
+    {
+        var taking = TypeFlow.Taking(node, type);
+        return taking.Count == 0 || type != typeof(Message) && !taking.Any(c => c.Parameters.Computed.All(computed => computed.Fits(type) && !computed.Drops(type)))
+            ? []
+            : TypeFlow.Routed(taking, type);
+    }
+
+    // Whether messages of a type that no inflection handles go on past the module, as TypeFlow has it.
+    private static bool GoesPast(LoadNode node, Type type)
+    {
+        var taking = TypeFlow.Taking(node, type);
+        return taking.Count == 0
+            ? TypeFlow.IsError(type) || node.Options.Bypass
+            : !taking.All(c => c.Parameters.Computed.Any(computed => computed.Drops(type)));
+    }
+
+    // Whether what's reported of a module is about messages of this type: errors only for an @errors line, since other
+    // errors that may not leave by a module pass it by.
+    private static bool Wanted(LoadNode node, Type type) => TypeFlow.IsError(type) == (node.Options.Errors == ErrorDelivery.Only);
+
+    /// <summary>What would become of messages where they'd leave the pipeline.</summary>
+    /// <param name="IsError">Whether they'd always be refused, so the pipeline can't load.</param>
+    /// <param name="Carried">The messages.</param>
+    /// <param name="Origin">What makes them that sensitive.</param>
+    /// <param name="Exit">Where they'd go.</param>
+    /// <param name="Barrier">What stops them, or <see cref="ExitBarrier.None"/> for ones that may go, but that it's worth saying so of.</param>
+    private sealed record Finding(bool IsError, Carried Carried, LoadNode Origin, Exit Exit, ExitBarrier Barrier);
+
+    // The worst that would happen at a module, so that each has one thing said of it: an error first, then whatever is
+    // most sensitive.
+    private Finding? Worst(LoadNode node) =>
+        Arriving(node)
+            .Where(a => Wanted(node, a.Key.Type))
+            .SelectMany(a => Handling(node, a.Key.Type)
+                .SelectMany(c => ExitsOf(node, c, TypeFlow.IsError(a.Key.Type)))
+                .Select(exit => Judge(node, a.Key, a.Value, exit)))
+            .OfType<Finding>()
+            .OrderByDescending(f => f.IsError).ThenByDescending(f => f.Carried.Level).ThenBy(f => f.Carried.Maybe)
+            .FirstOrDefault();
+
+    private Finding? Judge(LoadNode node, Carried carried, LoadNode origin, Exit exit)
+    {
+        if (exit.Kind == ExitKind.None || exit.MayBeNone)
+            return null;
+        var clearance = node.Options.Clear;
+        var barrier = Stops(clearance.To(carried.Level, exit, options.Output));
+        if (barrier == ExitBarrier.None)
+        {
+            return carried.Level == Sensitivity.Delicate && clearance.IsUsual && exit.Kind is ExitKind.Network or ExitKind.Elsewhere
+                ? new Finding(false, carried, origin, exit, barrier)
+                : null;
+        }
+        // Somewhere that isn't known yet may turn out to be this machine, and an output that isn't, a terminal.
+        var always = Stops(clearance.To(carried.Level, exit.MayDiffer ? s_nearest : exit, options.Output == OutputPlace.Undecided ? OutputPlace.Terminal : options.Output)) != ExitBarrier.None;
+        return new Finding(always && !carried.Maybe && !TypeFlow.IsError(carried.Type), carried, origin, exit, barrier);
+    }
+
+    // Whether the pipeline holds a permission is only known once it runs, which says so then.
+    private static ExitBarrier Stops(ExitBarrier barrier) => barrier == ExitBarrier.NeedsPermission ? ExitBarrier.None : barrier;
+
+    // Where an inflection lets messages out: what its verb does, and what the scripts on its line could.
+    private IEnumerable<Exit> ExitsOf(LoadNode node, Candidate candidate, bool forErrors)
+    {
+        var exit = candidate.Registration.ExitWith(candidate.Parameters.Value, forErrors);
+        yield return exit;
+        if (exit.Kind == ExitKind.Learned && options.Merge && node.Options.State != StateKeeping.Local)
+            yield return Exit.To("the pipeline's other daemons", encrypted: true, writtenInFull: true);
+        foreach (var script in candidate.Parameters.Scripts)
+            yield return script.Exit;
+    }
+
+    // @clear is for where messages leave, and says nothing on any other line (Q849).
+    private void CheckClearance(LoadNode node)
+    {
+        if (node.Options.Clear.IsUsual || node.Syntax.Modifiers.LastOrDefault(m => m.Name == "clear") is not { } clear)
+            return;
+        if (!node.Registration.IsSource && node.Candidates.Any(c => ExitsOf(node, c, forErrors: false).Concat(ExitsOf(node, c, forErrors: true)).Any(exit => exit.Kind != ExitKind.None)))
+            return;
+        diagnostics.Error(
+            $"@clear says how sensitive a message may be to leave the pipeline here, but nothing of one leaves by this {node.Syntax.Verb}. Put it on the line that writes or sends the message.",
+            clear.Span);
+    }
+
+    // A module that has taken a grave message keeps its state only in memory (Q854).
+    private void WarnOfLostState(LoadNode node)
+    {
+        if (options is { State: null, Output: not OutputPlace.Undecided } || node.Options.State == StateKeeping.None || !node.Registrations.Any(r => r.KeepsState))
+            return;
+        var grave = (node.Registration.IsSource ? _leaving[node] : Arriving(node)).FirstOrDefault(a => a.Key.Level == Sensitivity.Grave && !TypeFlow.IsError(a.Key.Type));
+        if (grave.Value is null)
+            return;
+        var verb = node.Syntax.Verb;
+        diagnostics.Warning(
+            $"{verb} keeps its state only in memory, since {(node.Registration.IsSource ? "what it makes" : "what reaches it")} {Is(grave.Key)} grave{(node.Registration.IsSource ? "" : $", from {Written(grave.Value)}")}: stopping the pipeline loses it. Write @state=none on its line if that's all right.",
+            node.Syntax.VerbSpan);
+    }
+
+    private void Report(LoadNode node, Finding finding)
+    {
+        var text = Say(node, finding);
+        // Only what a log couldn't have, and a terminal could, is worth telling apart when it isn't known which it'll be.
+        if (finding is { Barrier: not ExitBarrier.None, Exit.Kind: ExitKind.Output } && options.Output == OutputPlace.Undecided
+            && node.Options.Clear.To(finding.Carried.Level, finding.Exit, OutputPlace.Terminal) == ExitBarrier.None)
+        {
+            text += " Under meep run, your own terminal may have them all the same.";
+        }
+        if (finding.IsError)
+            diagnostics.Error(text, node.Syntax.VerbSpan);
+        else
+            diagnostics.Warning(text, node.Syntax.VerbSpan);
+    }
+
+    private static string Say(LoadNode node, Finding finding)
+    {
+        var (_, carried, origin, exit, barrier) = finding;
+        var verb = node.Syntax.Verb;
+        var level = SensitivityLevels.NameOf(carried.Level);
+        var reaches = $"What reaches {verb} {(TypeFlow.IsError(carried.Type) ? "can be about something" : Is(carried))} {level}, from {Written(origin)}, and ";
+        var place = exit.Place.Length > 0 ? exit.Place : exit.Kind switch
+        {
+            ExitKind.Output => "the pipeline's log",
+            ExitKind.Disk => "the disk",
+            ExitKind.Learned => "the tree",
+            ExitKind.State => "what a restart finds",
+            _ => "wherever it goes",
+        };
+        var then = finding.IsError ? "" : " Such messages are refused as they come.";
+        return barrier switch
+        {
+            ExitBarrier.None => $"{reaches}{(exit.MayDiffer ? "may leave" : "leaves")} this machine for {place}. If that's all right, say so with @clear={level}.",
+            ExitBarrier.Grave => $"{reaches}nothing lets a grave message out of the pipeline. Keep it from reaching {verb}.{then}",
+            ExitBarrier.NotEncrypted => $"{reaches}{(exit.Place.Length > 0 ? $"the connection to {place} isn't encrypted" : $"{verb} may send it over a connection that isn't encrypted")}, as it must be from compromising up, whatever @clear says. Use an encrypted address, such as an https:// or wss:// one.{then}",
+            _ when !node.Options.Clear.IsUsual =>
+                $"{reaches}{verb}'s line lets out nothing above {SensitivityLevels.NameOf(node.Options.Clear.Most)}, as it says @clear={SensitivityLevels.NameOf(node.Options.Clear.Most)}. Take the details out above it and say so there with @lower, or raise the limit.{then}",
+            _ => $"{reaches}{verb} isn't cleared for it{(ByScript(node, exit) ? ", though its script could send it anywhere, as holds= lists meep.network.send" : "")}. "
+                + $"Take the details out above it and say so there with @lower, or write @clear={level} if {(exit.Kind is ExitKind.Network or ExitKind.Elsewhere && exit.Place.Length == 0 ? "that's all right" : $"{place} may have them")}.{then}",
+        };
+    }
+
+    // Whether it's a script on the line that could send a message there.
+    private static bool ByScript(LoadNode node, Exit exit) => node.Candidates.Any(c => c.Parameters.Scripts.Any(s => s.Exit == exit));
+
+    private static string Is(Carried carried) => carried.Maybe ? "can be" : "is";
+
+    // A module by its name or its verb, and the line it's on.
+    private static string Written(LoadNode node)
+    {
+        var span = node.Syntax.VerbSpan;
+        return $"{node.Label} on line {span.Line}{(span.File is { } file ? $" of {Path.GetFileName(file)}" : "")}";
+    }
+}

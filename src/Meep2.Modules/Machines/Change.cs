@@ -1,6 +1,7 @@
 using Meep2.SDK.Machines;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
+using Meep2.SDK.Security;
 
 namespace Meep2.Modules.Machines;
 
@@ -34,8 +35,11 @@ namespace Meep2.Modules.Machines;
 [Emits(typeof(Action))]
 [Emits(typeof(ModelChanged))]
 [Emits(typeof(InvalidTransition))]
-public sealed class Change(ChangeParameters parameters) : AInflection<Message>
+public sealed class Change(ChangeParameters parameters) : AInflection<Message>, IHasExit<ChangeParameters>
 {
+    /// <summary>The machines' store, which remembers what the message did to the machine it names (sensitivity.md, Q854).</summary>
+    public static Exit ExitWith(ChangeParameters parameters, bool forErrors) => forErrors ? Exit.None : Exit.State;
+
     /// <summary>How many times a move is worked out again when others keep moving the machine first.</summary>
     public const int MaxTries = 10;
 
@@ -56,6 +60,7 @@ public sealed class Change(ChangeParameters parameters) : AInflection<Message>
             context.Emit(message);
             return;
         }
+        context.DemandClear(message, Exit.State);
 
         MachineModel model;
         string name;

@@ -1,3 +1,5 @@
+using Meep2.SDK.Security;
+
 namespace Meep2.SDK.Messages;
 
 /// <summary>
@@ -18,6 +20,13 @@ namespace Meep2.SDK.Messages;
 /// </remarks>
 public interface IReplyLease
 {
+    /// <summary>
+    /// Where a reply goes, which decides how sensitive one may be (sensitivity.md, Q848). Unless the lease says, it's
+    /// another machine, over a connection that may not be encrypted, so nothing compromising or above can be sent by it:
+    /// give <see cref="Security.Exit.To(string, bool, bool)"/>, with the client's address, if the lease knows better.
+    /// </summary>
+    Exit Exit => Exit.Somewhere(encrypted: false);
+
     /// <summary>
     /// Writes a reply.
     /// </summary>

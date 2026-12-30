@@ -1,5 +1,6 @@
 using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
+using Meep2.SDK.Security;
 
 namespace Meep2.Modules;
 
@@ -26,8 +27,15 @@ namespace Meep2.Modules;
 /// </remarks>
 [Verb("Ack")]
 [EmitsInput]
-public sealed class Ack(AckParameters parameters) : AInflection<Message>
+public sealed class Ack(AckParameters parameters) : AInflection<Message>, IHasExit<AckParameters>
 {
+    /// <summary>
+    /// The queue, for an error, which it's told of as the reason; if the error is too sensitive for that, it's told only
+    /// what can be said anywhere, so nothing is refused.
+    /// </summary>
+    public static Exit ExitWith(AckParameters parameters, bool forErrors) =>
+        forErrors ? Exit.Somewhere(encrypted: true) with { MayBeNone = true } : Exit.None;
+
     /// <inheritdoc/>
     protected override async ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
     {
@@ -40,7 +48,7 @@ public sealed class Ack(AckParameters parameters) : AInflection<Message>
         {
             var reject = parameters.Reject?.Evaluate(message) ?? Failed(message);
             verdict = reject
-                ? new Verdict(true, parameters.Requeue?.Evaluate(message) ?? false, Verdict.ErrorIn(message))
+                ? new Verdict(true, parameters.Requeue?.Evaluate(message) ?? false, Verdict.ErrorIn(message, leases, context))
                 : Verdict.Acknowledge;
         }
         catch (EvaluationException exception)

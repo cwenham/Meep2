@@ -41,6 +41,7 @@ public sealed record PipelineShape(PipelineSyntax Syntax, PipelineSyntax Expande
             Permissions = m.Permissions,
             Trust = m.Trust,
             Parameters = m.Parameters,
+            Levels = m.Levels,
         }).ToList();
 
         var links = new List<LinkShape>();
@@ -113,6 +114,9 @@ public sealed record ModuleShape(string Key, ModuleInfo Info, ModuleSyntax Synta
 
     /// <summary>Its parameters as bound, one for each kind of parameters its inflections take.</summary>
     public IReadOnlyList<object> Parameters { get; init; } = [];
+
+    /// <summary>How sensitive the messages at it can be, as far as the loader can tell (Q858).</summary>
+    public Loading.ModuleLevels Levels { get; init; } = Loading.ModuleLevels.Unmarked;
 
     /// <summary>A short form of what its parameters mean, for a drawing's box, if they say (<see cref="IDescribedParameters"/>).</summary>
     public string? Summary => Parameters.OfType<IDescribedParameters>().Select(p => p.Summary).FirstOrDefault(s => s is not null);

@@ -19,7 +19,7 @@ namespace Meep2.Meeplang.Loading;
 internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnostics)
 {
     private static readonly string[] s_defaults = ["buffer", "expires", "on-error", "keep-finished", "script-timeout", "script-memory", "key-limit", "state-flush", "state-snapshot", "state-memory", "state-damaged", "state-keep-removed", "standby", "standby-grace", "merge", "merge-tombstones", "database", "week-start", "reveal"];
-    private static readonly string[] s_modifiers = ["buffer", "bypass", "errors", "no-errors", "expires", "accept-expired", "on-error", "permission", "proof", "trust", "sensitivity", "lower", "expose", "state"];
+    private static readonly string[] s_modifiers = ["buffer", "bypass", "errors", "no-errors", "expires", "accept-expired", "on-error", "permission", "proof", "trust", "sensitivity", "lower", "expose", "clear", "state"];
 
     /// <summary>The sets of choices the pipeline declares, included files' first.</summary>
     public DeclaredChoices Choices()
@@ -440,6 +440,8 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
                 return Lowered(modifier) is { } lowered ? options with { Lower = lowered } : options;
             case "expose":
                 return options; // read already, by Exposed
+            case "clear":
+                return Cleared(modifier) is { } cleared ? options with { Clear = Clearance.UpTo(cleared) } : options;
             case "trust":
                 if (WritesAll(modifier))
                     return options with { TrustAll = true };
@@ -480,6 +482,20 @@ internal sealed class OptionsBuilder(PipelineSyntax syntax, Diagnostics diagnost
             return null;
         }
         if (LevelNames.ReadLowered(syntax.TextOf(modifier.Value.Span), out var whyNot) is { } level)
+            return level;
+        diagnostics.Error(whyNot, modifier.Value.Span);
+        return null;
+    }
+
+    // @clear's level (Q849); or null, having reported why.
+    private Sensitivity? Cleared(ModifierSyntax modifier)
+    {
+        if (modifier.Value is null)
+        {
+            diagnostics.Error("@clear needs the level of the most sensitive message that may leave here, as in @clear=compromising.", modifier.Span);
+            return null;
+        }
+        if (LevelNames.ReadCleared(syntax.TextOf(modifier.Value.Span), out var whyNot) is { } level)
             return level;
         diagnostics.Error(whyNot, modifier.Value.Span);
         return null;

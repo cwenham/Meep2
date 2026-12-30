@@ -1,4 +1,5 @@
 using Meep2.SDK.Messages;
+using Meep2.SDK.Security;
 
 namespace Meep2.Modules;
 
@@ -8,6 +9,9 @@ namespace Meep2.Modules;
 /// </summary>
 internal interface IConnectionLease
 {
+    /// <summary>Where a reply goes, which decides how sensitive one may be (sensitivity.md, Q848).</summary>
+    Exit Exit { get; }
+
     /// <summary>
     /// Writes a reply: <paramref name="text"/>, or the message itself when it's null. <paramref name="end"/> replaces
     /// what ends a message on a TCP connection; <paramref name="final"/> closes the connection after writing.
