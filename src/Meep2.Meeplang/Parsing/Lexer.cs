@@ -11,7 +11,7 @@ namespace Meep2.Meeplang.Parsing;
 /// </summary>
 internal sealed class Lexer
 {
-    private static readonly string[] s_twoCharacterSymbols = ["==", "!=", "<=", ">=", "?.", "??"];
+    private static readonly string[] s_twoCharacterSymbols = ["==", "!=", "<=", ">=", "?.", "??", ".."];
     private const string SingleCharacterSymbols = "<>+-*/%()[].,=@:#";
 
     private readonly string _text;

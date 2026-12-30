@@ -1,7 +1,9 @@
 using System.Buffers.Binary;
 using System.Globalization;
 using System.Security.Cryptography;
+using Meep2.SDK.Hashing;
 using Meep2.SDK.Modules;
+using Meep2.SDK.Numbers;
 using Meep2.SDK.Scheduling;
 using Meep2.SDK.State;
 using Meep2.Shared;
@@ -35,6 +37,9 @@ public sealed class Interval(IntervalParameters parameters) : ASource, IReconfig
     private volatile IntervalParameters _parameters = parameters;
     private volatile PeriodWait? _wait;
     private volatile CancellationTokenSource? _changed;
+    private readonly Lock _randomLock = new();
+    private IntervalRandom? _random;
+    private (IntervalPayload? Payload, IntervalRange? Range, IntervalSeed? Seed) _randomSettings;
 
     /// <inheritdoc/>
     protected override Task RunAsync(ModuleContext context, CancellationToken cancellationToken) =>
@@ -163,8 +168,26 @@ public sealed class Interval(IntervalParameters parameters) : ASource, IReconfig
     private void EmitTick(ModuleContext context, long count, DateTime due)
     {
         var current = _parameters;
-        var payload = current.Payload?.Resolve(context.Time.GetUtcNow().UtcDateTime);
+        var payload = PayloadFor(current, context.Time.GetUtcNow().UtcDateTime);
         context.Emit(new Tick(current.CountStart + count - 1) { Payload = payload, Due = due });
+    }
+
+    private string? PayloadFor(IntervalParameters current, DateTime now)
+    {
+        if (current.Payload is not { } payload)
+            return null;
+        if (!payload.IsRandom)
+            return payload.Resolve(now);
+        lock (_randomLock)
+        {
+            var settings = (current.Payload, current.Range, current.Seed);
+            if (_random is null || !_randomSettings.Equals(settings))
+            {
+                _random = new IntervalRandom(current.Seed is { } seed ? seed.Resolve() : unchecked((ulong)Random.Shared.NextInt64()));
+                _randomSettings = settings;
+            }
+            return payload.Resolve(now, _random, current.Range);
+        }
     }
 
     // After a restart: ticks for the times missed, as missed= says. Returns the count, or null if count= is reached.
@@ -260,10 +283,22 @@ public sealed record IntervalParameters : ICheckedParameters, IDescribedParamete
     public long CountStart { get; init; } = 1;
 
     /// <summary>
-    /// Text to put in each tick, for telling intervals apart, or a UUID keyword: <c>UUID</c> for a new UUID version 7
-    /// in each tick, or <c>UUIDv1</c>, <c>UUIDv4</c>, <c>UUIDv6</c> or <c>UUIDv7</c> for another version.
+    /// What to put in each tick: text, a new UUID (<c>UUID</c> or <c>UUIDv1</c>, <c>UUIDv4</c>, <c>UUIDv6</c>,
+    /// <c>UUIDv7</c>), or a random number (<c>RandomInt</c> or <c>RandomFloat</c>).
     /// </summary>
     public IntervalPayload? Payload { get; init; }
+
+    /// <summary>
+    /// The inclusive range random payloads are drawn from, as in <c>range=1..10</c>. Without it, <c>RandomInt</c>
+    /// draws from <c>-2147483648</c> to <c>2147483647</c> and <c>RandomFloat</c> from 0 to 1.
+    /// </summary>
+    public IntervalRange? Range { get; init; }
+
+    /// <summary>
+    /// The seed random payloads are drawn from: a decimal number for repeatable values, or <c>"now"</c> for
+    /// <see cref="DateTime.UtcNow"/>. Chosen at random unless set.
+    /// </summary>
+    public IntervalSeed? Seed { get; init; }
 
     /// <summary>What a restart does about the ticks missed while the pipeline wasn't running (Q420). <see cref="IntervalMissed.One"/> unless set.</summary>
     public IntervalMissed Missed { get; init; }
@@ -288,7 +323,16 @@ public sealed record IntervalParameters : ICheckedParameters, IDescribedParamete
     internal TimeZoneInfo? TimeZone => Zone?.Info;
 
     /// <inheritdoc/>
-    public string? WhyNot() => null;
+    public string? WhyNot()
+    {
+        if (Range is not null && Payload?.IsRandom != true)
+            return "takes range= only with payload=RandomInt or payload=RandomFloat";
+        if (Seed is not null && Payload?.IsRandom != true)
+            return "takes seed= only with payload=RandomInt or payload=RandomFloat";
+        if (Payload?.IsRandomInt == true && Range is { } range && !range.FitsInt32)
+            return $"needs range= to be whole numbers from {int.MinValue} to {int.MaxValue} for payload=RandomInt, not {range}";
+        return null;
+    }
 
     /// <inheritdoc/>
     public IEnumerable<string> Warnings()
@@ -329,10 +373,27 @@ public sealed record IntervalParameters : ICheckedParameters, IDescribedParamete
     }
 }
 
+/// <summary>What an <see cref="IntervalPayload"/> puts in each tick.</summary>
+public enum IntervalPayloadKind
+{
+    /// <summary>Text, as written.</summary>
+    Text,
+
+    /// <summary>A new UUID of the version chosen.</summary>
+    Uuid,
+
+    /// <summary>A random whole number, inclusive of both ends of its range.</summary>
+    RandomInt,
+
+    /// <summary>A random number with a decimal point, inclusive of both ends of its range.</summary>
+    RandomFloat,
+}
+
 /// <summary>
-/// The value of Interval's <c>payload=</c>: text to put in each tick, or a UUID made anew for each tick when written
-/// as a keyword: <c>UUID</c> (version 7), <c>UUIDv1</c>, <c>UUIDv4</c>, <c>UUIDv6</c> or <c>UUIDv7</c>. Keywords are
-/// case-insensitive; any other text, even one that starts with UUID, is put in each tick as written.
+/// The value of Interval's <c>payload=</c>: text to put in each tick, a UUID made anew for each tick when written as
+/// a keyword (<c>UUID</c>, <c>UUIDv1</c>, <c>UUIDv4</c>, <c>UUIDv6</c> or <c>UUIDv7</c>), or a random number
+/// (<c>RandomInt</c> or <c>RandomFloat</c>). Keywords are case-insensitive; any other text, even one that starts
+/// with UUID, is put in each tick as written.
 /// </summary>
 /// <remarks>
 /// Versions 2, 3, 5 and 8 can't be chosen this way: version 2 is obsolete, versions 3 and 5 need a namespace and a
@@ -344,36 +405,54 @@ public readonly record struct IntervalPayload : IParsable<IntervalPayload>
     private const long GregorianEpochTicks = 0x01B21DD213814000;
 
     private readonly string? _text;
+    private readonly int _version;
 
-    private IntervalPayload(string? text, int version)
+    private IntervalPayload(string? text, IntervalPayloadKind kind, int version = 0)
     {
         _text = text;
-        Version = version;
+        Kind = kind;
+        _version = version;
     }
 
-    /// <summary>The UUID version made for each tick, or 0 when this is text.</summary>
-    public int Version { get; }
+    /// <summary>What the payload is: text, a UUID or a random number.</summary>
+    public IntervalPayloadKind Kind { get; }
 
-    /// <summary>The text put in each tick, or null when a UUID is made for each tick.</summary>
+    /// <summary>The UUID version made for each tick, or 0 when the payload isn't a UUID.</summary>
+    public int Version => _version;
+
+    /// <summary>The text put in each tick, or null when something is made anew for each tick.</summary>
     public string? Text => _text;
 
     /// <summary>Whether a new UUID is made for each tick.</summary>
-    public bool IsUuid => Version != 0;
+    public bool IsUuid => Kind == IntervalPayloadKind.Uuid;
 
-    /// <summary>Reads a UUID keyword as the version it names, and any other text as itself.</summary>
+    /// <summary>Whether a random whole number is made for each tick.</summary>
+    public bool IsRandomInt => Kind == IntervalPayloadKind.RandomInt;
+
+    /// <summary>Whether a random decimal number is made for each tick.</summary>
+    public bool IsRandomFloat => Kind == IntervalPayloadKind.RandomFloat;
+
+    /// <summary>Whether a random number is made for each tick.</summary>
+    public bool IsRandom => IsRandomInt || IsRandomFloat;
+
+    /// <summary>Reads a UUID or random keyword, and any other text as itself.</summary>
     /// <exception cref="FormatException">The keyword names a UUID version that can't be made from a keyword alone.</exception>
     public static IntervalPayload Parse(string s, IFormatProvider? provider)
     {
         ArgumentNullException.ThrowIfNull(s);
         if (string.Equals(s, "UUID", StringComparison.OrdinalIgnoreCase))
-            return new IntervalPayload(null, 7);
+            return new IntervalPayload(null, IntervalPayloadKind.Uuid, 7);
+        if (string.Equals(s, "RandomInt", StringComparison.OrdinalIgnoreCase))
+            return new IntervalPayload(null, IntervalPayloadKind.RandomInt);
+        if (string.Equals(s, "RandomFloat", StringComparison.OrdinalIgnoreCase))
+            return new IntervalPayload(null, IntervalPayloadKind.RandomFloat);
         if (s.Length > 5 && s.StartsWith("UUIDv", StringComparison.OrdinalIgnoreCase) && s[5..].All(char.IsAsciiDigit))
         {
             if (int.TryParse(s.AsSpan(5), NumberStyles.None, CultureInfo.InvariantCulture, out var version) && version is 1 or 4 or 6 or 7)
-                return new IntervalPayload(null, version);
+                return new IntervalPayload(null, IntervalPayloadKind.Uuid, version);
             throw new FormatException($"payload={s} isn't a UUID that can be made here. Write UUID (version 7), UUIDv1, UUIDv4, UUIDv6 or UUIDv7.");
         }
-        return new IntervalPayload(s, 0);
+        return new IntervalPayload(s, IntervalPayloadKind.Text);
     }
 
     /// <inheritdoc/>
@@ -393,11 +472,25 @@ public readonly record struct IntervalPayload : IParsable<IntervalPayload>
         }
     }
 
-    /// <summary>The text for a tick made at <paramref name="now"/>, in UTC: the text, or a new UUID of the version asked for.</summary>
-    internal string Resolve(DateTime now) => IsUuid ? NewUuid(Version, now) : _text ?? "";
+    /// <summary>The text for a tick made at <paramref name="now"/>, in UTC: the text, a new UUID, or a random number.</summary>
+    internal string Resolve(DateTime now, IntervalRandom? random = null, IntervalRange? range = null) => Kind switch
+    {
+        IntervalPayloadKind.Uuid => NewUuid(_version, now),
+        IntervalPayloadKind.RandomInt => (random ?? throw new InvalidOperationException("A random payload needs a random generator."))
+            .NextInt(range ?? IntervalRange.Int32).ToString(CultureInfo.InvariantCulture),
+        IntervalPayloadKind.RandomFloat => (random ?? throw new InvalidOperationException("A random payload needs a random generator."))
+            .NextFloat(range ?? IntervalRange.Unit).ToString("0.############################", CultureInfo.InvariantCulture),
+        _ => _text ?? "",
+    };
 
-    /// <summary>The keyword for a UUID, or the text.</summary>
-    public override string ToString() => IsUuid ? (Version == 7 ? "UUID" : $"UUIDv{Version}") : _text ?? "";
+    /// <summary>The keyword for a UUID or random payload, or the text.</summary>
+    public override string ToString() => Kind switch
+    {
+        IntervalPayloadKind.Uuid => _version == 7 ? "UUID" : $"UUIDv{_version}",
+        IntervalPayloadKind.RandomInt => "RandomInt",
+        IntervalPayloadKind.RandomFloat => "RandomFloat",
+        _ => _text ?? "",
+    };
 
     private static string NewUuid(int version, DateTime utc)
     {
@@ -434,6 +527,180 @@ public readonly record struct IntervalPayload : IParsable<IntervalPayload>
             bytes[10] |= 0x01; // a random node, its multicast bit set so it isn't taken for a MAC address (RFC 9562 §6.10)
         }
         return new Guid(bytes, bigEndian: true).ToString();
+    }
+}
+
+/// <summary>A range for Interval's random payloads, written as <c>1..10</c> or <c>-0.5..0.5</c>, both ends included.</summary>
+public readonly record struct IntervalRange : IParsable<IntervalRange>
+{
+    private IntervalRange(decimal from, decimal to)
+    {
+        From = from;
+        To = to;
+    }
+
+    /// <summary>The whole range of an <see cref="int"/>, from <see cref="int.MinValue"/> to <see cref="int.MaxValue"/>.</summary>
+    public static IntervalRange Int32 { get; } = new(int.MinValue, int.MaxValue);
+
+    /// <summary>From 0 to 1, the default range for <c>RandomFloat</c>.</summary>
+    public static IntervalRange Unit { get; } = new(0, 1);
+
+    /// <summary>The lower end, included.</summary>
+    public decimal From { get; }
+
+    /// <summary>The upper end, included.</summary>
+    public decimal To { get; }
+
+    /// <summary>Whether both ends are whole numbers.</summary>
+    internal bool IsWhole => decimal.Truncate(From) == From && decimal.Truncate(To) == To;
+
+    /// <summary>Whether both ends are whole numbers that fit in an <see cref="int"/>.</summary>
+    internal bool FitsInt32 => IsWhole && From >= int.MinValue && To <= int.MaxValue;
+
+    /// <summary>Reads a range such as <c>1..10</c> or <c>-0.5..0.5</c>.</summary>
+    /// <exception cref="FormatException">It isn't two numbers with <c>..</c> between them, in ascending order.</exception>
+    public static IntervalRange Parse(string s, IFormatProvider? provider)
+    {
+        ArgumentNullException.ThrowIfNull(s);
+        var parts = s.Split("..", StringSplitOptions.None);
+        if (parts.Length != 2
+            || !decimal.TryParse(parts[0].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var from)
+            || !decimal.TryParse(parts[1].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var to))
+        {
+            throw new FormatException($"range= needs two numbers with .. between them, as in range=1..10, not {s}.");
+        }
+        if (from > to)
+            throw new FormatException($"range= must go from the lower number to the higher, as in range=1..10, not {s}.");
+        return new(from, to);
+    }
+
+    /// <inheritdoc/>
+    public static bool TryParse(string? s, IFormatProvider? provider, out IntervalRange result)
+    {
+        result = default;
+        if (s is null)
+            return false;
+        try
+        {
+            result = Parse(s, provider);
+            return true;
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+    }
+
+    /// <inheritdoc/>
+    public override string ToString() => $"{From.ToString(CultureInfo.InvariantCulture)}..{To.ToString(CultureInfo.InvariantCulture)}";
+}
+
+/// <summary>A seed for Interval's random payloads: a decimal number, or <c>"now"</c> for the current UTC time.</summary>
+public readonly record struct IntervalSeed : IParsable<IntervalSeed>
+{
+    private IntervalSeed(BigDecimal value, bool isNow)
+    {
+        Value = value;
+        IsNow = isNow;
+    }
+
+    /// <summary>Whether the seed is the current UTC time, taken when the random sequence starts.</summary>
+    public bool IsNow { get; }
+
+    /// <summary>The seed as a number when <see cref="IsNow"/> is false.</summary>
+    public BigDecimal Value { get; }
+
+    /// <summary>Reads a decimal number, or <c>"now"</c>.</summary>
+    /// <exception cref="FormatException">It's neither.</exception>
+    public static IntervalSeed Parse(string s, IFormatProvider? provider)
+    {
+        ArgumentNullException.ThrowIfNull(s);
+        var text = s.Trim();
+        if (string.Equals(text, "now", StringComparison.OrdinalIgnoreCase))
+            return new IntervalSeed(default, isNow: true);
+        if (BigDecimal.TryParse(text, provider ?? CultureInfo.InvariantCulture, out var value))
+            return new IntervalSeed(value, isNow: false);
+        throw new FormatException($"seed= needs a decimal number or \"now\", not {text}.");
+    }
+
+    /// <inheritdoc/>
+    public static bool TryParse(string? s, IFormatProvider? provider, out IntervalSeed result)
+    {
+        result = default;
+        if (s is null)
+            return false;
+        try
+        {
+            result = Parse(s, provider);
+            return true;
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>A 64-bit seed value: the current time for <c>"now"</c>, or a stable hash of the number.</summary>
+    internal ulong Resolve() => IsNow ? unchecked((ulong)DateTime.UtcNow.Ticks) : StableHash.Of(StableHash.KeyText(Value));
+
+    /// <inheritdoc/>
+    public override string ToString() => IsNow ? "now" : Value.ToString();
+}
+
+/// <summary>
+/// The random numbers Interval's <c>RandomInt</c> and <c>RandomFloat</c> payloads make. SplitMix64, so the same seed
+/// gives the same sequence on every machine and version of .NET.
+/// </summary>
+internal sealed class IntervalRandom(ulong seed)
+{
+    private const ulong Increment = 0x9E3779B97F4A7C15UL;
+    private const ulong UnitLevels = (1UL << 53) + 1;
+    private const double UnitScale = 1UL << 53;
+    private ulong _state = seed;
+
+    /// <summary>A whole number in <paramref name="range"/>, both ends included.</summary>
+    public int NextInt(IntervalRange range)
+    {
+        var from = decimal.ToInt32(range.From);
+        var to = decimal.ToInt32(range.To);
+        if (from == to)
+            return from;
+        var span = (ulong)((long)to - from) + 1UL;
+        return (int)(from + (long)NextBelow(span));
+    }
+
+    /// <summary>A number with a decimal point in <paramref name="range"/>, both ends included.</summary>
+    public double NextFloat(IntervalRange range)
+    {
+        var from = (double)range.From;
+        var to = (double)range.To;
+        if (from == to)
+            return from;
+        var value = from + ((to - from) * (NextBelow(UnitLevels) / UnitScale));
+        return value < from ? from : value > to ? to : value;
+    }
+
+    // A uniform number from 0 to bound - 1, by rejection so every number has the same chance.
+    private ulong NextBelow(ulong bound)
+    {
+        var threshold = unchecked(0UL - bound) % bound;
+        while (true)
+        {
+            var value = Next();
+            if (value >= threshold)
+                return value % bound;
+        }
+    }
+
+    private ulong Next()
+    {
+        var z = unchecked(_state += Increment);
+        unchecked
+        {
+            z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
+            z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
+            return z ^ (z >> 31);
+        }
     }
 }
 

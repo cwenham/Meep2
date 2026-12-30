@@ -1,13 +1,16 @@
 using System.Buffers.Binary;
+using System.Globalization;
 using Meep2.Modules;
 using Meep2.Tests.Support;
 
 namespace Meep2.Tests;
 
-/// <summary>Interval's payload= taking UUID keywords, and the UUIDs it makes (RFC 9562).</summary>
+/// <summary>Interval's payload= taking UUID and random keywords, and the values it makes.</summary>
 public class IntervalPayloadTests
 {
     private static IReadOnlyList<Tick> Ticks(TestRun run) => [.. run.At("Sink").OfType<Tick>()];
+
+    private static IReadOnlyList<string> Payloads(TestRun run) => [.. Ticks(run).Select(t => t.Payload!)];
 
     private static byte[] Bytes(Guid id)
     {
@@ -83,6 +86,84 @@ public class IntervalPayloadTests
 
         await Assert.That((v1[10] & 0x01) == 0x01).IsTrue(); // random node, multicast bit set
         await Assert.That((v6[10] & 0x01) == 0x01).IsTrue();
+    }
+
+    [Test]
+    public async Task Random_int_payloads_repeat_with_a_seed_and_fill_the_range()
+    {
+        var first = await TestRun.Start("Interval 1ms count=20 payload=RandomInt range=-2..2 seed=123\n    Sink");
+        var firstValues = Payloads(first).Select(v => int.Parse(v, CultureInfo.InvariantCulture)).ToList();
+        await Assert.That(firstValues.Count).IsEqualTo(20);
+        await Assert.That(firstValues.All(v => v is >= -2 and <= 2)).IsTrue();
+        await Assert.That(firstValues.Distinct().Count()).IsGreaterThan(1);
+
+        var second = await TestRun.Start("Interval 1ms count=20 payload=RandomInt range=-2..2 seed=123\n    Sink");
+        var other = await TestRun.Start("Interval 1ms count=20 payload=RandomInt range=-2..2 seed=124\n    Sink");
+        await Assert.That(string.Join(",", Payloads(second))).IsEqualTo(string.Join(",", Payloads(first)));
+        await Assert.That(string.Join(",", Payloads(other))).IsNotEqualTo(string.Join(",", Payloads(first)));
+    }
+
+    [Test]
+    public async Task Random_int_defaults_to_the_whole_int_range_and_accepts_a_fixed_range()
+    {
+        var defaulted = await TestRun.Start("Interval 1ms count=5 payload=RandomInt seed=7\n    Sink");
+        var explicitRange = await TestRun.Start("Interval 1ms count=5 payload=RandomInt range=-2147483648..2147483647 seed=7\n    Sink");
+        await Assert.That(string.Join(",", Payloads(defaulted))).IsEqualTo(string.Join(",", Payloads(explicitRange)));
+        await Assert.That(Payloads(defaulted).All(v => int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out _))).IsTrue();
+
+        var fixedRange = await TestRun.Start("Interval 1ms count=3 payload=RandomInt range=7..7 seed=1\n    Sink");
+        await Assert.That(Payloads(fixedRange)).IsEquivalentTo(new[] { "7", "7", "7" }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task Random_float_payloads_repeat_with_a_seed_and_fill_the_default_and_named_ranges()
+    {
+        var defaulted = await TestRun.Start("Interval 1ms count=20 payload=RandomFloat seed=9\n    Sink");
+        var explicitRange = await TestRun.Start("Interval 1ms count=20 payload=RandomFloat range=0..1 seed=9\n    Sink");
+        var defaultValues = Payloads(defaulted).Select(v => double.Parse(v, CultureInfo.InvariantCulture)).ToList();
+        await Assert.That(defaultValues.All(v => v is >= 0 and <= 1)).IsTrue();
+        await Assert.That(defaultValues.Distinct().Count()).IsGreaterThan(1);
+        await Assert.That(string.Join(",", Payloads(defaulted))).IsEqualTo(string.Join(",", Payloads(explicitRange)));
+
+        var ranged = await TestRun.Start("Interval 1ms count=20 payload=RandomFloat range=-1.5..2.5 seed=9\n    Sink");
+        var rangedValues = Payloads(ranged).Select(v => double.Parse(v, CultureInfo.InvariantCulture)).ToList();
+        await Assert.That(rangedValues.All(v => v is >= -1.5 and <= 2.5)).IsTrue();
+
+        var fixedRange = await TestRun.Start("Interval 1ms count=3 payload=RandomFloat range=2.5..2.5 seed=1\n    Sink");
+        await Assert.That(Payloads(fixedRange)).IsEquivalentTo(new[] { "2.5", "2.5", "2.5" }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task Random_seeds_accept_decimals_and_now()
+    {
+        var quoted = await TestRun.Start("Interval 1ms count=2 payload=RandomFloat range=0..1 seed=\"now\"\n    Sink");
+        var bare = await TestRun.Start("Interval 1ms count=2 payload=RandomFloat range=0..1 seed=now\n    Sink");
+        var number = await TestRun.Start("Interval 1ms count=2 payload=RandomFloat range=0..1 seed=1.5\n    Sink");
+
+        await Assert.That(quoted.Diagnostics).IsEqualTo("");
+        await Assert.That(bare.Diagnostics).IsEqualTo("");
+        await Assert.That(number.Diagnostics).IsEqualTo("");
+        foreach (var run in new[] { quoted, bare, number })
+            await Assert.That(Payloads(run).All(v => double.Parse(v, CultureInfo.InvariantCulture) is >= 0 and <= 1)).IsTrue();
+    }
+
+    [Test]
+    public async Task Random_parameters_refuse_what_cannot_fit_them()
+    {
+        var fractional = await TestRun.Start("Interval 1m payload=RandomInt range=1..2.5\n    Sink", run: false);
+        await Assert.That(fractional.Diagnostics).Contains("needs range= to be whole numbers");
+
+        var descending = await TestRun.Start("Interval 1m payload=RandomInt range=5..1\n    Sink", run: false);
+        await Assert.That(descending.Diagnostics).Contains("range= must go from the lower number to the higher");
+
+        var rangeWithoutRandom = await TestRun.Start("Interval 1m payload=\"bins\" range=1..10\n    Sink", run: false);
+        await Assert.That(rangeWithoutRandom.Diagnostics).Contains("takes range= only with payload=RandomInt or payload=RandomFloat");
+
+        var seedWithoutRandom = await TestRun.Start("Interval 1m payload=\"bins\" seed=1\n    Sink", run: false);
+        await Assert.That(seedWithoutRandom.Diagnostics).Contains("takes seed= only with payload=RandomInt or payload=RandomFloat");
+
+        var badSeed = await TestRun.Start("Interval 1m payload=RandomInt seed=abc\n    Sink", run: false);
+        await Assert.That(badSeed.Diagnostics).Contains("seed= needs a decimal number or \"now\"");
     }
 
     [Test]

@@ -11,7 +11,8 @@ namespace Meep2.Modules;
 public sealed record Tick(long Count) : Message
 {
     /// <summary>
-    /// The text given with Interval's <c>payload</c> parameter, if any, or a UUID it asked for, made anew for each tick.
+    /// The text given with Interval's <c>payload</c> parameter, if any: a UUID or a random number it asked for is made
+    /// anew for each tick.
     /// </summary>
     public string? Payload { get; init; }
 

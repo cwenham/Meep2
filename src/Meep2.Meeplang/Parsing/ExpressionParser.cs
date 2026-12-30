@@ -5,7 +5,7 @@ namespace Meep2.Meeplang.Parsing;
 
 /// <summary>
 /// Parses expressions by precedence, lowest first: <c>or</c>, <c>and</c>, <c>not</c>, comparisons and <c>is</c>,
-/// <c>??</c>, <c>+ -</c>, <c>* / %</c>, unary <c>-</c>, then <c>.member</c>, <c>?.member</c>, calls and <c>[index]</c>.
+/// <c>??</c> and <c>..</c>, <c>+ -</c>, <c>* / %</c>, unary <c>-</c>, then <c>.member</c>, <c>?.member</c>, calls and <c>[index]</c>.
 /// </summary>
 /// <remarks>
 /// An expression stops at anything that can't continue it, so on a module line it ends before <c>as</c>,
@@ -235,6 +235,7 @@ internal sealed class ExpressionParser(List<Token> tokens, int position, Diagnos
             "==" or "!=" or "<" or "<=" or ">" or ">=" => (token.Text, 4),
             // Above the comparisons, as in Swift, so a ?? 0 < 30 is (a ?? 0) < 30 (Q359).
             "??" => (token.Text, 5),
+            ".." => (token.Text, 5),
             "+" or "-" => (token.Text, 6),
             "*" or "/" or "%" => (token.Text, 7),
             _ => (null, 0),
