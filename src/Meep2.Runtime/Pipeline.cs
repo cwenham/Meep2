@@ -656,14 +656,16 @@ public sealed class Pipeline : IAsyncDisposable
                 throw new InvalidOperationException($"{Name} isn't running, so it can't be changed.");
             if (_standingBy)
                 return ApplyStandingBy(change);
-            _inFlight.Add(); // it can't halt while it changes
+            // It can't halt while it changes. Counted as a source is, since the change waits for those it removes to
+            // finish: a stop meanwhile must still see that only sources are left (LetSourcesFinish).
+            _inFlight.AddSource();
             try
             {
                 return await ApplyCoreAsync(change).ConfigureAwait(false);
             }
             finally
             {
-                ReleaseHold();
+                ReleaseSource();
             }
         }
         finally
@@ -748,7 +750,7 @@ public sealed class Pipeline : IAsyncDisposable
 
         foreach (var source in plan.Created.OfType<SourceNode>())
         {
-            _inFlight.Add(); // held until the source finishes
+            _inFlight.AddSource(); // held until the source finishes
             source.Start(StoppingToken);
         }
         await RemoveAsync(removed).ConfigureAwait(false);
@@ -850,7 +852,9 @@ public sealed class Pipeline : IAsyncDisposable
 
     /// <summary>
     /// Asks the pipeline to stop: sources are cancelled, and messages already in the pipeline get
-    /// <see cref="PipelineOptions.DrainTimeout"/> to finish before modules are cancelled and the rest abandoned.
+    /// <see cref="PipelineOptions.DrainTimeout"/> to finish before modules are cancelled and the rest abandoned. Messages
+    /// modules keep whose leases a source may be waiting for, such as a request to a Listen in a part-filled batch, are
+    /// let out, or let go, as soon as nothing else is left.
     /// </summary>
     public void Stop()
     {
@@ -865,6 +869,11 @@ public sealed class Pipeline : IAsyncDisposable
         {
             // The pipeline finished in the meantime.
         }
+
+        // With nothing else in flight, nothing would be released to notice that sources wait for what modules keep. Not
+        // on this thread, which may be a signal's or a timer's, since a module's flush runs its own code.
+        if (_inFlight.OnlySources)
+            _ = Task.Run(LetSourcesFinish);
     }
 
     /// <summary>Stops the pipeline without waiting for messages to finish, and disposes its modules.</summary>
@@ -989,7 +998,7 @@ public sealed class Pipeline : IAsyncDisposable
                 _ = node.Start();
             foreach (var source in _sources)
             {
-                _inFlight.Add(); // held until the source finishes
+                _inFlight.AddSource(); // held until the source finishes
                 source.Start(StoppingToken);
             }
             Store?.Start();
@@ -1420,10 +1429,20 @@ public sealed class Pipeline : IAsyncDisposable
     /// messages are flushed, so a part-filled batch still goes out, and flushed again if that brings them more to keep;
     /// what they still keep after that is let go.
     /// </summary>
-    internal void ReleaseHold()
+    internal void ReleaseHold() => Released(_inFlight.Release());
+
+    /// <summary>Releases a source's count, as it finishes, or a live change's, and halts at zero, as <see cref="ReleaseHold"/> does.</summary>
+    internal void ReleaseSource() => Released(_inFlight.ReleaseSource());
+
+    private void Released(bool nothingLeft)
     {
-        if (!_inFlight.Release())
+        if (!nothingLeft)
+        {
+            // The token, not _stopping, which is set just before it: modules look at the token in their last flush.
+            if (StoppingToken.IsCancellationRequested && _inFlight.OnlySources)
+                LetSourcesFinish();
             return;
+        }
         if (Volatile.Read(ref _kept) > 0 && FlushKept())
             return;
         if (!_inFlight.TryHalt())
@@ -1431,6 +1450,19 @@ public sealed class Pipeline : IAsyncDisposable
         foreach (var node in _inflections)
             node.AbandonKept();
         OnHalted();
+    }
+
+    // While stopping, with nothing left but sources that haven't finished: one may be waiting for the leases of messages
+    // that modules keep, as a Listen waits until its requests are answered, and those modules wait for the sources to
+    // finish before their last flush. So they're flushed now, and leases they still keep after that are let go. What
+    // carries no lease holds no source up, so it's left for the usual last flush. A message that a source still emits
+    // after this, and a module keeps, brings the pipeline here again.
+    private void LetSourcesFinish()
+    {
+        if (Volatile.Read(ref _kept) == 0 || !_inflections.Any(node => node.KeepsLeased) || FlushKept())
+            return;
+        foreach (var node in _inflections)
+            node.AbandonLeased();
     }
 
     // Flushes modules that keep messages they haven't had a last chance to emit, holding the pipeline open until each

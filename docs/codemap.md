@@ -117,6 +117,7 @@ Test-only verbs (`Echo`, `Say`, `Tally`, `Numbers`, …) live in `tests/Meep2.Te
 All in `src/Meep2.Runtime`.
 
 - **Building and running:** `PipelineBuilder.cs` → `Pipeline.cs`. `Internal/Node.cs` is a module's place in the graph; `Internal/SourceNode.cs` runs a source; `Internal/InflectionNode.cs` buffers and hands messages to an inflection; `Internal/Fanout.cs` sends a module's output on.
+- **Finishing and stopping:** `Pipeline.ReleaseHold` halts it once `Internal/InFlightCounter.cs` reaches zero, after `FlushKept` gives modules that keep messages a last flush. While stopping, `LetSourcesFinish` does that as soon as only sources are left, if a module keeps a message with a lease, which its source may be waiting for. Tests: `FinishingTests.cs`, `StoppingWhileHoldingTests.cs`.
 - **Choosing an inflection:** `InflectionOrder.cs` (by message type), `VerbInflection.cs`, `Internal/InflectionContext.cs`.
 - **Errors:** `ErrorPolicy.cs`, `ErrorDelivery.cs`, `Internal/ErrorScope.cs`, `Internal/OutcomeScope.cs`.
 - **Gathering back (`Batch by fam.X`):** `Internal/OriginScope.cs` counts what's made from a message of a module marked `NodeOptions.Gathered` (by `Meeplang/Loading/Gatherings.cs`, from parameters of type `OriginReference`, `Changed`'s `per` included, which also warns where pieces cross to another daemon); `InflectionContext.KeepUntilDone` keeps a piece out of the count and waits for it to finish.

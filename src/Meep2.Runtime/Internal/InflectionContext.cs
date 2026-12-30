@@ -29,6 +29,7 @@ internal sealed class InflectionContext(InflectionNode node) : NodeContext<Infle
     // Whether any came since the module was last flushed as the pipeline finishes, so it needs that flush, again if it
     // has had one; and what it let out in those flushes, so that coming back round a loop doesn't count as new.
     private bool _needsLastFlush = true;
+    private bool _lastFlushTaken; // from when that flush is claimed until it's done
     private readonly HashSet<Message> _letOutLast = new(ReferenceEqualityComparer.Instance);
 
     // Of those, the ones kept until what was made from their origin is done (KeepUntilDone), with the origin's scope,
@@ -76,7 +77,18 @@ internal sealed class InflectionContext(InflectionNode node) : NodeContext<Infle
             if (!_needsLastFlush || _kept.Count == 0)
                 return false;
             _needsLastFlush = false;
+            _lastFlushTaken = true;
             return true;
+        }
+    }
+
+    /// <summary>Whether the module keeps a message that carries a lease.</summary>
+    public bool KeepsLeased
+    {
+        get
+        {
+            lock (_kept)
+                return _kept.Any(message => message.Leases.Any());
         }
     }
 
@@ -153,6 +165,11 @@ internal sealed class InflectionContext(InflectionNode node) : NodeContext<Infle
 
     public void EndFlush()
     {
+        if (_finishing)
+        {
+            lock (_kept)
+                _lastFlushTaken = false;
+        }
         _flushing = false;
         _finishing = false;
         ReleaseMadeLeases();
@@ -275,6 +292,24 @@ internal sealed class InflectionContext(InflectionNode node) : NodeContext<Infle
             _kept.Clear();
         }
         foreach (var message in kept)
+            LetGoOfKept(message, MessageOutcome.Abandoned);
+    }
+
+    /// <summary>
+    /// Lets go of the messages with leases that it still keeps after its last flush, for whoever gave the leases to send
+    /// again. Does nothing if that flush is still to come, as when a message came after it, or is being done.
+    /// </summary>
+    public void AbandonLeased()
+    {
+        List<Message> leased;
+        lock (_kept)
+        {
+            if (_lastFlushTaken || (_needsLastFlush && _kept.Count > 0))
+                return;
+            leased = [.. _kept.Where(message => message.Leases.Any())];
+            _kept.ExceptWith(leased);
+        }
+        foreach (var message in leased)
             LetGoOfKept(message, MessageOutcome.Abandoned);
     }
 

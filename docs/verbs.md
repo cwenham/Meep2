@@ -328,6 +328,7 @@ Gathers messages into a `Batched` message: so many at a time, whatever came with
 - Positional: `size`
 - Parameters: `within`, `by` (with `within`, not a size)
 - Example: `Batch 100 within=1s`
+- When the pipeline is stopped, a part-filled batch goes out as it is, so an HTTP request waiting in one is answered by what's below, or gets its Listen's default reply. With saved state, it's kept for the restart instead, apart from messages with a lease, such as that request: see [Saved state](#saved-state).
 
 **Gathering back:** `by fam.X` gathers what came from each of module `X`'s messages, through any modules between, into one batch, sent once nothing else made from that message is left in the pipeline. It's how a message split into many, as `Extract` splits a file into lines, comes back together after each piece has been worked on:
 

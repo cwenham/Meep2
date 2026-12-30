@@ -25,7 +25,10 @@ namespace Meep2.Modules;
 /// body is left unread for one module to read (Q51). A request that nothing answers gets the default reply once it
 /// and every message made from it have left the pipeline: 500 unless <c>default-status</c> says otherwise (Q50).
 /// </para>
-/// <para>When the pipeline stops, Listen stops taking requests but keeps the requests it has open until they're answered.</para>
+/// <para>
+/// When the pipeline stops, Listen stops taking requests but keeps the requests it has open until they're answered. One a
+/// module holds, as a part-filled <c>Batch</c> does, is let out or let go then, so it's answered without waiting for more.
+/// </para>
 /// <para>
 /// With <c>signature=required</c>, a request without a signature and a credential (<c>Signature-Input</c>, <c>Signature</c>
 /// and <c>Meep-Credential</c>) is refused with 401 before it reaches the pipeline (Q253, Q280). That only keeps

@@ -88,7 +88,10 @@ public sealed class Batch(BatchParameters parameters) : AInflection<Message>, IC
         // A pipeline being stopped, rather than one that has finished, keeps a part-filled batch for the restart when
         // its state is saved (Q510). What has a lease is let go, for whoever gave the lease to send again.
         if (context.Finishing && context.Stopping.IsCancellationRequested && _saved is not null)
+        {
+            _items.RemoveAll(held => held.Number < 0);
             return ValueTask.CompletedTask;
+        }
         if (_items.Count > 0)
             Send(context);
         return ValueTask.CompletedTask;

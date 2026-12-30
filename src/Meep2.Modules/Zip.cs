@@ -120,7 +120,11 @@ public sealed class Zip(ZipParameters parameters) : AInflection<Message>
             // A pipeline being stopped, rather than one that has finished, keeps what's waiting for the restart when
             // its state is saved (Q510). What has a lease is let go, for whoever gave the lease to send again.
             if (context.Stopping.IsCancellationRequested && _saved is not null)
+            {
+                foreach (var leased in _arrived.Where(waiting => !waiting.Gone && waiting.Number < 0))
+                    Gone(leased, context);
                 return ValueTask.CompletedTask;
+            }
             while (Oldest() is { } oldest)
                 GiveUp(oldest, context, "");
             _due.Clear();

@@ -566,7 +566,7 @@ protected override ValueTask FlushAsync(ModuleContext context, CancellationToken
 }
 ```
 
-The runtime also calls `FlushAsync`, with `context.Finishing` true, when nothing else is left for the pipeline to do. Anything still kept after that is let go as the pipeline halts.
+The runtime also calls `FlushAsync`, with `context.Finishing` true, when nothing else is left for the pipeline to do. Anything still kept after that is let go as the pipeline halts. When the pipeline is asked to stop, that flush comes before the sources have finished if a module keeps a message with a lease, since a source may be waiting for it: `Listen` finishes only once its requests are answered. A lease a module still keeps after the flush is let go, so a module can't hold up a stop by keeping one.
 
 That can happen more than once. What one module lets out in its last flush, such as a part-filled batch, goes on to the modules below, and one that keeps it, as `Send` does until the other daemon has it, is flushed again so it isn't lost. So don't treat a finishing flush as the end: leave the module able to take more messages after it, and flush those the same way.
 
