@@ -1,8 +1,12 @@
 using System.Runtime.InteropServices;
 using Meep2.Cli;
+using Meep2.Shared;
 
 // meep run --detach's background process sends its output to a log, before anything is written.
 Detaching.Begin(args);
+
+// A plugin's requests to this machine, and the telemetry exporter's, go straight there too, as Meep's own do (Q993).
+ProxyToOthers.MakeUsual();
 
 // The first Ctrl+C, or a kill, asks the pipeline to stop, letting messages already in it finish. A second Ctrl+C
 // quits at once. StopSignal keeps why, for meep daemon's log (Q785).

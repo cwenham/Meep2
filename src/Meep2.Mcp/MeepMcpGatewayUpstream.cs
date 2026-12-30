@@ -1,3 +1,4 @@
+using Meep2.Shared;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 
@@ -61,7 +62,7 @@ public sealed class HttpMcpGatewayUpstream : IMcpGatewayUpstream
             Name = server.Name,
             TransportMode = HttpTransportMode.StreamableHttp,
             AdditionalHeaders = headers,
-        }, loggerFactory: null);
+        }, new HttpClient(new SocketsHttpHandler { Proxy = ProxyToOthers.Usual }), loggerFactory: null, ownsHttpClient: true); // the token isn't for a proxy to read
 
         McpClient? client = null;
         try

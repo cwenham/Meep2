@@ -1,6 +1,6 @@
 # Sensitivity: how bad it would be if a message leaked
 
-Written 24 December 2026, on the branch `sensitivity` from `main` at 2497ba4. Questions are numbered from Q835. Every question up to Q937 was answered by 29 December. All eight steps of the [order of work](#order-of-work) are built. What I decided while building them is in [Q944 to Q951](#as-built-steps-1-to-3), [Q952 to Q958](#as-built-step-4), [Q959 to Q967](#as-built-step-5), [Q968 to Q973](#as-built-step-6), [Q974 to Q981](#as-built-step-7) and [Q982 to Q991](#as-built-step-8), all answered.
+Written 24 December 2026, on the branch `sensitivity` from `main` at 2497ba4. Questions are numbered from Q835. Every question up to Q937 was answered by 29 December. All eight steps of the [order of work](#order-of-work) are built. What I decided while building them is in [Q944 to Q951](#as-built-steps-1-to-3), [Q952 to Q958](#as-built-step-4), [Q959 to Q967](#as-built-step-5), [Q968 to Q973](#as-built-step-6), [Q974 to Q981](#as-built-step-7) and [Q982 to Q991](#as-built-step-8), all answered. [Q992 to Q995](#proxies), about HTTP proxies, were answered on 30 December.
 
 ## The problem
 
@@ -718,6 +718,52 @@ MeepAgent's `Prompt` needs two small changes for this: `[FollowsInstructions]`, 
 **Answer:** As recommended and built.
 
 Synesthesia can draw both from the same two fields of a link, `level` and `refused`. It's a change of its own, for after this is merged.
+
+## Proxies
+
+Built 30 December 2026, on the branch `proxy-this-machine`. By Q848, a `compromising` message may go to a program on this machine without `@clear`, and unencrypted. But .NET asks a proxy for `localhost` as it does for anywhere else, and the proxy can be on another machine. With `http_proxy` set, `Send "http://127.0.0.1:9/x"` gave the whole message to the proxy, and nothing said so.
+
+The same happened wherever Meep makes an HTTP request:
+
+| What | What the proxy got |
+|---|---|
+| `Send`, `Fetch`, and a redirect to this machine | the message, or the address made from it |
+| `Send "ws://…"` | a request to connect, then everything sent |
+| `meep.fetch` in a script | the address |
+| `meep-mcp`, reaching a pipeline's `Serve.MCP` | its bearer token, and each call |
+| A pipeline or plugin from an `http://localhost` address | the request. It could also answer with a pipeline of its own, which `--dev` runs unsigned because it's "on this machine" |
+| A NuGet feed on this machine | the request. It could answer with other packages, though one that isn't signed by a key you trust is refused without `--dev` |
+| Telemetry to a collector on this machine | the spans and metrics |
+| `meep` itself, over the daemon's socket | nothing, but its WebSockets failed with "No meep daemon is running" |
+
+`meep://` was never sent through a proxy.
+
+**Q992. What's kept from the proxy?** Every address that counts as this machine for `@clear`: `localhost`, names ending in `.localhost`, and the loopback addresses. `ProxyToOthers` asks `Exit.To` itself, so the two can't differ. It's asked for each request and each redirect, and otherwise leaves it to the usual proxy, so `no_proxy`, the system's settings and a proxy's password work as they did. It can't be turned off. Two limits:
+
+- On Windows, if the system's settings give several proxies for an address, only the first is tried. .NET goes on to the next only for its own kind of proxy.
+- A Git repository at `https://localhost` is read by libgit2, which has its own settings, so it may still go through a proxy. It's encrypted, and nothing of a message goes there.
+
+*Recommendation: as built.*
+
+**Answer:** As recommended and built.
+
+**Q993. What about HTTP clients Meep doesn't make?** A plugin makes its own, and so does the telemetry exporter when it uses gRPC. So `meep` makes `ProxyToOthers` the process's usual proxy as it starts. A client that names a proxy itself still gets the one it named. A program that hosts pipelines with Meep's libraries isn't changed, as its usual proxy is its own business; there, only Meep's own clients are covered. It costs `meep run` nothing I could measure, and an idle daemon with no pipelines about 0.5 MB. *Recommendation: as built.*
+
+**Answer:** As recommended and built.
+
+**Q994. Should a request held to public or private addresses use a proxy at all?** It did when I asked. With only `meep.network.send:public` or `:private`, the address is checked as the connection is made (Q313), and with a proxy that's the proxy's address, not the host's. I tried it with a proxy on this machine:
+
+- With `:private`, `Fetch "http://example.com/feed"` was allowed, since the proxy is at a private address. So was `https://`, and a WebSocket. It got out to the internet, which `:private` is there to prevent.
+- With `:public`, everything was refused, with a confusing reason: "127.0.0.1 is at 127.0.0.1, and the message may send only to public addresses there".
+- With a proxy at a public address it should be the other way about: `:public` would allow a name that leads to a private address, if the proxy can reach it. I couldn't try that here.
+
+*Recommendation: connect directly whenever a request is held to one kind of address, as `Send "meep://…"` does already. It's one line in `Reaching.Handler`. On a network where only the proxy can reach the internet, such requests would then fail, and the pipeline needs the host by name, as in `meep.network.send:example.com`. Looking the name up here before asking the proxy wouldn't do: the proxy looks it up again, and may get another answer.*
+
+**Answer:** As recommended, and now built. `Reaching.Handler` uses no proxy when it's given a limit, so it holds for `Fetch`, `Send`, WebSockets and `meep.fetch`. [verbs.md](../../verbs.md#meeps-own-permissions) and [troubleshooting.md](../../troubleshooting.md) say what to do where only a proxy reaches the internet, and [writing-verbs.md](../../writing-verbs.md) tells plugins to do the same.
+
+**Q995. Should plain `http://` to another machine still go through a proxy?** Yes, I think. The proxy can read it, but so can anyone on the way, which is why it already counts as unencrypted: from `compromising` up it's refused, whatever `@clear` says. I tried that too, and the proxy wasn't asked. An `https://` request, cleared or not, shows the proxy only the host and the port. *Recommendation: leave it, as [verbs.md](../../verbs.md#fetch) now says what a proxy can read.*
+
+**Answer:** As recommended.
 
 ## What it won't do
 

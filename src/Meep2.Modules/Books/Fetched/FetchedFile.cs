@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Net.Http.Headers;
+using Meep2.Shared;
 
 namespace Meep2.Modules.Books;
 
@@ -163,7 +164,7 @@ public sealed class FetchedFile
 
     private static HttpClient NewClient()
     {
-        var client = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        var client = new HttpClient(new SocketsHttpHandler { Proxy = ProxyToOthers.Usual }) { Timeout = TimeSpan.FromSeconds(30) };
         client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("Meep", typeof(FetchedFile).Assembly.GetName().Version?.ToString(3) ?? "2"));
         return client;
     }

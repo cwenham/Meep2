@@ -44,6 +44,7 @@ public sealed class DaemonClient : IDisposable
             baseAddress = new Uri(connection.Address.TrimEnd('/') + "/");
             _socketUri = new Uri(new UriBuilder(baseAddress) { Scheme = "wss" }.Uri, "ws");
             connection.ConfigureTls(_handler.SslOptions);
+            _handler.Proxy = Meep2.Shared.ProxyToOthers.Usual;
             // Every address the name has is tried, the next a moment after the last, and the first to connect wins, so
             // an address that doesn't answer, such as an IPv6 link-local one a .local name often has first, can't hold
             // up a request until its signature is stale.
@@ -53,6 +54,8 @@ public sealed class DaemonClient : IDisposable
         else
         {
             var socketPath = connection.Address;
+            // Every connection is to the socket, so with a proxy the daemon would be asked to be one.
+            _handler.UseProxy = false;
             _handler.ConnectCallback = async (_, cancellationToken) =>
             {
                 var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
