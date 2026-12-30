@@ -1,5 +1,7 @@
 using System.Security.Cryptography.X509Certificates;
 using Meep2.Daemon;
+using Meep2.Daemon.Raft;
+using Meep2.Raft;
 using Meep2.Security;
 using Meep2.Tests.Support;
 
@@ -119,6 +121,64 @@ public sealed class RaftDaemonTests
     }
 
     [Test]
+    public async Task A_new_leader_knows_it_leads_before_its_first_entry_is_saved()
+    {
+        // A slow disk under b: it leads, as its status says, while its first entry as leader is still being saved.
+        Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
+        await using var group = await Trio.StartAsync(count: 2);
+        var (a, b) = (group.Labs[0], group.Labs[1]);
+        await a.Client.RaftInitAsync(new RaftInitRequest($"meep://127.0.0.1:{group.Ports[0]}", 100, 600), group.Token);
+        await Until(async () => (await a.Client.RaftStatusAsync(group.Token)).Leader == a.Daemon.Id, () => a.Log.ToString());
+        await a.Client.RaftAddAsync(new RaftAddRequest($"127.0.0.1:{group.Ports[1]}", Witness: false), group.Token);
+
+        using var held = new HeldSave(b, ready => ready.Soft is { Role: RaftRole.Leader });
+        await a.Client.RaftLeadAsync(b.Daemon.Id, group.Token);
+        await Wait.For(held.Reached);
+        await Assert.That((await b.Client.RaftStatusAsync(group.Token)).Leader).IsEqualTo(b.Daemon.Id);
+
+        var already = await b.Client.RaftLeadAsync(b.Daemon.Id, group.Token);
+
+        await Assert.That(string.Join("\n", already.Steps)).Contains("leads already");
+        await Assert.That(held.IsHeld).IsTrue().Because("the save hadn't finished when it answered");
+    }
+
+    [Test]
+    public async Task Handing_over_ends_only_once_standby_knows_this_daemon_no_longer_leads()
+    {
+        // With b's and c's votes, b leads while a is still saving its own. If the handover ended there, standby on a
+        // would be let go while it still took a for the leader, and start its pipelines again beside b's.
+        Skip.Unless(SshKeygen.Available, "This needs OpenSSH's ssh-keygen.");
+        await using var group = await Trio.StartAsync();
+        var (a, b, c) = (group.Labs[0], group.Labs[1], group.Labs[2]);
+        await a.Client.RaftInitAsync(new RaftInitRequest($"meep://127.0.0.1:{group.Ports[0]}", 100, 1000), group.Token);
+        await Until(async () => (await a.Client.RaftStatusAsync(group.Token)).Leader == a.Daemon.Id, () => a.Log.ToString());
+        await a.Client.RaftAddAsync(new RaftAddRequest($"127.0.0.1:{group.Ports[1]}", Witness: false), group.Token);
+        await a.Client.RaftAddAsync(new RaftAddRequest($"127.0.0.1:{group.Ports[2]}", Witness: false), group.Token);
+        // b asks c for its vote, so they need to have connected: what's sent before then is dropped.
+        await Until(async () => await Connected(b) && await Connected(c), group.Logs);
+
+        RaftLeadership? after = null;
+        var letGo = a.Daemon.Raft.AfterHandOver;
+        a.Daemon.Raft.AfterHandOver = () =>
+        {
+            after = a.Daemon.Raft.Leadership;
+            letGo?.Invoke();
+        };
+        using var held = new HeldSave(a, ready => ready.HardState?.Vote == b.Daemon.Id);
+        var handing = a.Client.RaftLeadAsync(b.Daemon.Id, group.Token);
+        await Wait.For(held.Reached);
+        await Until(async () => (await a.Client.RaftStatusAsync(group.Token)).Leader == b.Daemon.Id, group.Logs);
+        await Assert.That(a.Daemon.Raft.Leadership.Leader).IsEqualTo(a.Daemon.Id).Because("standby hears once it's saved");
+        await Task.Delay(100); // several times as long as the handover waits between looks
+        held.Dispose();
+        var led = await handing;
+
+        await Assert.That(string.Join("\n", led.Steps)).Contains($"{b.Daemon.Id} leads, after").Because(group.Logs());
+        await Assert.That(after?.Leader).IsEqualTo(b.Daemon.Id);
+        await Assert.That(after!.LeadsHere).IsFalse();
+    }
+
+    [Test]
     public async Task Change_on_two_members_moves_one_machine_by_compare_and_set_and_Check_sees_it_on_both()
     {
         // change-check.md, Q539: both daemons flip the same machine at once; every flip must take exactly once, so after
@@ -235,6 +295,9 @@ public sealed class RaftDaemonTests
         await Until(async () => (await a.Client.MachinesAsync("Light", cancellationToken: group.Token)).Machines.Count == 0, group.Logs);
     }
 
+    private static async Task<bool> Connected(DaemonLab lab) =>
+        (await lab.Client.RaftStatusAsync()).Members is { Count: > 1 } members && members.All(m => m.Self || m.Connected == true);
+
     private static int Flips(DaemonLab lab) => lab.Output.ToString().Split('\n').Count(line => line.StartsWith("flipped ", StringComparison.Ordinal));
 
     internal static async Task Until(Func<Task<bool>> condition, Func<string> because)
@@ -255,6 +318,29 @@ public sealed class RaftDaemonTests
                 throw new TimeoutException($"The condition never came true.\n{because()}");
             await Task.Delay(50);
         }
+    }
+
+    // Holds up the first save of a daemon's Raft that matches, as a slow disk would, until it's disposed.
+    private sealed class HeldSave : IDisposable
+    {
+        private readonly TaskCompletionSource _reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _taken;
+
+        public HeldSave(DaemonLab lab, Func<Ready, bool> which) => lab.Daemon.Raft.Saving = ready =>
+        {
+            if (!which(ready) || Interlocked.Exchange(ref _taken, 1) == 1)
+                return;
+            _reached.TrySetResult();
+            _release.Task.Wait();
+        };
+
+        /// <summary>Completes when the save is held.</summary>
+        public Task Reached => _reached.Task;
+
+        public bool IsHeld => _reached.Task.IsCompleted && !_release.Task.IsCompleted;
+
+        public void Dispose() => _release.TrySetResult();
     }
 
     // Daemons on ports of their own, each trusting the others' authorities, with peer identities.

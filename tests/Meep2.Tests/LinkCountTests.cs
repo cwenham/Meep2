@@ -58,11 +58,12 @@ public class LinkCountTests
     [Test]
     public async Task Zips_numbered_inputs_are_counted_apart()
     {
-        // The third message on input 1 has no partner, so it becomes an error when within runs out.
+        // The third message on input 1 has no partner, so it becomes an error once nothing else is left to do. There's
+        // no within, which on a busy machine could run out before a pair had met.
         var (links, graph, _) = await Run(NeverStop + """
             + Interval 1ms count=3
             + Interval 1ms count=2
-            Zip within=50ms
+            Zip
                 WriteLine "{msg}"
             """);
 
