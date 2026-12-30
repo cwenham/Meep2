@@ -266,6 +266,8 @@ The file is in `~/.meep` (or `MEEP_HOME`), perhaps through a link or a `..`, and
 
 The pipeline, or the message, holds `meep.network.send:public` (or `:private`), not the host by name, and the host resolved only to addresses of the other kind when the connection was made. That's the point of the scope: a request can't steer a Fetch at the home network by naming something that resolves there. Allow the host by name (`meep.network.send:api.example.com`), or use the other keyword if it's meant to reach private addresses. `0.0.0.0` and `::`, every address at once, are in neither.
 
+These requests never go through a proxy, even with `https_proxy` set, because only the proxy would know which address they went on to. So if the host can't be found or doesn't answer, though a browser reaches it through a proxy, allow it by name too.
+
 ### "This pipeline's own credential, …'s, no longer counts: its key, …, is revoked."
 
 The pipeline is signed by a key that's been revoked in the trust store, so it holds nothing, from the moment the store reloads, for pipelines already running too. Have it signed again by a key you trust, or take the revocation out if it was a mistake.

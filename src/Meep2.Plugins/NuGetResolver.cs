@@ -44,7 +44,7 @@ internal sealed class NuGetResolver : IDisposable
         var feeds = new List<FindPackageByIdResource>();
         foreach (var source in sources)
         {
-            feeds.Add(await Repository.Factory.GetCoreV3(source).GetResourceAsync<FindPackageByIdResource>(cancellationToken).ConfigureAwait(false)
+            feeds.Add(await NuGetHandlers.Repository(source).GetResourceAsync<FindPackageByIdResource>(cancellationToken).ConfigureAwait(false)
                 ?? throw new PluginException($"{source} isn't a NuGet feed Meep can read."));
         }
         return new NuGetResolver(installer, feeds, sources);

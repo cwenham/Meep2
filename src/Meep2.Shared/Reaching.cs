@@ -33,9 +33,14 @@ public static class Reaching
     /// <see cref="NetworkReach.Any"/>. Each reach has a pool of its own, so a connection made without a limit is never
     /// reused for a request that has one. Either way it races a name's addresses (<see cref="Racing"/>, Q331).
     /// </summary>
+    /// <remarks>
+    /// With no limit, it uses the usual proxy for everywhere but this machine (<see cref="ProxyToOthers"/>, Q992). With
+    /// one, it uses none (Q994): the address checked as it connects would be the proxy's, and only the proxy would know
+    /// where the request went from there.
+    /// </remarks>
     public static SocketsHttpHandler Handler(NetworkReach reach)
     {
-        var handler = new SocketsHttpHandler();
+        var handler = new SocketsHttpHandler { Proxy = ProxyToOthers.Usual, UseProxy = reach == NetworkReach.Any };
         handler.ConnectCallback = reach == NetworkReach.Any
             ? async (context, cancellationToken) =>
                 new NetworkStream(await Racing.ConnectAsync(context.DnsEndPoint.Host, context.DnsEndPoint.Port, cancellationToken).ConfigureAwait(false), ownsSocket: true)

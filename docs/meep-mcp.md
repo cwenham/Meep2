@@ -111,7 +111,7 @@ The daemon can be reached through the environment described below. Discovery nee
 }
 ```
 
-`name` is the namespace; it may contain letters, digits, hyphens and underscores. `url` must be `https://`, or `http://` on loopback. `token` is a vault secret name, not a value. The gateway reads it with the `plugin:meep-mcp` identity; allow the secret to that plugin, not `*`, when you can. The token is sent as `Authorization: Bearer`. On a machine with no terminal for a passphrase, give it as a systemd credential called `meep-vault-passphrase`, a file named by `MEEP_VAULT_PASSPHRASE_FILE` that only you can read, or `MEEP_VAULT_PASSPHRASE`; a Keychain vault needs nothing.
+`name` is the namespace; it may contain letters, digits, hyphens and underscores. `url` must be `https://`, or `http://` on loopback, which is never reached through a proxy. `token` is a vault secret name, not a value. The gateway reads it with the `plugin:meep-mcp` identity; allow the secret to that plugin, not `*`, when you can. The token is sent as `Authorization: Bearer`. On a machine with no terminal for a passphrase, give it as a systemd credential called `meep-vault-passphrase`, a file named by `MEEP_VAULT_PASSPHRASE_FILE` that only you can read, or `MEEP_VAULT_PASSPHRASE`; a Keychain vault needs nothing.
 
 The gateway connects once at startup, lists each server's tools, copies their input and output schemas and annotations, and serves the combined tool list over stdio or Streamable HTTP. A tool call is forwarded unchanged to the owning pipeline; the pipeline's own `Serve.MCP` permission gates and Meep gates still decide what happens. The gateway does not grant control by itself.
 
