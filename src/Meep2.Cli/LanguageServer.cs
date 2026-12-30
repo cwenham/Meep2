@@ -195,21 +195,22 @@ internal sealed class LanguageServer
         document.Syntax = syntax;
         if (syntax.HasErrors)
         {
-            document.Loaded = false;
+            document.DoesntLoad();
             return syntax.Diagnostics;
         }
         var (registry, problems) = await _workspace.RegistryForAsync(document.Uri, syntax, cancellationToken).ConfigureAwait(false);
         document.Registry = registry ?? document.Registry;
         if (registry is null)
         {
-            document.Loaded = false;
+            document.DoesntLoad();
             return problems;
         }
         try
         {
             var update = document.Draft.Update(syntax, registry);
             document.Loaded = update.Loaded;
-            if (!update.Loaded)
+            document.OnlyRefused = update.OnlyRefused;
+            if (!update.CanBeDrawn)
                 return [.. problems, .. update.Diagnostics];
             document.Record(update.Shape!, update.Renamed, document.Version, document.Text);
             return [.. problems, .. update.Diagnostics, .. _permissions.Warnings(update.Shape!, document.Path)];
@@ -218,7 +219,7 @@ internal sealed class LanguageServer
         {
             // Loading reports mistakes rather than throwing, so this is a fault in Meep, but the editor should still
             // say the text doesn't load, and why, rather than show nothing.
-            document.Loaded = false;
+            document.DoesntLoad();
             return [.. problems, Unbuilt(document, exception)];
         }
     }

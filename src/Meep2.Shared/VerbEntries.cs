@@ -51,6 +51,12 @@ public sealed record VerbEntry(
     /// </summary>
     public bool Untrusted { get; init; }
 
+    /// <summary>
+    /// Whether it follows instructions in the text it's given (<c>[FollowsInstructions]</c>), as one that asks a language
+    /// model does, so whoever wrote the text has a say in what it makes (sensitivity.md, Q856).
+    /// </summary>
+    public bool FollowsInstructions { get; init; }
+
     /// <summary>What it does, from its class's documentation, if that was shipped beside it.</summary>
     public string? Description { get; init; }
 

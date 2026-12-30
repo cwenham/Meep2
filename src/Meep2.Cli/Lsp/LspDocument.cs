@@ -29,6 +29,13 @@ internal sealed class LspDocument(string uri, string path, PipelineDraft draft)
     // Whether its text as it is now loaded.
     public bool Loaded { get; set; }
 
+    // Whether its text as it is now doesn't load only because its messages are too sensitive for where they'd go, so its
+    // graph is this text's all the same.
+    public bool OnlyRefused { get; set; }
+
+    /// <summary>Whether its graph is of its text as it is now, whether or not that loads.</summary>
+    public bool IsDrawn => (Loaded || OnlyRefused) && GraphFrom == Version;
+
     public PipelineDraft Draft { get; } = draft;
 
     public PipelineGraph? Graph { get; set; }
@@ -55,6 +62,9 @@ internal sealed class LspDocument(string uri, string path, PipelineDraft draft)
     public string? Sent { get; set; }
 
     public (string Id, int[] Data)? Tokens { get; set; }
+
+    /// <summary>Notes that its text as it is now can't be loaded or drawn, so its graph is of an earlier one.</summary>
+    public void DoesntLoad() => Loaded = OnlyRefused = false;
 
     /// <summary>Keeps its new graph: its version counts up when anything in it changes, as the daemon's does.</summary>
     public void Record(PipelineShape shape, IReadOnlyDictionary<string, string> renamed, int builtFrom, string text)

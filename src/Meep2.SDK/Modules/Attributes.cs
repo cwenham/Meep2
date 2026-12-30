@@ -111,6 +111,27 @@ public sealed class RoleAttribute(VerbRole role) : Attribute
 public sealed class UntrustedAttribute : Attribute;
 
 /// <summary>
+/// Declares that an inflection follows instructions in the text it's given, as one that asks a language model does, so
+/// whoever wrote the text has a say in what it makes (sensitivity.md, Q856). Text from outside can then talk it into
+/// putting something sensitive that it was given too into what it makes, whatever the pipeline's author told it. So the
+/// loader warns where text from outside and sensitive messages both reach it, and a line below it sends off the machine.
+/// </summary>
+/// <remarks>
+/// It's usually <see cref="UntrustedAttribute"/> too, as what a model answers is written by nobody the author vouches for.
+/// A verb that reads text by rules, such as Extract or Classify, follows no instructions in it.
+/// </remarks>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class FollowsInstructionsAttribute : Attribute;
+
+/// <summary>
+/// Declares that an inflection asks for a key of its own (<see cref="ModuleContext.OwnKeyAsync"/>), so a host opens the
+/// vault, if there is one, before the pipeline starts, and any passphrase is asked for before its output begins. A vault
+/// that can't be opened doesn't stop the pipeline, since the module says what it does without the key.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class UsesOwnKeyAttribute : Attribute;
+
+/// <summary>
 /// Declares how sensitive what an inflection makes is by its own nature, before counting what it's made from
 /// (sensitivity.md, Q840): <c>[Sensitivity(Sensitivity.Compromising)]</c> on a plugin that reads a mailbox, or
 /// <c>[Sensitivity(Sensitivity.Benign)]</c> on one that adds nothing of its own, so that what it makes is exactly as

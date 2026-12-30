@@ -28,6 +28,10 @@ namespace Meep2.Modules;
 /// a module that saves it has held it, and dropped from memory (M2), so a daemon that has run many pipelines doesn't
 /// keep all their vocabularies. A tree kept only in memory (<c>save-every=0</c>) is gone once nothing holds it.
 /// </para>
+/// <para>
+/// On a machine that has a vault, the modules have a tree keep its words hashed with a key from there
+/// (<see cref="WordHash"/>), so its file alone doesn't show them (sensitivity.md, Q935). The answers are the same.
+/// </para>
 /// <para>Safe to use from several threads: each tree takes a lock while it learns, classifies or saves.</para>
 /// </remarks>
 public sealed class BayesTree
@@ -41,6 +45,9 @@ public sealed class BayesTree
 
     // How many classes each word has appeared in, so the vocabulary's size is known without counting it each time.
     private readonly Dictionary<string, int> _vocabulary = new(StringComparer.Ordinal);
+
+    // How _classes and _vocabulary keep their words.
+    private WordHash _hash = WordHash.None;
 
     // Documents learned, or classes forgotten, since the tree was last saved.
     private int _unsaved;
@@ -59,6 +66,16 @@ public sealed class BayesTree
 
     /// <summary>Whether it's kept as merged counters in a pipeline's state, rather than in its file.</summary>
     public bool IsMerged => _counts is not null;
+
+    /// <summary>Whether its words are kept hashed.</summary>
+    public bool IsHashed
+    {
+        get
+        {
+            lock (_lock)
+                return !_hash.IsNone;
+        }
+    }
 
     /// <summary>
     /// The tree kept in <paramref name="counts"/>, a merged pipeline's counters (merging.md, Q597): made from them the
@@ -161,10 +178,46 @@ public sealed class BayesTree
         }
     }
 
+    /// <summary>
+    /// Has the tree keep its words as <paramref name="offered"/> does from now on, if it can: one that has none yet does,
+    /// and one that keeps them as they are hashes them. Hashes can't be turned back, or made again with another key. A
+    /// merged tree keeps words as they are, since the daemons it merges with have keys of their own.
+    /// </summary>
+    internal WordsKept KeepWords(WordHash offered)
+    {
+        if (IsMerged)
+            return WordsKept.AsOffered;
+        lock (_lock)
+        {
+            if (_classes.Count == 0 || _hash.Id == offered.Id)
+            {
+                _hash = offered;
+                return WordsKept.AsOffered;
+            }
+            if (!_hash.IsNone)
+                return offered.IsNone ? WordsKept.NeedKey : WordsKept.NeedAnotherKey;
+            _hash = offered;
+            _vocabulary.Clear();
+            foreach (var counts in _classes.Values)
+            {
+                List<KeyValuePair<string, long>> words = [.. counts.Words];
+                counts.Words.Clear();
+                counts.TotalWords = 0;
+                foreach (var (word, count) in words)
+                    Add(counts, offered.Of(word), count);
+            }
+            _unsaved++;
+            return WordsKept.HashedNow;
+        }
+    }
+
     /// <summary>The file the tree is saved in, which is also how it's known.</summary>
     public string Path { get; }
 
-    /// <summary>How many documents have been learned, or classes forgotten, since the tree was last saved or loaded.</summary>
+    /// <summary>
+    /// How many documents have been learned, or classes forgotten, since the tree was last saved or loaded, with one more if
+    /// its words have been hashed since.
+    /// </summary>
     public int Unsaved
     {
         get
@@ -213,7 +266,10 @@ public sealed class BayesTree
     /// </summary>
     /// <exception cref="IOException">The file is there but couldn't be read.</exception>
     /// <exception cref="JsonException">The file isn't a saved tree.</exception>
-    /// <remarks>A tree opened this way stays in memory for the life of the process, as for tests and tools.</remarks>
+    /// <remarks>
+    /// A tree opened this way stays in memory for the life of the process, as for tests and tools. One whose words are
+    /// hashed can be counted and forgotten without its key, but it can't learn or score.
+    /// </remarks>
     public static BayesTree Open(string path) => TreeStore.Open(path);
 
     /// <summary>
@@ -292,7 +348,7 @@ public sealed class BayesTree
             if (nameFrom > Sensitivity.Unmarked)
                 counts.NamedFrom[nameFrom] = counts.NamedFrom.GetValueOrDefault(nameFrom) + 1;
             foreach (var (word, count) in words)
-                Add(counts, word, count);
+                Add(counts, _hash.Of(word), count);
             _unsaved++;
         }
         return true;
@@ -379,6 +435,14 @@ public sealed class BayesTree
         lock (_lock)
         {
             double vocabulary = _vocabulary.Count;
+            // Words the tree has never seen say nothing about any class, so they're left out.
+            var known = new List<KeyValuePair<string, int>>(words.Count);
+            foreach (var (word, count) in words)
+            {
+                var kept = _hash.Of(word);
+                if (_vocabulary.ContainsKey(kept))
+                    known.Add(new(kept, count));
+            }
             logs = new Dictionary<string, double>(StringComparer.Ordinal);
             foreach (var (name, counts) in _classes)
             {
@@ -388,13 +452,8 @@ public sealed class BayesTree
                 // The prior is left as a document count; dividing by the total would cancel out below.
                 var score = Math.Log(counts.Documents);
                 var denominator = Math.Log(counts.TotalWords + vocabulary);
-                foreach (var (word, count) in words)
-                {
-                    // Words the tree has never seen say nothing about any class, so they're left out.
-                    if (!_vocabulary.ContainsKey(word))
-                        continue;
+                foreach (var (word, count) in known)
                     score += count * (Math.Log(counts.Words.GetValueOrDefault(word) + 1) - denominator);
-                }
                 logs.Add(name, score);
             }
         }
@@ -518,12 +577,17 @@ public sealed class BayesTree
         {
             NameFrom = c.Value.NameLevel > Sensitivity.Unmarked ? SensitivityLevels.NameOf(c.Value.NameLevel) : null,
         },
-        StringComparer.Ordinal));
+        StringComparer.Ordinal))
+    {
+        HashedWith = _hash.IsNone ? null : _hash.Id,
+    };
 
     private void Load(string json)
     {
         var saved = JsonSerializer.Deserialize(json, TreeJson.Default.SavedTree)
             ?? throw new JsonException($"{Path} doesn't hold a classification tree.");
+        if (saved.HashedWith is { Length: > 0 } key)
+            _hash = WordHash.Missing(key);
         foreach (var (name, savedClass) in saved.Classes)
         {
             var counts = new ClassCounts { Documents = savedClass.Documents };

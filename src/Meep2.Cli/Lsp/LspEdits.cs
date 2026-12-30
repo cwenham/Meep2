@@ -21,10 +21,10 @@ internal sealed class LspEdits(LspWorkspace workspace)
     /// <remarks>
     /// <para>
     /// Takes <c>{ textDocument: { uri, version }, edits: [ { module, kind, name, value } ], preview }</c>. The version
-    /// must be the server's latest, and the text must load as it is. A module is named by its key in
-    /// <c>meep/graph</c> (<c>m3</c>), its name, or its number; see <see cref="DraftEditor"/>. The edits are made in
-    /// order, as one: if one can't be made, or the text they leave doesn't load, none are, and the error says which
-    /// edit and why (<c>data.edit</c> counts from 0).
+    /// must be the server's latest, and the text must load as it is, or be refused only for how sensitive its messages
+    /// are, which an edit can put right. A module is named by its key in <c>meep/graph</c> (<c>m3</c>), its name, or its
+    /// number; see <see cref="DraftEditor"/>. The edits are made in order, as one: if one can't be made, or the text they
+    /// leave doesn't load, none are, and the error says which edit and why (<c>data.edit</c> counts from 0).
     /// </para>
     /// <para>
     /// The answer is an LSP <c>TextDocumentEdit</c>, <c>{ textDocument, edits }</c>, whose <c>TextEdit</c>s change
@@ -86,10 +86,10 @@ internal sealed class LspEdits(LspWorkspace workspace)
         return edits;
     }
 
-    // The document's text as it loaded, which edits find its modules in.
+    // The document's text as it loaded, or could be drawn, which edits find its modules in.
     private static PipelineSyntax Loaded(LspDocument document)
     {
-        if (document.Loaded && document.GraphFrom == document.Version && document.Syntax is { } syntax)
+        if (document.IsDrawn && document.Syntax is { } syntax)
             return syntax;
         var problem = document.Problems.FirstOrDefault(p => p.Span.File is null) ?? document.Problems.FirstOrDefault();
         var why = problem is null ? "" : $" (line {problem.Span.Line}: {problem.Message})";

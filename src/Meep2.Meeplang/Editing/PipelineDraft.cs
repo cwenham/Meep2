@@ -15,7 +15,18 @@ namespace Meep2.Meeplang.Editing;
 /// Modules whose key changed although they're the same module: the old key, then the new. Empty unless a base was set
 /// or changed (<see cref="PipelineDraft.SetBase"/>), or the text moved a module so it now matches one of the base's.
 /// </param>
-public sealed record DraftUpdate(bool Loaded, PipelineShape? Shape, IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDictionary<string, string> Renamed);
+public sealed record DraftUpdate(bool Loaded, PipelineShape? Shape, IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyDictionary<string, string> Renamed)
+{
+    /// <summary>
+    /// Whether the text doesn't load only because messages too sensitive for it would leave somewhere (sensitivity.md,
+    /// Q858). Then <see cref="Shape"/> is this text's all the same, with each link they'd go by saying why
+    /// (<see cref="LinkShape.Route"/>), so a drawing can show it.
+    /// </summary>
+    public bool OnlyRefused { get; init; }
+
+    /// <summary>Whether <see cref="Shape"/> is this text's, so its modules can be found and drawn, whether or not it may run.</summary>
+    public bool CanBeDrawn => Loaded || OnlyRefused;
+}
 
 /// <summary>
 /// A pipeline's text as it's edited, as a graph, without running it, for an editor that draws it (<c>meep lsp</c>'s
@@ -31,7 +42,10 @@ public sealed record DraftUpdate(bool Loaded, PipelineShape? Shape, IReadOnlyLis
 /// still matched with the last text's, so a module being written keeps its key while it's written; it may get another
 /// when the running pipeline reloads it and the base is set again, which <see cref="DraftUpdate.Renamed"/> reports.
 /// </para>
-/// <para>Text that doesn't load leaves the last shape that did, so a drawing of it can stay while the text is mended.</para>
+/// <para>
+/// Text that doesn't load leaves the last shape that did, so a drawing of it can stay while the text is mended; except
+/// that one that's only refused for how sensitive its messages are has a shape of its own (<see cref="DraftUpdate.OnlyRefused"/>).
+/// </para>
 /// </remarks>
 public sealed class PipelineDraft
 {
@@ -48,8 +62,11 @@ public sealed class PipelineDraft
     private Keyed? _last;
     private Keyed? _base;
 
-    /// <summary>The shape of the last text that loaded, or null if none has.</summary>
+    /// <summary>The shape of the last text that loaded, or could be drawn, or null if none has.</summary>
     public PipelineShape? Shape => _last?.Shape;
+
+    /// <summary>Whether that text would load, rather than only be drawn (<see cref="DraftUpdate.OnlyRefused"/>).</summary>
+    public bool Loads { get; private set; }
 
     /// <summary>Whether a base is set.</summary>
     public bool HasBase => _base is not null;
@@ -61,7 +78,7 @@ public sealed class PipelineDraft
     {
         var (update, next) = Try(syntax, registry);
         if (next is not null)
-            _last = next;
+            (_last, Loads) = (next, update.Loaded);
         return update;
     }
 
@@ -78,11 +95,12 @@ public sealed class PipelineDraft
     {
         ArgumentNullException.ThrowIfNull(syntax);
         ArgumentNullException.ThrowIfNull(registry);
-        var (modules, diagnostics) = new PipelineLoader(registry).Define(syntax, _options);
+        var (modules, diagnostics) = new PipelineLoader(registry).DefineToDraw(syntax, _options);
         if (modules is null)
             return (new DraftUpdate(false, _last?.Shape, diagnostics, s_none), null);
+        var loads = !diagnostics.Any(d => d.IsError);
         var (next, renamed) = Key(syntax, modules);
-        return (new DraftUpdate(true, next.Shape, diagnostics, renamed), next);
+        return (new DraftUpdate(loads, next.Shape, diagnostics, renamed) { OnlyRefused = !loads }, next);
     }
 
     /// <summary>
@@ -101,7 +119,8 @@ public sealed class PipelineDraft
         ArgumentNullException.ThrowIfNull(syntax);
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(keyOf);
-        var (modules, diagnostics) = new PipelineLoader(registry).Define(syntax, _options);
+        // It runs, so one that's only refused here is told of what's sensitive otherwise there, and can be matched all the same.
+        var (modules, diagnostics) = new PipelineLoader(registry).DefineToDraw(syntax, _options);
         if (modules is null)
             return ValueOrWhyNot<DraftUpdate>.Not("The running pipeline's text doesn't load here: " + string.Join("; ", diagnostics.Where(d => d.IsError).Select(d => d.ToString())));
         var keys = new Dictionary<ModuleSyntax, string>(ReferenceEqualityComparer.Instance);
@@ -118,7 +137,7 @@ public sealed class PipelineDraft
             return ValueOrWhyNot<DraftUpdate>.Of(new DraftUpdate(false, null, [], s_none));
         var (keyed, renamed) = Key(_last.Shape.Syntax, _last.Loaded);
         _last = keyed;
-        return ValueOrWhyNot<DraftUpdate>.Of(new DraftUpdate(true, keyed.Shape, [], renamed));
+        return ValueOrWhyNot<DraftUpdate>.Of(new DraftUpdate(Loads, keyed.Shape, [], renamed) { OnlyRefused = !Loads });
     }
 
     /// <summary>Stops matching against a base. The keys stay as they are.</summary>

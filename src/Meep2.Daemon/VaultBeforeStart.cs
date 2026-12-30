@@ -9,6 +9,8 @@ namespace Meep2.Daemon;
 /// reads secrets, the vault is opened now, so a passphrase is asked for before the pipeline's output begins, and a
 /// pipeline that couldn't read its secrets isn't started at all (Q676). A branch that reads a secret is assumed to need
 /// it. With no vault, the pipeline starts, as nothing can be opened and some verbs read a secret only if given one.
+/// For verbs that only want keys of their own (<see cref="SDK.Modules.UsesOwnKeyAttribute"/>), as Learn does, it's opened
+/// if it can be, and the pipeline starts either way.
 /// </summary>
 public static class VaultBeforeStart
 {
@@ -21,7 +23,11 @@ public static class VaultBeforeStart
         return async (built, cancellationToken) =>
         {
             if (built.ModulesDeclaring(MeepPermissions.SecretsRead) is not { Count: > 0 } readers)
+            {
+                if (built.ModulesUsingOwnKeys.Count > 0)
+                    await secrets.OpenForOwnKeysAsync(attempts, cancellationToken).ConfigureAwait(false);
                 return;
+            }
             try
             {
                 await secrets.OpenNowAsync(attempts, cancellationToken).ConfigureAwait(false);

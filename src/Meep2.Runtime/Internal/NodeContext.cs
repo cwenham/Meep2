@@ -142,6 +142,8 @@ internal abstract class NodeContext<TNode>(TNode node) : ModuleContext, IPipelin
         }
 
         public ValueTask<IReadOnlyList<SecretInfo>> ListAsync(CancellationToken cancellationToken) => inner.ListAsync(cancellationToken);
+
+        public ValueTask<OwnKey> OwnKeyAsync(string purpose, CancellationToken cancellationToken) => inner.OwnKeyAsync(purpose, cancellationToken);
     }
 
     public override string? HostId => node.Pipeline.Options.HostId;

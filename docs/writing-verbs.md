@@ -407,6 +407,8 @@ A verb in Meep's own modules that reads, writes, listens or sends must make thes
 
 **Text from outside:** put `[Untrusted]` on an inflection that brings in text written by people the pipeline's author doesn't vouch for: requests, pages, replies from a server, messages from a chat, a model's output. What it makes, its errors included, is then trusted with nothing verified before it unless the line's `@trust` lists what to trust it with, so the text can't choose a target with the pipeline's permissions, or pass a gate, though it can trigger what the pipeline names in full ([verbs.md](verbs.md#meeps-own-permissions), lineage-holds.md Q368 and Q372). A credential verified below it still counts. Put it on each inflection that brings text in, not on the verb: Meep's `Fetch.HTTP` has it and `Fetch.File` doesn't. Messages it passes on as they are keep their own narrowing.
 
+**Text that gives orders:** put `[FollowsInstructions]` on an inflection that does as its text says, as one that asks a language model does. Whoever wrote the text has a say in what it makes then, whatever you or the pipeline's author told the model. It changes nothing when the pipeline runs. It has the loader warn where text from outside and something sensitive both reach the module, and a line below it can send off the machine ([verbs.md](verbs.md#leaving-the-pipeline-clear), sensitivity.md Q856). It's usually `[Untrusted]` as well, for what it answers.
+
 **How sensitive it is:** put `[Sensitivity(Sensitivity.Compromising)]` on an inflection whose messages are sensitive by their nature, such as one that reads a mailbox. Put `[Sensitivity(Sensitivity.Benign)]` on one that brings in nothing of its own, only what its input has, as `Extract` and `Render` do: what it makes is then exactly as sensitive as its input. Leave it off one that brings in something nobody has spoken for, such as a file or a page. What's made from a message is always at least as sensitive as it is, so there's nothing to pass on yourself ([verbs.md](verbs.md#how-sensitive-a-message-is-sensitivity), sensitivity.md Q840).
 
 Only the pipeline's author can say that what you make is less sensitive than its input, with `@lower`. Your code can still read any ancestor with `message.Fam` or `message.Parents`, though expressions, templates and scripts can't read a more sensitive one. If you make something of an ancestor's content, name it in `Parents` too, so the result is as sensitive as it is. A message with another message in a property of its own, as `Zipped` has two, can't be lowered.
@@ -619,6 +621,16 @@ A refusal by either is a `PermissionDeniedException`, which the runtime turns in
 
 Dispose the lease as soon as the request is made. Never put the value in a message, a parameter, a log or an error: taps and recordings capture messages, and a copied string can't be zeroed.
 
+**A key of your own:** a module that keeps something people wouldn't want read from its file can hash or encrypt it with a key Meep makes for it:
+
+```csharp
+var key = await context.OwnKeyAsync("tree words", cancellationToken);
+if (!key.IsNone)
+    _hash = HMACSHA256.HashData(key.Bytes, bytes);
+```
+
+It's 32 bytes, the same each time for the same purpose, and each plugin gets a different one. It's worked out from a random value in the vault, which `meep secrets list` leaves out, and `meep secrets rotate` keeps. Nobody has to allow it, and it needs no permission. Where there's no vault it's `OwnKey.None`, so the module does without; where there's one that can't be opened, it's a `SecretUnavailableException`, to catch if the module can carry on. Put `[UsesOwnKey]` on the class, so a passphrase is asked for before the pipeline starts. What's hashed or encrypted needs the same vault to be read again, so keep a mark of which key it was with it, and say so when it's another: `Learn` does both.
+
 ## Saved state
 
 A module that remembers something across messages, such as a count, a place or what it has seen for each key, keeps it in `context.State`, so a restart carries it over. Open each container when the module starts, in `StartAsync` or at the start of `RunAsync`, so what was saved is found:
@@ -800,6 +812,7 @@ Before calling a verb done:
 - [ ] `[Emits]` for every message type it makes, or `[EmitsInput]`.
 - [ ] `[Role]` if the worked-out [role](#roles) isn't right: `Inlet` for a source fed from outside, `Filter` for a filter, `Outlet` for a module that sends messages out, passthrough or not.
 - [ ] `[Untrusted]` if what it makes is text from outside, such as requests or a server's replies.
+- [ ] `[FollowsInstructions]` if it does what its text says, as a language model does.
 - [ ] `IReadsFiles` if it makes messages from files, so marks on them count as the pipeline loads.
 - [ ] `[Sensitivity]` if what it makes is sensitive by its nature, or if it brings in nothing of its own (`Benign`).
 - [ ] `IHasExit` and `DemandClear` if anything in a message leaves the pipeline by it, and `[KeepsState]` if it keeps saved state.

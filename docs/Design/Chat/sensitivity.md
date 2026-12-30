@@ -1,6 +1,6 @@
 # Sensitivity: how bad it would be if a message leaked
 
-Written 24 December 2026, on the branch `sensitivity` from `main` at 2497ba4. Questions are numbered from Q835. Every question up to Q937 was answered by 29 December. Steps 1 to 7 of the [order of work](#order-of-work) are built. What I decided while building them is in [Q944 to Q951](#as-built-steps-1-to-3), [Q952 to Q958](#as-built-step-4), [Q959 to Q967](#as-built-step-5), [Q968 to Q973](#as-built-step-6) and [Q974 to Q981](#as-built-step-7), all answered.
+Written 24 December 2026, on the branch `sensitivity` from `main` at 2497ba4. Questions are numbered from Q835. Every question up to Q937 was answered by 29 December. All eight steps of the [order of work](#order-of-work) are built. What I decided while building them is in [Q944 to Q951](#as-built-steps-1-to-3), [Q952 to Q958](#as-built-step-4), [Q959 to Q967](#as-built-step-5), [Q968 to Q973](#as-built-step-6), [Q974 to Q981](#as-built-step-7) and [Q982 to Q991](#as-built-step-8), all answered.
 
 ## The problem
 
@@ -655,6 +655,69 @@ Built 30 December 2026: what taps, saved state and lists of machines show, and w
 **Answer:** As recommended and built.
 
 **The cost.** `ChainBenchmarks`, and `Enumerate` and `Expect` with and without saved state, run twice each, turn and turn about with step 6 on the same Mac, showed no difference beyond the noise, which was large that day. They use unmarked messages, and don't measure copying to another daemon.
+
+## As built: step 8
+
+Built 30 December 2026: trees without their words (Q935), the warning about agents (Q856) and the drawings (Q858). How to use them is in verbs.md, under [Learn](../../verbs.md#learn) and [Leaving the pipeline](../../verbs.md#leaving-the-pipeline-clear), and in [drawing-pipelines.md](../../drawing-pipelines.md).
+
+### Trees
+
+**Q982. Which trees keep hashes in place of words?** Every tree, wherever there's a vault, with nothing to write on the line. Without a vault, a tree keeps words as before. One from before the vault is changed over the next time it's used and saved, and Meep says so once, adding that older copies of the file still have the words. It's one way, since nothing can turn a hash back into its word. *Recommendation: as built.*
+
+**Answer:** As recommended and built.
+
+**Q983. What if the key isn't there?** A tree with hashed words needs the vault it was made with. If it's on another machine, or the vault is gone, `Learn` and `Classify` give an error that says which, and leave the file alone; `Forget` can start it afresh. If the vault is there but can't be opened, a tree that has words carries on with words and says so, rather than stopping a filter that worked yesterday. *Recommendation: as built.*
+
+**Answer:** As recommended and built.
+
+**Q984. Should there be a way to keep the words?** It would be for a tree you mean to move or share. None yet: taking `~/.meep/secrets` along works for a machine of your own. Sharing one with somebody else would show them the words, which is what this is meant to stop. *Recommendation: none until somebody asks.*
+
+**Answer:** As recommended and built.
+
+**Q985. What about merged trees?** With `merge = on`, the daemons add up counts for the same words, so all of them need the same key, and each vault has its own. Merged trees keep their words, and won't take in a file whose words are hashed. Q936's design for encrypted files has to settle how a group shares a key, and this could use the same one. *Recommendation: leave it for Q936.*
+
+**Answer:** As recommended and built.
+
+**Q986. Who may have such a key?** Any plugin can ask for a key for a purpose it names, with `context.OwnKeyAsync("tree words")`. It's worked out from a random value in the vault and the plugin's name, so no plugin can have another's. It needs no permission and no allow-list, since it opens nothing that anybody put in the vault. *Recommendation: as built.*
+
+**Answer:** As recommended and built.
+
+**Q987. When is the passphrase asked for?** If the vault is locked with one, a pipeline with `Learn`, `Classify` or `Forget` now asks for it as it starts. The other choice was in the middle of a run, when nobody may be there. Unlike a pipeline that reads secrets, it starts all the same if there's no answer. *Recommendation: as built.*
+
+**Answer:** As recommended and built.
+
+**The cost.** 2,000 texts of 200 words each, the median of 7 rounds, with the same answers both ways:
+
+| | Learn, words | Learn, hashed | Classify, words | Classify, hashed | The file |
+|---|---|---|---|---|---|
+| Mac | 41 µs | 52 µs | 66 µs | 78 µs | 598 KB, then 715 KB |
+| Raspberry Pi 4 | 149 µs | 194 µs | 281 µs | 333 µs | the same |
+
+So a Pi 4 still classifies about 3,000 such messages a second. `Meep2.Benchmarks trees` measures it.
+
+### Agents
+
+**Q988. When is there a warning?** As the pipeline loads, at a verb that declares `[FollowsInstructions]`, when text from outside reaches it, something `delicate` or above reaches it, and a line below it could send that to another machine. A line that would refuse it is an error already, so that isn't said twice. The provider of the model isn't counted as a way out, as that's what the verb's own `@clear` is for. Meep can't tell whether the verb remembers one message when it's given the next, so it warns even if the two never come together. *Recommendation: as built.*
+
+**Answer:** As recommended and built.
+
+**Q989. How is it silenced?** By taking one of the three away: not sending from there, trusting the text with `@trust=all` where it comes in, or lowering what the verb makes on another line. `@lower` on the verb's own line doesn't count, since the text could ask for the details to be left in, and the warning says so. There's no modifier that only silences it. *Recommendation: none until a real pipeline needs one.*
+
+**Answer:** As recommended and built.
+
+MeepAgent's `Prompt` needs two small changes for this: `[FollowsInstructions]`, and to say where it sends (`IHasExit`). Until it has the second, it's taken to send unencrypted, so nothing `compromising` can go through it at all.
+
+### Drawings
+
+**Q990. What's drawn when the pipeline is refused?** The preview used to keep the last text that loaded, so a refused route could never be seen. A text that's refused only for how sensitive its messages are now has a graph of its own, which `meep lsp` gives with `current: false` and `builtFrom` as this version. The whole way is red, from what makes the messages sensitive to the line that would refuse them, and the reason is on hover. Edits from a drawing work on such a text too, so it can be put right from there. *Recommendation: as built.*
+
+**Answer:** As recommended and built.
+
+**Q991. What marks a line?** `●` for compromising, `●●` for classified and `●●●` for grave, in the line's label, with the ones in use in the legend. A `delicate` line says so only on hover, as you agreed in Q858. Colour isn't used, since it already tells Taps, errors and refused ways apart. *Recommendation: as built.*
+
+**Answer:** As recommended and built.
+
+Synesthesia can draw both from the same two fields of a link, `level` and `refused`. It's a change of its own, for after this is merged.
 
 ## What it won't do
 

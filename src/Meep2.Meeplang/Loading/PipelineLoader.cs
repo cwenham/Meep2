@@ -44,6 +44,16 @@ public sealed class PipelineLoader(ModuleRegistry registry)
     /// <param name="options">The pipeline's options; or null when it's only looked at, so it isn't known what will run it.</param>
     internal WithDiagnostics<LoadedModules> Define(PipelineSyntax syntax, PipelineOptions? options = null)
     {
+        var drawn = DefineToDraw(syntax, options);
+        return drawn.Errors.Any() ? drawn with { Value = null } : drawn;
+    }
+
+    /// <summary>
+    /// Loads a parsed file as <see cref="Define"/> does, but gives its modules, with the errors, when all that's wrong is that
+    /// messages too sensitive for it would leave somewhere: it mustn't run, and a drawing can show where (sensitivity.md, Q858).
+    /// </summary>
+    internal WithDiagnostics<LoadedModules> DefineToDraw(PipelineSyntax syntax, PipelineOptions? options = null)
+    {
         ArgumentNullException.ThrowIfNull(syntax);
         var diagnostics = new Diagnostics(syntax.Source.Path);
         foreach (var diagnostic in syntax.Diagnostics)
@@ -52,10 +62,10 @@ public sealed class PipelineLoader(ModuleRegistry registry)
         if (!diagnostics.HasErrors)
         {
             var load = new Load(registry, syntax, diagnostics);
-            if (load.Prepare(options ?? Unhosted) && !diagnostics.HasErrors)
+            if (load.Prepare(options ?? Unhosted) || load.OnlyRefused)
                 modules = load.Define(load.Options);
         }
-        return new(diagnostics.HasErrors ? null : modules, InOrder(diagnostics));
+        return new(modules, InOrder(diagnostics));
     }
 
     /// <summary>The options of a pipeline that's only looked at.</summary>

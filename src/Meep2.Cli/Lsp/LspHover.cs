@@ -53,6 +53,8 @@ internal sealed class LspHover(LspWorkspace workspace)
                 markdown.Append($"\n\nChecks {string.Join("; ", inflection.Checks)}.");
             if (inflection.Untrusted)
                 markdown.Append("\n\nBrings in text from outside: what it makes can trigger what the pipeline names in full, but can't choose a file, a host or a script's call, or pass a gate, unless `@trust` lists what to trust it with.");
+            if (inflection.FollowsInstructions)
+                markdown.Append("\n\nFollows instructions in the text it's given, so whoever wrote the text has a say in what it makes.");
             foreach (var parameter in inflection.Parameters)
                 AppendParameter(markdown, parameter);
         }

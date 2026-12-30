@@ -56,30 +56,34 @@ public sealed record BuiltPipeline(Pipeline Pipeline, IReadOnlyList<Diagnostic> 
     public IReadOnlyList<ModuleInfo> ModulesDeclaring(string permission)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(permission);
+        return ModulesWhose(registration => registration.RequiredPermissions.Any(required => required.Name == permission)
+            || registration.ModuleType.GetCustomAttributes(typeof(ChecksPermissionAttribute), inherit: false)
+                .Cast<ChecksPermissionAttribute>()
+                .Any(checks => PermissionName.TryParse(checks.Permission, out var name) && name.Name == permission));
+    }
+
+    /// <summary>
+    /// The pipeline's modules that ask for keys of their own (<see cref="UsesOwnKeyAttribute"/>), for which a host opens the
+    /// vault before the pipeline starts, if it can.
+    /// </summary>
+    public IReadOnlyList<ModuleInfo> ModulesUsingOwnKeys => ModulesWhose(registration => registration.ModuleType.IsDefined(typeof(UsesOwnKeyAttribute), inherit: false));
+
+    // The modules with an inflection they could resolve to that says so.
+    private List<ModuleInfo> ModulesWhose(Func<ModuleRegistration, bool> says)
+    {
         if (Registry is not { } registry)
             return [];
-        var declaring = new List<ModuleInfo>();
+        var saying = new List<ModuleInfo>();
         foreach (var module in Pipeline.Modules)
         {
             var found = registry.TryGetVerb(module.Verb, out var inflections)
                 || (module.Verb.LastIndexOf('.') is var dot and > 0 && registry.TryGetPluginVerb(module.Verb[..dot], module.Verb[(dot + 1)..], out inflections));
             if (!found || inflections is null)
                 continue;
-            foreach (var registration in inflections)
-            {
-                if (module.Inflection is { } inflection && registration.Inflection != inflection)
-                    continue;
-                if (registration.RequiredPermissions.Any(required => required.Name == permission)
-                    || registration.ModuleType.GetCustomAttributes(typeof(ChecksPermissionAttribute), inherit: false)
-                        .Cast<ChecksPermissionAttribute>()
-                        .Any(checks => PermissionName.TryParse(checks.Permission, out var name) && name.Name == permission))
-                {
-                    declaring.Add(module);
-                    break;
-                }
-            }
+            if (inflections.Any(registration => (module.Inflection is not { } inflection || registration.Inflection == inflection) && says(registration)))
+                saying.Add(module);
         }
-        return declaring;
+        return saying;
     }
 
     /// <summary>This, with a newly built pipeline in place of the one that ran.</summary>

@@ -59,7 +59,7 @@ public sealed record PipelineShape(PipelineSyntax Syntax, PipelineSyntax Expande
                     })
                     .Distinct()
                     .ToList();
-                links.Add(new LinkShape(keys[from.Syntax], keys[to.Syntax], from.Info, to.Info, i + 1, to.Errors, types));
+                links.Add(new LinkShape(keys[from.Syntax], keys[to.Syntax], from.Info, to.Info, i + 1, to.Errors, types) { Route = to.Routes[i] });
             }
         }
         return new PipelineShape(syntax, loaded.Expanded, modules, links) { WeekStart = loaded.Builder.Options.WeekStart };
@@ -140,6 +140,9 @@ public sealed record ModuleShape(string Key, ModuleInfo Info, ModuleSyntax Synta
 /// </param>
 public sealed record LinkShape(string From, string To, ModuleInfo FromInfo, ModuleInfo ToInfo, int Input, ErrorDelivery Errors, IReadOnlyList<Type> Types)
 {
+    /// <summary>How sensitive the messages it carries can be, and why the pipeline can't load if they'd be refused (Q858).</summary>
+    public Loading.RouteLevel Route { get; init; } = Loading.RouteLevel.Unmarked;
+
     /// <summary>A message type's name, as <c>is</c> takes it, such as <c>Tick</c> or <c>HttpResponse</c>.</summary>
     public static string NameOf(Type type) => Compilation.ExpressionBinder.FriendlyName(type);
 }

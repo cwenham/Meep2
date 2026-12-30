@@ -120,6 +120,20 @@ public sealed record ProseSourceParameters
     public int Times { get; init; } = 1;
 }
 
+/// <summary>Says back what it's given, as a verb that asks a language model would answer it.</summary>
+[Verb("Advise")]
+[Emits(typeof(Said))]
+[Untrusted]
+[FollowsInstructions]
+public sealed class Advise : AInflection<Message>
+{
+    protected override ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
+    {
+        context.Emit(new Said(message is IHasText text ? text.Text : "", "adviser"));
+        return ValueTask.CompletedTask;
+    }
+}
+
 /// <summary>A word said on a device: text, as a button's name.</summary>
 public sealed record Said(string Text, string Device) : Message, IHasText;
 
@@ -344,9 +358,9 @@ public sealed class TestRun
     /// credential of its own if one's given (the owner's otherwise). Fails if it hasn't halted within <see cref="Wait.Limit"/>,
     /// or the limit given: a test with a time limit of its own gives it here, so there's only the one.
     /// </summary>
-    public static async Task<TestRun> Start(string text, bool run = true, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null, string? path = null, StateSettings? state = null, TimeProvider? time = null, Meep2.SDK.Machines.IMachineStore? machines = null, IEnumerable<Meep2.SDK.Library.Book>? books = null, TimeSpan? limit = null, Meep2.Security.MarksSource? marks = null)
+    public static async Task<TestRun> Start(string text, bool run = true, Meep2.Security.TrustStoreSource? trust = null, Meep2.SDK.Security.PipelineCredential? credential = null, string? meepFolder = null, string? path = null, StateSettings? state = null, TimeProvider? time = null, Meep2.SDK.Machines.IMachineStore? machines = null, IEnumerable<Meep2.SDK.Library.Book>? books = null, TimeSpan? limit = null, Meep2.Security.MarksSource? marks = null, Func<Meep2.SDK.Secrets.SecretAsker, Meep2.SDK.Secrets.ISecretStore>? secrets = null)
     {
-        var testRun = Load(text, trust, credential, meepFolder, time: time, path: path, state: state, machines: machines, books: books, marks: marks);
+        var testRun = Load(text, trust, credential, meepFolder, time: time, path: path, state: state, machines: machines, books: books, marks: marks, secrets: secrets);
         if (run && testRun.Result.Pipeline is { } pipeline)
         {
             await using (pipeline)
@@ -408,6 +422,7 @@ public sealed class TestRun
             .Add("Sink", () => new TestSink(Received))
             .Add("Boom", () => new Boom())
             .Add(typeof(NumberSource))
+            .Add(typeof(Advise))
             .Add(typeof(FussySource))
             .Add(typeof(AnnounceMcp))
             .Add(typeof(LoudEcho))

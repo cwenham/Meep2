@@ -118,6 +118,22 @@ public abstract class ModuleContext
     }
 
     /// <summary>
+    /// A key of the module's plugin's own, for a purpose it names, which Meep makes and keeps in the vault: for hashing or
+    /// encrypting what the module keeps, so its file alone doesn't show it (sensitivity.md, Q935). It's no secret anyone
+    /// put there, so it needs no permission and nobody allows it; another plugin asking for the same purpose gets another
+    /// key. Put <see cref="UsesOwnKeyAttribute"/> on the module's class, so the vault is opened before the pipeline starts.
+    /// </summary>
+    /// <param name="purpose">What the key is for, such as <c>tree words</c>. The same purpose has the same key each time.</param>
+    /// <param name="cancellationToken">Cancels waiting for the vault to open.</param>
+    /// <returns>The key, or <see cref="OwnKey.None"/> where there's no vault, so the module does without.</returns>
+    /// <exception cref="SecretUnavailableException">There's a vault, and it's locked or damaged, or couldn't be opened.</exception>
+    public ValueTask<OwnKey> OwnKeyAsync(string purpose, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(purpose);
+        return SecretStore?.OwnKeyAsync(purpose, cancellationToken) ?? ValueTask.FromResult(OwnKey.None);
+    }
+
+    /// <summary>
     /// Meep's own folder, <c>~/.meep</c> or <c>MEEP_HOME</c>, where the daemon's socket, the trust store, settings
     /// and the vault live. A plugin reads its settings from <c>settings/&lt;plugin&gt;.json</c> here, rather than
     /// guessing a path. A host that gives a pipeline no Meep folder throws.

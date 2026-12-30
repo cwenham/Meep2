@@ -389,7 +389,7 @@ Listen "http://127.0.0.1:8080/is-it-junk/"
         Send text="{msg.Class} ({msg.Score:P0})\n"
 ```
 
-Drop a file into either folder and it has learned from it. It starts giving answers once it has seen 10 of each class. It trains and runs on your own machine, without a model to download.
+Drop a file into either folder and it has learned from it. It starts giving answers once it has seen 10 of each class. It trains and runs on your own machine, without a model to download. If you have a vault, the tree keeps only a keyed hash of each word, so its file doesn't show what was in your mail.
 
 ## Record, replay and dry runs
 

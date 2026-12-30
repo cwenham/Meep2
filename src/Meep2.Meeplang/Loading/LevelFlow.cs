@@ -12,7 +12,8 @@ namespace Meep2.Meeplang.Loading;
 /// <summary>
 /// Works out how sensitive the messages that reach each module can be, once <see cref="TypeFlow"/> has found their types,
 /// and reports modules that would let them out of the pipeline without being cleared to (sensitivity.md, Q852): an error
-/// when they'd always be refused, and a warning when only some might be.
+/// when they'd always be refused, and a warning when only some might be. It also warns of a module that whoever wrote its
+/// text could talk into giving them away (Q856).
 /// </summary>
 /// <param name="ordered">The pipeline's nodes, wired, in the order it numbers them.</param>
 /// <param name="places">The pipeline's settings, and how sensitive the files its lines name are marked as.</param>
@@ -27,6 +28,12 @@ internal sealed class LevelFlow(IReadOnlyList<LoadNode> ordered, MarkedPlaces pl
     // What can leave each module, with the module that made it that sensitive.
     private readonly Dictionary<LoadNode, Dictionary<Carried, LoadNode>> _leaving = ordered.ToDictionary(node => node, _ => new Dictionary<Carried, LoadNode>());
 
+    // Why the pipeline can't load, for each link that carries what a line would refuse on its way there.
+    private readonly Dictionary<(LoadNode From, LoadNode To), string> _refused = [];
+
+    // A module whose own @lower isn't believed (WayOut).
+    private LoadNode? _doubted;
+
     /// <summary>
     /// Messages of a type at a level; <paramref name="Maybe"/> if only some of them may be, as below a <c>Mark</c> with a
     /// condition.
@@ -39,11 +46,17 @@ internal sealed class LevelFlow(IReadOnlyList<LoadNode> ordered, MarkedPlaces pl
         // Most pipelines say nothing of sensitivity, and there's nothing to follow in them.
         if (!places.AnyPublic && !ordered.Any(Says))
             return;
+        Settle(node => node.Registration.IsSource ? FlowFrom(node) : FlowThrough(node, Arriving(node)));
+    }
+
+    // Goes round the modules until nothing more changes at any.
+    private void Settle(Func<LoadNode, bool> flow)
+    {
         for (var changed = true; changed;)
         {
             changed = false;
             foreach (var node in ordered)
-                changed |= node.Registration.IsSource ? FlowFrom(node) : FlowThrough(node);
+                changed |= flow(node);
         }
     }
 
@@ -57,7 +70,24 @@ internal sealed class LevelFlow(IReadOnlyList<LoadNode> ordered, MarkedPlaces pl
                 Report(node, finding);
             WarnOfLostState(node);
             CheckCopiedState(node);
+            WarnOfInstructions(node);
         }
+    }
+
+    /// <summary>What the link from each module that feeds this one can carry, for drawing it, once <see cref="Check"/> is done.</summary>
+    public IReadOnlyDictionary<LoadNode, RouteLevel> Into(LoadNode node) =>
+        node.Upstream.Distinct().ToDictionary(from => from, from => new RouteLevel(HighestOn(from, node), _refused.GetValueOrDefault((from, node), "")));
+
+    // The highest level on a link: of its messages, or of errors if they're all it carries, as below a Tap with @errors.
+    private Sensitivity HighestOn(LoadNode from, LoadNode to)
+    {
+        var errors = to.Options.Errors;
+        return _leaving[from].Keys
+            .GroupBy(c => TypeFlow.IsError(c.Type), c => c.Level)
+            .Where(levels => errors != (levels.Key ? ErrorDelivery.Exclude : ErrorDelivery.Only))
+            .OrderBy(levels => levels.Key)
+            .Select(levels => levels.Max())
+            .FirstOrDefault(Sensitivity.Unmarked);
     }
 
     /// <summary>The highest levels at a module, for describing it.</summary>
@@ -95,10 +125,10 @@ internal sealed class LevelFlow(IReadOnlyList<LoadNode> ordered, MarkedPlaces pl
     }
 
     // What leaves a module, given what reaches it, as the runtime would have it (Stamper).
-    private bool FlowThrough(LoadNode node)
+    private bool FlowThrough(LoadNode node, Dictionary<Carried, LoadNode> arriving)
     {
         var before = _leaving[node].Count;
-        foreach (var (carried, origin) in Arriving(node))
+        foreach (var (carried, origin) in arriving)
         {
             var (type, level, maybe) = carried;
             var candidates = Handling(node, type);
@@ -140,7 +170,7 @@ internal sealed class LevelFlow(IReadOnlyList<LoadNode> ordered, MarkedPlaces pl
         Leave(node, new Carried(typeof(ErrorMessage), level, maybe), origin);
         foreach (var type in TypeFlow.Declared(candidate))
         {
-            var lower = node.Options.Lower;
+            var lower = node == _doubted ? Sensitivity.Unmarked : node.Options.Lower;
             var lowered = lower != Sensitivity.Unmarked && level > lower && level != Sensitivity.Grave && !TypeFlow.IsError(type) && !HeldMessages.In(type);
             Leave(node, new Carried(type, lowered ? lower : level, maybe), lowered ? node : origin);
         }
@@ -316,9 +346,99 @@ internal sealed class LevelFlow(IReadOnlyList<LoadNode> ordered, MarkedPlaces pl
         var level = SensitivityLevels.NameOf(worst.Key.Level);
         var why = $"{node.Syntax.Verb}'s state can't be copied to the group's other daemons, as {(_options.Standby ? "standby" : "merge")} = on would, {Since(node, worst.Key, origin)}. If they may have it, write @clear={level} on its line. If not, write @state=local, which keeps it on this daemon.";
         if (worst.Key.Maybe)
+        {
             diagnostics.Warning($"{why} As it is, copying stops once one comes.", node.Syntax.VerbSpan);
-        else
-            diagnostics.Error(why, node.Syntax.VerbSpan);
+            return;
+        }
+        diagnostics.Error(why, node.Syntax.VerbSpan);
+        MarkRoute(node, worst.Key.Level, why);
+    }
+
+    // A module that follows instructions in the text it's given, where some of that comes from outside and some of what
+    // else it's given is sensitive: whoever wrote the text can have it put the one in what it makes from the other, and a
+    // line below may be cleared to send that off the machine (Q856).
+    private void WarnOfInstructions(LoadNode node)
+    {
+        if (!node.Candidates.Any(c => c.Registration.FollowsInstructions)
+            || Above(node).FirstOrDefault(n => n != node && n.Untrusted && !n.Options.TrustAll) is not { } outside)
+        {
+            return;
+        }
+        var given = Arriving(node)
+            .Where(a => a.Key.Level >= Sensitivity.Delicate && Wanted(node, a.Key.Type))
+            .OrderByDescending(a => a.Key.Level).ThenBy(a => a.Key.Maybe);
+        foreach (var (carried, origin) in given)
+        {
+            if (WayOut(node, carried, origin) is not { } way)
+                continue;
+            var verb = node.Syntax.Verb;
+            var level = SensitivityLevels.NameOf(carried.Level);
+            var sensitive = carried.Maybe ? $"something that can be {level}" : $"something {level}";
+            var doubted = node.Options.Lower != Sensitivity.Unmarked ? $" The @lower on {verb}'s own line doesn't count for this, as the text could ask for the details to be left in." : "";
+            diagnostics.Warning(
+                $"{verb} follows instructions in the text it's given, and text from outside reaches it, from {Written(outside)}. So does {sensitive}, from {Written(origin)}, and {Written(way)} can send what {verb} makes off this machine. "
+                + $"Whoever wrote the text could have {verb} put what's {level} in there. Keep one or the other from reaching {verb}, or take the details out on a line between {verb} and {way.Label}, and say so there with @lower.{doubted}",
+                node.Syntax.VerbSpan);
+            return;
+        }
+    }
+
+    // The first line that would send what a module makes of a message like this to another machine, with everything that was
+    // in the message still in it, or null if none would. A @lower on the module's own line changes what the runtime lets
+    // through, so that's followed as it is, but it doesn't say what's in the message, if text from outside had a say in it.
+    private LoadNode? WayOut(LoadNode from, Carried given, LoadNode origin)
+    {
+        var believed = After(from, given, origin, doubting: false);
+        var doubted = from.Options.Lower == Sensitivity.Unmarked ? believed : After(from, given, origin, doubting: true);
+        return ordered.FirstOrDefault(n => n != from && !n.Registration.IsSource
+            && doubted.Arriving(n).Keys.Any(left => left.Level >= given.Level && Wanted(n, left.Type)
+                && believed.Arriving(n).Keys.Any(marked => marked.Type == left.Type && SendsAway(n, marked))));
+    }
+
+    // Whether a module would let a message like this go to another machine.
+    private bool SendsAway(LoadNode node, Carried carried) =>
+        Handling(node, carried.Type)
+            .SelectMany(c => ExitsOf(node, c, TypeFlow.IsError(carried.Type)))
+            .Any(exit => exit is { Kind: ExitKind.Network or ExitKind.Elsewhere, MayBeNone: false } && Stops(node.Options.Clear.To(carried.Level, exit, _options.Output)) == ExitBarrier.None);
+
+    // Where what one module makes of a message like this would go from there, and nothing else.
+    private LevelFlow After(LoadNode node, Carried given, LoadNode origin, bool doubting)
+    {
+        var after = new LevelFlow(ordered, places, diagnostics) { _doubted = doubting ? node : null };
+        after.FlowThrough(node, new() { [given] = origin });
+        after.Settle(n => n != node && !n.Registration.IsSource && after.FlowThrough(n, after.Arriving(n)));
+        return after;
+    }
+
+    // The modules whose messages can reach one, nearest first.
+    private static List<LoadNode> Above(LoadNode node)
+    {
+        var above = new List<LoadNode>([.. node.Upstream.Distinct()]);
+        for (var i = 0; i < above.Count; i++)
+            above.AddRange(above[i].Upstream.Distinct().Where(n => !above.Contains(n)).ToList());
+        return above;
+    }
+
+    // Marks the links that carry messages as sensitive as the ones refused, from what makes them so to where they're
+    // refused, so a drawing can show the way they'd go (Q858).
+    private void MarkRoute(LoadNode refusedAt, Sensitivity level, string why)
+    {
+        var followed = new HashSet<(LoadNode From, LoadNode To)>();
+        var next = new Stack<LoadNode>([refusedAt]);
+        while (next.TryPop(out var to))
+        {
+            foreach (var from in to.Upstream)
+            {
+                // Errors are never refused for good: they go past what may not have them.
+                var origins = _leaving[from].Where(l => l.Key.Level == level && !TypeFlow.IsError(l.Key.Type)).Select(l => l.Value).ToList();
+                if (origins.Count == 0 || !followed.Add((from, to)))
+                    continue;
+                // Where two ways share a link, it says why the first was refused.
+                _refused.TryAdd((from, to), why);
+                if (origins.Any(origin => origin != from))
+                    next.Push(from);
+            }
+        }
     }
 
     private void Report(LoadNode node, Finding finding)
@@ -331,9 +451,14 @@ internal sealed class LevelFlow(IReadOnlyList<LoadNode> ordered, MarkedPlaces pl
             text += " Under meep run, your own terminal may have them all the same.";
         }
         if (finding.IsError)
+        {
             diagnostics.Error(text, node.Syntax.VerbSpan);
+            MarkRoute(node, finding.Carried.Level, text);
+        }
         else
+        {
             diagnostics.Warning(text, node.Syntax.VerbSpan);
+        }
     }
 
     private string Say(LoadNode node, Finding finding)

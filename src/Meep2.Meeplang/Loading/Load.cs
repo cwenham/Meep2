@@ -37,6 +37,12 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
 
     public Pipeline? Run(PipelineOptions options) => Prepare(options) ? Define(Options)?.Builder.Build() : null;
 
+    /// <summary>
+    /// Whether the only errors are about how sensitive messages are, as when some are too sensitive to go where they would.
+    /// The pipeline mustn't run then, but its modules and links are all known and can be drawn (sensitivity.md, Q858).
+    /// </summary>
+    public bool OnlyRefused { get; private set; }
+
     /// <summary>Resolves, binds, wires and checks every module. Returns false if there were errors.</summary>
     public bool Prepare(PipelineOptions options)
     {
@@ -90,10 +96,12 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
         var levels = new LevelFlow(_ordered, new MarkedPlaces(options, Name), diagnostics);
         levels.Flow();
         levels.Check();
-        if (diagnostics.HasErrors)
-            return false;
         foreach (var node in _ordered)
+        {
             node.Levels = levels.Of(node);
+            node.Routes = levels.Into(node);
+        }
+        OnlyRefused = diagnostics.HasErrors;
         wiring.CheckBuffers(options.BufferSize);
         Options = options with
         {
@@ -101,7 +109,7 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
             FamNames = _famNames.ToHashSet(StringComparer.Ordinal),
             State = options.State is { } state ? Editing.StateMatching.For(state, syntax) : null,
         };
-        return true;
+        return !OnlyRefused;
     }
 
     // The pipeline's name, which is its file's.
@@ -186,22 +194,30 @@ internal sealed class Load(ModuleRegistry registry, PipelineSyntax syntax, Diagn
             ReferenceEquals(_modules, syntax.Modules) ? syntax : syntax.WithModules(_modules),
             _ordered.ToDictionary(node => node.Syntax, node => infos[node]),
             _ordered.ToDictionary(node => node.Syntax, node => (IReadOnlyList<Type>)[.. node.Candidates.Select(c => c.Registration.ModuleType)]),
-            [.. _ordered.Select(node => new LoadedModule(
-                node.Syntax,
-                infos[node],
-                [.. node.Candidates.Select(c => c.Registration)],
-                node.Options.Errors,
-                [.. node.Upstream.Distinct().Select(u => u.Syntax)],
-                node.Outputs.ToHashSet(),
-                node.Parent?.Syntax)
-            {
-                Permissions = [.. node.Options.Permissions.Union(node.Candidates.SelectMany(c => c.Registration.RequiredPermissions))],
-                Trust = node.Options.TrustFor(node.Untrusted),
-                Parameters = [.. node.Candidates.Select(c => c.Parameters.Value).OfType<object>().Distinct()],
-                Levels = node.Levels,
-            })])
+            [.. _ordered.Select(node => Describe(node, infos[node]))])
         {
             Templates = _scripts?.Templates.Loaded ?? TemplateFiles.None,
+        };
+    }
+
+    // What was worked out about a module, for describing it.
+    private static LoadedModule Describe(LoadNode node, ModuleInfo info)
+    {
+        LoadNode[] upstream = [.. node.Upstream.Distinct()];
+        return new LoadedModule(
+            node.Syntax,
+            info,
+            [.. node.Candidates.Select(c => c.Registration)],
+            node.Options.Errors,
+            [.. upstream.Select(u => u.Syntax)],
+            node.Outputs.ToHashSet(),
+            node.Parent?.Syntax)
+        {
+            Permissions = [.. node.Options.Permissions.Union(node.Candidates.SelectMany(c => c.Registration.RequiredPermissions))],
+            Trust = node.Options.TrustFor(node.Untrusted),
+            Parameters = [.. node.Candidates.Select(c => c.Parameters.Value).OfType<object>().Distinct()],
+            Levels = node.Levels,
+            Routes = [.. upstream.Select(u => node.Routes.GetValueOrDefault(u, RouteLevel.Unmarked))],
         };
     }
 

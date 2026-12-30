@@ -27,10 +27,15 @@ internal sealed class LspGraphs(LspWorkspace workspace, JsonRpcChannel rpc)
     /// <item><c>version</c> is the document's version now, from <c>didOpen</c> and <c>didChange</c>.</item>
     /// <item>
     /// <c>graph</c> is the graph of the last text that loaded, or null if none has: <c>builtFrom</c> is that text's
-    /// version, and <c>current</c> says whether it's this one. Its spans count from 1, as the daemon's do. When the
-    /// text no longer loads, the spans in lines before and after the lines that changed are moved to where those
+    /// version, and <c>current</c> says whether it's this one, and loads. Its spans count from 1, as the daemon's do. When
+    /// the text no longer loads, the spans in lines before and after the lines that changed are moved to where those
     /// lines are now; <c>changed</c> is the lines that differ from the text it was built from, whose modules may have
     /// moved.
+    /// </item>
+    /// <item>
+    /// A text that doesn't load only because its messages are too sensitive for where they'd go has a graph of its own:
+    /// <c>builtFrom</c> is this version though <c>current</c> is false, and each link they'd go by has <c>refused</c>, which
+    /// says why (sensitivity.md, Q858).
     /// </item>
     /// <item><c>problems</c> are the errors that stop the text loading now, with LSP ranges, counting from 0.</item>
     /// <item>
@@ -132,7 +137,7 @@ internal sealed class LspGraphs(LspWorkspace workspace, JsonRpcChannel rpc)
         var current = document.Loaded && document.GraphFrom == document.Version;
         var graph = document.Graph;
         JsonObject? changed = null;
-        if (graph is not null && !current && document.GraphText is { } was && was != document.Text)
+        if (graph is not null && !document.IsDrawn && document.GraphText is { } was && was != document.Text)
         {
             var lines = ChangedLines.Between(was, document.Text);
             graph = lines.Move(graph, document.Path);
@@ -148,7 +153,7 @@ internal sealed class LspGraphs(LspWorkspace workspace, JsonRpcChannel rpc)
             ["problems"] = Problems(document),
             ["changed"] = changed,
         };
-        if (current && document.Renamed.Count > 0)
+        if (document.IsDrawn && document.Renamed.Count > 0)
             answer["renamed"] = new JsonObject([.. document.Renamed.Select(r => KeyValuePair.Create(r.Key, (JsonNode?)r.Value))]);
         if (document.BaseName is { } name)
             answer["base"] = new JsonObject { ["pipeline"] = name, ["version"] = document.BaseVersion };

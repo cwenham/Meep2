@@ -32,9 +32,9 @@ public class HostStartingTests
 
     // What one run of a bootstrap pipeline hosting the text saw: each start's readers of secrets and whether the pipeline
     // was running yet, and the errors the host raised.
-    private sealed record Hosted(IReadOnlyList<(string Readers, bool WasRunning)> Starts, IReadOnlyList<string> Errors);
+    internal sealed record Hosted(IReadOnlyList<(string Readers, bool WasRunning)> Starts, IReadOnlyList<string> Errors);
 
-    private static async Task<Hosted> HostAsync(string text, Func<BuiltPipeline, CancellationToken, ValueTask>? then = null)
+    internal static async Task<Hosted> HostAsync(string text, Func<BuiltPipeline, CancellationToken, ValueTask>? then = null)
     {
         using var folder = new TemporaryFolder();
         var path = Path.Combine(folder.Path, "test.meep");

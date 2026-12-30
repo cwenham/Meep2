@@ -18,6 +18,7 @@ namespace Meep2.Modules;
 /// </remarks>
 [Verb("Classify")]
 [ChecksPermission(MeepPermissions.FilesRead, "the tree's file, when file= names one")]
+[UsesOwnKey]
 [Emits(typeof(ClassifiedMessage))]
 public sealed class Classify(ClassifyParameters parameters) : AInflection<Message>, IReadsFiles<ClassifyParameters>, IAsyncDisposable
 {
@@ -31,23 +32,26 @@ public sealed class Classify(ClassifyParameters parameters) : AInflection<Messag
     private readonly string[]? _against = parameters.Against?
         .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
 
-    private BayesTree.TreeHold? _tree;
+    private readonly TreeInUse _tree = new(parameters.Tree, parameters.File);
 
     /// <inheritdoc/>
-    protected override ValueTask StartAsync(ModuleContext context, CancellationToken cancellationToken) =>
-        Trees.OpenAtStart(ref _tree, parameters.Tree, parameters.File, context);
+    protected override ValueTask StartAsync(ModuleContext context, CancellationToken cancellationToken)
+    {
+        _tree.Start(context);
+        return ValueTask.CompletedTask;
+    }
 
     /// <summary>Lets go of the tree, so it leaves memory once nothing else holds it (M2).</summary>
-    public ValueTask DisposeAsync() => _tree?.DisposeAsync() ?? ValueTask.CompletedTask;
+    public ValueTask DisposeAsync() => _tree.DisposeAsync();
 
     /// <inheritdoc/>
-    protected override ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
+    protected override async ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
     {
         // Errors aren't text to classify, so they carry on to whatever handles them.
         if (message is ErrorMessage)
         {
             context.Emit(message);
-            return ValueTask.CompletedTask;
+            return;
         }
 
         string text;
@@ -58,12 +62,12 @@ public sealed class Classify(ClassifyParameters parameters) : AInflection<Messag
         catch (EvaluationException exception)
         {
             context.EmitError(exception.Message, exception);
-            return ValueTask.CompletedTask;
+            return;
         }
 
-        Trees.Demand(parameters.Tree, parameters.File, saves: false, message, context);
-        if (Trees.Open(ref _tree, parameters.Tree, parameters.File, saves: false, context) is not { } tree)
-            return ValueTask.CompletedTask;
+        _tree.Demand(message, context);
+        if (await _tree.OpenAsync(context, cancellationToken).ConfigureAwait(false) is not { } tree)
+            return;
 
         var scores = tree.Scores(text, parameters.MinTraining, _against);
         context.Emit(scores.Count == 0
@@ -73,7 +77,6 @@ public sealed class Classify(ClassifyParameters parameters) : AInflection<Messag
                 Scores = scores.ToDictionary(s => s.Key, s => s.Value, StringComparer.Ordinal),
                 Sensitivity = tree.LevelOf(scores.Select(s => s.Key)),
             });
-        return ValueTask.CompletedTask;
     }
 }
 
@@ -85,7 +88,7 @@ public sealed record ClassifyParameters
     public required string Tree
     {
         get;
-        init => field = Trees.CheckName(value, "Classify");
+        init => field = TreeInUse.CheckName(value, "Classify");
     }
 
     /// <summary>The text to classify, worked out for each message. Without it, the message's own text.</summary>

@@ -10,24 +10,29 @@ namespace Meep2.Modules;
 /// </summary>
 /// <remarks>
 /// It finds the tree as Learn does, and saves it straight away; a tree that has forgotten everything has its file
-/// deleted. Errors are passed on untouched.
+/// deleted. It needs no key, so it can start afresh a tree whose words were hashed with one that's lost. Errors are passed
+/// on untouched.
 /// </remarks>
 [Verb("Forget")]
 [ChecksPermission(MeepPermissions.FilesWrite, "the tree's file, when file= names one")]
+[UsesOwnKey]
 [EmitsInput]
 public sealed class Forget(ForgetParameters parameters) : AInflection<Message>, IAsyncDisposable, IHasExit<ForgetParameters>
 {
     /// <summary>Nowhere: it takes away what the tree learned, and keeps nothing of the message.</summary>
     public static Exit ExitWith(ForgetParameters parameters, bool forErrors) => Exit.None;
 
-    private BayesTree.TreeHold? _tree;
+    private readonly TreeInUse _tree = new(parameters.Tree, parameters.File) { Saves = true, UsesWords = false };
 
     /// <inheritdoc/>
-    protected override ValueTask StartAsync(ModuleContext context, CancellationToken cancellationToken) =>
-        Trees.OpenAtStart(ref _tree, parameters.Tree, parameters.File, context);
+    protected override ValueTask StartAsync(ModuleContext context, CancellationToken cancellationToken)
+    {
+        _tree.Start(context);
+        return ValueTask.CompletedTask;
+    }
 
     /// <summary>Lets go of the tree, so it leaves memory once nothing else holds it (M2).</summary>
-    public ValueTask DisposeAsync() => _tree?.DisposeAsync() ?? ValueTask.CompletedTask;
+    public ValueTask DisposeAsync() => _tree.DisposeAsync();
 
     /// <inheritdoc/>
     protected override async ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
@@ -49,8 +54,8 @@ public sealed class Forget(ForgetParameters parameters) : AInflection<Message>, 
             return;
         }
 
-        Trees.Demand(parameters.Tree, parameters.File, saves: true, message, context);
-        if (Trees.Open(ref _tree, parameters.Tree, parameters.File, saves: true, context) is not { } tree)
+        _tree.Demand(message, context);
+        if (await _tree.OpenAsync(context, cancellationToken).ConfigureAwait(false) is not { } tree)
             return;
 
         if (tree.Forget(string.IsNullOrWhiteSpace(@class) ? null : @class.Trim()))
@@ -77,7 +82,7 @@ public sealed record ForgetParameters
     public required string Tree
     {
         get;
-        init => field = Trees.CheckName(value, "Forget");
+        init => field = TreeInUse.CheckName(value, "Forget");
     }
 
     /// <summary>The one class to forget, worked out for each message. Without it, everything.</summary>

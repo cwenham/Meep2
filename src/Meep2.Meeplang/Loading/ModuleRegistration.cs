@@ -25,6 +25,7 @@ public sealed class ModuleRegistration
         EmitsInput = moduleType.IsDefined(typeof(EmitsInputAttribute), inherit: false);
         StateMerges = moduleType.GetCustomAttribute<StateMergesAttribute>(inherit: false)?.Merges ?? true;
         Untrusted = moduleType.IsDefined(typeof(UntrustedAttribute), inherit: false);
+        FollowsInstructions = moduleType.IsDefined(typeof(FollowsInstructionsAttribute), inherit: false);
         Sensitivity = SensitivityAttribute.Of(moduleType);
         BringsFamily = moduleType.IsDefined(typeof(BringsFamilyAttribute), inherit: false);
         Lossless = moduleType.IsDefined(typeof(LosslessAttribute), inherit: false);
@@ -145,6 +146,9 @@ public sealed class ModuleRegistration
     /// trusted with nothing verified before it unless its line's <c>@trust</c> says otherwise (Q368).
     /// </summary>
     public bool Untrusted { get; }
+
+    /// <summary>Whether it follows instructions in the text it's given (<see cref="FollowsInstructionsAttribute"/>, Q856).</summary>
+    public bool FollowsInstructions { get; }
 
     /// <summary>
     /// How sensitive what it makes is by its own nature (<see cref="SensitivityAttribute"/>, Q840), or

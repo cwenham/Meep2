@@ -61,6 +61,9 @@ internal sealed record LoadedModule(
 
     /// <summary>How sensitive the messages at it can be, as far as the loader can tell (Q858).</summary>
     public ModuleLevels Levels { get; init; } = ModuleLevels.Unmarked;
+
+    /// <summary>What the link from each module in <see cref="Upstream"/> can carry, in the same order (Q858).</summary>
+    public IReadOnlyList<RouteLevel> Routes { get; init; } = [];
 }
 
 /// <summary>

@@ -564,6 +564,14 @@ Another process has them: a daemon on the same Meep folder, and `meep run --stat
 **Starting a pipeline afresh.** `meep state clear <pipeline>` forgets its state, or one module's with `--module <number or verb>`, or what's kept from modules taken out with `--removed`. `meep state show <pipeline>` lists what's saved first, and `--json` gives every entry's value, with each saved message whole.
 
 
+## Classification trees
+
+**"Couldn't use tree … its words are hashed, with a key in the vault of the Meep that saved it".** A tree's file holds hashes of its words when there's a vault, and only the same vault has the key ([verbs.md](verbs.md#learn)). The message says which it is: this machine has another vault, as when the tree was copied from another machine or `~/.meep/secrets` was made again; there's no vault here now; or it couldn't be opened, and why. Put the old `~/.meep/secrets` back, or use `Forget` with the tree's name to start it afresh. Until then the file is left alone, and the pipeline runs without learning or classifying.
+
+**"Tree … keeps the words it learns as they are, since the vault … couldn't be opened".** Everything works, but the words are in the file. Once the vault opens, the tree's next use hashes them.
+
+**"Couldn't take in tree … a merged tree keeps them as they are".** With `merge = on`, every daemon in the group has to recognise the same words, and each has a key of its own, so a merged tree starts from the files that have words in them, or from nothing. Teach it again, or run the pipeline without `merge = on`.
+
 ## Memory
 
 **What the daemon takes.** On a Raspberry Pi Zero 2 W, an idle daemon's RSS is about 60 MB, and about 90–100 MB with a couple of small pipelines that are busy. Much of that is code: .NET 11 can't run precompiled code on the Zero's Cortex-A53, so it compiles every method as it's first used. Assemblies and libraries mapped from disk are a third or more of the RSS, and the system takes those pages back when memory is short. On a Mac, the same daemon takes about 40 MB idle. `docs/Design/Chat/memory.md` has the measurements.

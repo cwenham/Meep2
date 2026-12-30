@@ -201,6 +201,7 @@ internal static class SecretsCommands
         await output.WriteLineAsync($"Vault: {options.File}").ConfigureAwait(false);
         await output.WriteLineAsync($"Wrapper: {store.WrapperKind}").ConfigureAwait(false);
         await output.WriteLineAsync($"Secrets: {secrets.Count}").ConfigureAwait(false);
+        await output.WriteLineAsync($"Meep's own key: {(await store.HasOwnKeyAsync(cancellationToken).ConfigureAwait(false) ? "yes, which the words in Learn's trees are hashed with" : "none yet")}").ConfigureAwait(false);
         var problem = false;
         if (!OperatingSystem.IsWindows())
         {

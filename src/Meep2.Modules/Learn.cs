@@ -25,10 +25,15 @@ namespace Meep2.Modules;
 /// <c>@clear</c>, even with <c>save-every=0</c>, which only keeps the words in memory; <c>text=</c> can give it something
 /// with the details taken out. A grave message is never learned (sensitivity.md, Q933).
 /// </para>
+/// <para>
+/// Where there's a vault, the words are kept hashed with a key from it, so the tree's file alone doesn't show them, and a
+/// tree saved before that is hashed as it's next saved (Q935). A tree in a merged pipeline keeps them as they are.
+/// </para>
 /// </remarks>
 [Verb("Learn")]
 [ChecksPermission(MeepPermissions.FilesRead, "the tree's file, when file= names one")]
 [ChecksPermission(MeepPermissions.FilesWrite, "the tree's file, when file= names one and it saves")]
+[UsesOwnKey]
 [EmitsInput]
 public sealed class Learn(LearnParameters parameters) : AInflection<Message>, IAsyncDisposable, IHasExit<LearnParameters>
 {
@@ -44,11 +49,14 @@ public sealed class Learn(LearnParameters parameters) : AInflection<Message>, IA
         return parameters.File is { } file ? Exit.LearnedIn(FilePlace.Of(file)) : Exit.Learned;
     }
 
-    private BayesTree.TreeHold? _tree;
+    private readonly TreeInUse _tree = new(parameters.Tree, parameters.File) { Saves = parameters.SaveEvery > 0 };
 
     /// <inheritdoc/>
-    protected override ValueTask StartAsync(ModuleContext context, CancellationToken cancellationToken) =>
-        Trees.OpenAtStart(ref _tree, parameters.Tree, parameters.File, context);
+    protected override ValueTask StartAsync(ModuleContext context, CancellationToken cancellationToken)
+    {
+        _tree.Start(context);
+        return ValueTask.CompletedTask;
+    }
 
     /// <inheritdoc/>
     protected override async ValueTask HandleAsync(Message message, ModuleContext context, CancellationToken cancellationToken)
@@ -78,9 +86,9 @@ public sealed class Learn(LearnParameters parameters) : AInflection<Message>, IA
             return;
         }
 
-        Trees.Demand(parameters.Tree, parameters.File, saves: parameters.SaveEvery > 0, message, context);
+        _tree.Demand(message, context);
         context.DemandClear(message, ExitWith(parameters, forErrors: false));
-        if (Trees.Open(ref _tree, parameters.Tree, parameters.File, saves: parameters.SaveEvery > 0, context) is not { } tree)
+        if (await _tree.OpenAsync(context, cancellationToken).ConfigureAwait(false) is not { } tree)
             return;
         tree.Holds(message.Sensitivity);
         tree.Learn(@class.Trim(), text ?? "", parameters.Class.ReadsMessage ? message.Sensitivity : Sensitivity.Unmarked);
@@ -104,14 +112,7 @@ public sealed class Learn(LearnParameters parameters) : AInflection<Message>, IA
     /// Saves what the tree has learned since it was last saved, unless <c>save-every</c> is 0, and lets go of it, so
     /// it leaves memory once nothing else holds it (M2).
     /// </summary>
-    public async ValueTask DisposeAsync()
-    {
-        if (_tree is not { } hold)
-            return;
-        if (hold.Tree.Unsaved > 0 && parameters.SaveEvery > 0)
-            await hold.Tree.SaveAsync().ConfigureAwait(false);
-        await hold.DisposeAsync().ConfigureAwait(false);
-    }
+    public ValueTask DisposeAsync() => _tree.DisposeAsync();
 }
 
 /// <summary>Parameters for <see cref="Learn"/>.</summary>
@@ -125,7 +126,7 @@ public sealed record LearnParameters
     public required string Tree
     {
         get;
-        init => field = Trees.CheckName(value, "Learn");
+        init => field = TreeInUse.CheckName(value, "Learn");
     }
 
     /// <summary>The class the message belongs to, such as "Science", worked out for each message.</summary>
