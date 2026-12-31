@@ -88,6 +88,9 @@ public sealed record GatewayServer
             MEEP_CLIENT_CERTIFICATE, MEEP_CLIENT_KEY and MEEP_DAEMON_CA, or the local socket in $MEEP_HOME.
             A token names a vault secret, not a value. http:// is allowed only for a loopback endpoint; anything
             else must be https://. Stdout belongs to MCP: diagnostics go to stderr.
+
+            With --http, a reverse proxy in front must add X-Forwarded-For and X-Forwarded-Proto. Without them, a
+            pipeline takes a client on another machine to be on this one, and may answer it with more than it should.
             """;
 
         private static readonly JsonSerializerOptions Json = new()

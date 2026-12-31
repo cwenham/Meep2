@@ -910,7 +910,7 @@ Interval 1h
 - **Files, folders and databases made for `compromising` messages and above** can be read only by your account. A file that's there already keeps its permissions, and the log says so if others can read it.
 - **A file or database that's been marked** has [a limit of its own](#marking-databases-and-files-meep-mark), in place of the table's.
 - **A `Run` whose `holds=` lists `meep.network.send`** counts as sending to another machine, since its script could, unless that's scoped to this machine's addresses.
-- **A reply to a `Listen`'s request** goes wherever the request came from, over its connection. Behind a proxy on the same machine, such as nginx or Caddy, that's another machine if the proxy adds `X-Forwarded-For` or `Forwarded`, and encrypted only if it says `https`. Have yours add them, or its clients look like programs on this machine.
+- **A reply to a `Listen`'s request** goes wherever the request came from, over its connection. Behind a proxy on the same machine, such as nginx or Caddy, that's another machine if the proxy adds `X-Forwarded-For` or `Forwarded`, and encrypted only if it says `https`, in `Forwarded` and `X-Forwarded-Proto` both if it sends both. Have yours add them, or its clients look like programs on this machine.
 - **An error that's too sensitive for an `@errors` line** goes past it to the next, rather than becoming another error, and the log says so once.
 - **A verb from a plugin that doesn't say where messages go** is taken at its worst: one that sends is held to send unencrypted, and an outlet to send anywhere.
 
