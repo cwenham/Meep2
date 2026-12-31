@@ -1,8 +1,10 @@
 using System.Collections.Concurrent;
+using System.Net;
 using Meep2.Modules;
 using Meep2.Runtime;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Modules;
+using Meep2.SDK.Security;
 using Meep2.Tests.Support;
 
 namespace Meep2.Tests;
@@ -23,9 +25,15 @@ public class ReplyLeaseTests
     }
 
     /// <summary>A lease that records the reply, and refuses a second one as a real protocol server would.</summary>
-    private sealed class FakeReplyLease : Lease, IReplyLease
+    private sealed class FakeReplyLease(Exit exit) : Lease, IReplyLease
     {
         private int _replies;
+
+        public FakeReplyLease() : this(Exit.Somewhere(encrypted: false))
+        {
+        }
+
+        public Exit Exit => exit;
 
         public TaskCompletionSource<Reply> Replied { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -100,5 +108,26 @@ public class ReplyLeaseTests
 
         await Assert.That(lease.Replies).IsEqualTo(2);
         await Assert.That(errors.Any(error => error.Error.Contains("Couldn't reply to", StringComparison.Ordinal))).IsTrue();
+    }
+
+    [Test]
+    [Arguments("127.0.0.1", null, true)]
+    [Arguments("127.0.0.1", "203.0.113.9", false)]
+    [Arguments("192.168.1.20", null, false)]
+    public async Task A_plugins_lease_can_say_where_its_client_is(string address, string? forwardedFor, bool answered)
+    {
+        var lease = new FakeReplyLease(Exit.ToClient(IPAddress.Parse(address), encrypted: false, name => name == "X-Forwarded-For" ? forwardedFor : null));
+        var errors = new ConcurrentQueue<ErrorMessage>();
+        var builder = new PipelineBuilder("Test", PipelineOptions.Default with { UnhandledError = errors.Enqueue });
+        builder.Chain(
+            builder.AddSource(() => new Leasing(lease, new Word("swordfish") { Sensitivity = Sensitivity.Compromising })),
+            builder.Add(() => new SendReply(new SendReplyParameters())));
+
+        await using var pipeline = builder.Build();
+        await Wait.For(pipeline.RunAsync());
+        await Wait.For(lease.Closed);
+
+        await Assert.That(lease.Replies).IsEqualTo(answered ? 1 : 0);
+        await Assert.That(errors.OfType<NotCleared>().Count()).IsEqualTo(answered ? 0 : 1);
     }
 }

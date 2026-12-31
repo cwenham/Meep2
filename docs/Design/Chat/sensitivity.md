@@ -1,6 +1,6 @@
 # Sensitivity: how bad it would be if a message leaked
 
-Written 24 December 2026, on the branch `sensitivity` from `main` at 2497ba4. Questions are numbered from Q835. Every question up to Q937 was answered by 29 December. All eight steps of the [order of work](#order-of-work) are built. What I decided while building them is in [Q944 to Q951](#as-built-steps-1-to-3), [Q952 to Q958](#as-built-step-4), [Q959 to Q967](#as-built-step-5), [Q968 to Q973](#as-built-step-6), [Q974 to Q981](#as-built-step-7) and [Q982 to Q991](#as-built-step-8), all answered. [Q992 to Q995](#proxies), about HTTP proxies, were answered on 30 December.
+Written 24 December 2026, on the branch `sensitivity` from `main` at 2497ba4. Questions are numbered from Q835. Every question up to Q937 was answered by 29 December. All eight steps of the [order of work](#order-of-work) are built. What I decided while building them is in [Q944 to Q951](#as-built-steps-1-to-3), [Q952 to Q958](#as-built-step-4), [Q959 to Q967](#as-built-step-5), [Q968 to Q973](#as-built-step-6), [Q974 to Q981](#as-built-step-7) and [Q982 to Q991](#as-built-step-8), all answered. [Q992 to Q995](#proxies), about HTTP proxies, were answered on 30 December. [Q1001 to Q1003](#replies-from-plugins), about where a plugin's replies go, were answered on 31 December.
 
 ## The problem
 
@@ -764,6 +764,35 @@ The same happened wherever Meep makes an HTTP request:
 **Q995. Should plain `http://` to another machine still go through a proxy?** Yes, I think. The proxy can read it, but so can anyone on the way, which is why it already counts as unencrypted: from `compromising` up it's refused, whatever `@clear` says. I tried that too, and the proxy wasn't asked. An `https://` request, cleared or not, shows the proxy only the host and the port. *Recommendation: leave it, as [verbs.md](../../verbs.md#fetch) now says what a proxy can read.*
 
 **Answer:** As recommended.
+
+## Replies from plugins
+
+Built 31 December 2026, on the branch `client-exit`. The rules for where a reply goes (Q967) were in `Served.To`, which is internal and takes ASP.NET's `HttpContext`. MeepAgent's `Serve.MCP` serves with .NET's `HttpListener`, so it had to copy them, and the copy already differed a little: it doesn't take a proxy's `wss` as encrypted. Now they're in the SDK, as `Exit.ToClient`, and `Served.To` calls it.
+
+The rules are the same, but for the answers to Q1002, Q1003 and Q1008 and one mistake I found and fixed. .NET calls `127.0.0.2` a loopback address, but not `::ffff:127.0.0.2`, which is how it looks to a server listening on IPv6 and IPv4 at once. So a proxy that connected from there was taken for a client on this machine, whatever its headers said. The address is now turned back to IPv4 before it's checked.
+
+**Q1001. Is `Exit.ToClient(address, encrypted, header)` the right shape?** It takes the client's `IPAddress`, whether the connection is encrypted, and a function that looks up a header, so it depends on no web server. A lease gives its `Exit` in one line:
+
+```csharp
+public Exit Exit { get; } = Exit.ToClient(request.RemoteEndPoint?.Address, request.IsSecureConnection, name => request.Headers[name]);
+```
+
+You prefer a named value to `null`, but here the address may be null, and so may what the lookup returns. That's what `HttpListener` and ASP.NET give, so a named value would only make each caller translate. A null address means another machine. *Recommendation: as built.*
+
+**Answer:** As recommended and built.
+
+**Q1002. Should other headers count as a proxy's?** Only `Forwarded` and `X-Forwarded-For` did when I asked. A request from a loopback address with just `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Real-IP` or `Via` was taken for a client on this machine, so a `compromising` reply went out without `@clear`, perhaps to the internet and unencrypted. It isn't far-fetched:
+
+- [Envoy](https://envoyproxy.io/docs/envoy/latest/configuration/http/http_conn_man/headers) sends `X-Forwarded-Proto` to an HTTP/1.1 server, but adds to `X-Forwarded-For` only if `use_remote_address` is on.
+- `Via` is the one header that [HTTP's standard](https://www.rfc-editor.org/rfc/rfc9110.html#section-7.6.3) says a reverse proxy must add.
+
+Only a proxy has a reason to send any of these. If one on this machine passes on a request from this machine too, the cost is that the reply needs `@clear`, as it does with `X-Forwarded-For` now. Whether the connection is encrypted would still go by `Forwarded` or `X-Forwarded-Proto`, so behind a proxy that sends only `Via`, nothing `compromising` could be sent. A proxy that adds none of them, as nginx does unless it's told to, still can't be told from a client here. *Recommendation: count all four. It's one line in `ProxyHeaders`, and the tests and docs that go with it. `meep-mcp`'s gateway, on the branch `mcp-client-place`, passes a proxy's headers on by name, so its list would have to match.*
+
+**Answer:** As recommended, and now built. The gateway's list has the same six headers, on its own branch.
+
+**Q1003. What if a proxy on another machine says its client came by plain `http`?** Its headers weren't looked at when I asked, since the client is on another machine either way. But if the proxy reached Meep by `https`, the reply counted as encrypted, though the proxy had just said that the last part of the way wasn't. With `@clear=compromising`, it went out. *Recommendation: count the reply as encrypted only if the connection is, and the proxy's headers, if there are any, say `https` too. Someone whose proxy adds `X-Forwarded-For` without `X-Forwarded-Proto` would then have to add that, as they do for a proxy on this machine.*
+
+**Answer:** As recommended, and now built. It goes for a client whose address isn't known, too.
 
 ## What it won't do
 

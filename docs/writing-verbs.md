@@ -441,7 +441,7 @@ public sealed class Post(PostParameters parameters) : AInflection<Message>, IHas
 }
 ```
 
-- `Exit.To(uri)` is an address, `Exit.Disk(path, writtenInFull)` a file, `Exit.Output` the pipeline's output, `Exit.Learned` a model that keeps what it's taught, `Exit.State` a store of what the module did, and `Exit.Somewhere(encrypted)` a place that isn't known until a message comes. `Exit.None` is for when nothing of the message leaves with these parameters. If a parameter is a `Computed<T>`, its `ReadsMessage` says whether it was worked out from a message.
+- `Exit.To(uri)` is an address, `Exit.ToClient(address, encrypted, header)` the client of [a request you serve](#leases), `Exit.Disk(path, writtenInFull)` a file, `Exit.Output` the pipeline's output, `Exit.Learned` a model that keeps what it's taught, `Exit.State` a store of what the module did, and `Exit.Somewhere(encrypted)` a place that isn't known until a message comes. `Exit.None` is for when nothing of the message leaves with these parameters. If a parameter is a `Computed<T>`, its `ReadsMessage` says whether it was worked out from a message.
 - `DemandClear` throws `NotClearedException` if the message is too sensitive for there, or for the line's `@clear`. Let it escape: the runtime emits a `NotCleared` error about the message, without counting it as a failure. Call it before anything leaves, and again for a redirect or anywhere else the far end chose. .NET's `HttpClient` and `ClientWebSocket` follow redirects without asking you, so give them a handler with `AllowAutoRedirect = false`. `IsClear` asks without refusing.
 - If you leave `IHasExit` out, the runtime checks each message before your verb gets it, by what the class declares, and takes the worst case. One with `[ChecksPermission]` for `meep.network.send` is held to send unencrypted, so it's never given anything `compromising`; another outlet is held to send anywhere, and one that checks `meep.files.write` or `meep.data.write` to write to the disk ([verbs.md](verbs.md#leaving-the-pipeline-clear), sensitivity.md Q848).
 - Put `[KeepsState]` on an inflection that keeps something in `context.State`, so the loader can warn when a `grave` message means it won't be saved.
@@ -584,14 +584,17 @@ A `Lease` is a live resource that travels with messages: an HTTP request waiting
 A plugin that serves a protocol of its own, such as MCP or a chat webhook, can let a pipeline answer each request with the ordinary `Send` by implementing `IReplyLease` too:
 
 ```csharp
-public sealed class CallLease : Lease, IReplyLease
+public sealed class CallLease(HttpListenerRequest request) : Lease, IReplyLease
 {
+    public Exit Exit { get; } = Exit.ToClient(request.RemoteEndPoint?.Address, request.IsSecureConnection, name => request.Headers[name]);
     public Task ReplyAsync(Message message, string? text, int status, string? contentType, CancellationToken cancellationToken) => ...;
     protected override ValueTask OnClosedAsync() => ...;
 }
 ```
 
 `Send` without an address calls it with the text, status and content type it worked out, or with null text when it should send the message itself. The lease writes its protocol's envelope, maps the status to its error shape, and decides whether a second reply is allowed. That is how a plugin makes a pipeline a server without adding a reply verb of its own. See `Meep2.SDK.Messages.IReplyLease`.
+
+Its `Exit` says where a reply goes, which decides how sensitive one may be. `Exit.ToClient` works it out as `Listen` does, from the address the connection comes from, whether the connection is encrypted, and the request's headers. A client at a loopback address is on this machine, unless a header such as `X-Forwarded-For` or `Via` says that a proxy passed its request on; then it's on another. Behind any proxy that says so, the connection counts as encrypted only if the proxy says `https` ([verbs.md](verbs.md#leaving-the-pipeline-clear) lists the headers). The lookup must give null for a header the request doesn't have, and all the values, with commas between them, for one sent several times. A lease that replies some other way, as to a queue, gives `Exit.To` with the place. Leave `Exit` out and the client is taken to be on another machine with nothing encrypted, so every reply from `compromising` up is refused, whatever `@clear` says.
 
 A source whose messages must be acknowledged, as a queue's are, gives each message a lease that implements `IAckLease` too: `AckAsync` and `RejectAsync(requeue, reason)`, each returning whether it settled the message, so the first wins. The core `Ack` and `Reject` verbs find the lease on the message, or on anything made from it, and settle it where the pipeline puts them. Decide, and document, what the lease does in `OnFinishedAsync` with a message nothing settled. See `Meep2.SDK.Messages.IAckLease` and [acknowledgements.md](Design/Chat/acknowledgements.md).
 

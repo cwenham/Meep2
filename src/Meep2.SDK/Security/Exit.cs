@@ -115,6 +115,49 @@ public readonly record struct Exit
     }
 
     /// <summary>
+    /// Back to the client of a request, or down a connection it opened, for anything that serves them: this machine for a
+    /// client at a loopback address, and otherwise another. If a proxy on this machine passed the request on, and says so
+    /// in its headers, the client is taken to be on another machine (sensitivity.md, Q967). Wherever the proxy is, the
+    /// client's connection is no more private than it says (Q1003). It's what <c>Listen</c>'s replies go by, and what an
+    /// <see cref="Messages.IReplyLease"/> can give as its <see cref="Messages.IReplyLease.Exit"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Any of <c>Forwarded</c>, <c>X-Forwarded-For</c>, <c>X-Forwarded-Proto</c>, <c>X-Forwarded-Host</c>, <c>X-Real-IP</c>
+    /// and <c>Via</c> shows a proxy (Q1002). It must also say <c>https</c>, for every hop it lists, in <c>Forwarded</c>'s
+    /// <c>proto</c> or in <c>X-Forwarded-Proto</c>, and in both if it sends both (Q1008), or its client's connection is taken
+    /// not to be encrypted. A proxy on this machine that adds none of them can't be told from a client here.
+    /// </para>
+    /// <para>
+    /// With .NET's <c>HttpListener</c>, it's
+    /// <c>Exit.ToClient(request.RemoteEndPoint?.Address, request.IsSecureConnection, name => request.Headers[name])</c>.
+    /// </para>
+    /// </remarks>
+    /// <param name="address">
+    /// The address the connection comes from, which is a proxy's if there's one between; or null if it isn't known, when the
+    /// client is taken to be on another machine.
+    /// </param>
+    /// <param name="encrypted">Whether that connection is encrypted.</param>
+    /// <param name="header">
+    /// Looks up one of the request's headers by its name, whatever the case: its value, with commas between them if it was
+    /// sent several times, or null if the request doesn't have it.
+    /// </param>
+    public static Exit ToClient(IPAddress? address, bool encrypted, Func<string, string?> header)
+    {
+        ArgumentNullException.ThrowIfNull(header);
+        var proxied = ProxyHeaders.ArePresent(header);
+        var encryptedToProxy = proxied && ProxyHeaders.SayEncrypted(header);
+        var encryptedAllTheWay = encrypted && (!proxied || encryptedToProxy);
+        if (address is null)
+            return Somewhere(encryptedAllTheWay);
+        var client = To(Peers.ClientOf(address), encryptedAllTheWay);
+        // Between a proxy here and the server, nothing leaves the machine, so that connection needn't be encrypted.
+        return proxied && client.Kind == ExitKind.ThisMachine
+            ? Somewhere(encryptedToProxy) with { Place = $"whoever is behind the proxy at {client.Place}", ChosenByMessage = true }
+            : client;
+    }
+
+    /// <summary>
     /// Where an address leads, as far as the pipeline wrote it, before any message comes: for
     /// <see cref="IHasExit{TParameters}"/>. Its host is known if it's written in full, as in
     /// <c>https://example.com/?who={msg.Name}</c>.
