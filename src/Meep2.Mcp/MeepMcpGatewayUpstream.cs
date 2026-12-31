@@ -1,4 +1,5 @@
 using Meep2.Shared;
+using ModelContextProtocol;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 
@@ -23,7 +24,10 @@ public interface IMcpGatewayUpstream : IAsyncDisposable
     IReadOnlyList<GatewayToolDefinition> Tools { get; }
 }
 
-/// <summary>The HTTP upstream: the official MCP client over Streamable HTTP, with an optional bearer token.</summary>
+/// <summary>
+/// The HTTP upstream: the official MCP client over Streamable HTTP, with an optional bearer token. Every client's calls
+/// share the one connection, and each says where its client is, from <see cref="CallerPlace.Current"/>.
+/// </summary>
 public sealed class HttpMcpGatewayUpstream : IMcpGatewayUpstream
 {
     private readonly McpClient _client;
@@ -45,6 +49,7 @@ public sealed class HttpMcpGatewayUpstream : IMcpGatewayUpstream
     /// <param name="server">The validated server entry.</param>
     /// <param name="token">The bearer token, already read from the vault, or null.</param>
     /// <param name="cancellationToken">Cancels connecting and listing.</param>
+    /// <exception cref="MeepMcpConfigException">The pipeline refused to list its tools.</exception>
     public static async Task<HttpMcpGatewayUpstream> ConnectAsync(
         GatewayServer server,
         string? token,
@@ -62,7 +67,7 @@ public sealed class HttpMcpGatewayUpstream : IMcpGatewayUpstream
             Name = server.Name,
             TransportMode = HttpTransportMode.StreamableHttp,
             AdditionalHeaders = headers,
-        }, new HttpClient(new SocketsHttpHandler { Proxy = ProxyToOthers.Usual }), loggerFactory: null, ownsHttpClient: true); // the token isn't for a proxy to read
+        }, new HttpClient(new TellsCallerPlace(new SocketsHttpHandler { Proxy = ProxyToOthers.Usual })), loggerFactory: null, ownsHttpClient: true); // the token isn't for a proxy to read
 
         McpClient? client = null;
         try
@@ -76,7 +81,7 @@ public sealed class HttpMcpGatewayUpstream : IMcpGatewayUpstream
                 loggerFactory: null,
                 cancellationToken).ConfigureAwait(false);
 
-            var tools = await client.ListToolsAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+            var tools = await ListAsync(server, client, cancellationToken).ConfigureAwait(false);
             var definitions = new List<GatewayToolDefinition>(tools.Count);
             foreach (var tool in tools)
             {
@@ -99,6 +104,19 @@ public sealed class HttpMcpGatewayUpstream : IMcpGatewayUpstream
 
     /// <inheritdoc/>
     public ValueTask DisposeAsync() => _client.DisposeAsync();
+
+    // Serve.MCP doesn't list tools whose file is marked too sensitive for where the client is (sensitivity.md, Q1005).
+    private static async Task<IList<McpClientTool>> ListAsync(GatewayServer server, McpClient client, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await client.ListToolsAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        catch (McpException exception)
+        {
+            throw new MeepMcpConfigException($"The server \"{server.Name}\" at {server.Endpoint} didn't list its tools: {exception.Message}");
+        }
+    }
 
     private static ValueTask<CallToolResult> CallAsync(
         McpClientTool tool,
