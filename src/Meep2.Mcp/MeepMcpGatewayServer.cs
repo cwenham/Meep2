@@ -31,6 +31,7 @@ public static class MeepMcpGatewayServer
         Func<string, CancellationToken, ValueTask<string>>? token,
         CancellationToken cancellationToken = default)
     {
+        CallerPlace.Current = CallerPlace.ThisMachine; // it's what started this program
         await using var gateway = await MeepMcpGateway.ConnectAsync(options, token, cancellationToken).ConfigureAwait(false);
         await RunStdioAsync(gateway, cancellationToken).ConfigureAwait(false);
     }
@@ -106,6 +107,7 @@ public static class MeepMcpGatewayServer
                 context.Response.StatusCode = StatusCodes.Status401Unauthorized;
                 return;
             }
+            CallerPlace.Current = CallerPlace.Of(context); // for this request only, and the tool calls in it
             await next().ConfigureAwait(false);
         });
         app.MapMcp(mcpPath);
@@ -122,7 +124,10 @@ public static class MeepMcpGatewayServer
         }
     }
 
-    /// <summary>The MCP server options for an already-connected gateway, for a transport other than stdio or a test.</summary>
+    /// <summary>
+    /// The MCP server options for an already-connected gateway, for a transport other than stdio or a test. Pipelines take
+    /// its clients to be on another machine unless <see cref="CallerPlace.Current"/> is set.
+    /// </summary>
     public static McpServerOptions OptionsFor(MeepMcpGateway gateway)
     {
         var collection = new McpServerPrimitiveCollection<McpServerTool>();

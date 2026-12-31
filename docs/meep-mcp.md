@@ -113,7 +113,7 @@ The daemon can be reached through the environment described below. Discovery nee
 
 `name` is the namespace; it may contain letters, digits, hyphens and underscores. `url` must be `https://`, or `http://` on loopback, which is never reached through a proxy. `token` is a vault secret name, not a value. The gateway reads it with the `plugin:meep-mcp` identity; allow the secret to that plugin, not `*`, when you can. The token is sent as `Authorization: Bearer`. On a machine with no terminal for a passphrase, give it as a systemd credential called `meep-vault-passphrase`, a file named by `MEEP_VAULT_PASSPHRASE_FILE` that only you can read, or `MEEP_VAULT_PASSPHRASE`; a Keychain vault needs nothing.
 
-The gateway connects once at startup, lists each server's tools, copies their input and output schemas and annotations, and serves the combined tool list over stdio or Streamable HTTP. A tool call is forwarded unchanged to the owning pipeline; the pipeline's own `Serve.MCP` permission gates and Meep gates still decide what happens. The gateway does not grant control by itself.
+The gateway connects once at startup, lists each server's tools, copies their input and output schemas and annotations, and serves the combined tool list over stdio or Streamable HTTP. A tool call is forwarded unchanged to the owning pipeline; the pipeline's own `Serve.MCP` permission gates and Meep gates still decide what happens. The gateway does not grant control by itself. All it adds is [where the client is](#where-a-client-is), when that's another machine.
 
 Server names and namespaced tool names must be unique. A malformed config, a discovery result the gateway can't use, a non-loopback `http://` endpoint, an unreachable server, or a tool-name collision stops the gateway with a message on stderr; stdout belongs to MCP. The gateway never reads a token value from the config file.
 
@@ -123,9 +123,36 @@ Server names and namespaced tool names must be unique. A malformed config, a dis
 meep-mcp pipelines --http --http-token=meep.gateway
 ```
 
-This serves Streamable HTTP at `http://127.0.0.1:7300/mcp/` by default, or at `--http=http://127.0.0.1:PORT/PATH`. `--http-token` names a vault secret; HTTP clients must send it as `Authorization: Bearer`. HTTP mode refuses a request whose `Host` isn't the bound address, and refuses any browser `Origin`. It binds loopback only: for a remote client, put a TLS reverse proxy or tunnel in front and forward requests to the loopback address. Have the proxy preserve the bound `Host` (for example `proxy_set_header Host 127.0.0.1:7300;`), because that header is part of the DNS-rebinding check.
+This serves Streamable HTTP at `http://127.0.0.1:7300/mcp/` by default, or at `--http=http://127.0.0.1:PORT/PATH`. `--http-token` names a vault secret; HTTP clients must send it as `Authorization: Bearer`. HTTP mode refuses a request whose `Host` isn't the bound address, and refuses any browser `Origin`. It binds loopback only: for a remote client, put a TLS reverse proxy or tunnel in front and forward requests to the loopback address. Have the proxy preserve the bound `Host`, because that header is part of the DNS-rebinding check, and say [where the client is](#where-a-client-is). For nginx:
+
+```nginx
+location /mcp/ {
+    proxy_pass http://127.0.0.1:7300;
+    proxy_set_header Host 127.0.0.1:7300;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Forwarded "";
+}
+```
 
 HTTP mode needs the ASP.NET Core shared framework, which comes with the .NET SDK and the ASP.NET Core runtime. Stdio mode does not start it.
+
+### Where a client is
+
+How sensitive an answer may be depends on where it goes: a `compromising` one may go to a program on this machine, but to another machine only over an encrypted connection and with [`@clear`](verbs.md#leaving-the-pipeline-clear). The pipeline decides, but every call it gets comes from the gateway, on this machine. So the gateway tells it, on each call, what the proxy said of that call's client:
+
+| The client | What the pipeline is told | What it takes the client to be |
+|---|---|---|
+| Launched the gateway, over stdio | nothing | on this machine |
+| Called the HTTP address from this machine | nothing | on this machine |
+| Came through a proxy that says so in its headers | its `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Real-IP` and `Via`, whichever it sent, word for word | on another machine, over an encrypted connection only if `Forwarded` or `X-Forwarded-Proto` says `https` at every hop, and both do if both are there |
+
+- **Have the proxy add `X-Forwarded-For` and `X-Forwarded-Proto`.** nginx doesn't unless you tell it to, as above. Caddy does it itself. If a proxy adds no header at all, a client on another machine looks like one on this machine, and could be sent a `compromising` answer without `@clear`.
+- **Have the proxy remove a `Forwarded` header that a client sent,** as the empty one above does in nginx. Otherwise a client could use it to say that its connection is encrypted when it isn't.
+- **An SSH tunnel adds no headers,** and nor does running the gateway over SSH (`ssh pi meep-mcp pipelines`). For a pipeline used that way, write `@clear=delicate` on the `Send` that answers, which refuses anything from `compromising` up wherever the client is.
+- **For a pipeline on another machine,** behind a proxy of its own, that proxy may replace these headers with its own. The pipeline still knows that the client is elsewhere, but `https` then means only that the gateway's own connection is encrypted. So let clients reach the gateway's proxy only by `https`.
+- **A `grave` answer never goes to any client,** here or elsewhere, whatever a proxy says of the connection. But a tool's arguments have been through the proxy and the gateway before the pipeline can mark them, so don't have anything `grave` sent in that way.
+- **The list of tools** is asked for once, as the gateway starts, and shown to every client. So in HTTP mode it's asked for as for a client that could be anywhere (`Forwarded: for=unknown`). `Serve.MCP` won't give such a client a tools file that `meep mark` has as `compromising` or above, and then the gateway stops and says which pipeline refused. Move the file to where it isn't marked, or use stdio.
 
 ## How it connects
 

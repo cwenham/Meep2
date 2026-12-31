@@ -1,6 +1,6 @@
 # Sensitivity: how bad it would be if a message leaked
 
-Written 24 December 2026, on the branch `sensitivity` from `main` at 2497ba4. Questions are numbered from Q835. Every question up to Q937 was answered by 29 December. All eight steps of the [order of work](#order-of-work) are built. What I decided while building them is in [Q944 to Q951](#as-built-steps-1-to-3), [Q952 to Q958](#as-built-step-4), [Q959 to Q967](#as-built-step-5), [Q968 to Q973](#as-built-step-6), [Q974 to Q981](#as-built-step-7) and [Q982 to Q991](#as-built-step-8), all answered. [Q992 to Q995](#proxies), about HTTP proxies, were answered on 30 December. [Q1001 to Q1003](#replies-from-plugins), about where a plugin's replies go, were answered on 31 December.
+Written 24 December 2026, on the branch `sensitivity` from `main` at 2497ba4. Questions are numbered from Q835. Every question up to Q937 was answered by 29 December. All eight steps of the [order of work](#order-of-work) are built. What I decided while building them is in [Q944 to Q951](#as-built-steps-1-to-3), [Q952 to Q958](#as-built-step-4), [Q959 to Q967](#as-built-step-5), [Q968 to Q973](#as-built-step-6), [Q974 to Q981](#as-built-step-7) and [Q982 to Q991](#as-built-step-8), all answered. [Q992 to Q995](#proxies), about HTTP proxies, were answered on 30 December. [Q1001 to Q1003](#replies-from-plugins), about where a plugin's replies go, were answered on 31 December. [Q1004 to Q1009](#clients-of-the-mcp-gateway), about clients of the MCP gateway, were answered on 31 December.
 
 ## The problem
 
@@ -786,13 +786,49 @@ You prefer a named value to `null`, but here the address may be null, and so may
 - [Envoy](https://envoyproxy.io/docs/envoy/latest/configuration/http/http_conn_man/headers) sends `X-Forwarded-Proto` to an HTTP/1.1 server, but adds to `X-Forwarded-For` only if `use_remote_address` is on.
 - `Via` is the one header that [HTTP's standard](https://www.rfc-editor.org/rfc/rfc9110.html#section-7.6.3) says a reverse proxy must add.
 
-Only a proxy has a reason to send any of these. If one on this machine passes on a request from this machine too, the cost is that the reply needs `@clear`, as it does with `X-Forwarded-For` now. Whether the connection is encrypted would still go by `Forwarded` or `X-Forwarded-Proto`, so behind a proxy that sends only `Via`, nothing `compromising` could be sent. A proxy that adds none of them, as nginx does unless it's told to, still can't be told from a client here. *Recommendation: count all four. It's one line in `ProxyHeaders`, and the tests and docs that go with it. `meep-mcp`'s gateway, on the branch `mcp-client-place`, passes a proxy's headers on by name, so its list would have to match.*
+Only a proxy has a reason to send any of these. If one on this machine passes on a request from this machine too, the cost is that the reply needs `@clear`, as it does with `X-Forwarded-For` now. Whether the connection is encrypted would still go by `Forwarded` or `X-Forwarded-Proto`, so behind a proxy that sends only `Via`, nothing `compromising` could be sent. A proxy that adds none of them, as nginx does unless it's told to, still can't be told from a client here. *Recommendation: count all four. It's one line in `ProxyHeaders`, and the tests and docs that go with it. `meep-mcp`'s gateway passes a proxy's headers on by name, so its list would have to match.*
 
-**Answer:** As recommended, and now built. The gateway's list has the same six headers, on its own branch.
+**Answer:** As recommended, and now built. The MCP gateway [copies the same six](#clients-of-the-mcp-gateway).
 
 **Q1003. What if a proxy on another machine says its client came by plain `http`?** Its headers weren't looked at when I asked, since the client is on another machine either way. But if the proxy reached Meep by `https`, the reply counted as encrypted, though the proxy had just said that the last part of the way wasn't. With `@clear=compromising`, it went out. *Recommendation: count the reply as encrypted only if the connection is, and the proxy's headers, if there are any, say `https` too. Someone whose proxy adds `X-Forwarded-For` without `X-Forwarded-Proto` would then have to add that, as they do for a proxy on this machine.*
 
 **Answer:** As recommended, and now built. It goes for a client whose address isn't known, too.
+
+## Clients of the MCP gateway
+
+Built 31 December 2026, on the branch `mcp-client-place`. `meep-mcp pipelines` calls each pipeline's `Serve.MCP` from this machine, over one connection that all its clients share. With `--http` and a reverse proxy in front, those clients can be on other machines, but the gateway dropped the headers in which the proxy says so. So `Serve.MCP`, which has the same rules as `Listen` (Q967), took them all to be on this machine. A `compromising` answer could go to another machine without `@clear`, or over a connection that isn't encrypted.
+
+**Q1004. How does a pipeline learn where a client of the gateway is?** The gateway copies the proxy's headers onto that client's calls, word for word, and adds nothing for a client on this machine or over stdio. So the rules stay in one place, the pipeline: it judges a client as if the proxy had called it directly.
+
+- **It's done for each call,** though the connection is shared. `CallerPlace` keeps the place in an `AsyncLocal`, set as each request comes in, and an HTTP handler reads it as each call goes out. That relies on the MCP library sending a call from the flow that asked for it. It does, in version 2.4.1: a test has 48 calls from 24 clients waiting at once, and each says where its own client is.
+- **If the place is ever lost,** as it might be if the library changed, the call says `Forwarded: for=unknown`. A pipeline takes that as another machine with no encryption, so what goes wrong is that an answer is refused.
+- **The headers it copies have to match those that show a proxy to the pipeline.** Those are `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Real-IP` and `Via`, by your answer to Q1002. A test checks that each one is passed on, and shows a proxy to the pipeline.
+
+I also tried it with the real `Serve.MCP`, from MeepAgent's branch `serve-mcp-sensitivity`. *Recommendation: as built.*
+
+**Answer:** As recommended and built.
+
+**Q1005. Where is the client when the gateway asks for the list of tools?** It asks each pipeline once, as it starts, and shows every client what it got. With `--http` some of those clients may be elsewhere, so it asks as for a client that could be anywhere. That matters if `meep mark` has the tools file as `compromising`: `Serve.MCP` then lists it only for clients on this machine, so it refuses, and the gateway stops, saying which pipeline it was. That happens even if all the gateway's clients turn out to be here. Asking as this machine would show the file to clients elsewhere. The gateway could ask again for each client, and show each only what it may see, but that's a lot of work for something rare. *Recommendation: as built.*
+
+**Answer:** As recommended and built.
+
+**Q1006. What about clients that nothing shows to be elsewhere?** An SSH tunnel to the HTTP address adds no headers, `ssh pi meep-mcp pipelines` is stdio like any other, and a proxy may add none. `Listen` has the same limit (Q967). The gateway could have an option, such as `--clients=elsewhere`, to have every client counted as on another machine. *Recommendation: not yet. [meep-mcp.md](../../meep-mcp.md#where-a-client-is) says what to do instead: `@clear=delicate` on the `Send`. The option would be a few lines if someone needs it.*
+
+**Answer:** As recommended.
+
+**Q1007. And a pipeline on another machine, with a proxy of its own?** That proxy may replace these headers with its own, as nginx does with the usual settings. The pipeline still knows that the client is elsewhere, but `https` then speaks only for the connection from the gateway. If the client reached the gateway by plain `http`, a `compromising` answer with `@clear` would cross that part unencrypted. The gateway could refuse such a client's calls to pipelines on other machines, but it doesn't know how sensitive an answer is, so it would have to refuse them all. *Recommendation: leave it, and have the docs say to let clients in only by `https`, as they now do.*
+
+**Answer:** As recommended.
+
+**Q1008. Should a client be believed when it says its own connection is encrypted?** `Forwarded` is read before `X-Forwarded-Proto` (Q967), and nginx passes on a `Forwarded` header that a client sent. So a client that connects by plain `http` can send `Forwarded: for=me;proto=https`, and its connection counts as encrypted, though nginx says `http` in `X-Forwarded-Proto`. It can't pass for a client on this machine that way. This was true of `Listen` too, and I hadn't changed it when I asked. The docs for the gateway now say to have the proxy remove `Forwarded`. *Recommendation: count the connection as encrypted only if each of the two headers that's there says `https`. The gateway needs no change, as it passes both on.*
+
+**Answer:** As recommended, and now built, in `Exit.ToClient`, which `Served.To` goes by (Q1001). MeepAgent's `McpExit`, a copy of the rules as they were, needs it too, until `Serve.MCP` uses the SDK's.
+
+**Q1009. At which levels isn't a proxy's word good enough?** You asked whether `grave` still stops when Meep takes a proxy's word that the client's connection is encrypted, since at that level neither its word nor its being there at all is tolerable. It does. `Clearance` refuses a `grave` message before it looks at where it would go, so no header matters, and it isn't sent to a program on this machine either. I checked that through the gateway, with the real `Serve.MCP`. Meep can't help with what comes in: a tool's argument has been through the proxy and the gateway before a pipeline can mark it.
+
+A `classified` reply does take the proxy's word, given `@clear=classified` on its line and `meep.sensitivity.send:classified`. It could be refused whenever there's a proxy instead. *Recommendation: leave it, since someone has to write `@clear=classified` on that line.*
+
+**Answer:** Only `grave` should have that requirement. So nothing changes.
 
 ## What it won't do
 
