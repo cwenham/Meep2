@@ -61,6 +61,7 @@ public class MeepMcpGatewayClientTests
         await CallAsync(client, "hall");
 
         await Assert.That(SaidOf(pipeline.Calls.Single())).IsEqualTo($"{name}: {value}");
+        await Assert.That(ExitOf(pipeline.Calls.Single()).Kind).IsEqualTo(ExitKind.Network);
     }
 
     [Test]

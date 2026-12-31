@@ -516,6 +516,8 @@ public class ClearanceTests
     [Arguments("", true)]
     [Arguments("X-Forwarded-For: 203.0.113.9", false)]
     [Arguments("X-Forwarded-For: 203.0.113.9\nX-Forwarded-Proto: https", false)]
+    [Arguments("X-Forwarded-Proto: https", false)]
+    [Arguments("Via: 1.1 proxy", false)]
     public async Task A_reply_goes_where_the_request_came_from(string headers, bool answered)
     {
         var port = TestServer.FreePort();

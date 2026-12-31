@@ -22,8 +22,10 @@ public interface IReplyLease
 {
     /// <summary>
     /// Where a reply goes, which decides how sensitive one may be (sensitivity.md, Q848). Unless the lease says, it's
-    /// another machine, over a connection that may not be encrypted, so nothing compromising or above can be sent by it:
-    /// give <see cref="Security.Exit.To(string, bool, bool)"/>, with the client's address, if the lease knows better.
+    /// another machine, over a connection that may not be encrypted, so nothing compromising or above can be sent by it. A
+    /// lease for a request over the network gives <see cref="Security.Exit.ToClient"/>, which knows a client on this machine
+    /// from one behind a proxy; one that replies some other way, as to a queue, gives
+    /// <see cref="Security.Exit.To(string, bool, bool)"/> with where its replies go.
     /// </summary>
     Exit Exit => Exit.Somewhere(encrypted: false);
 
