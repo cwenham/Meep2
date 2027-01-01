@@ -26,7 +26,7 @@ public sealed class HostedPipeline
     private PipelineDetail? _final;
     private PipelineCounts? _counts;
     private EndedState? _ended;
-    private readonly SemaphoreSlim _reloading = new(1, 1);
+    private readonly SemaphoreSlim _changing = new(1, 1);
     private PipelineWatcher? _watcher;
     private bool _ending; // once set, nothing more is watched
     private readonly List<(string Edit, string? Commit)> _unsaved = [];
@@ -340,17 +340,40 @@ public sealed class HostedPipeline
         Bootstrap?.Stop(); // also ends a wait to restart
     }
 
+    private LivePipeline LiveOrThrow() =>
+        Ended is null && Live is { } live
+            ? live
+            : throw new DaemonException(409, $"{Name} isn't running" + (Ended is null ? " yet." : $". It's {State}."));
+
+    /// <summary>
+    /// Makes a change to the running pipeline, an edit or a reload, once those before it are finished, saving included.
+    /// So each starts from what the one before it left: of two edits made at once neither undoes the other, and they're
+    /// saved in the order the pipeline took them.
+    /// </summary>
+    /// <param name="change">The whole of it: reading the text, changing the pipeline, and saving the new text.</param>
+    /// <param name="cancellationToken">Ends the wait. Once the change has begun, it's for <paramref name="change"/> to heed.</param>
+    /// <exception cref="DaemonException">It isn't running, or has ended while this waited.</exception>
+    internal async Task<T> ChangeInTurnAsync<T>(Func<LivePipeline, Task<T>> change, CancellationToken cancellationToken)
+    {
+        await _changing.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await change(LiveOrThrow()).ConfigureAwait(false);
+        }
+        finally
+        {
+            _changing.Release();
+        }
+    }
+
     /// <summary>
     /// Reads its file again and changes the running pipeline to match, plugins included (Q107). Unless
     /// <paramref name="force"/> is set, it refuses if that would undo edits made through the API that aren't in the
     /// file yet (Q120).
     /// </summary>
-    /// <exception cref="DaemonException">Reloading would undo edits, so it says which and how to go ahead.</exception>
-    internal async Task<LiveChange> ReloadAsync(bool force, CancellationToken cancellationToken)
-    {
-        var live = Live ?? throw new DaemonException(409, $"{Name} isn't running yet, so it can't be reloaded.");
-        await _reloading.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+    /// <exception cref="DaemonException">It isn't running, or reloading would undo edits, so it says which and how to go ahead.</exception>
+    internal Task<LiveChange> ReloadAsync(bool force, CancellationToken cancellationToken) =>
+        ChangeInTurnAsync(async live =>
         {
             if (!force && WouldUndoEdits() is { } warning)
                 throw new DaemonException(409, warning);
@@ -363,12 +386,7 @@ public sealed class HostedPipeline
                 GraphChanged("reload");
             }
             return change;
-        }
-        finally
-        {
-            _reloading.Release();
-        }
-    }
+        }, cancellationToken);
 
     /// <summary>Records edits made through the API: committed to a branch, or not saved at all, so not in the file yet.</summary>
     internal void EditedApart(IEnumerable<string> edits, string? commit)

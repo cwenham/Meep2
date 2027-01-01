@@ -132,7 +132,7 @@ All in `src/Meep2.Runtime`.
 
 All in `src/Meep2.Daemon`. `MeepDaemon.cs` is the entry and lists the routes; `DaemonApi.cs` maps each route to a handler and the capability it needs; `ControlSocket.cs` serves it on a Unix socket and optionally HTTPS (`RemoteListener.cs`, which `ListenerReport.cs` describes); `SocketSession.cs` handles a WebSocket.
 
-- **Pipelines it hosts:** `HostedPipeline.cs`, `PipelineBootstrap.cs`, `PipelineSources.cs`, `PipelineWatcher.cs` (file changes, followed through symbolic links; tests in `PipelineWatcherTests.cs`), `Reloading.cs` (applying an edit).
+- **Pipelines it hosts:** `HostedPipeline.cs`, `PipelineBootstrap.cs`, `PipelineSources.cs`, `PipelineWatcher.cs` (file changes, followed through symbolic links; tests in `PipelineWatcherTests.cs`), `Reloading.cs` (applying an edit). Edits and reloads of a pipeline are made one at a time, saving included, by `HostedPipeline.ChangeInTurnAsync`; tests in `ConcurrentEditsTests.cs`.
 - **Who may do what:** `DaemonAccess.cs`, `AccessGrant.cs`, `Capabilities.cs`, `CapabilityNames.cs`, `PeerCredentials.cs`, `SystemAccounts.cs`.
 - **Its log:** `TimestampedWriter.cs` starts each line with the time (Q784); `MeepDaemon.StopAsync` writes why it stops; `ClientOrigin.cs` says where a request came from, for a stop over the socket (Q786); `src/Meep2.Cli/StopSignal.cs` carries a signal's reason from `Program.cs` (Q785). Design: `docs/Design/Chat/daemon-log.md`.
 - **Configuration:** `DaemonConfig.cs`, `DaemonConfigReader.cs`, `DaemonOptions.cs`, `SmallMachine.cs` (settings for Pis), `ServicePlan.cs`/`DaemonService.cs` (systemd and launchd).
