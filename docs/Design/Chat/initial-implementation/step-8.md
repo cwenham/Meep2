@@ -210,3 +210,44 @@ The daemon now makes a pipeline's edits and reloads one at a time (`HostedPipeli
 - An edit that installs a plugin keeps the others waiting until it's installed. So does one whose module has a long message to finish.
 - If a client goes while its edit waits, the edit isn't made. Once the pipeline has the edit, it's saved whatever the client does.
 - Edits to different pipelines don't wait for each other.
+
+## Edits to a file that has changed
+
+Written on 1 January 2027, on the branch `edits-keep-file-changes` from `main` at 75e173b. Questions are numbered from Q1020.
+
+An edit to a pipeline outside Git is written into its file (Q124), and nothing looked at what the file held by then. If you'd changed it in your editor and not reloaded, `meep edit` wrote the older text over your work, with the edit in it, and said it had saved it. The same happened if a watched pipeline hadn't taken the change yet, or your change didn't load.
+
+The daemon now keeps the text it last loaded from the file or wrote to it (`PipelineFile`), and reads the file again just before writing. If they differ, it leaves the file alone. The running pipeline has the edit, and you're told why the file hasn't:
+
+```
+Not saved: /Users/you/pipelines/ticker.meep has changed since ticker was loaded from it. Writing the edit would undo that, so it's only in the running pipeline. To keep both, make the edit in the file as well, then: meep reload ticker --force
+```
+
+A reload then warns before it undoes the edit, as Q120 has it, and so does a watched pipeline when it takes your change. Once the file is reloaded, edits are written to it again.
+
+- **Any character counts, line endings included.** A byte order mark on its own doesn't, since it isn't part of the text. An edit has always written UTF-8 without one.
+- **A change that doesn't load counts.** The pipeline isn't running it, so the file still isn't what the pipeline was loaded from.
+- **Edits made with `--no-save` don't count.** They change the pipeline and not the file, so the next edit that's saved takes them into the file with it, as before.
+- **Files it includes aren't looked at.** An edit only ever writes the pipeline's own file.
+- **A file that has gone is written again,** as before. There's nothing in it to lose.
+- **There's still a moment when a change can be missed:** between reading the file and renaming the new one over it, which is mostly the wait for the disk (Q1018), 11 ms on a Raspberry Pi 4 and 37 ms on a Mac. No file system offers "replace this only if it hasn't changed".
+
+Tests: `FileChangedSinceLoadedTests.cs`.
+
+**Q1020. What should an edit do when the pipeline's file has changed since it was loaded?**
+
+- **Make it, and leave the file alone,** as built. The change you asked the running pipeline for happens, nothing is lost on either side, and it's what already happens when a file can't be written.
+- **Refuse it** before changing anything. The pipeline and its file never drift apart this way. But you may be editing it live because something is wrong now, and a half-finished change in an editor would stand in the way, unless you thought to add `--no-save`.
+- **Make the same edit to the file's new text as well.** It's the least work for you when it goes right. But an edit can name a module by its number, or by a verb only one module has, and in the changed file that may be another module. It also can't be done when the file doesn't parse.
+
+*Recommendation: as built.*
+
+**Answer:** As built.
+
+**Q1021. Should an edit in a Git repository look for commits it would undo?** Changes you haven't committed are safe. The edit goes to `pending`, the file in the working tree isn't touched, and Git won't merge over it until you've committed it, when it merges the two. A change you *have* committed isn't safe. If you commit a change to the file and don't reload, the next edit's commit goes on top of yours, holding the older text with the edit in it. So it takes your change out again, and merging `pending` is a fast-forward that does so without a conflict or a word. I tried it, and that's what happens. Your commit is still in the history, but nothing tells you to look. It's the same for a commit someone else made to `pending`.
+
+The fix would be to start from what the pipeline was loaded from. The daemon would remember which commit was checked out when it read the file, and where the file has been changed in a commit since, put the edit on a commit beside that one, so that Git merges the two as it would any others. Saying why in `NotSaved`, as for Q1020, is simpler, but then the edit isn't committed anywhere. *Recommendation: merge them. It isn't built: `PendingBranch` is being changed on another branch at the moment, and this should follow it.*
+
+**Answer:** Merge them.
+
+Not built yet. It follows `pending-commits-in-turn`, which changes how `PendingBranch` moves the branch, once that's in `main`.

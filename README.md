@@ -313,7 +313,7 @@ Meep loads a plugin only if it's signed by someone you trust or pinned to an exa
 
 `meep run --watch` and the daemon change a running pipeline to match its file. Modules you didn't touch carry on, with their state, their queued messages and their open connections. Take a line out to try something, put it back within a week, and it picks up where it left off.
 
-It works in the other direction too. `meep edit` changes a running pipeline and writes the change back to its file, comments kept. If the file is in Git, that's a signed commit on a `pending` branch, for you to merge or drop:
+It works in the other direction too. `meep edit` changes a running pipeline and writes the change back to its file, comments kept. If you've changed the file yourself since it was loaded, it's left as you saved it, and you're told. If the file is in Git, that's a signed commit on a `pending` branch, for you to merge or drop:
 
 ```bash
 meep edit greenhouse Poll set 10m --message "Poll less often at night"
