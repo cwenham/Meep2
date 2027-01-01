@@ -62,6 +62,32 @@ What it costs for each 2 KB save, over the same save without it:
 
 The Mac is the slower of the two because `F_FULLFSYNC` waits for the drive itself. `strace` on the Pi showed the flushes in the order above, and nothing skipped.
 
+## As built: the files Meep writes itself
+
+Written later on 1 January 2027, on the branch `whole-files-writers` from `main` at 630c786. These four wrote over their files where they were, and now use `WholeFile` too, through `WriteTextAsync`, which takes the text:
+
+- **A running pipeline's file** (`DaemonApi.cs`), when a client edits a pipeline that isn't in a Git repository (Q124). It waits for the disk (Q1018).
+- **The files `meep pin` pins** (`Pinning.cs`): the pipeline and each file it includes. It waits for the disk too.
+- **A pipeline's lock file** (`PluginLock.cs`).
+- **The list of NuGet feeds** (`NuGetFeeds.cs`).
+
+`WholeFile` has no synchronous form. The last three weren't async, but everything that calls them is, so they are now: `PluginLock.SaveAsync` and `NuGetFeeds.SaveAsync` in place of `Save`.
+
+Two things changed for an edit that's been made to the running pipeline but isn't in its file yet:
+
+- **It's saved even if the client goes.** Going away used to cancel the write. The pipeline ran on with the edit, its file didn't have it, and nothing said so. An edit that's committed to Git was already finished whatever the client did.
+- **If it can't be saved, the client is told why,** in `NotSaved`, as when a commit can't be made, and a reload warns before undoing it (Q120). It used to get an empty error 500, though the edit was running.
+
+**A watched pipeline** (`meep start --watch`, `meep run --watch`) behaves as it did. `PipelineWatcher` watches the folder and looks only at the names of the pipeline's own files, so it never sees the temporary file. The rename counts as one change, and the daemon's own edit, read again, changes nothing. A file that's been replaced goes on being watched. A pipeline that's a symbolic link keeps its link, but as before, `--watch` looks only in the link's folder, so it doesn't notice a change to the file the link leads to.
+
+The tests, in `WholeFileWritersTests.cs`, hold the old file open while each writer runs. It must still hold its old text afterwards, which is what being killed part-way would have left. They pass on a Mac and on a Raspberry Pi 4, where file changes are reported differently.
+
+**Q1018. Should Meep wait for the disk when it writes over a pipeline's file?** The file can be the only copy of someone's work, and the daemon tells the client that the edit is written. Waiting means a power cut just after can't lose it or leave it cut short. It adds about 11 ms on a Raspberry Pi 4's SD card and 37 ms on a Mac, for something a person does now and then. The lock file and the feeds don't wait: Meep writes the lock file again if it's lost, and a feed is one command to add again. *Recommendation: as built, waiting for an edit and for `meep pin`, and not for the other two.*
+
+**Answer:** As built.
+
 ## Left for later
 
-Other files of Meep's are still written over where they are: a pipeline's text when a client edits it through the daemon (`DaemonApi.cs`), `meep pin` (`Pinning.cs`), the plugin lock file (`PluginLock.cs`) and the feeds (`NuGetFeeds.cs`). The first matters most, since it's the only copy of someone's work. The vault, the trust store, marks, saved state and a few others have their own versions of writing and renaming, which work, and could use `WholeFile` if they're being changed anyway.
+- The vault, the trust store, marks, saved state and a few others have their own versions of writing and renaming, which work, and could use `WholeFile` if they're being changed anyway.
+- `meep daemon install` still writes the service file over the old one. Running it again puts it right.
+- Signing a plugin writes its list and signature the same way. A plugin with either cut short is refused, and signing it again puts it right.

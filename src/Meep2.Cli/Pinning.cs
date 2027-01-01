@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using Meep2.Meeplang.Parsing;
 using Meep2.Meeplang.Syntax;
+using Meep2.Shared;
 
 namespace Meep2.Cli;
 
@@ -22,55 +23,68 @@ internal static class Pinning
                 await error.WriteLineAsync($"Can't find {file}.").ConfigureAwait(false);
                 return 1;
             }
-            var pinned = 0;
+            var pins = new Pins();
             string sha;
             try
             {
-                sha = Pin(path, new Dictionary<string, string>(StringComparer.Ordinal), [], ref pinned);
+                sha = await pins.PinAsync(path).ConfigureAwait(false);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
             {
                 await error.WriteLineAsync(exception.Message).ConfigureAwait(false);
                 return 1;
             }
-            var includes = pinned == 1 ? "1 include" : $"{pinned} includes";
+            var includes = pins.Changed == 1 ? "1 include" : $"{pins.Changed} includes";
             await output.WriteLineAsync($"Pinned {includes} of {file}. Its SHA-256 is {sha}, so pin it with #sha256={sha} on its URL.").ConfigureAwait(false);
         }
         return 0;
     }
 
-    // Pins what a file includes, and returns the file's SHA-256 as it then is.
-    private static string Pin(string path, Dictionary<string, string> done, HashSet<string> within, ref int pinned)
+    /// <summary>One pipeline's pins: the files seen so far, and how many <c>#include</c> lines have changed.</summary>
+    private sealed class Pins
     {
-        if (done.TryGetValue(path, out var known))
-            return known;
-        if (!within.Add(path))
-            throw new InvalidOperationException($"{path} includes itself, through the files it includes.");
-        if (!File.Exists(path))
-            throw new InvalidOperationException($"There's no file {path} to pin.");
+        private readonly Dictionary<string, string> _done = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _within = [];
 
-        if (ScriptLanguages.OfFile(path) is not null)
+        /// <summary>How many <c>#include</c> lines were given a pin, or another one.</summary>
+        public int Changed { get; private set; }
+
+        /// <summary>Pins what a file includes, and returns the file's SHA-256 as it then is.</summary>
+        public async Task<string> PinAsync(string path)
         {
+            if (_done.TryGetValue(path, out var known))
+                return known;
+            if (!_within.Add(path))
+                throw new InvalidOperationException($"{path} includes itself, through the files it includes.");
+            if (!File.Exists(path))
+                throw new InvalidOperationException($"There's no file {path} to pin.");
+
             // A script file includes nothing, so its SHA is all there is to it.
-            within.Remove(path);
-            return done[path] = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(path)));
+            if (ScriptLanguages.OfFile(path) is null)
+                await PinIncludesAsync(path).ConfigureAwait(false);
+            _within.Remove(path);
+            return _done[path] = Convert.ToHexStringLower(SHA256.HashData(await File.ReadAllBytesAsync(path).ConfigureAwait(false)));
         }
-        var text = File.ReadAllText(path);
-        var syntax = MeeplangParser.Parse(new SourceFile(path, text), _ => ""); // only its own #include lines are needed
-        var lines = text.Split('\n');
-        foreach (var include in syntax.Includes)
+
+        private async Task PinIncludesAsync(string path)
         {
-            var sha = Pin(MeeplangParser.IncludePath(include.Path, path), done, within, ref pinned);
-            if (include.Sha256 == sha)
-                continue;
-            lines[include.Span.Line - 1] = WithPin(lines[include.Span.Line - 1], include, sha);
-            pinned++;
+            var text = await File.ReadAllTextAsync(path).ConfigureAwait(false);
+            var syntax = MeeplangParser.Parse(new SourceFile(path, text), _ => ""); // only its own #include lines are needed
+            var lines = text.Split('\n');
+            foreach (var include in syntax.Includes)
+            {
+                var sha = await PinAsync(MeeplangParser.IncludePath(include.Path, path)).ConfigureAwait(false);
+                if (include.Sha256 == sha)
+                    continue;
+                lines[include.Span.Line - 1] = WithPin(lines[include.Span.Line - 1], include, sha);
+                Changed++;
+            }
+            var written = string.Join('\n', lines);
+
+            // It may be the only copy of someone's work, so the disk has it before meep says it's pinned (Q1018).
+            if (written != text)
+                await WholeFile.WriteTextAsync(path, WholeFileReaders.AsUsual, written, waitForDisk: true).ConfigureAwait(false);
         }
-        var written = string.Join('\n', lines);
-        if (written != text)
-            File.WriteAllText(path, written);
-        within.Remove(path);
-        return done[path] = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(path)));
     }
 
     // The #include line with sha256: and the SHA after its file, in place of any pin it had, keeping what follows.

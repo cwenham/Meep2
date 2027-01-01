@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using Meep2.Shared;
 
 namespace Meep2.Plugins;
 
@@ -101,7 +102,7 @@ public sealed class NuGetFeeds
         if (feed.Equals("nuget.org", StringComparison.OrdinalIgnoreCase))
             return NuGetOrg;
         if (!feed.Contains("://", StringComparison.Ordinal))
-            feed = System.IO.Path.GetFullPath(Meep2.Shared.HomeFolder.Expand(feed), from).TrimEnd(System.IO.Path.DirectorySeparatorChar);
+            feed = System.IO.Path.GetFullPath(HomeFolder.Expand(feed), from).TrimEnd(System.IO.Path.DirectorySeparatorChar);
         return WhyNot(feed) is { } problem ? throw new FormatException(problem) : feed;
     }
 
@@ -140,13 +141,13 @@ public sealed class NuGetFeeds
     public bool Remove(string feed) => _feeds.Remove(feed);
 
     /// <summary>Writes the file, with a comment saying what it is.</summary>
-    public void Save()
+    public async Task SaveAsync()
     {
-        Meep2.Shared.PrivateFolders.Create(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(Path))!);
+        PrivateFolders.Create(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(Path))!);
         var text = new StringBuilder(Header).Append('\n');
         foreach (var feed in _feeds)
             text.Append(feed).Append('\n');
-        File.WriteAllText(Path, text.ToString());
+        await WholeFile.WriteTextAsync(Path, WholeFileReaders.AsUsual, text.ToString()).ConfigureAwait(false);
     }
 
     private static bool IsThisMachine(Uri uri) =>

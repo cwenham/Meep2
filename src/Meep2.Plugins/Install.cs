@@ -101,7 +101,8 @@ public sealed class Install(ModuleRegistry registry, PluginInstaller installer, 
         {
             try
             {
-                lockFile?.Save();
+                if (lockFile is not null)
+                    await lockFile.SaveAsync().ConfigureAwait(false);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
