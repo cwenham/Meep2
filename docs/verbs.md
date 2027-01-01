@@ -104,7 +104,7 @@ Watches files, and emits a `FileEvent` when one is created, changed or deleted. 
 - A file is looked at once it has been quiet for `settle=`, and its size and time of last change compared with what was seen before, so a burst of writes is one `Changed`, and an event that changed nothing is nothing. A file written to all the time is looked at once `max-wait=` has passed since its first event.
 - A rename or a move is a `Deleted` for the old path and a `Created` for the new. A folder moved in reports each file in it as `Created`; one moved away, each as `Deleted`. Folders themselves aren't reported.
 - When the system says events were lost, and every `poll=` if set, every file is looked at again; only what changed is reported. Use `poll=` on file systems that don't send events, such as some network shares.
-- Files and folders whose names start with `.` are left out below the folder watched, unless `hidden=true`. A path written without wildcards, or a folder named before the first wildcard, is watched whatever its name. Links to folders aren't followed.
+- Files and folders whose names start with `.` are left out below the folder watched, unless `hidden=true`. The temporary files `Save mode=overwrite` makes are always left out. A path written without wildcards, or a folder named before the first wildcard, is watched whatever its name. Links to folders aren't followed.
 - The folder watched must be there when it starts, or it emits an error and stops. A single file named without wildcards needn't be there yet, but its folder must.
 - `limit=` is how many files it watches at once. Past it, it says so once, as an error, and watches no more until some are deleted.
 - What it emits isn't text from outside, as `Read`'s isn't, but file names in a folder others write to are theirs to choose: write `@trust=none` on such a Watch.
@@ -1120,8 +1120,16 @@ Writes a line for each message to standard output.
 Saves each message's text to a file, appending by default.
 
 - Positional: `path`
-- Parameters: `mode` (`Append` or `Overwrite`), `root`, `any-path`, `format` (`text` or `pem`)
+- Parameters: `mode` (`Append` or `Overwrite`), `root`, `any-path`, `format` (`text` or `pem`), `wait-for-disk` (`false`)
 - Example: `Save "~/bus/{msg.Created:yyyy-MM-dd}.jsonl"`
+- `mode=overwrite` replaces the file with each message, all at once: the text goes to a temporary file in the same folder, which then takes the old one's place. So whoever reads the file finds all of the old text or all of the new, even if Meep is killed part-way or the disk fills up.
+  - The file keeps its owner, group and permissions, and one that's read-only isn't replaced. Where the path is a symbolic link, the link stays and the file it leads to is replaced.
+  - `meep.files.write` is needed only for the file itself. `Watch` reports the file as `Changed`, and never reports the temporary one.
+  - Some things are written over where they are, and could be left cut short: a device or named pipe, such as `/dev/stdout`; a file in a folder where you can't make new ones; another user's file; and a file with hard links.
+  - If Meep is killed outright, a hidden file called `.meep-….saving` may be left in the folder. It's safe to delete.
+- `wait-for-disk=true` makes Save wait until the disk has what it wrote before it takes the next message. A power cut then can't lose what's been saved, or leave an overwritten file cut short. Without it, a power cut can lose what was saved in the last half a minute or so, as with any program's files. It works in both modes, and does nothing for a device or a named pipe.
+  - Each save takes longer: on a Raspberry Pi 4's SD card, about 11 ms more to overwrite a file and 3.5 ms more to add a line; on a Mac's SSD, 37 ms and 19 ms. Messages still go on downstream at once, but if they come faster than that for long, Save's buffer fills and drops the oldest. It also wears an SD card sooner.
+  - A `Confirm` under it waits for the disk too, so an `Ack` under that acknowledges a queue's message only once it's safely saved.
 - `format=pem` writes a certificate (a `Certificate`, or an item of Root Certificates) as PEM, so appending builds a bundle, such as a trimmed CA bundle for a microcontroller: `Enumerate "Root Certificates" all=true where=item.KeyAlgorithm == 'ECDSA'`, then `Save "roots.pem" format=pem` under it. Any other message becomes an error.
 - Needs: `meep.files.write` for the file, for each message. A message that doesn't hold it isn't saved, becomes a `PermissionDenied`, and carries on downstream all the same, as every message through a passthrough does.
 - What a `{msg…}` hole gives can't make the path absolute, start it with `~` or climb out with `..`, unless `any-path=true`, so behind a Listen, `Save "~/inbox/{msg.Query['name']}.txt"` only writes in `~/inbox`. Holes that don't read the message, such as constants, aren't limited.
