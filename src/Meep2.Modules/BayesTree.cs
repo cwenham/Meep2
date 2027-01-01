@@ -511,11 +511,8 @@ public sealed class BayesTree
                     Meep2.Shared.PrivateFolders.Create(folder);
                 else
                     Directory.CreateDirectory(folder);
-                var temporary = Path + ".saving";
-                var stream = new FileStream(temporary, Meep2.Shared.PrivateFolders.NewFile(FileMode.Create));
-                await using (stream.ConfigureAwait(false))
-                    await stream.WriteAsync(JsonSerializer.SerializeToUtf8Bytes(snapshot, TreeJson.Default.SavedTree), cancellationToken).ConfigureAwait(false);
-                File.Move(temporary, Path, overwrite: true);
+                var saved = JsonSerializer.SerializeToUtf8Bytes(snapshot, TreeJson.Default.SavedTree);
+                await Meep2.Shared.WholeFile.WriteAsync(Path, Meep2.Shared.WholeFileReaders.YouAlone, (stream, cancel) => stream.WriteAsync(saved, cancel).AsTask(), cancellationToken: cancellationToken).ConfigureAwait(false);
             }
 
             lock (_lock)

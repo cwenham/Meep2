@@ -10,7 +10,8 @@ namespace Meep2.Modules;
 /// permissions, since changing them could break whatever else reads it, and the pipeline is told, once for each.
 /// </summary>
 /// <param name="pathsQuoteMessages">Whether a message may choose the path, so a notice that names it may quote one.</param>
-internal sealed class MessageFiles(bool pathsQuoteMessages)
+/// <param name="waitForDisk">Whether what's written has to be on the disk before it's done, folders it makes included.</param>
+internal sealed class MessageFiles(bool pathsQuoteMessages, bool waitForDisk = false)
 {
     private readonly HashSet<string> _told = new(StringComparer.Ordinal);
 
@@ -34,7 +35,10 @@ internal sealed class MessageFiles(bool pathsQuoteMessages)
             Directory.CreateDirectory(folder);
     }
 
-    /// <summary>Writes text to a file for <paramref name="message"/>, making the file and its folder if they aren't there.</summary>
+    /// <summary>
+    /// Writes text to a file for <paramref name="message"/>, making the file and its folder if they aren't there. A file
+    /// it doesn't add to is replaced whole (<see cref="WholeFile"/>), so being stopped part-way leaves it as it was.
+    /// </summary>
     /// <param name="path">The file.</param>
     /// <param name="text">What to write.</param>
     /// <param name="append">Whether to add it to the end, rather than replace what's there.</param>
@@ -44,24 +48,51 @@ internal sealed class MessageFiles(bool pathsQuoteMessages)
     public async Task WriteAsync(string path, string text, bool append, Message message, ModuleContext context, CancellationToken cancellationToken)
     {
         var keptPrivate = KeptPrivate(message, path, context);
+        var made = waitForDisk ? MissingFolders(path) : [];
         MakeFolder(path, keptPrivate);
+        foreach (var folder in made)
+            WholeFile.SyncFolderOf(folder);
         if (keptPrivate)
-        {
             Check(path, context);
-            var options = PrivateFolders.NewFile(append ? FileMode.Append : FileMode.Create);
-            options.Options = FileOptions.Asynchronous;
-            var writer = new StreamWriter(path, options);
+        if (!append)
+        {
+            await WholeFile.WriteAsync(path, keptPrivate ? WholeFileReaders.YouAloneIfNew : WholeFileReaders.AsUsual, WriteText, waitForDisk, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        if (!keptPrivate && !waitForDisk)
+        {
+            await File.AppendAllTextAsync(path, text, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        var isNew = !File.Exists(path);
+        var options = keptPrivate ? PrivateFolders.NewFile(FileMode.Append) : new FileStreamOptions { Mode = FileMode.Append, Access = FileAccess.Write };
+        options.Options = FileOptions.Asynchronous;
+        var stream = new FileStream(path, options);
+        await using (stream.ConfigureAwait(false))
+        {
+            await WriteText(stream, cancellationToken).ConfigureAwait(false);
+            if (waitForDisk)
+                await stream.FlushToDiskAsync(cancellationToken).ConfigureAwait(false);
+        }
+        if (waitForDisk && isNew)
+            WholeFile.SyncFolderOf(path);
+
+        async Task WriteText(Stream stream, CancellationToken cancellationToken)
+        {
+            var writer = new StreamWriter(stream, leaveOpen: true);
             await using (writer.ConfigureAwait(false))
                 await writer.WriteAsync(text.AsMemory(), cancellationToken).ConfigureAwait(false);
         }
-        else if (append)
-        {
-            await File.AppendAllTextAsync(path, text, cancellationToken).ConfigureAwait(false);
-        }
-        else
-        {
-            await File.WriteAllTextAsync(path, text, cancellationToken).ConfigureAwait(false);
-        }
+    }
+
+    // The folders above a file that aren't there yet, the highest first.
+    private static List<string> MissingFolders(string path)
+    {
+        var missing = new List<string>();
+        for (var folder = Path.GetDirectoryName(path); folder is { Length: > 0 } && !Directory.Exists(folder); folder = Path.GetDirectoryName(folder))
+            missing.Insert(0, folder);
+        return missing;
     }
 
     /// <summary>Tells the pipeline, the first time, if others can read a file that's there already and is about to get a compromising message or worse.</summary>

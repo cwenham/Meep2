@@ -15,10 +15,6 @@ namespace Meep2.Shared;
 /// </remarks>
 internal static class UserPrivateGroups
 {
-    // .NET's own wrapper of stat (System.Native), whose FileStatus starts Flags, Mode, Uid and Gid, each 32 bits, on
-    // every Unix. The buffer is larger than the whole structure.
-    private const int StatusSize = 512;
-
     // Where the fields read are in glibc's and musl's struct passwd and struct group on 64-bit Linux.
     private const int PasswdName = 0;
     private const int PasswdUid = 16;
@@ -39,13 +35,8 @@ internal static class UserPrivateGroups
             return false;
         try
         {
-            var status = new byte[StatusSize];
-            if (Stat(path, status) != 0)
-                return false;
-            var owner = BitConverter.ToUInt32(status, 8);
-            var group = BitConverter.ToUInt32(status, 12);
             var user = GetUid();
-            return owner == user && IsAlone(group, user);
+            return FileStatus.Of(path) is { } status && status.User == user && IsAlone(status.Group, user);
         }
         catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException)
         {
@@ -64,8 +55,7 @@ internal static class UserPrivateGroups
     {
         try
         {
-            var status = new byte[StatusSize];
-            return Stat(path, status) == 0 ? BitConverter.ToUInt32(status, 8) : null;
+            return FileStatus.Of(path)?.User;
         }
         catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException)
         {
@@ -132,9 +122,6 @@ internal static class UserPrivateGroups
         }
         return count > 0;
     }
-
-    [DllImport("libSystem.Native", EntryPoint = "SystemNative_Stat", CharSet = CharSet.Ansi, BestFitMapping = false, ThrowOnUnmappableChar = true)]
-    private static extern int Stat(string path, byte[] status);
 
     [DllImport("libc", EntryPoint = "getuid")]
     private static extern uint GetUid();

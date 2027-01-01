@@ -1,4 +1,5 @@
 using Meep2.SDK.Security;
+using Meep2.Shared;
 
 namespace Meep2.Modules;
 
@@ -72,9 +73,14 @@ internal sealed class WatchPattern
         }
     }
 
-    /// <summary>Whether the file at <paramref name="path"/>, a full path, is one of those watched.</summary>
+    /// <summary>
+    /// Whether the file at <paramref name="path"/>, a full path, is one of those watched. The temporary files Meep makes
+    /// while it replaces a file whole never are, hidden files watched or not.
+    /// </summary>
     public bool Matches(string path)
     {
+        if (WholeFile.IsTemporary(path))
+            return false;
         var relative = Relative(path);
         if (relative is null)
             return false;

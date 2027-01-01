@@ -18,6 +18,10 @@ namespace Meep2.Modules;
 /// still carries on downstream, as every message through a passthrough does.
 /// </para>
 /// <para>
+/// With <c>mode=overwrite</c>, a file is replaced whole: whoever reads it finds all of the old text or all of the new,
+/// even if Meep is killed part-way. It keeps its owner and permissions, and a symbolic link to it stays (whole-files.md).
+/// </para>
+/// <para>
 /// A file or folder made for a message that's compromising or above can be read only by you. A classified message is
 /// refused, unless the line says <c>@clear=classified</c>, and a grave one always is (sensitivity.md, Q848).
 /// </para>
@@ -27,7 +31,7 @@ namespace Meep2.Modules;
 [Role(VerbRole.Outlet)]
 public sealed class Save(SaveParameters parameters) : APassthrough<Message>, IDryTarget, IHasExit<SaveParameters>
 {
-    private readonly MessageFiles _files = new(pathsQuoteMessages: parameters.Path.ReadsMessage);
+    private readonly MessageFiles _files = new(pathsQuoteMessages: parameters.Path.ReadsMessage, parameters.WaitForDisk);
 
     /// <summary>This machine's disk: the message's text goes there.</summary>
     public static Exit ExitWith(SaveParameters parameters, bool forErrors)
@@ -59,7 +63,6 @@ public sealed class Save(SaveParameters parameters) : APassthrough<Message>, IDr
         var path = file.Path;
         try
         {
-            MessageFiles.MakeFolder(path, MessageFiles.KeptPrivate(message, path, context));
             if (Text(message) is not { } text)
             {
                 context.EmitError($"Save format=pem writes certificates, and a {message.GetType().Name} isn't one.");
@@ -102,8 +105,15 @@ public sealed record SaveParameters
     [FilePath(RelativeTo = nameof(Root))]
     public required Computed<string> Path { get; init; }
 
-    /// <summary>Whether to add a line to the end of the file or replace it. <see cref="SaveMode.Append"/> unless set.</summary>
+    /// <summary>Whether to add a line to the end of the file or replace it whole. <see cref="SaveMode.Append"/> unless set.</summary>
     public SaveMode Mode { get; init; } = SaveMode.Append;
+
+    /// <summary>
+    /// Waits until the disk has what's saved before taking the next message, so a power cut can't lose it or, with
+    /// <c>mode=overwrite</c>, leave the file cut short. Off unless set, since it makes each save take milliseconds, and far
+    /// longer on a slow SD card, which it also wears sooner.
+    /// </summary>
+    public bool WaitForDisk { get; init; }
 
     /// <summary>
     /// A folder every path has to stay inside: relative paths start from it, and a path that leads anywhere else

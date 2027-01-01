@@ -459,7 +459,7 @@ public sealed class FileFetch(FetchParameters parameters) : AInflection<Message>
         {
             // Checked before opening, since opening a named pipe waits for a writer, and again once it's open, in case
             // the path was changed in between.
-            if (File.Exists(path) && !FileKinds.IsRegular(path))
+            if (File.Exists(path) && FileStatus.Of(path) is { IsRegular: false })
             {
                 context.EmitError($"{path} isn't a regular file, such as a device or a named pipe, so it isn't read", safeText: "It isn't a regular file.");
                 return;
@@ -467,7 +467,7 @@ public sealed class FileFetch(FetchParameters parameters) : AInflection<Message>
             var stream = new FileStream(path, new FileStreamOptions { Mode = FileMode.Open, Access = FileAccess.Read, Options = FileOptions.Asynchronous });
             await using (stream.ConfigureAwait(false))
             {
-                if (!FileKinds.IsRegular(stream.SafeFileHandle))
+                if (FileStatus.Of(stream.SafeFileHandle) is not { IsRegular: true })
                 {
                     context.EmitError($"{path} isn't a regular file, such as a device or a named pipe, so it isn't read", safeText: "It isn't a regular file.");
                     return;
