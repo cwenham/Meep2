@@ -5,6 +5,12 @@ namespace Meep2.Daemon;
 /// <param name="MayFail">Whether failing is expected, as when unloading a service that isn't loaded.</param>
 public sealed record ServiceCommand(IReadOnlyList<string> Words, bool MayFail = false)
 {
+    /// <summary>
+    /// For a command that asks whether a service is still there, such as <c>launchctl print</c>: it's run again and
+    /// again until it fails, which says the service has gone, for up to this long. Null for a command that's run once.
+    /// </summary>
+    public TimeSpan? UntilItFails { get; init; }
+
     /// <inheritdoc/>
     public override string ToString() => string.Join(' ', Words.Select(w => w.Contains(' ', StringComparison.Ordinal) ? $"\"{w}\"" : w));
 }
