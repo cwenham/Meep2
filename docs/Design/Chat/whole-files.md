@@ -78,11 +78,29 @@ Two things changed for an edit that's been made to the running pipeline but isn'
 - **It's saved even if the client goes.** Going away used to cancel the write. The pipeline ran on with the edit, its file didn't have it, and nothing said so. An edit that's committed to Git was already finished whatever the client did.
 - **If it can't be saved, the client is told why,** in `NotSaved`, as when a commit can't be made, and a reload warns before undoing it (Q120). It used to get an empty error 500, though the edit was running.
 
-**A watched pipeline** (`meep start --watch`, `meep run --watch`) behaves as it did. `PipelineWatcher` watches the folder and looks only at the names of the pipeline's own files, so it never sees the temporary file. The rename counts as one change, and the daemon's own edit, read again, changes nothing. A file that's been replaced goes on being watched. A pipeline that's a symbolic link keeps its link, but as before, `--watch` looks only in the link's folder, so it doesn't notice a change to the file the link leads to.
+**A watched pipeline** (`meep start --watch`, `meep run --watch`) behaves as it did. `PipelineWatcher` watches the folder and looks only at the names of the pipeline's own files, so it never sees the temporary file. The rename counts as one change, and the daemon's own edit, read again, changes nothing. A file that's been replaced goes on being watched. A pipeline that's a symbolic link keeps its link, and `--watch` sees a change to the file it leads to (next section).
 
 The tests, in `WholeFileWritersTests.cs`, hold the old file open while each writer runs. It must still hold its old text afterwards, which is what being killed part-way would have left. They pass on a Mac and on a Raspberry Pi 4, where file changes are reported differently.
 
 **Q1018. Should Meep wait for the disk when it writes over a pipeline's file?** The file can be the only copy of someone's work, and the daemon tells the client that the edit is written. Waiting means a power cut just after can't lose it or leave it cut short. It adds about 11 ms on a Raspberry Pi 4's SD card and 37 ms on a Mac, for something a person does now and then. The lock file and the feeds don't wait: Meep writes the lock file again if it's lost, and a feed is one command to add again. *Recommendation: as built, waiting for an edit and for `meep pin`, and not for the other two.*
+
+**Answer:** As built.
+
+## As built: watching through links
+
+Written on 1 January 2027, on the branch `watch-linked-files` from `main` at 9ea2084. `--watch` used to look only in the folder a file's path is in. If `greenhouse.meep` was a link to `kept/greenhouse.meep`, an editor that saved the real file changed nothing in the link's folder, so nothing reloaded. The same went for a file the pipeline includes, or a template it renders.
+
+`PipelineWatcher` now watches every file a path goes through, which `RealPaths.Trail` gives: the path itself, each link it leads to in turn, and the real file at the end.
+
+- **A save is still one reload,** whether it's made to the real file or through the link, and whether the file is replaced or written over. All the folders share one wait for the files to settle.
+- **Pointing a link elsewhere is a change too,** wherever in the chain the link is. After the reload, the new file is watched and the old one isn't.
+- **A file that isn't a link** is watched as before, in its own folder alone.
+- **A name in another case than on disk is watched too,** on a Mac, as is one whose accents are written another way. `meep run --watch TICKER.meep` ran `ticker.meep`, but never reloaded it, since the system reports the name on disk and the two were compared exactly. They're now compared as `meep mark` compares paths, with `RealPaths.Comparable`, which was in `Marks`.
+- **A linked folder is followed, but not watched for being pointed elsewhere** (Q1019).
+
+The tests are in `PipelineWatcherTests.cs`. They pass on a Mac and on a Raspberry Pi 4.
+
+**Q1019. Should `--watch` notice a linked folder being pointed elsewhere?** If `current` is a link to `releases/41` and the pipeline is `current/greenhouse.meep`, pointing `current` at `releases/42` changes which file the path leads to, and nothing reloads until that file changes or you run `meep reload`. To notice it, Meep would have to watch the folder that `current` is in. That's cheap on Linux, but macOS reports every change beneath a watched folder, at any depth, so a link in the home folder would have Meep told of every file written anywhere in it. *Recommendation: as built. A script that points the folder elsewhere can run `meep reload` afterwards. If it's wanted for deployments, it could be for Linux alone.*
 
 **Answer:** As built.
 

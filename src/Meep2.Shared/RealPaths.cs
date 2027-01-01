@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace Meep2.Shared;
 
@@ -80,6 +81,43 @@ public static class RealPaths
         }
         return System.IO.Path.Join(known.Real, name);
     }
+
+    /// <summary>
+    /// Every file a path goes through, where a change can change what reading it gives: the path itself, whole, then where
+    /// it leads if it's a symbolic link, and so on to the real file, which comes last. A path that isn't a link is alone.
+    /// </summary>
+    /// <remarks>
+    /// All but the first are in their real form, so a link among the folders on the way is followed, and isn't listed. The
+    /// last needn't exist. Links that go round in a circle are followed as often as the kernel would.
+    /// </remarks>
+    public static IReadOnlyList<string> Trail(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        var at = System.IO.Path.GetFullPath(HomeFolder.Expand(path));
+        var trail = new List<string> { at };
+        while (trail.Count <= MostLinks && LinkTarget(at) is { } target)
+        {
+            var next = System.IO.Path.GetFullPath(target, RealFolderOf(at));
+            at = LinkTarget(next) is null ? Of(next) : System.IO.Path.Join(RealFolderOf(next), System.IO.Path.GetFileName(next));
+            trail.Add(at);
+        }
+        return trail;
+    }
+
+    /// <summary>
+    /// A path as it's compared with others: the same for every way of writing its names that this system usually takes for
+    /// the same file, which on macOS and Windows leaves out case, and how accents are written. It's for comparing only,
+    /// not for opening, and links aren't followed.
+    /// </summary>
+    public static string Comparable(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        if (OperatingSystem.IsWindows())
+            path = path.Replace('\\', '/');
+        return OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? path.Normalize(NormalizationForm.FormC).ToUpperInvariant() : path;
+    }
+
+    private static string RealFolderOf(string path) => Of(System.IO.Path.GetDirectoryName(path) ?? path);
 
     private static string Of(string path, int links)
     {

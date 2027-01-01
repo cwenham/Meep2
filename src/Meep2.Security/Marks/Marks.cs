@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.Text;
 using Meep2.SDK.Messages;
 using Meep2.SDK.Security;
 using Meep2.Shared;
@@ -64,7 +63,7 @@ public sealed class Marks
         var now = Stopwatch.GetTimestamp();
         if (_known.TryGetValue(path, out var known) && now < known.Until)
             return (known.Level, known.IsPublic);
-        var real = Comparable(RealPaths.Of(path));
+        var real = RealPaths.Comparable(RealPaths.Of(path));
         var (level, isPublic) = (Sensitivity.Unmarked, false);
         foreach (var mark in All)
         {
@@ -88,7 +87,7 @@ public sealed class Marks
     {
         ArgumentNullException.ThrowIfNull(pattern);
         var range = MarkedRange.Unmarked;
-        if (All.Count == 0 || PermissionScope.TryParse(Comparable(RealPaths.OfPattern(pattern))) is not { } files)
+        if (All.Count == 0 || PermissionScope.TryParse(RealPaths.Comparable(RealPaths.OfPattern(pattern))) is not { } files)
             return range;
         foreach (var mark in All)
         {
@@ -108,18 +107,10 @@ public sealed class Marks
     public MarkedRange LimitAmong(string pattern)
     {
         ArgumentNullException.ThrowIfNull(pattern);
-        return AnyPublic && PermissionScope.TryParse(Comparable(RealPaths.OfPattern(pattern))) is { } files
+        return AnyPublic && PermissionScope.TryParse(RealPaths.Comparable(RealPaths.OfPattern(pattern))) is { } files
             && All.Any(mark => mark.Level == Sensitivity.Benign && mark.Scopes().Any(scope => scope.Contains(files)))
             ? new(Sensitivity.Benign, Sensitivity.Benign)
             : Among(pattern);
-    }
-
-    // A path as it's compared with others: the same for every way of writing it that this system takes for the same file.
-    internal static string Comparable(string path)
-    {
-        if (OperatingSystem.IsWindows())
-            path = path.Replace('\\', '/');
-        return OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? path.Normalize(NormalizationForm.FormC).ToUpperInvariant() : path;
     }
 }
 
