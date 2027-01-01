@@ -200,3 +200,13 @@ Applied on 9 November 2026. 410 tests pass, 9 of them new, and the suite passed 
 - **Also:** a reload or edit that changes the `defaults` block now says so, where it used to say "nothing changed".
 
 **Tried by hand:** a daemon started from `daemon.meep`, with a watched pipeline in a Git repository. Then edits to a constant and a default, both committed to `pending` and signed (`G`). Then a change to the file, which the daemon refused to reload with the warning, and `meep reload`, which refused the same way.
+
+## Edits at the same moment
+
+Written on 1 January 2027. Two edits to one pipeline that reached the daemon together could both start from the same text, so the second to be applied undid the first, though both clients were told theirs was made. A reload could undo an edit the same way, by reading the file just before the edit was written. And two edits' files or commits could be written in the other order, leaving the older text.
+
+The daemon now makes a pipeline's edits and reloads one at a time (`HostedPipeline.ChangeInTurnAsync`). Each is finished, its file or commit included, before the next reads the text it starts from.
+
+- An edit that installs a plugin keeps the others waiting until it's installed. So does one whose module has a long message to finish.
+- If a client goes while its edit waits, the edit isn't made. Once the pipeline has the edit, it's saved whatever the client does.
+- Edits to different pipelines don't wait for each other.

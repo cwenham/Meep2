@@ -392,7 +392,6 @@ internal sealed class DaemonApi(MeepDaemon daemon)
     private async Task<Answer> ReloadAsync(string name, ApiRequest request)
     {
         var hosted = daemon.Find(name);
-        LiveOf(hosted);
         var change = await hosted.ReloadAsync(request.Query.GetValueOrDefault("force") is "true" or "1", request.Aborted).ConfigureAwait(false);
         if (!change.Applied)
             throw new DaemonException(400, $"{name}'s file doesn't load, so it runs as it was.", [.. change.Diagnostics.Where(d => d.IsError).Select(d => d.ToString())]);
@@ -421,16 +420,16 @@ internal sealed class DaemonApi(MeepDaemon daemon)
             ? pipeline
             : throw new DaemonException(409, $"{hosted.Name} isn't running. It's {hosted.State}" + (hosted.Reason is { } reason ? $", because {reason}." : "."));
 
-    private static LivePipeline LiveOf(HostedPipeline hosted) =>
-        hosted.Ended is null && hosted.Live is { } live
-            ? live
-            : throw new DaemonException(409, $"{hosted.Name} isn't running" + (hosted.Ended is null ? " yet." : $". It's {hosted.State}."));
-
-    // Edits the running pipeline's text, changes the pipeline to match, and commits the text to pending (Q32).
-    private async Task<Answer> EditAsync(HostedPipeline hosted, ApiRequest request)
+    // Edits the running pipeline's text, changes the pipeline to match, and commits the text to pending (Q32). One
+    // that comes while another is being made waits for it, and starts from the text it left.
+    private Task<Answer> EditAsync(HostedPipeline hosted, ApiRequest request)
     {
         var edit = EditRequestOf(request);
-        var live = LiveOf(hosted);
+        return hosted.ChangeInTurnAsync(live => EditAsync(hosted, live, edit, request), request.Aborted);
+    }
+
+    private async Task<Answer> EditAsync(HostedPipeline hosted, LivePipeline live, EditRequest edit, ApiRequest request)
+    {
         // An edit runs with the pipeline's own credential, so a client may only edit a pipeline that holds nothing its
         // own credential doesn't.
         if (request.Access.Client is { } client && daemon.Access.Gate.WhyNotAll(client, live.Pipeline) is { } why)
