@@ -1,11 +1,13 @@
 using Meep2.Meeplang.Editing;
+using Meep2.Shared;
 
 namespace Meep2.Daemon;
 
 /// <summary>
 /// Reloads a running pipeline whenever its file, or a file it includes, changes (goal 4), for <c>meep run --watch</c>
 /// and <c>meep start --watch</c>. Editors save in bursts, and some by renaming a new file into place, so it waits for
-/// the files to settle first.
+/// the files to settle first. A file that's a symbolic link is followed to the file it leads to, and both are watched, so
+/// a change to either counts, as does pointing the link elsewhere (whole-files.md).
 /// </summary>
 public sealed class PipelineWatcher : IDisposable
 {
@@ -18,7 +20,8 @@ public sealed class PipelineWatcher : IDisposable
     private readonly Dictionary<string, FileSystemWatcher> _templateWatchers = new(StringComparer.Ordinal);
     private readonly Action<string> _log;
     private readonly string _name;
-    private HashSet<string> _watched = new(StringComparer.Ordinal);
+    private IReadOnlyCollection<string> _watched = [];
+    private HashSet<string> _comparable = new(StringComparer.Ordinal); // what's watched, as the system's names are compared with it
     private int _disposed;
 
     /// <summary>Starts watching.</summary>
@@ -49,7 +52,7 @@ public sealed class PipelineWatcher : IDisposable
     /// <summary>How long the files must be left alone before the pipeline is reloaded.</summary>
     public static TimeSpan Settle { get; } = TimeSpan.FromMilliseconds(250);
 
-    /// <summary>The files being watched now.</summary>
+    /// <summary>The files being watched now, with those their links lead to.</summary>
     public IReadOnlyCollection<string> Files
     {
         get
@@ -91,8 +94,9 @@ public sealed class PipelineWatcher : IDisposable
         {
             if (Volatile.Read(ref _disposed) != 0)
                 return;
-            _watched = new HashSet<string>(_files(), StringComparer.Ordinal);
-            var needed = _watched.Select(f => Path.GetDirectoryName(f)!).ToHashSet(StringComparer.Ordinal);
+            _watched = _files().SelectMany(RealPaths.Trail).ToHashSet(StringComparer.Ordinal);
+            _comparable = _watched.Select(RealPaths.Comparable).ToHashSet(StringComparer.Ordinal);
+            var needed = _watched.Select(Path.GetDirectoryName).OfType<string>().ToHashSet(StringComparer.Ordinal);
 
             // Folders no watched file is in any more, as when an include was taken out, are let go (M4).
             foreach (var gone in _folders.Keys.Where(folder => !needed.Contains(folder)).ToList())
@@ -157,7 +161,7 @@ public sealed class PipelineWatcher : IDisposable
     {
         bool matters;
         lock (_lock)
-            matters = _watched.Contains(e.FullPath) || (e is RenamedEventArgs renamed && _watched.Contains(renamed.OldFullPath));
+            matters = IsWatched(e.FullPath) || (e is RenamedEventArgs renamed && IsWatched(renamed.OldFullPath));
         if (!matters)
             return;
         try
@@ -169,6 +173,9 @@ public sealed class PipelineWatcher : IDisposable
             // Stopped watching meanwhile.
         }
     }
+
+    // The system gives a file's name as it is on disk, which may not be how the pipeline's path or a link has it.
+    private bool IsWatched(string path) => _comparable.Contains(RealPaths.Comparable(path));
 
     private async Task ReloadAsync()
     {

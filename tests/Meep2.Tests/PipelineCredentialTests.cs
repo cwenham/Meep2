@@ -6,6 +6,7 @@ using Meep2.SDK.Security;
 using Meep2.Security;
 using Meep2.Shared;
 using Meep2.Tests.Support;
+using TUnit.Assertions.Enums;
 
 namespace Meep2.Tests;
 
@@ -296,6 +297,32 @@ public class PipelineCredentialTests
         var scope = PermissionScope.Parse($"{folder.Path}/link/**");
         await Assert.That(Targets.Matches(scope, PermissionTarget.File(Path.Combine(notes, "a.txt")))).IsTrue();
         await Assert.That(Targets.Matches(scope, PermissionTarget.File(Path.Combine(folder.Path, "other.txt")))).IsFalse();
+    }
+
+    [Test]
+    public async Task A_paths_trail_is_every_link_it_goes_through_and_the_real_file()
+    {
+        Skip.When(OperatingSystem.IsWindows(), "Symbolic links need privileges on Windows.");
+        using var folder = new TemporaryFolder();
+        var real = RealPaths.Of(folder.Path);
+        var file = folder.Write("kept/deep/a.txt", "a"u8.ToArray());
+        string Link(string name, string target) => File.CreateSymbolicLink(Path.Combine(folder.Path, name), target).FullName;
+        Link("kept/deep/second", "../deep/a.txt");
+        Link("through", "kept/deep");
+        var first = Link("first", "through/second");
+        var gone = Link("gone", "kept/new.txt");
+        var circle = Link("circle", "circle");
+
+        // Each after the first is in its real form, so "through", a folder, is followed and not listed.
+        await Assert.That(RealPaths.Trail(file)).IsEquivalentTo([file]);
+        await Assert.That(RealPaths.Trail(first)).IsEquivalentTo([first, Path.Combine(real, "kept/deep/second"), Path.Combine(real, "kept/deep/a.txt")], CollectionOrdering.Matching);
+        await Assert.That(RealPaths.Trail(gone)).IsEquivalentTo([gone, Path.Combine(real, "kept/new.txt")], CollectionOrdering.Matching);
+        await Assert.That(RealPaths.Trail(circle).Skip(1).Distinct()).IsEquivalentTo([Path.Combine(real, "circle")]); // and it ends
+        await Assert.That(RealPaths.Trail(Link("root", "/"))[^1]).IsEqualTo("/");
+
+        // The real file's name is in the case on disk, which is what the system says has changed.
+        if (File.Exists(Path.Combine(folder.Path, "KEPT", "deep", "A.txt")))
+            await Assert.That(RealPaths.Trail(Link("shouted", "KEPT/deep/A.txt"))[^1]).IsEqualTo(Path.Combine(real, "kept/deep/a.txt"));
     }
 
     // ---- Endpoints ----

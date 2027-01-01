@@ -109,7 +109,7 @@ public sealed class PlaceMark
     public bool IsOnSameAs(PlaceMark other)
     {
         ArgumentNullException.ThrowIfNull(other);
-        return Kind == other.Kind && Marks.Comparable(Named) == Marks.Comparable(other.Named);
+        return Kind == other.Kind && RealPaths.Comparable(Named) == RealPaths.Comparable(other.Named);
     }
 
     /// <summary>The file it's on, or the pattern: for a database in Meep's folder, its file there.</summary>
@@ -117,7 +117,7 @@ public sealed class PlaceMark
 
     /// <summary>The scopes it covers, in the form that <see cref="Marks"/> compares files in.</summary>
     internal IEnumerable<PermissionScope> Scopes() =>
-        _patterns.Select(pattern => PermissionScope.TryParse(Marks.Comparable(RealPaths.OfPattern(pattern)))).OfType<PermissionScope>();
+        _patterns.Select(pattern => PermissionScope.TryParse(RealPaths.Comparable(RealPaths.OfPattern(pattern)))).OfType<PermissionScope>();
 
     private static Sensitivity Checked(Sensitivity level) => WhyNot(level) is { Length: > 0 } why ? throw new FormatException(why) : level;
 
