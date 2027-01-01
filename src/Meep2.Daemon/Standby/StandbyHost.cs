@@ -21,7 +21,16 @@ internal sealed record StandbyHostOptions(string DaemonId, PeerTrust Trust, Acti
     public TimeProvider Clock { get; init; } = TimeProvider.System;
 
     /// <summary>How long a planned handover waits for the member taking over to have the last frames (Q581).</summary>
-    public TimeSpan HandOverWithin { get; init; } = TimeSpan.FromSeconds(5);
+    public TimeSpan HandOverWithin { get; init; } = DefaultHandOverWithin;
+
+    /// <summary>What <see cref="HandOverWithin"/> is unless set.</summary>
+    public static readonly TimeSpan DefaultHandOverWithin = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// As the daemon stops, how long the handover has besides <see cref="HandOverWithin"/>, for the group to elect the
+    /// member taking over, before the daemon stops without it.
+    /// </summary>
+    public static readonly TimeSpan ElectWithin = TimeSpan.FromSeconds(10);
 
     /// <summary>Clocks within this of the leader's are taken as agreeing, and times in frames aren't moved (Q574).</summary>
     public double ShiftFromMs { get; init; } = 50;
@@ -466,7 +475,7 @@ internal sealed class StandbyHost : IStandbyGroup, IAsyncDisposable
             .FirstOrDefault();
         if (best is null)
             return;
-        using var limit = new CancellationTokenSource(_options.HandOverWithin + TimeSpan.FromSeconds(10));
+        using var limit = new CancellationTokenSource(_options.HandOverWithin + StandbyHostOptions.ElectWithin);
         try
         {
             var change = await Raft.LeadAsync(best.Id, limit.Token).ConfigureAwait(false);

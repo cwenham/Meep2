@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using Meep2.Cli;
 using Meep2.Daemon;
+using Meep2.Daemon.Standby;
 using Meep2.Modules;
 using Meep2.Runtime;
 using Meep2.SDK.Messages;
@@ -490,8 +491,13 @@ public class HostingTests
         await Assert.That(plan.Content).Contains("<string>/Users/me/.meep/daemon/daemon.log</string>");
         await Assert.That(plan.Install.Select(c => c.ToString())).IsEquivalentTo([
             "launchctl bootout gui/501/io.github.cwenham.meep",
+            "launchctl print gui/501/io.github.cwenham.meep",
             $"launchctl bootstrap gui/501 {plan.File}"]);
         await Assert.That(plan.Install[0].MayFail).IsTrue();
+
+        // launchd won't load it again until the one that's running has stopped, which bootout doesn't wait for.
+        await Assert.That(plan.Install[1].UntilItFails!.Value).IsGreaterThan(DaemonService.StopTimeout);
+        await Assert.That(plan.Uninstall).IsEquivalentTo(plan.Install.Take(2));
 
         if (OperatingSystem.IsMacOS())
         {
@@ -500,6 +506,43 @@ public class HostingTests
             await lint.WaitForExitAsync();
             await Assert.That(lint.ExitCode).IsEqualTo(0);
         }
+    }
+
+    [Test]
+    public async Task A_service_has_time_to_finish_what_its_pipelines_hold_before_it_is_killed()
+    {
+        // Left to itself, launchd kills it 5 seconds after asking it to stop, while its pipelines are still finishing.
+        var none = new Dictionary<string, string>();
+        string[] command = ["/usr/local/bin/meep", "daemon"];
+        var seconds = DaemonService.StopTimeout.TotalSeconds;
+
+        // Standby pipelines are handed over first, and state is saved after.
+        await Assert.That(DaemonService.StopTimeout).IsGreaterThan(
+            PipelineOptions.Default.DrainTimeout + StandbyHostOptions.DefaultHandOverWithin + StandbyHostOptions.ElectWithin);
+        foreach (var runAs in new[] { null, "meep" })
+        {
+            await Assert.That(DaemonService.Launchd(command, "/Users/me/.meep", none, "/tmp/meep.plist", "system", runAs).Content)
+                .Contains($"<key>ExitTimeOut</key>\n    <integer>{seconds:0}</integer>\n");
+            await Assert.That(DaemonService.Systemd(command, none, "/tmp/meep.service", runAs).Content)
+                .Contains($"\nTimeoutStopSec={seconds:0}\n\n[Install]");
+        }
+    }
+
+    [Test]
+    public async Task Installing_again_waits_for_the_daemon_that_is_stopping()
+    {
+        Skip.When(OperatingSystem.IsWindows(), "This uses sh.");
+        using var folder = new TemporaryFolder();
+        var asked = Path.Combine(folder.Path, "asked");
+
+        // As launchctl print does: there for two asks, then gone.
+        var gone = new ServiceCommand(["sh", "-c", $"echo >> '{asked}'; [ $(wc -l < '{asked}') -lt 3 ]"]) { UntilItFails = TimeSpan.FromMinutes(1) };
+        await DaemonService.RunAsync(gone, CancellationToken.None);
+        await Assert.That((await File.ReadAllLinesAsync(asked)).Length).IsEqualTo(3);
+
+        var stuck = new ServiceCommand(["true"]) { UntilItFails = TimeSpan.Zero };
+        await Assert.That(async () => await DaemonService.RunAsync(stuck, CancellationToken.None)).Throws<InvalidOperationException>()
+            .WithMessageContaining("hadn't stopped");
     }
 
     [Test]

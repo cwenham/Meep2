@@ -178,6 +178,7 @@ internal static class DaemonCommands
         else if (credential is not null)
             credentials = new Dictionary<string, string> { [VaultPassphrase.CredentialName] = credential };
         var plan = DaemonService.Plan(command, plugins.Home, environment, runAs?.Name, credentials);
+        await SayItStopsAsync(plan, output).ConfigureAwait(false);
         try
         {
             await DaemonService.InstallAsync(plan, plugins.Home, cancellationToken).ConfigureAwait(false);
@@ -210,6 +211,13 @@ internal static class DaemonCommands
         return 0;
     }
 
+    // Installing again and uninstalling wait for the daemon that's running, so whoever waits is told why.
+    private static async Task SayItStopsAsync(ServicePlan plan, TextWriter output)
+    {
+        if (File.Exists(plan.File))
+            await output.WriteLineAsync($"Stopping the daemon that's installed now. Its pipelines have time to finish what's in them, so it can take up to {DaemonService.StopTimeout.TotalSeconds:0} seconds.").ConfigureAwait(false);
+    }
+
     // meep daemon uninstall [--system]: stops the service and removes it.
     public static async Task<int> UninstallAsync(bool system, PluginOptions plugins, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
@@ -225,6 +233,7 @@ internal static class DaemonCommands
         }
         // Which user a system service runs as doesn't change how it's removed.
         var plan = DaemonService.Plan(MeepExecutable.Command(), plugins.Home, new Dictionary<string, string>(), system ? "root" : null);
+        await SayItStopsAsync(plan, output).ConfigureAwait(false);
         try
         {
             var removed = await DaemonService.UninstallAsync(plan, cancellationToken).ConfigureAwait(false);

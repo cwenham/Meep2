@@ -120,6 +120,24 @@ sudo cp -R /Users/meep/.meep/clients/alice ~alice/.meep/clients/meep
 sudo chown -R alice ~alice/.meep/clients/meep
 ```
 
+### Time to stop, and installing again
+
+When the service is restarted or removed, or the machine shuts down, the daemon lets its pipelines finish the messages already in them, for up to 30 seconds, and then saves their state. The service file gives it 60 seconds in all before it's killed: `ExitTimeOut` for launchd, `TimeoutStopSec` for systemd. That leaves time to hand standby pipelines to another daemon first. With nothing left in its pipelines, it stops at once.
+
+A daemon installed before January 2027 has neither in its file, so on macOS launchd kills it after 5 seconds, and what its pipelines were still working on may be lost. Its log then says `meep daemon is stopping`, but never `meep daemon has stopped`. To have the file written again, install the daemon again with the newer meep, giving the same options and pipeline files as before, since the file holds them. For the system service above, that's:
+
+```bash
+sudo meep daemon install --system --user meep --socket-group meep
+```
+
+For a daemon of your own:
+
+```bash
+meep daemon install
+```
+
+That stops the daemon that's running, waits for it, and starts the new one. The one that's running still has its old limit that once. To see the options it was installed with first, on macOS, run `plutil -p` on its file, which is in `/Library/LaunchDaemons` for a system service and `~/Library/LaunchAgents` for your own. On Linux, run `systemctl cat meep`, or `systemctl --user cat meep`. Restarting a service, as with `launchctl kickstart -k`, doesn't read its file again.
+
 ## Another machine
 
 The daemon's settings file:

@@ -1,5 +1,9 @@
+using System.Diagnostics;
+using System.Globalization;
 using System.Security;
 using System.Text;
+using Meep2.Daemon.Standby;
+using Meep2.Runtime;
 using Meep2.Shared;
 
 namespace Meep2.Daemon;
@@ -17,6 +21,20 @@ public static class DaemonService
 
     /// <summary>The systemd user service's name.</summary>
     public const string Unit = "meep.service";
+
+    private static readonly TimeSpan s_askAgain = TimeSpan.FromMilliseconds(250);
+
+    // For what the daemon does once its pipelines have finished: mostly saving their state.
+    private static readonly TimeSpan s_saving = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// How long the service manager gives the daemon to stop before it kills it: long enough to hand its standby
+    /// pipelines to another member of its group, for every pipeline to finish the messages in it, which it does at the
+    /// same time as the others (<see cref="PipelineOptions.DrainTimeout"/>), and to save their state. Left to itself,
+    /// launchd gives 5 seconds, and systemd what the machine's <c>DefaultTimeoutStopSec</c> says.
+    /// </summary>
+    public static TimeSpan StopTimeout { get; } =
+        StandbyHostOptions.DefaultHandOverWithin + StandbyHostOptions.ElectWithin + PipelineOptions.Default.DrainTimeout + s_saving;
 
     /// <summary>Whether this system has a service manager Meep knows.</summary>
     public static bool Supported => OperatingSystem.IsMacOS() || OperatingSystem.IsLinux();
@@ -90,16 +108,23 @@ public static class DaemonService
                 <string>Background</string>
 
             """);
+        plist.Append($"    <key>ExitTimeOut</key>\n    <integer>{StopSeconds}</integer>\n");
         plist.Append($"    <key>StandardOutPath</key>\n    <string>{SecurityElement.Escape(Path.Combine(logs, "output.log"))}</string>\n");
         plist.Append($"    <key>StandardErrorPath</key>\n    <string>{SecurityElement.Escape(Path.Combine(logs, "daemon.log"))}</string>\n");
         plist.Append("</dict>\n</plist>\n");
 
+        // bootout only asks the daemon to stop. Until it has, launchd keeps the job and refuses to load another of its name.
+        ServiceCommand[] stop =
+        [
+            new(["launchctl", "bootout", $"{domain}/{Label}"], MayFail: true),
+            new(["launchctl", "print", $"{domain}/{Label}"]) { UntilItFails = StopTimeout + TimeSpan.FromSeconds(10) },
+        ];
         return new ServicePlan(
             "launchd",
             file,
             plist.ToString(),
-            [new(["launchctl", "bootout", $"{domain}/{Label}"], MayFail: true), new(["launchctl", "bootstrap", domain, file])],
-            [new(["launchctl", "bootout", $"{domain}/{Label}"], MayFail: true)],
+            [.. stop, new(["launchctl", "bootstrap", domain, file])],
+            stop,
             $"{Path.Combine(logs, "daemon.log")}, and its pipelines' output in {Path.Combine(logs, "output.log")}")
         {
             RunAs = runAs,
@@ -130,6 +155,7 @@ public static class DaemonService
         unit.Append($"""
             Restart=on-failure
             RestartSec=5
+            TimeoutStopSec={StopSeconds}
 
             [Install]
             WantedBy={(runAs is null ? "default.target" : "multi-user.target")}
@@ -197,10 +223,29 @@ public static class DaemonService
         return true;
     }
 
+    // StopTimeout as both service managers' files take it.
+    private static string StopSeconds => Math.Ceiling(StopTimeout.TotalSeconds).ToString(CultureInfo.InvariantCulture);
+
     internal static async Task RunAsync(ServiceCommand command, CancellationToken cancellationToken)
     {
+        if (command.UntilItFails is { } within)
+        {
+            await WaitUntilItFailsAsync(command, within, cancellationToken).ConfigureAwait(false);
+            return;
+        }
         var result = await ProgramRunner.RunAsync(command.Words[0], command.Words.Skip(1), cancellationToken: cancellationToken).ConfigureAwait(false);
         if (!result.Succeeded && !command.MayFail)
             throw new InvalidOperationException($"{command} failed with {result.ExitCode}: {result.Said}");
+    }
+
+    private static async Task WaitUntilItFailsAsync(ServiceCommand command, TimeSpan within, CancellationToken cancellationToken)
+    {
+        var started = Stopwatch.GetTimestamp();
+        while ((await ProgramRunner.RunAsync(command.Words[0], command.Words.Skip(1), cancellationToken: cancellationToken).ConfigureAwait(false)).Succeeded)
+        {
+            if (Stopwatch.GetElapsedTime(started) >= within)
+                throw new InvalidOperationException($"The daemon that was running hadn't stopped after {within.TotalSeconds:0} seconds.");
+            await Task.Delay(s_askAgain, cancellationToken).ConfigureAwait(false);
+        }
     }
 }
