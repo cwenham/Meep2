@@ -301,6 +301,7 @@ public class WriteBackTests
         var run = MeepCommand.RunAsync(["run", "--watch", file], TextWriter.Synchronized(output), TextWriter.Synchronized(error), folder.Path, stop.Token);
         await Wait.Until(() => output.ToString().Contains("tick ", StringComparison.Ordinal));
         await WriteUntil(file, Ticker.Replace("tick {msg.Count}", "tock {msg.Count}", StringComparison.Ordinal), () => output.ToString().Contains("tock ", StringComparison.Ordinal));
+        await Wait.Until(() => error.ToString().Contains("[ticker] reloaded: ", StringComparison.Ordinal)); // said once it's done, after the first tock
         await stop.CancelAsync();
         var code = await Wait.For(run);
 
