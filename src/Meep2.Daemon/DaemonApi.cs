@@ -392,7 +392,6 @@ internal sealed class DaemonApi(MeepDaemon daemon)
     private async Task<Answer> ReloadAsync(string name, ApiRequest request)
     {
         var hosted = daemon.Find(name);
-        LiveOf(hosted);
         var change = await hosted.ReloadAsync(request.Query.GetValueOrDefault("force") is "true" or "1", request.Aborted).ConfigureAwait(false);
         if (!change.Applied)
             throw new DaemonException(400, $"{name}'s file doesn't load, so it runs as it was.", [.. change.Diagnostics.Where(d => d.IsError).Select(d => d.ToString())]);
@@ -421,16 +420,16 @@ internal sealed class DaemonApi(MeepDaemon daemon)
             ? pipeline
             : throw new DaemonException(409, $"{hosted.Name} isn't running. It's {hosted.State}" + (hosted.Reason is { } reason ? $", because {reason}." : "."));
 
-    private static LivePipeline LiveOf(HostedPipeline hosted) =>
-        hosted.Ended is null && hosted.Live is { } live
-            ? live
-            : throw new DaemonException(409, $"{hosted.Name} isn't running" + (hosted.Ended is null ? " yet." : $". It's {hosted.State}."));
-
-    // Edits the running pipeline's text, changes the pipeline to match, and commits the text to pending (Q32).
-    private async Task<Answer> EditAsync(HostedPipeline hosted, ApiRequest request)
+    // Edits the running pipeline's text, changes the pipeline to match, and commits the text to pending (Q32). One
+    // that comes while another is being made waits for it, and starts from the text it left.
+    private Task<Answer> EditAsync(HostedPipeline hosted, ApiRequest request)
     {
         var edit = EditRequestOf(request);
-        var live = LiveOf(hosted);
+        return hosted.ChangeInTurnAsync(live => EditAsync(hosted, live, edit, request), request.Aborted);
+    }
+
+    private async Task<Answer> EditAsync(HostedPipeline hosted, LivePipeline live, EditRequest edit, ApiRequest request)
+    {
         // An edit runs with the pipeline's own credential, so a client may only edit a pipeline that holds nothing its
         // own credential doesn't.
         if (request.Access.Client is { } client && daemon.Access.Gate.WhyNotAll(client, live.Pipeline) is { } why)
@@ -484,12 +483,12 @@ internal sealed class DaemonApi(MeepDaemon daemon)
     {
         if (!edit.Save)
         {
-            hosted.EditedApart(described, commit: null);
+            hosted.File.Lacks(described, commit: null);
             return result;
         }
         if (!hosted.Address.IsFile)
         {
-            hosted.EditedApart(described, commit: null);
+            hosted.File.Lacks(described, commit: null);
             return result with { NotSaved = $"{hosted.Name} came from {hosted.Path}, not a file on this machine, so there's nowhere to save the edit." };
         }
         return Meep2.Git.PendingBranch.RepositoryOf(hosted.Path) is null
@@ -497,20 +496,15 @@ internal sealed class DaemonApi(MeepDaemon daemon)
             : await CommitAsync(hosted, edit, text, described, result).ConfigureAwait(false);
     }
 
-    // Not in a repository: the edit goes into the file itself (Q124), so a reload keeps it. The file may be the only copy
-    // of someone's work, so it's replaced whole, and the disk has it before the client is told so (Q1018).
+    // Not in a repository: the edit goes into the file itself (Q124), so a reload keeps it, unless someone has changed the
+    // file meanwhile (Q1020).
     private async Task<ChangeResult> WriteAsync(HostedPipeline hosted, string text, List<string> described, ChangeResult result)
     {
-        try
+        if (await hosted.File.WriteAsync(text).ConfigureAwait(false) is { } whyNot)
         {
-            await WholeFile.WriteTextAsync(hosted.Path, WholeFileReaders.AsUsual, text, waitForDisk: true).ConfigureAwait(false);
+            hosted.File.Lacks(described, commit: null);
+            return result with { NotSaved = whyNot };
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            hosted.EditedApart(described, commit: null);
-            return result with { NotSaved = $"Couldn't write {hosted.Path}: {exception.Message}" };
-        }
-        hosted.EditedInFile();
         daemon.Log($"[{hosted.Name}] wrote the edit to {hosted.Path}");
         return result with { WrittenTo = hosted.Path };
     }
@@ -521,13 +515,13 @@ internal sealed class DaemonApi(MeepDaemon daemon)
         try
         {
             var commit = await Meep2.Git.PendingBranch.CommitAsync(hosted.Path, text, message, edit.Branch ?? Meep2.Git.PendingBranch.Default).ConfigureAwait(false);
-            hosted.EditedApart(described, commit.Sha);
+            hosted.File.Lacks(described, commit.Sha);
             daemon.Log($"[{hosted.Name}] committed to {commit.Branch} as {commit.Sha[..7]}{(commit.Unsigned is null ? ", signed" : $", unsigned: {commit.Unsigned}")}");
             return result with { Saved = new SavedCommit(commit.Branch, commit.Sha, commit.Repository, commit.Path) { Unsigned = commit.Unsigned } };
         }
         catch (Meep2.Git.PendingBranchException exception)
         {
-            hosted.EditedApart(described, commit: null);
+            hosted.File.Lacks(described, commit: null);
             return result with { NotSaved = exception.Message };
         }
     }
