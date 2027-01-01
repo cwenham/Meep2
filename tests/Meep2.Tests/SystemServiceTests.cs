@@ -30,6 +30,7 @@ public class SystemServiceTests
         await Assert.That(plan.Content).Contains("<key>MEEP_HOME</key>\n        <string>/Users/meep/.meep</string>");
         await Assert.That(plan.Install.Select(c => c.ToString())).IsEquivalentTo([
             "launchctl bootout system/io.github.cwenham.meep",
+            "launchctl print system/io.github.cwenham.meep",
             $"launchctl bootstrap system {plan.File}"]);
         await Assert.That(plan.LogFiles).IsEquivalentTo(["/Users/meep/.meep/daemon/output.log", "/Users/meep/.meep/daemon/daemon.log"]);
 
