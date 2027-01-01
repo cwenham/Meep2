@@ -12,12 +12,20 @@ public sealed class PendingBranchException(string message, Exception? innerExcep
 /// </summary>
 /// <remarks>
 /// The commit goes on top of the branch if it exists, and otherwise starts it from the commit that's checked out.
-/// The branch can't be the one checked out, since moving it would leave the working tree behind it.
+/// The branch can't be the one checked out, since moving it would leave the working tree behind it. Commits to one
+/// repository are made one at a time, and one whose branch is moved by something else meanwhile, such as your own
+/// <c>git</c>, is built again on the new tip, so none is lost from the branch.
 /// </remarks>
 public static class PendingBranch
 {
     /// <summary>The branch write-back commits to unless an edit names another.</summary>
     public const string Default = "pending";
+
+    /// <summary>How many times a commit is built, if something else keeps moving the branch meanwhile.</summary>
+    internal const int MostTries = 10;
+
+    // Git holds a branch's lock only for as long as it takes to write it.
+    private static readonly TimeSpan s_lockedPause = TimeSpan.FromMilliseconds(100);
 
     /// <summary>The working folder of the repository a file is in, or null if it isn't in one.</summary>
     public static string? RepositoryOf(string file)
@@ -44,8 +52,11 @@ public static class PendingBranch
     /// <param name="text">Its new text.</param>
     /// <param name="message">The commit message.</param>
     /// <param name="branch">The branch, <c>pending</c> unless given.</param>
-    /// <param name="cancellationToken">Stops signing, which runs <c>ssh-keygen</c>; nothing is committed then.</param>
-    /// <exception cref="PendingBranchException">The file isn't in a repository, the branch is checked out, or the repository has no commits to start from.</exception>
+    /// <param name="cancellationToken">Stops waiting for the repository's other commits, and signing, which runs <c>ssh-keygen</c>; nothing is committed then.</param>
+    /// <exception cref="PendingBranchException">
+    /// The file isn't in a repository, the branch is checked out, the repository has no commits to start from, or something
+    /// else kept moving the branch or has it locked.
+    /// </exception>
     public static async Task<PendingCommit> CommitAsync(string file, string text, string message, string branch = Default, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(file);
@@ -53,18 +64,35 @@ public static class PendingBranch
         ArgumentException.ThrowIfNullOrWhiteSpace(message);
         ArgumentException.ThrowIfNullOrWhiteSpace(branch);
         using var repository = Open(file, out var path);
-        var tip = BranchTip.Find(repository, branch);
+        using var turn = await RepositoryTurn.WaitAsync(repository, cancellationToken).ConfigureAwait(false);
         try
         {
-            var tree = TreeWith(repository, tip.Parent, path, text);
-            var (id, unsigned) = await CreateCommitAsync(repository, tip.Parent, tree, message, cancellationToken).ConfigureAwait(false);
-            tip.MoveTo(repository, id, message);
-            return new PendingCommit(branch, id.Sha, Path.GetFullPath(repository.Info.WorkingDirectory), path) { Unsigned = unsigned };
+            for (var tries = 1; tries <= MostTries; tries++)
+            {
+                var tip = BranchTip.Find(repository, branch);
+                var tree = TreeWith(repository, tip.Parent, path, text);
+                var (id, unsigned) = await CreateCommitAsync(repository, tip.Parent, tree, message, cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    if (tip.TryMoveTo(repository, id, message))
+                        return new PendingCommit(branch, id.Sha, Path.GetFullPath(repository.Info.WorkingDirectory), path) { Unsigned = unsigned };
+                }
+                catch (LockedFileException) when (tries < MostTries)
+                {
+                    await Task.Delay(s_lockedPause, cancellationToken).ConfigureAwait(false);
+                }
+            }
+        }
+        catch (LockedFileException exception)
+        {
+            throw new PendingBranchException(
+                $"Git couldn't commit to {branch}: {exception.Message.TrimEnd(' ', ':')}. If no other Git command is running there, one that was stopped left it behind, so delete it.", exception);
         }
         catch (LibGit2SharpException exception)
         {
             throw new PendingBranchException($"Git couldn't commit to {branch}: {exception.Message}", exception);
         }
+        throw new PendingBranchException($"{branch} was moved by something else each of the {MostTries} times Meep built a commit on it, so the edit isn't committed.");
     }
 
     // The parent's tree with the file's new text in it.
