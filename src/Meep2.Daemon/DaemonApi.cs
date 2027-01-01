@@ -444,7 +444,7 @@ internal sealed class DaemonApi(MeepDaemon daemon)
         hosted.GraphChanged("edit");
 
         var result = Reloading.Describe(change) with { Text = next.Source.Text };
-        result = await SaveAsync(hosted, edit, next.Source.Text, [.. edits.Select(e => e.ToString())], result, request.Aborted).ConfigureAwait(false);
+        result = await SaveAsync(hosted, edit, next.Source.Text, [.. edits.Select(e => e.ToString())], result).ConfigureAwait(false);
         return Answer.Json(200, result, DaemonJson.Default.ChangeResult);
     }
 
@@ -478,8 +478,9 @@ internal sealed class DaemonApi(MeepDaemon daemon)
     }
 
     // Saves an edit's text to the file, a branch or nowhere, as the request says and as where the pipeline came from
-    // allows, and says where in the result.
-    private async Task<ChangeResult> SaveAsync(HostedPipeline hosted, EditRequest edit, string text, List<string> described, ChangeResult result, CancellationToken cancellationToken)
+    // allows, and says where in the result. Not cancelled when the client goes: the running pipeline has the edit by now,
+    // so it's saved whatever.
+    private async Task<ChangeResult> SaveAsync(HostedPipeline hosted, EditRequest edit, string text, List<string> described, ChangeResult result)
     {
         if (!edit.Save)
         {
@@ -491,18 +492,29 @@ internal sealed class DaemonApi(MeepDaemon daemon)
             hosted.EditedApart(described, commit: null);
             return result with { NotSaved = $"{hosted.Name} came from {hosted.Path}, not a file on this machine, so there's nowhere to save the edit." };
         }
-        if (Meep2.Git.PendingBranch.RepositoryOf(hosted.Path) is null)
-        {
-            // Not in a repository: the edit goes into the file itself (Q124), so a reload keeps it.
-            await File.WriteAllTextAsync(hosted.Path, text, cancellationToken).ConfigureAwait(false);
-            hosted.EditedInFile();
-            daemon.Log($"[{hosted.Name}] wrote the edit to {hosted.Path}");
-            return result with { WrittenTo = hosted.Path };
-        }
-        return await CommitAsync(hosted, edit, text, described, result).ConfigureAwait(false);
+        return Meep2.Git.PendingBranch.RepositoryOf(hosted.Path) is null
+            ? await WriteAsync(hosted, text, described, result).ConfigureAwait(false)
+            : await CommitAsync(hosted, edit, text, described, result).ConfigureAwait(false);
     }
 
-    // Not cancelled when the client goes: the running pipeline has the edit by now, so its commit is made whatever.
+    // Not in a repository: the edit goes into the file itself (Q124), so a reload keeps it. The file may be the only copy
+    // of someone's work, so it's replaced whole, and the disk has it before the client is told so (Q1018).
+    private async Task<ChangeResult> WriteAsync(HostedPipeline hosted, string text, List<string> described, ChangeResult result)
+    {
+        try
+        {
+            await WholeFile.WriteTextAsync(hosted.Path, WholeFileReaders.AsUsual, text, waitForDisk: true).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            hosted.EditedApart(described, commit: null);
+            return result with { NotSaved = $"Couldn't write {hosted.Path}: {exception.Message}" };
+        }
+        hosted.EditedInFile();
+        daemon.Log($"[{hosted.Name}] wrote the edit to {hosted.Path}");
+        return result with { WrittenTo = hosted.Path };
+    }
+
     private async Task<ChangeResult> CommitAsync(HostedPipeline hosted, EditRequest edit, string text, List<string> described, ChangeResult result)
     {
         var message = edit.Message ?? $"Edit {hosted.Name} while it runs\n\n{string.Join("\n", described.Select(e => "- " + char.ToUpperInvariant(e[0]) + e[1..]))}";

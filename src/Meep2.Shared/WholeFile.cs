@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using System.Text;
 using Microsoft.Win32.SafeHandles;
 
 namespace Meep2.Shared;
@@ -34,6 +35,9 @@ public static class WholeFile
 
     // As the kernel limits a chain of links.
     private const int MostLinks = 40;
+
+    // As File.WriteAllText writes: no byte order mark, and text that can't be UTF-8 is an error.
+    private static readonly UTF8Encoding s_utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     /// <summary>
     /// Whether <paramref name="path"/> is named as the temporary files here are, which are there for a moment, or left
@@ -76,6 +80,25 @@ public static class WholeFile
         }
         if (waitForDisk && old is null)
             SyncFolderOf(path);
+    }
+
+    /// <summary>
+    /// Makes the file at <paramref name="path"/> hold <paramref name="text"/> and nothing else, in UTF-8 without a byte
+    /// order mark, as <see cref="File.WriteAllTextAsync(string, string, CancellationToken)"/> does, but whole.
+    /// </summary>
+    /// <param name="path">The file, which needn't be there. Its folder must be.</param>
+    /// <param name="readers">Who may read it.</param>
+    /// <param name="text">What it's to hold.</param>
+    /// <param name="waitForDisk">Whether to return only once the disk has it, as in <see cref="WriteAsync"/>.</param>
+    /// <param name="cancellationToken">Gives up, leaving the file as it was.</param>
+    /// <exception cref="IOException">It can't be written.</exception>
+    /// <exception cref="UnauthorizedAccessException">It may not be written.</exception>
+    /// <exception cref="EncoderFallbackException">The text can't be written as UTF-8. The file is as it was.</exception>
+    public static async Task WriteTextAsync(string path, WholeFileReaders readers, string text, bool waitForDisk = false, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        var bytes = s_utf8.GetBytes(text);
+        await WriteAsync(path, readers, (stream, cancel) => stream.WriteAsync(bytes, cancel).AsTask(), waitForDisk, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>

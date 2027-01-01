@@ -137,7 +137,7 @@ internal static class FeedsCommands
     {
         try
         {
-            feeds.Save();
+            await feeds.SaveAsync().ConfigureAwait(false);
             return null;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)

@@ -1,4 +1,5 @@
 using System.Text;
+using Meep2.Shared;
 
 namespace Meep2.Plugins;
 
@@ -100,7 +101,7 @@ public sealed class PluginLock
     }
 
     /// <summary>Writes the lock file if anything was added. Returns whether it wrote.</summary>
-    public bool Save()
+    public async Task<bool> SaveAsync()
     {
         if (!_changed)
             return false;
@@ -111,7 +112,7 @@ public sealed class PluginLock
             foreach (var package in packages)
                 text.Append("  ").Append(package).Append('\n');
         }
-        File.WriteAllText(Path, text.ToString());
+        await WholeFile.WriteTextAsync(Path, WholeFileReaders.AsUsual, text.ToString()).ConfigureAwait(false);
         _changed = false;
         return true;
     }

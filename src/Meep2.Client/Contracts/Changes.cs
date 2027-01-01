@@ -44,7 +44,7 @@ public sealed record ChangeResult(
     /// <summary>The commit write-back made, if it made one.</summary>
     public SavedCommit? Saved { get; init; }
 
-    /// <summary>Why the new text wasn't committed, if it wasn't.</summary>
+    /// <summary>Why the new text wasn't committed, or written to its file, if it wasn't.</summary>
     public string? NotSaved { get; init; }
 
     /// <summary>The file the new text was written to, for a file that isn't in a Git repository (Q124).</summary>
