@@ -38,6 +38,7 @@ internal sealed class PipelineBootstrap(HostedPipeline hosted, Action<string> lo
     public Pipeline Build(string? text, PluginCatalog? catalog, string hostId)
     {
         var address = hosted.Address;
+        hosted.File.Reading();
         var hostedOptions = HostedOptions(hostId);
         var builder = new PipelineBuilder($"{hosted.Name} (bootstrap)", BootstrapOptions());
         builder.Chain(

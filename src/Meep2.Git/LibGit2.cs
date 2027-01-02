@@ -1,11 +1,12 @@
 using System.Runtime.InteropServices;
+using System.Text;
 using LibGit2Sharp;
 
 namespace Meep2.Git;
 
 /// <summary>
-/// What Meep needs of libgit2 that LibGit2Sharp doesn't offer: moving a branch only if it's still where it was found. It
-/// calls the native library that LibGit2Sharp's package carries.
+/// What Meep needs of libgit2 that LibGit2Sharp doesn't offer: moving a branch only if it's still where it was found, and
+/// merging texts that aren't in commits. It calls the native library that LibGit2Sharp's package carries.
 /// </summary>
 /// <remarks>
 /// LibGit2Sharp's own <c>Refs.UpdateTarget</c> reads the branch again and moves it from wherever it is by then, so a
@@ -54,6 +55,55 @@ internal static class LibGit2
         }
     }
 
+    /// <summary>Merges the changes two texts make to the one they both came from, line by line, as Git merges a file.</summary>
+    /// <returns>The text with both, or null if they change the same lines, or lines next to each other.</returns>
+    /// <exception cref="LibGit2SharpException">Git couldn't merge them.</exception>
+    public static string? Merge(string ancestor, string ours, string theirs)
+    {
+        using var from = new Text(ancestor);
+        using var one = new Text(ours);
+        using var other = new Text(theirs);
+        ThrowIfFailed(git_merge_file(out var merged, from.Input, one.Input, other.Input, options: 0));
+        try
+        {
+            return merged.Mergeable == 0 ? null : Marshal.PtrToStringUTF8(merged.Text, checked((int)merged.Length));
+        }
+        finally
+        {
+            git_merge_file_result_free(ref merged);
+        }
+    }
+
+    // A text in memory of its own, for as long as it's merged.
+    private sealed class Text(string text) : IDisposable
+    {
+        public MergeInput Input { get; } = new() { Version = 1, Text = Marshal.StringToCoTaskMemUTF8(text), Length = (nuint)Encoding.UTF8.GetByteCount(text) };
+
+        public void Dispose() => Marshal.FreeCoTaskMem(Input.Text);
+    }
+
+    // git_merge_file_input
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MergeInput
+    {
+        public uint Version;
+        public nint Text;
+        public nuint Length;
+        public nint Path;
+        public uint Mode;
+    }
+
+    // git_merge_file_result
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MergeResult
+    {
+        public uint Mergeable;
+        public nint Path;
+        public uint Mode;
+        public nint Text;
+        public nuint Length;
+    }
+
     private static void ThrowIfFailed(int result)
     {
         if (result >= 0)
@@ -81,6 +131,12 @@ internal static class LibGit2
 
     [DllImport(Library)]
     private static extern void git_reference_free(nint reference);
+
+    [DllImport(Library)]
+    private static extern int git_merge_file(out MergeResult merged, in MergeInput ancestor, in MergeInput ours, in MergeInput theirs, nint options);
+
+    [DllImport(Library)]
+    private static extern void git_merge_file_result_free(ref MergeResult merged);
 
     [DllImport(Library)]
     private static extern nint git_error_last();

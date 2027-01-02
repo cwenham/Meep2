@@ -9,4 +9,10 @@ public sealed record PendingCommit(string Branch, string Sha, string Repository,
 {
     /// <summary>Why the commit isn't signed with your SSH key, if it isn't (Q126).</summary>
     public string? Unsigned { get; init; }
+
+    /// <summary>
+    /// What the pipeline's text lacks of its file's changes in the repository, and how this commit keeps them, or null if
+    /// it has them all (Q1021).
+    /// </summary>
+    public string? OtherChanges { get; init; }
 }
