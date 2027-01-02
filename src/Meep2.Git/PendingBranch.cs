@@ -14,7 +14,8 @@ public sealed class PendingBranchException(string message, Exception? innerExcep
 /// The commit goes on top of the branch if it exists, and otherwise starts it from the commit that's checked out.
 /// The branch can't be the one checked out, since moving it would leave the working tree behind it. Commits to one
 /// repository are made one at a time, and one whose branch is moved by something else meanwhile, such as your own
-/// <c>git</c>, is built again on the new tip, so none is lost from the branch.
+/// <c>git</c>, is built again on the new tip, so none is lost from the branch. Changes to the file that the pipeline
+/// doesn't have are kept too, if it's said where the pipeline's text came from (<see cref="TextHistory"/>).
 /// </remarks>
 public static class PendingBranch
 {
@@ -43,8 +44,7 @@ public static class PendingBranch
     {
         ArgumentNullException.ThrowIfNull(file);
         using var repository = Open(file, out var path);
-        var tip = repository.Branches[branch]?.Tip;
-        return tip?[path]?.Target is Blob blob ? blob.GetContentText() : null;
+        return repository.Branches[branch]?.Tip is { } tip ? KnownTexts.TextIn(tip, path) : null;
     }
 
     /// <summary>Commits text as the file's content on a branch, signed with your SSH key where there is one (Q126).</summary>
@@ -52,12 +52,16 @@ public static class PendingBranch
     /// <param name="text">Its new text.</param>
     /// <param name="message">The commit message.</param>
     /// <param name="branch">The branch, <c>pending</c> unless given.</param>
+    /// <param name="history">
+    /// Where the text came from, so that changes to the file in other commits are kept, and the commit is added to it
+    /// (Q1021). Without it, the text replaces whatever the branch has for the file.
+    /// </param>
     /// <param name="cancellationToken">Stops waiting for the repository's other commits, and signing, which runs <c>ssh-keygen</c>; nothing is committed then.</param>
     /// <exception cref="PendingBranchException">
-    /// The file isn't in a repository, the branch is checked out, the repository has no commits to start from, or something
-    /// else kept moving the branch or has it locked.
+    /// The file isn't in a repository, the branch is checked out, the repository has no commits to start from, something
+    /// else kept moving the branch or has it locked, or the file has other changes that the text can't be merged with.
     /// </exception>
-    public static async Task<PendingCommit> CommitAsync(string file, string text, string message, string branch = Default, CancellationToken cancellationToken = default)
+    public static async Task<PendingCommit> CommitAsync(string file, string text, string message, string branch = Default, TextHistory? history = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(file);
         ArgumentNullException.ThrowIfNull(text);
@@ -70,12 +74,16 @@ public static class PendingBranch
             for (var tries = 1; tries <= MostTries; tries++)
             {
                 var tip = BranchTip.Find(repository, branch);
-                var tree = TreeWith(repository, tip.Parent, path, text);
-                var (id, unsigned) = await CreateCommitAsync(repository, tip.Parent, tree, message, cancellationToken).ConfigureAwait(false);
+                var place = history?.In(repository, path).Place(tip, text) ?? new EditPlace(tip.Parent, text);
+                var tree = TreeWith(repository, place.Parent, path, place.Text);
+                var (id, unsigned) = await CreateCommitAsync(repository, place.Parent, tree, message, cancellationToken).ConfigureAwait(false);
                 try
                 {
                     if (tip.TryMoveTo(repository, id, message))
-                        return new PendingCommit(branch, id.Sha, Path.GetFullPath(repository.Info.WorkingDirectory), path) { Unsigned = unsigned };
+                    {
+                        history?.Add(id, text, place.Text);
+                        return new PendingCommit(branch, id.Sha, Path.GetFullPath(repository.Info.WorkingDirectory), path) { Unsigned = unsigned, OtherChanges = place.OtherChanges };
+                    }
                 }
                 catch (LockedFileException) when (tries < MostTries)
                 {
@@ -139,10 +147,23 @@ public static class PendingBranch
         var head = repository.Head.Tip;
         if (commit is null || head is null)
             return false;
-        return commit.Id == head.Id || repository.ObjectDatabase.FindMergeBase(commit, head)?.Id == commit.Id;
+        return Contains(repository, head, commit);
     }
 
-    private static Repository Open(string file, out string path)
+    /// <summary>Whether a commit is another or has it in its history.</summary>
+    internal static bool Contains(Repository repository, Commit commit, Commit other) =>
+        commit.Id == other.Id || repository.ObjectDatabase.FindMergeBase(other, commit)?.Id == other.Id;
+
+    // The nearest folder above a file with a .git in it, which is a file in a working tree added with git worktree.
+    internal static string? RootAbove(string full)
+    {
+        var root = Path.GetDirectoryName(full);
+        while (root is not null && !Directory.Exists(Path.Combine(root, ".git")) && !File.Exists(Path.Combine(root, ".git")))
+            root = Path.GetDirectoryName(root);
+        return root;
+    }
+
+    internal static Repository Open(string file, out string path)
     {
         var full = Path.GetFullPath(file);
         var found = Repository.Discover(Path.GetDirectoryName(full))
@@ -155,10 +176,7 @@ public static class PendingBranch
         }
         // The working folder as the file's own path reaches it: Git reports it with links resolved, such as
         // /private/var for /var on macOS, which would make the file look outside it.
-        var root = Path.GetDirectoryName(full);
-        while (root is not null && !Directory.Exists(Path.Combine(root, ".git")) && !File.Exists(Path.Combine(root, ".git")))
-            root = Path.GetDirectoryName(root);
-        path = Path.GetRelativePath(root ?? repository.Info.WorkingDirectory, full).Replace(Path.DirectorySeparatorChar, '/');
+        path = Path.GetRelativePath(RootAbove(full) ?? repository.Info.WorkingDirectory, full).Replace(Path.DirectorySeparatorChar, '/');
         if (path.StartsWith("../", StringComparison.Ordinal))
         {
             repository.Dispose();

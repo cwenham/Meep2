@@ -26,3 +26,5 @@ Tests are in `PendingBranchTests.cs`. `HeldSigning` holds up `ssh-keygen` by mak
 ## Left as it was
 
 Meep commits the running pipeline's whole text, so if somebody else has changed the same file on `pending`, the next edit replaces their text. Their commit stays in the branch's history, but its change is gone from the file. That's part of Q1021, in [step-8.md](initial-implementation/step-8.md), which asks whether an edit should look for commits it would undo.
+
+*Later on 1 January 2027:* it does now. Q1021 is built, and their change is merged with the edit.

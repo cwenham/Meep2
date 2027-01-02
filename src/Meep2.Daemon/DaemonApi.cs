@@ -514,10 +514,10 @@ internal sealed class DaemonApi(MeepDaemon daemon)
         var message = edit.Message ?? $"Edit {hosted.Name} while it runs\n\n{string.Join("\n", described.Select(e => "- " + char.ToUpperInvariant(e[0]) + e[1..]))}";
         try
         {
-            var commit = await Meep2.Git.PendingBranch.CommitAsync(hosted.Path, text, message, edit.Branch ?? Meep2.Git.PendingBranch.Default).ConfigureAwait(false);
+            var commit = await hosted.File.CommitAsync(text, message, edit.Branch).ConfigureAwait(false);
             hosted.File.Lacks(described, commit.Sha);
             daemon.Log($"[{hosted.Name}] committed to {commit.Branch} as {commit.Sha[..7]}{(commit.Unsigned is null ? ", signed" : $", unsigned: {commit.Unsigned}")}");
-            return result with { Saved = new SavedCommit(commit.Branch, commit.Sha, commit.Repository, commit.Path) { Unsigned = commit.Unsigned } };
+            return result with { Saved = new SavedCommit(commit.Branch, commit.Sha, commit.Repository, commit.Path) { Unsigned = commit.Unsigned, OtherChanges = commit.OtherChanges } };
         }
         catch (Meep2.Git.PendingBranchException exception)
         {

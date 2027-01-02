@@ -250,4 +250,38 @@ The fix would be to start from what the pipeline was loaded from. The daemon wou
 
 **Answer:** Merge them.
 
-Not built yet. It follows `pending-commits-in-turn`, which changes how `PendingBranch` moves the branch, once that's in `main`.
+Built later the same day, on the branch `edits-merge-with-commits`, over `pending-commits-in-turn` ([commits-at-once.md](../commits-at-once.md)).
+
+### As built
+
+The daemon notes the commit that's checked out just before it reads a pipeline's file, and keeps the commits it makes of the pipeline's text after that (`TextHistory`). Every other change to the file in the repository is one the pipeline doesn't have, and an edit's commit keeps it (`KnownTexts`):
+
+- **A change committed to the branch you have checked out.** `pending` starts from the commit the pipeline was loaded at, beside yours. When you merge `pending`, Git merges the two, or reports a conflict if they're on the same lines.
+- **A change on `pending` itself,** whoever made it. The edit's commit goes on top, with the file merged line by line as Git merges one (`LibGit2.Merge`), so the commit's diff is the edit alone. This covers a case the question didn't mention: after a restart or `meep reload --force`, an earlier edit was still on `pending` but no longer running, and the next edit's commit took it out.
+- **`pending` already merged.** If the file has changed since, as when you've reloaded, the next edit starts from the commit that's checked out rather than from the old tip, so it's never merged with changes `main` already has.
+- **Another branch checked out since it was loaded,** or a rebased one. Starting beside the old commit would bring that branch's commits along, so the edit is merged with what's checked out now.
+- **An edit that's been merged, then reverted,** isn't brought back by the next. One that's been squashed into `main` is recognised by its text.
+
+You're told when the repository has changes that the running pipeline doesn't, in `SavedCommit.OtherChanges`, which `meep edit` prints:
+
+```
+Committed to pending as 41340a2, in /Users/you/pipelines/.
+It's signed with your SSH key.
+ticker.meep has been changed in a commit since the running pipeline was loaded from it, so this commit is beside that one. Merging pending merges the two.
+```
+
+The running pipeline doesn't take those changes until it's reloaded. Git merges text without knowing what it means, so a merged file could still fail to load, as with any merge.
+
+Nothing of this needs Git's library unless there's a `.git` above the file, so a daemon whose pipelines aren't in repositories doesn't load it.
+
+Tests: `EditsBesideCommitsTests.cs` through the daemon, and `TextHistoryTests.cs` for the rest.
+
+**Q1022. What should happen when the edit and a change on `pending` are on the same lines?** They can't be merged then, and it isn't rare: lines next to each other count as well, and it happens if you restart a pipeline without merging `pending` and then edit the same module again.
+
+- **Don't commit it, and say why,** as built. The running pipeline has the edit, `pending` stays as it was, and you're told to make it again and name another branch if you want it committed apart from the other change.
+- **Commit it beside the other change, on a branch Meep names itself,** such as `pending-2`. The edit is always committed somewhere, and Git reports the conflict when you merge the second branch. But branches you didn't ask for would appear, and you'd have to know to look for them.
+- **Commit it on top, replacing those lines, and say so.** It suits someone editing the same setting again after a restart, and the older change is still in the history. But it undoes the change, which may be someone else's.
+
+*Recommendation: as built.*
+
+**Answer:** As built.

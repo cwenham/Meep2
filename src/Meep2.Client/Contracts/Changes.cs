@@ -22,6 +22,12 @@ public sealed record SavedCommit(string Branch, string Sha, string Repository, s
 {
     /// <summary>Why it isn't signed with your SSH key, if it isn't (Q126).</summary>
     public string? Unsigned { get; init; }
+
+    /// <summary>
+    /// What the running pipeline doesn't have of its file's changes in Git, and how this commit keeps them, or null if
+    /// it has them all (Q1021).
+    /// </summary>
+    public string? OtherChanges { get; init; }
 }
 
 /// <summary>What a reload or an edit did to a running pipeline.</summary>

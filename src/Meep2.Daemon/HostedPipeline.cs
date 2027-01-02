@@ -382,6 +382,7 @@ public sealed class HostedPipeline
         {
             if (!force && File.WouldUndoEdits() is { } warning)
                 throw new DaemonException(409, warning);
+            File.Reading();
             var change = await Reloading.ReloadAsync(live, Address, BaseRegistry, Plugins, cancellationToken).ConfigureAwait(false);
             if (change.Applied)
             {

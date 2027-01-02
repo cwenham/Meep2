@@ -29,6 +29,8 @@ internal static class EditCommand
         {
             await output.WriteLineAsync($"Committed to {saved.Branch} as {saved.Sha[..7]}, in {saved.Repository}.").ConfigureAwait(false);
             await output.WriteLineAsync(saved.Unsigned is { } unsigned ? $"It isn't signed: {unsigned}." : "It's signed with your SSH key.").ConfigureAwait(false);
+            if (saved.OtherChanges is { } others)
+                await output.WriteLineAsync(others).ConfigureAwait(false);
         }
         else if (result.WrittenTo is { } file)
         {
